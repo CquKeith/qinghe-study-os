@@ -4,15 +4,20 @@ import {
   BookOpen,
   Bug,
   CalendarBlank,
+  Cards,
   CaretRight,
   ChartBar,
+  ChartLineUp,
   CheckCircle,
   Clock,
+  CornersOut,
   Desktop,
   Exam,
   Fire,
   GraduationCap,
+  Headphones,
   LockKey,
+  MagnifyingGlass,
   Pause,
   PencilSimple,
   PictureInPicture,
@@ -207,6 +212,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     overdueTasks,
     unresolvedMistakes,
     dueNodes,
+    dueFlashcardsByDeck,
+    theme,
+    setFocusStudioOpen,
+    setCommandPaletteOpen,
     setStudyStage,
     startFocusTask,
     startQuickFocus,
@@ -223,8 +232,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const [now, setNow] = useState<Date>(() => new Date());
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('all');
-  const isMac = platform === 'darwin';
+  const isMac =
+    platform === 'darwin' ||
+    (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform));
   const osShortLabel = isMac ? 'macOS' : 'Win11';
+  const cmdShortcutLabel = isMac ? '⌘K' : 'Ctrl+K';
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -414,6 +426,96 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     )
   );
 
+  // Flashcards & Vocab daily progress
+  const vocabReviewedToday = state.vocabReviewedToday ?? 0;
+  const dailyVocabGoal = Math.max(1, state.dailyVocabGoal || 30);
+  const vocabProgressPct = Math.min(
+    100,
+    Math.round((vocabReviewedToday / dailyVocabGoal) * 100)
+  );
+  const dueEngVocabCount = dueFlashcardsByDeck.english_vocab?.length ?? 0;
+  const dueMathFormulaCount = dueFlashcardsByDeck.math_formula?.length ?? 0;
+  const dueBioTermCount = dueFlashcardsByDeck.bio_term?.length ?? 0;
+  const totalDueFlashcards =
+    dueEngVocabCount +
+    dueMathFormulaCount +
+    dueBioTermCount +
+    (dueFlashcardsByDeck.custom?.length ?? 0);
+
+  // Compact 14-day study heatmap strip
+  const heatmap14Days = useMemo(() => {
+    const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const items: Array<{
+      dateKey: string;
+      shortLabel: string;
+      focusMinutes: number;
+      tasksDone: number;
+      vocabDone: number;
+      level: 0 | 1 | 2 | 3 | 4;
+      isToday: boolean;
+    }> = [];
+    for (let offset = 13; offset >= 0; offset -= 1) {
+      const d = new Date(todayDate);
+      d.setDate(todayDate.getDate() - offset);
+      const key = formatDateKey(d);
+      const entry = state.heatmapHistory?.[key];
+      const mins = entry?.focusMinutes ?? 0;
+      const level: 0 | 1 | 2 | 3 | 4 =
+        mins <= 0 ? 0 : mins <= 60 ? 1 : mins <= 150 ? 2 : mins <= 240 ? 3 : 4;
+      items.push({
+        dateKey: key,
+        shortLabel: `${d.getMonth() + 1}/${d.getDate()}`,
+        focusMinutes: mins,
+        tasksDone: entry?.tasksDone ?? 0,
+        vocabDone: entry?.vocabDone ?? 0,
+        level,
+        isToday: offset === 0,
+      });
+    }
+    return items;
+  }, [state.heatmapHistory, now]);
+
+  const activeDays14 = useMemo(
+    () => heatmap14Days.filter((d) => d.focusMinutes > 0 || d.vocabDone > 0).length,
+    [heatmap14Days]
+  );
+  const totalHours14 = useMemo(
+    () =>
+      (
+        heatmap14Days.reduce((sum, d) => sum + d.focusMinutes, 0) / 60
+      ).toFixed(1),
+    [heatmap14Days]
+  );
+
+  const getHeatmapTileColor = (level: 0 | 1 | 2 | 3 | 4): string => {
+    if (theme === 'dark') {
+      switch (level) {
+        case 0:
+          return '#1B2B24';
+        case 1:
+          return '#1B4B39';
+        case 2:
+          return '#226C51';
+        case 3:
+          return '#298E68';
+        case 4:
+          return '#37B988';
+      }
+    }
+    switch (level) {
+      case 0:
+        return '#EFF4F0';
+      case 1:
+        return '#CDE8DA';
+      case 2:
+        return '#89CEAE';
+      case 3:
+        return '#3BA47B';
+      case 4:
+        return '#1B7F5C';
+    }
+  };
+
   const targetUniv = state.studentProfile.targetUniversity || '南京大学';
   const targetMajor = state.studentProfile.targetMajor || '生物学';
   const examCohort = state.studentProfile.examCohort || '28 考研';
@@ -455,7 +557,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-[10px] bg-white hover:bg-[#EFF4F0] text-[#14241E] border border-[#DCE5DF] text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+          >
+            <MagnifyingGlass size={15} weight="bold" className="text-[#1B7F5C]" />
+            <span className="font-mono-num">{cmdShortcutLabel}</span>
+            <span>速查</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFocusStudioOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-[10px] bg-[#E7F4EE] hover:bg-[#D9EFE4] text-[#15694B] border border-[#B9DEC9] text-[13px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+          >
+            <Headphones size={16} weight="duotone" />
+            <span>沉浸自习室</span>
+          </button>
+
           <button
             type="button"
             onClick={handlePrimaryFocusCta}
@@ -625,6 +746,137 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
+      {/* Secondary Row: Compact Today Flashcards Progress + 14-Day Mini Heatmap Strip */}
+      <section
+        className="grid grid-cols-1 lg:grid-cols-12 gap-4"
+        aria-label="今日闪卡背词进度与 14 天打卡微热力条"
+      >
+        {/* 1. Compact Today Flashcard Vocab Progress Card */}
+        <div className="lg:col-span-7 qh-card p-4 flex flex-col justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Cards size={18} weight="duotone" className="text-[#1B7F5C] shrink-0" />
+              <h2 className="text-[14.5px] font-semibold text-[#14241E]">
+                今日闪卡背词
+              </h2>
+              <span className="font-mono-num text-[11.5px] font-semibold px-2 py-0.5 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]">
+                {vocabReviewedToday} / {dailyVocabGoal} 张
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('flashcards')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            >
+              <span>去背词</span>
+              <ArrowRight size={13} weight="bold" />
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <div className="h-1.5 w-full rounded-full bg-[#EFF4F0] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#1B7F5C] transition-all duration-300"
+                style={{ width: `${Math.max(vocabReviewedToday > 0 ? 4 : 0, vocabProgressPct)}%` }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F7F9F7] border border-[#DCE5DF] text-[#52665E]">
+                  <span>英语一词汇</span>
+                  <strong className="font-mono-num text-[#15694B]">
+                    {dueEngVocabCount} 待背
+                  </strong>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F7F9F7] border border-[#DCE5DF] text-[#52665E]">
+                  <span>数二公式</span>
+                  <strong className="font-mono-num text-[#15694B]">
+                    {dueMathFormulaCount} 待背
+                  </strong>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F7F9F7] border border-[#DCE5DF] text-[#52665E]">
+                  <span>南大生物</span>
+                  <strong className="font-mono-num text-[#15694B]">
+                    {dueBioTermCount} 待背
+                  </strong>
+                </span>
+              </div>
+              <span className="font-mono-num text-[#7C8F87] shrink-0">
+                共 {totalDueFlashcards} 张到期 · 达成 {vocabProgressPct}%
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 2. Compact 14-Day Study Check-In Mini Heatmap Strip */}
+        <div className="lg:col-span-5 qh-card p-4 flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <ChartLineUp
+                size={17}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0"
+              />
+              <h2 className="text-[14.5px] font-semibold text-[#14241E] truncate">
+                14 天打卡微热力条
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('analytics')}
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-[#15694B] hover:underline whitespace-nowrap shrink-0"
+            >
+              <span>60 天学情档案</span>
+              <CaretRight size={13} />
+            </button>
+          </div>
+
+          <div
+            className="grid gap-1.5 items-center"
+            style={{ gridTemplateColumns: 'repeat(14, minmax(0, 1fr))' }}
+            role="img"
+            aria-label={`近 14 天学习打卡热力条，累计活跃 ${activeDays14} 天，共专注 ${totalHours14} 小时`}
+          >
+            {heatmap14Days.map((day) => (
+              <button
+                key={day.dateKey}
+                type="button"
+                onClick={() => onNavigate('analytics')}
+                title={`${day.dateKey} · 专注 ${day.focusMinutes} 分钟 · 完成 ${day.tasksDone} 项任务 · 闪卡 ${day.vocabDone} 张`}
+                className={`h-7 rounded-[6px] border transition-transform hover:scale-110 qh-focus-ring ${
+                  day.isToday
+                    ? 'border-[#1B7F5C] ring-1 ring-[#1B7F5C]/30'
+                    : 'border-transparent'
+                }`}
+                style={{ backgroundColor: getHeatmapTileColor(day.level) }}
+              />
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#52665E]">
+            <span className="font-mono-num">
+              近 14 天活跃{' '}
+              <strong className="text-[#14241E]">{activeDays14}/14</strong> 天 ·{' '}
+              <strong className="text-[#15694B]">{totalHours14}h</strong>
+            </span>
+            <div className="flex items-center gap-1 text-[10.5px] text-[#7C8F87]">
+              <span>少</span>
+              {([0, 1, 2, 3, 4] as const).map((lv) => (
+                <span
+                  key={lv}
+                  className="w-2.5 h-2.5 rounded-[3px]"
+                  style={{ backgroundColor: getHeatmapTileColor(lv) }}
+                />
+              ))}
+              <span>多</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Main 2-Column Workspace (~65% Left / ~35% Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT COLUMN: Active Focus Banner + Categorized Task Panel */}
@@ -698,6 +950,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span>暂停</span>
                         </>
                       )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setFocusStudioOpen(true)}
+                      title="进入沉浸自习室全屏模式"
+                      aria-label="进入沉浸自习室全屏模式"
+                      className="inline-flex items-center justify-center p-2 rounded-[10px] bg-white border border-[#DCE5DF] hover:bg-[#EFF4F0] text-[#15694B] transition active:scale-[0.98]"
+                    >
+                      <CornersOut size={15} weight="bold" />
                     </button>
 
                     <button
@@ -1374,41 +1636,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <CartesianGrid
                     strokeDasharray="3 3"
                     vertical={false}
-                    stroke="#E7EFEA"
+                    stroke={theme === 'dark' ? '#22362D' : '#E7EFEA'}
                   />
                   <XAxis
                     dataKey="label"
-                    tick={{ fill: '#7C8F87', fontSize: 11 }}
+                    tick={{ fill: theme === 'dark' ? '#8EA89C' : '#7C8F87', fontSize: 11 }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <YAxis
-                    tick={{ fill: '#7C8F87', fontSize: 11 }}
+                    tick={{ fill: theme === 'dark' ? '#8EA89C' : '#7C8F87', fontSize: 11 }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
-                    cursor={{ fill: '#EFF4F0', opacity: 0.6 }}
+                    cursor={{
+                      fill: theme === 'dark' ? 'rgba(46,168,123,0.12)' : '#EFF4F0',
+                      opacity: 0.7,
+                    }}
                     contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      border: '1px solid #DCE5DF',
+                      backgroundColor: theme === 'dark' ? '#14201B' : '#FFFFFF',
+                      border:
+                        theme === 'dark'
+                          ? '1px solid #273C33'
+                          : '1px solid #DCE5DF',
                       borderRadius: '10px',
                       fontSize: '12px',
-                      color: '#14241E',
-                      boxShadow: '0 4px 14px rgba(20,36,30,0.08)',
+                      color: theme === 'dark' ? '#EBF3EF' : '#14241E',
+                      boxShadow:
+                        theme === 'dark'
+                          ? '0 8px 24px rgba(0,0,0,0.45)'
+                          : '0 4px 14px rgba(20,36,30,0.08)',
                     }}
                   />
                   <Bar
                     dataKey="focusMinutes"
                     name="专注(分)"
-                    fill="#1B7F5C"
+                    fill={theme === 'dark' ? '#2EA87B' : '#1B7F5C'}
                     radius={[4, 4, 0, 0]}
                     maxBarSize={18}
                   />
                   <Bar
                     dataKey="distractionMinutes"
                     name="摸鱼(分)"
-                    fill="#C4D3CB"
+                    fill={theme === 'dark' ? '#3B564A' : '#C4D3CB'}
                     radius={[4, 4, 0, 0]}
                     maxBarSize={12}
                   />

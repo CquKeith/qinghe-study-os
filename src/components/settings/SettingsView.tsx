@@ -4,26 +4,39 @@ import {
   AppleLogo,
   ArrowCounterClockwise,
   Bell,
+  Books,
   Check,
   CheckCircle,
+  CloudRain,
   Cpu,
   DownloadSimple,
   Eye,
   EyeSlash,
+  FileText,
   GlobeSimpleX,
+  Headphones,
   Info,
   Key,
   LockKey,
+  MoonStars,
+  Palette,
   PlugsConnected,
   Plus,
   Power,
+  Printer,
   ShieldCheck,
   ShieldWarning,
   SlidersHorizontal,
+  SpeakerHigh,
+  SpeakerLow,
+  SpeakerSlash,
+  Sun,
   TerminalWindow,
   Timer,
+  Tree,
   UploadSimple,
   WarningCircle,
+  Waveform,
   WindowsLogo,
   X,
 } from '@phosphor-icons/react';
@@ -32,6 +45,7 @@ import type {
   ActiveRoute,
   AiConnectionTestResult,
   AiProvider,
+  AmbientSoundType,
   SupervisionLevel,
 } from '../../types';
 
@@ -61,6 +75,23 @@ const SUPERVISION_RANK: Record<SupervisionLevel, number> = {
   focus: 2,
   exam_lock: 3,
 };
+
+const AMBIENT_SOUND_CHOICES: Array<{
+  mode: AmbientSoundType;
+  label: string;
+  hint: string;
+  icon: React.ComponentType<{
+    size?: number;
+    weight?: 'regular' | 'duotone';
+    className?: string;
+  }>;
+}> = [
+  { mode: 'off', label: '静音', hint: '关闭背景音', icon: SpeakerSlash },
+  { mode: 'rain', label: '深夜雨声', hint: '粉红雨幕', icon: CloudRain },
+  { mode: 'library', label: '图书馆', hint: '温暖底噪', icon: Books },
+  { mode: 'forest', label: '森林溪流', hint: '轻风松声', icon: Tree },
+  { mode: 'alpha', label: 'Alpha 专注', hint: '10Hz 脑波', icon: Waveform },
+];
 
 interface TagEditorProps {
   label: string;
@@ -187,6 +218,16 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     isElectron,
     platform,
     isSettingsLocked,
+    theme,
+    setTheme,
+    ambientSound,
+    ambientVolume,
+    setAmbientSound,
+    setAmbientVolume,
+    setFocusStudioOpen,
+    setDownloadModalOpen,
+    exportMistakePaper,
+    exportMarkdownNotes,
     updateSettings,
     updateAiConfig,
     setAutoLaunch,
@@ -220,7 +261,11 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     recommended?: boolean;
     description: string;
     highlights: string[];
-    icon: React.ComponentType<{ size?: number; weight?: 'regular' | 'duotone' }>;
+    icon: React.ComponentType<{
+    size?: number;
+    weight?: 'regular' | 'duotone';
+    className?: string;
+  }>;
   }> = [
     {
       level: 'gentle',
@@ -412,6 +457,246 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
           </span>
         </section>
       )}
+
+      {/* Section 0: Theme Appearance, Default Ambient Sound & Quick Academic Exports */}
+      <section className="qh-card p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Palette size={20} weight="duotone" className="text-[#1B7F5C]" />
+            <div>
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                外观主题、沉浸白噪音与学情快捷导出
+              </h2>
+              <p className="text-[12.5px] text-[#52665E]">
+                支持浅色学术与护眼深林夜间双主题、离线 Web Audio 白噪音试听以及 A4 错题卷 / Markdown 笔记一键导出
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFocusStudioOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[#E7F4EE] hover:bg-[#D9EFE4] border border-[#B9DEC9] text-[12px] font-semibold text-[#15694B] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+          >
+            <Headphones size={14} weight="duotone" />
+            <span>打开沉浸自习室</span>
+          </button>
+        </div>
+
+        {/* Theme Picker: Light Botanical vs Deep Forest Dark */}
+        <div
+          className="grid grid-cols-1 md:grid-cols-2 gap-4"
+          role="radiogroup"
+          aria-label="外观主题切换"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={theme === 'light'}
+            onClick={() => setTheme('light')}
+            className={`text-left rounded-[13px] p-4 border transition flex items-start justify-between gap-3 qh-focus-ring ${
+              theme === 'light'
+                ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+            }`}
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className="w-11 h-11 rounded-[10px] border p-1.5 flex flex-col justify-between shrink-0"
+                style={{ backgroundColor: '#F7F9F7', borderColor: '#DCE5DF' }}
+              >
+                <div
+                  className="h-2 w-full rounded"
+                  style={{ backgroundColor: '#1B7F5C' }}
+                />
+                <div className="flex gap-1">
+                  <div
+                    className="h-3 flex-1 rounded border"
+                    style={{ backgroundColor: '#FFFFFF', borderColor: '#DCE5DF' }}
+                  />
+                  <div
+                    className="h-3 w-3 rounded"
+                    style={{ backgroundColor: '#E7F4EE' }}
+                  />
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <Sun size={15} weight="duotone" className="text-[#1B7F5C]" />
+                  <span className="text-[14px] font-semibold text-[#14241E]">
+                    浅色学术（Botanical Light）
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] text-[#52665E] leading-relaxed">
+                  柔和草本白底（#F7F9F7）与植物翠绿主色，适合白天图书馆与强光环境高效刷题。
+                </p>
+              </div>
+            </div>
+            <span
+              className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 mt-0.5 ${
+                theme === 'light'
+                  ? 'bg-[#1B7F5C] border-[#1B7F5C] text-white'
+                  : 'bg-white border-[#C6D4CB]'
+              }`}
+            >
+              {theme === 'light' && <Check size={12} weight="bold" />}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="radio"
+            aria-checked={theme === 'dark'}
+            onClick={() => setTheme('dark')}
+            className={`text-left rounded-[13px] p-4 border transition flex items-start justify-between gap-3 qh-focus-ring ${
+              theme === 'dark'
+                ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+            }`}
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className="w-11 h-11 rounded-[10px] border p-1.5 flex flex-col justify-between shrink-0"
+                style={{ backgroundColor: '#0D1512', borderColor: '#273C33' }}
+              >
+                <div
+                  className="h-2 w-full rounded"
+                  style={{ backgroundColor: '#2EA87B' }}
+                />
+                <div className="flex gap-1">
+                  <div
+                    className="h-3 flex-1 rounded border"
+                    style={{ backgroundColor: '#14201B', borderColor: '#273C33' }}
+                  />
+                  <div
+                    className="h-3 w-3 rounded"
+                    style={{ backgroundColor: '#1B2B24' }}
+                  />
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <MoonStars size={15} weight="duotone" className="text-[#1B7F5C]" />
+                  <span className="text-[14px] font-semibold text-[#14241E]">
+                    护眼深林夜间（Deep Forest Dark）
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] text-[#52665E] leading-relaxed">
+                  低蓝光深林墨绿夜读配色（#0D1512），KaTeX 公式与图表高对比清晰护眼，深夜刷题不刺眼。
+                </p>
+              </div>
+            </div>
+            <span
+              className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 mt-0.5 ${
+                theme === 'dark'
+                  ? 'bg-[#1B7F5C] border-[#1B7F5C] text-white'
+                  : 'bg-white border-[#C6D4CB]'
+              }`}
+            >
+              {theme === 'dark' && <Check size={12} weight="bold" />}
+            </span>
+          </button>
+        </div>
+
+        {/* Default Procedural Ambient White Noise Selector + Volume */}
+        <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Waveform size={16} weight="duotone" className="text-[#1B7F5C]" />
+              <span className="text-[13.5px] font-semibold text-[#14241E]">
+                默认沉浸白噪音（离线 Web Audio 合成）
+              </span>
+            </div>
+            <span className="font-mono-num text-[11.5px] font-medium text-[#15694B]">
+              当前：{AMBIENT_SOUND_CHOICES.find((c) => c.mode === ambientSound)?.label} · 音量{' '}
+              {Math.round(ambientVolume * 100)}%
+            </span>
+          </div>
+
+          <div
+            className="grid grid-cols-2 sm:grid-cols-5 gap-2"
+            role="radiogroup"
+            aria-label="默认沉浸白噪音选择"
+          >
+            {AMBIENT_SOUND_CHOICES.map((opt) => {
+              const Icon = opt.icon;
+              const selected = ambientSound === opt.mode;
+              return (
+                <button
+                  key={opt.mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setAmbientSound(opt.mode)}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-[10px] border text-left transition active:scale-[0.98] qh-focus-ring ${
+                    selected
+                      ? 'bg-[#E7F4EE] border-[#1B7F5C] text-[#15694B]'
+                      : 'bg-white border-[#DCE5DF] text-[#52665E] hover:bg-[#EFF4F0] hover:text-[#14241E]'
+                  }`}
+                >
+                  <Icon size={16} weight={selected ? 'duotone' : 'regular'} className="shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-semibold text-[#14241E] truncate">
+                      {opt.label}
+                    </div>
+                    <div className="text-[10.5px] text-[#7C8F87] truncate">{opt.hint}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-3 pt-1">
+            <span className="text-[12px] text-[#52665E] shrink-0 inline-flex items-center gap-1">
+              {ambientSound === 'off' || ambientVolume === 0 ? (
+                <SpeakerSlash size={15} />
+              ) : ambientVolume < 0.5 ? (
+                <SpeakerLow size={15} />
+              ) : (
+                <SpeakerHigh size={15} />
+              )}
+              <span>白噪音音量</span>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={Math.round(ambientVolume * 100)}
+              aria-label="默认白噪音音量"
+              onChange={(e) => setAmbientVolume(Number(e.target.value) / 100)}
+              className="flex-1 qh-slider"
+            />
+            <span className="font-mono-num text-[12px] font-semibold text-[#14241E] w-10 text-right">
+              {Math.round(ambientVolume * 100)}%
+            </span>
+          </div>
+        </div>
+
+        {/* Quick Export Academic Deliverables */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-[#E4EDE7]">
+          <div className="text-[12.5px] text-[#52665E]">
+            一键导出离线复习材料（KaTeX 数学公式完整保真，支持直接 A4 打印或导入 Obsidian）：
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => exportMistakePaper(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            >
+              <Printer size={15} weight="duotone" />
+              <span>导出 A4 错题卷</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportMarkdownNotes()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12.5px] font-semibold text-[#14241E] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            >
+              <FileText size={15} weight="duotone" className="text-[#1B7F5C]" />
+              <span>导出 Markdown 笔记</span>
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* Section 1: Computer Takeover Intensity (3-Tier Radio Cards, Default Lv.3) */}
       <section className="qh-card p-6 space-y-4">
@@ -1417,6 +1702,24 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => exportMistakePaper(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#E7F4EE] hover:bg-[#D9EFE4] border border-[#B9DEC9] text-[13px] font-medium text-[#15694B] whitespace-nowrap transition active:scale-[0.98]"
+              >
+                <Printer size={15} weight="duotone" />
+                <span>导出 A4 错题卷</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => exportMarkdownNotes()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[13px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98]"
+              >
+                <FileText size={15} weight="duotone" className="text-[#1B7F5C]" />
+                <span>导出 Markdown 笔记</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleExportJson}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[13px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98]"
               >
@@ -1497,9 +1800,23 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                   : 'Windows 11 双击运行与守卫速查'}
               </h2>
             </div>
-            <span className="text-[11.5px] font-mono-num font-medium px-2.5 py-0.5 rounded-full bg-[#EFF4F0] text-[#52665E] border border-[#DCE5DF]">
+              <span className="text-[11.5px] font-mono-num font-medium px-2.5 py-0.5 rounded-full bg-[#EFF4F0] text-[#52665E] border border-[#DCE5DF]">
               {isElectron ? `Electron · ${platform}` : `Web 演示 · ${platform}`}
             </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-[10px] bg-[#E7F4EE] border border-[#B9DEC9] px-3.5 py-2.5 text-[12px]">
+            <span className="text-[#15694B] font-medium">
+              查看 Mac (Apple Silicon) / Win11 桌面防摸鱼版对比与跨设备迁移指南
+            </span>
+            <button
+              type="button"
+              onClick={() => setDownloadModalOpen(true)}
+              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[11.5px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+            >
+              <DownloadSimple size={13} weight="bold" />
+              <span>版本对比与下载</span>
+            </button>
           </div>
 
           <ol className="space-y-2.5 text-[12.5px] text-[#52665E] leading-relaxed">

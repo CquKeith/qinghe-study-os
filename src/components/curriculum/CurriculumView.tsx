@@ -2,29 +2,44 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowsClockwise,
+  Article,
   BookOpen,
+  BookOpenText,
+  Brain,
   CalendarBlank,
+  Cards,
   CaretDown,
   CaretUp,
+  Check,
   CheckCircle,
   Clock,
+  Copy,
+  Eye,
+  EyeSlash,
+  FilePdf,
   FileText,
   FloppyDisk,
   GraduationCap,
   Lightning,
   ListChecks,
+  MagnifyingGlass,
+  MathOperations,
   PencilSimple,
   Play,
   Plus,
+  Quotes,
   SlidersHorizontal,
   Sparkle,
+  Star,
   Target,
+  Translate,
   Trash,
   UploadSimple,
   Warning,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import { parseUploadedDocument } from '../../services/documentParser';
 import { calculateRetrievability, isNodeDue } from '../../services/fsrs';
 import { addDays, daysBetween } from '../../services/planner';
 import { type ExamSubTab, useStudyStore } from '../../store/useStudyStore';
@@ -33,11 +48,18 @@ import type {
   Course,
   CourseCategory,
   CourseImportResult,
+  EssayTemplateItem,
+  FormulaItem,
   KnowledgeNode,
+  LongSentenceItem,
+  ParsedDocumentResult,
   StudyStage,
   TaskCategory,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { FeynmanTutorModal } from './FeynmanTutorModal';
+
+type VaultTab = 'tree' | 'formulas' | 'sentences' | 'essays';
 
 export interface CurriculumViewProps {
   initialCourseId?: string | null;
@@ -253,7 +275,12 @@ export function CurriculumView({
     toggleTaskComplete,
     startAfterClassQuiz,
     startMistakeDrill,
+    addCustomFlashcard,
+    pushToast,
   } = useStudyStore();
+
+  const [vaultTab, setVaultTab] = useState<VaultTab>('tree');
+  const [feynmanNode, setFeynmanNode] = useState<KnowledgeNode | null>(null);
 
   const currentStage: StudyStage =
     state.studentProfile.studyStage ?? 'foundation';
@@ -315,11 +342,52 @@ export function CurriculumView({
   const [dailyMinutes, setDailyMinutes] = useState(60);
   const [syllabusText, setSyllabusText] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [parsedDoc, setParsedDoc] = useState<ParsedDocumentResult | null>(null);
+  const [isParsingFile, setIsParsingFile] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [showAllParsedChapters, setShowAllParsedChapters] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<CourseImportResult | null>(
     null
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Resource Vault Tab 2: Math II Formula Sheet states
+  const [formulaSearch, setFormulaSearch] = useState('');
+  const [formulaChapterFilter, setFormulaChapterFilter] =
+    useState<string>('all');
+  const [formulaFiveStarOnly, setFormulaFiveStarOnly] = useState(false);
+  const [addedFormulaIds, setAddedFormulaIds] = useState<
+    Record<string, boolean>
+  >({});
+
+  // Resource Vault Tab 3: English I Long Sentences states
+  const [sentenceSearch, setSentenceSearch] = useState('');
+  const [sentenceDifficultyFilter, setSentenceDifficultyFilter] = useState<
+    'all' | 3 | 4 | 5
+  >('all');
+  const [sentenceTopicFilter, setSentenceTopicFilter] = useState<string>('all');
+  const [hideTranslations, setHideTranslations] = useState(false);
+  const [revealedTranslationIds, setRevealedTranslationIds] = useState<
+    Record<string, boolean>
+  >({});
+
+  // Resource Vault Tab 4: English I Essay Templates states
+  const [essayKind, setEssayKind] = useState<'part_a' | 'part_b'>('part_a');
+  const [selectedEssayId, setSelectedEssayId] = useState<string>('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Notify ToastViewport when right slide-over drawer opens/closes so toast never overlaps footer
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('qh:drawer-state', { detail: { open: drawerOpen } })
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent('qh:drawer-state', { detail: { open: false } })
+      );
+    };
+  }, [drawerOpen]);
 
   // Expand the first node by default when switching course
   useEffect(() => {
@@ -400,6 +468,10 @@ export function CurriculumView({
     setDailyMinutes(60);
     setSyllabusText('');
     setUploadedFileName(null);
+    setParsedDoc(null);
+    setIsParsingFile(false);
+    setIsDraggingFile(false);
+    setShowAllParsedChapters(false);
     setFormError(null);
     setImportPreview(null);
   };
@@ -420,24 +492,57 @@ export function CurriculumView({
     setEditingCourseId(null);
   };
 
+  const processUploadedFile = async (file: File) => {
+    setIsParsingFile(true);
+    setFormError(null);
+    setShowAllParsedChapters(false);
+    try {
+      const parsed = await parseUploadedDocument(file);
+      if (!parsed.extractedText.trim()) {
+        setFormError(
+          `文件「${file.name}」未提取到可用文本内容（若是纯图片扫描版 PDF，建议先 OCR 或粘贴目录文本）。`
+        );
+        setParsedDoc(null);
+        return;
+      }
+      setParsedDoc(parsed);
+      setUploadedFileName(parsed.fileName);
+      setSyllabusText(parsed.extractedText);
+      if (!courseName.trim()) {
+        const baseName = file.name.replace(/\.(pdf|md|markdown|txt)$/i, '');
+        setCourseName(baseName);
+      }
+      pushToast({
+        kind: 'success',
+        title: `已解析 ${parsed.fileType.toUpperCase()} 文档`,
+        detail: `${parsed.fileName} · ${parsed.pageCount} 页 · ${parsed.charCount.toLocaleString()} 字符 · 识别 ${parsed.detectedChapters.length} 个章节`,
+      });
+    } catch (err) {
+      setParsedDoc(null);
+      setUploadedFileName(null);
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : '文档解析失败，请检查文件是否为有效的 .pdf / .md / .txt 文件'
+      );
+    } finally {
+      setIsParsingFile(false);
+    }
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const content = typeof reader.result === 'string' ? reader.result : '';
-      if (content.trim()) {
-        setSyllabusText(content.trim());
-        setUploadedFileName(file.name);
-        if (!courseName.trim()) {
-          const baseName = file.name.replace(/\.(md|markdown|txt)$/i, '');
-          setCourseName(baseName);
-        }
-        setFormError(null);
-      }
-    };
-    reader.readAsText(file, 'utf-8');
+    void processUploadedFile(file);
     e.target.value = '';
+  };
+
+  const handleFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    void processUploadedFile(file);
   };
 
   const handleSubmitCustomCourse = async (e: React.FormEvent) => {
@@ -447,7 +552,7 @@ export function CurriculumView({
       return;
     }
     if (syllabusText.trim().length < 6) {
-      setFormError('请输入章节要点、粘贴考纲，或导入本地 .md / .txt 文件');
+      setFormError('请输入章节要点、粘贴考纲，或上传 .pdf / .md / .txt 文档');
       return;
     }
     setFormError(null);
@@ -458,6 +563,7 @@ export function CurriculumView({
         examDate: examDate || undefined,
         dailyMinutes,
         syllabusText: syllabusText.trim(),
+        parsedDocument: parsedDoc || undefined,
       });
       setImportPreview(result);
     } catch (err) {
@@ -466,6 +572,176 @@ export function CurriculumView({
       );
     }
   };
+
+  const copyTextToClipboard = async (key: string, text: string) => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1800);
+    } catch {
+      pushToast({
+        kind: 'warning',
+        title: '复制失败',
+        detail: '当前环境未授予剪贴板权限，请手动选中复制。',
+      });
+    }
+  };
+
+  // Vault Tab 2 derived data: Math II Formulas
+  const formulaChapters = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const f of state.formulas) {
+      counts.set(f.chapter, (counts.get(f.chapter) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([chapter, count]) => ({
+      chapter,
+      count,
+    }));
+  }, [state.formulas]);
+
+  const customFlashcardFronts = useMemo(
+    () =>
+      new Set(
+        state.flashcards
+          .filter((c) => c.deck === 'custom')
+          .map((c) => c.front.trim())
+      ),
+    [state.flashcards]
+  );
+
+  const filteredFormulas = useMemo(() => {
+    const q = formulaSearch.trim().toLowerCase();
+    return state.formulas.filter((f) => {
+      if (formulaChapterFilter !== 'all' && f.chapter !== formulaChapterFilter)
+        return false;
+      if (formulaFiveStarOnly && f.importance < 5) return false;
+      if (!q) return true;
+      return (
+        f.name.toLowerCase().includes(q) ||
+        f.chapter.toLowerCase().includes(q) ||
+        f.latex.toLowerCase().includes(q) ||
+        f.usageTip.toLowerCase().includes(q) ||
+        (f.pitfall && f.pitfall.toLowerCase().includes(q))
+      );
+    });
+  }, [
+    state.formulas,
+    formulaSearch,
+    formulaChapterFilter,
+    formulaFiveStarOnly,
+  ]);
+
+  const handleAddFormulaToFlashcard = (formula: FormulaItem) => {
+    if (
+      addedFormulaIds[formula.id] ||
+      customFlashcardFronts.has(formula.name.trim())
+    ) {
+      return;
+    }
+    addCustomFlashcard({
+      deck: 'custom',
+      courseId: formula.courseId,
+      front: formula.name,
+      back: formula.pitfall
+        ? `${formula.usageTip}\n易错陷阱：${formula.pitfall}`
+        : formula.usageTip,
+      latex: formula.latex,
+      frequency: formula.importance,
+      tags: [formula.chapter, '数二公式宝典'],
+    });
+    setAddedFormulaIds((prev) => ({ ...prev, [formula.id]: true }));
+  };
+
+  // Vault Tab 3 derived data: English I Long Sentences
+  const sentenceTopics = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of state.longSentences) {
+      const topic = item.source.split('·')[0].trim();
+      counts.set(topic, (counts.get(topic) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([topic, count]) => ({ topic, count }))
+      .slice(0, 10);
+  }, [state.longSentences]);
+
+  const filteredSentences = useMemo(() => {
+    const q = sentenceSearch.trim().toLowerCase();
+    return state.longSentences.filter((s) => {
+      if (
+        sentenceDifficultyFilter !== 'all' &&
+        s.difficulty !== sentenceDifficultyFilter
+      ) {
+        return false;
+      }
+      if (
+        sentenceTopicFilter !== 'all' &&
+        !s.source.startsWith(sentenceTopicFilter)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        s.sentence.toLowerCase().includes(q) ||
+        s.mainClause.toLowerCase().includes(q) ||
+        s.translation.toLowerCase().includes(q) ||
+        s.source.toLowerCase().includes(q) ||
+        s.clauseBreakdown.some((b) => b.toLowerCase().includes(q)) ||
+        s.scoringPoints.some((p) => p.toLowerCase().includes(q))
+      );
+    });
+  }, [
+    state.longSentences,
+    sentenceSearch,
+    sentenceDifficultyFilter,
+    sentenceTopicFilter,
+  ]);
+
+  const handleAddSentenceToFlashcard = (item: LongSentenceItem) => {
+    const frontText = item.sentence.slice(0, 96) + (item.sentence.length > 96 ? '...' : '');
+    addCustomFlashcard({
+      deck: 'custom',
+      courseId: 'course-eng1',
+      front: frontText,
+      back: `主干：${item.mainClause}\n译文：${item.translation}`,
+      mnemonic: item.scoringPoints.join('；'),
+      example: item.sentence,
+      exampleZh: item.translation,
+      frequency: item.difficulty,
+      tags: ['英语一长难句', item.source.split('·')[0].trim()],
+    });
+  };
+
+  // Vault Tab 4 derived data: English I Essay Templates
+  const partATemplates = useMemo(
+    () => state.essayTemplates.filter((t) => t.kind === 'part_a'),
+    [state.essayTemplates]
+  );
+  const partBTemplates = useMemo(
+    () => state.essayTemplates.filter((t) => t.kind === 'part_b'),
+    [state.essayTemplates]
+  );
+  const visibleEssayTemplates =
+    essayKind === 'part_a' ? partATemplates : partBTemplates;
+  const activeEssay: EssayTemplateItem | null = useMemo(() => {
+    if (visibleEssayTemplates.length === 0) return null;
+    return (
+      visibleEssayTemplates.find((t) => t.id === selectedEssayId) ??
+      visibleEssayTemplates[0]
+    );
+  }, [visibleEssayTemplates, selectedEssayId]);
 
   const handleRescheduleOverdue = () => {
     const res = rescheduleOverdue();
@@ -530,40 +806,44 @@ export function CurriculumView({
             </span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-[#14241E]">
-            28 考研课程路线与 AI 自动规划
+            28 考研课程知识库与资料宝典
           </h1>
           <p className="text-sm text-[#52665E]">
-            {stageMeta.focusSummary}；四科与自选专题均支持自由编辑笔记、导入考纲并由 AI 自动拆解排期。
+            {stageMeta.focusSummary}；内置数二公式宝典、英语一长难句与大小作文模板，支持 PDF/MD/TXT 考纲解析与费曼 AI 追问。
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleRescheduleOverdue}
-            className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border px-3.5 py-2 text-sm font-medium transition active:scale-[0.98] ${
-              overdueTasks.length > 0
-                ? 'border-[#F2D6A2] bg-[#FEF6E7] text-[#B4690E] hover:bg-[#FDECC9]'
-                : 'border-[#DCE5DF] bg-white text-[#14241E] hover:bg-[#EFF4F0]'
-            }`}
-          >
-            <ArrowsClockwise size={16} weight="regular" />
-            <span>智能重排逾期任务</span>
-            {overdueTasks.length > 0 && (
-              <span className="font-mono-num rounded-full bg-[#B4690E] px-1.5 py-0.5 text-[11px] font-semibold text-white">
-                {overdueTasks.length}
-              </span>
-            )}
-          </button>
+          {vaultTab === 'tree' && (
+            <>
+              <button
+                type="button"
+                onClick={handleRescheduleOverdue}
+                className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border px-3.5 py-2 text-sm font-medium transition active:scale-[0.98] ${
+                  overdueTasks.length > 0
+                    ? 'border-[#F2D6A2] bg-[#FEF6E7] text-[#B4690E] hover:bg-[#FDECC9]'
+                    : 'border-[#DCE5DF] bg-white text-[#14241E] hover:bg-[#EFF4F0]'
+                }`}
+              >
+                <ArrowsClockwise size={16} weight="regular" />
+                <span>智能重排逾期任务</span>
+                {overdueTasks.length > 0 && (
+                  <span className="font-mono-num rounded-full bg-[#B4690E] px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                    {overdueTasks.length}
+                  </span>
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={handleGenerateSchedule}
-            className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-white px-3.5 py-2 text-sm font-medium text-[#14241E] transition hover:bg-[#EFF4F0] active:scale-[0.98]"
-          >
-            <CalendarBlank size={16} weight="regular" />
-            <span>补全 7 日自动排期</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleGenerateSchedule}
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-white px-3.5 py-2 text-sm font-medium text-[#14241E] transition hover:bg-[#EFF4F0] active:scale-[0.98]"
+              >
+                <CalendarBlank size={16} weight="regular" />
+                <span>补全 7 日自动排期</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -575,6 +855,70 @@ export function CurriculumView({
           </button>
         </div>
       </div>
+
+      {/* Top 4-Tab Resource Vault Bar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#DCE5DF] pb-3">
+        {[
+          {
+            id: 'tree' as VaultTab,
+            label: '课程知识树与排期',
+            count: state.nodes.length,
+            icon: <BookOpen size={16} weight="duotone" />,
+          },
+          {
+            id: 'formulas' as VaultTab,
+            label: `数学二公式宝典 (${state.formulas.length})`,
+            count: null,
+            icon: <MathOperations size={16} weight="duotone" />,
+          },
+          {
+            id: 'sentences' as VaultTab,
+            label: `英语一长难句精析 (${state.longSentences.length})`,
+            count: null,
+            icon: <Translate size={16} weight="duotone" />,
+          },
+          {
+            id: 'essays' as VaultTab,
+            label: `英语一大小作文模板 (${state.essayTemplates.length})`,
+            count: null,
+            icon: <Article size={16} weight="duotone" />,
+          },
+        ].map((tab) => {
+          const active = vaultTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setVaultTab(tab.id)}
+              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border px-3.5 py-2 text-sm font-medium transition active:scale-[0.98] ${
+                active
+                  ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white shadow-xs'
+                  : 'border-[#DCE5DF] bg-white text-[#52665E] hover:border-[#B9DEC9] hover:text-[#14241E]'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+              {tab.count !== null && (
+                <span
+                  className={`font-mono-num rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#EFF4F0] text-[#52665E]'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ==================================================================== */}
+      {/* VAULT TAB 1: 课程知识树与排期                                         */}
+      {/* ==================================================================== */}
+      {vaultTab === 'tree' && (
+        <div className="space-y-6">
 
       {/* Overdue Alert or Schedule Summary Banner */}
       {(overdueTasks.length > 0 || scheduleBanner) && (
@@ -687,10 +1031,10 @@ export function CurriculumView({
                 className={`group flex flex-col rounded-[12px] border p-3 text-left transition active:scale-[0.99] ${
                   isSelected
                     ? day.overloaded
-                      ? 'border-[#B4690E] bg-[#FEF6E7]/70 ring-1 ring-[#B4690E]/20'
+                      ? 'border-[#B4690E] bg-[#FEF6E7] ring-1 ring-[#B4690E]/20'
                       : 'border-[#1B7F5C] bg-[#E7F4EE]/60 ring-1 ring-[#1B7F5C]/20'
                     : day.overloaded
-                      ? 'border-[#F2D6A2] bg-[#FEF6E7]/35 hover:border-[#B4690E]'
+                      ? 'border-[#F2D6A2] bg-[#FEF6E7]/65 hover:border-[#B4690E]'
                       : 'border-[#DCE5DF] bg-[#F7F9F7] hover:border-[#B9DEC9] hover:bg-white'
                 }`}
               >
@@ -706,7 +1050,7 @@ export function CurriculumView({
                 </div>
 
                 {/* Vertical Workload Bar */}
-                <div className="relative my-3 h-20 w-full overflow-hidden rounded-[8px] border border-[#DCE5DF]/80 bg-white">
+                <div className="relative my-3 h-20 w-full overflow-hidden rounded-[8px] border border-[#DCE5DF] bg-white">
                   <div
                     className="pointer-events-none absolute inset-x-0 z-10 border-t border-dashed border-[#7C8F87]/70"
                     style={{ bottom: `${budgetLinePct}%` }}
@@ -793,7 +1137,7 @@ export function CurriculumView({
                     key={task.id}
                     className={`flex items-center justify-between gap-3 rounded-[10px] border px-3 py-2.5 transition ${
                       isDone
-                        ? 'border-[#DCE5DF] bg-[#EFF4F0]/60 opacity-75'
+                        ? 'border-[#DCE5DF] bg-[#EFF4F0] opacity-75'
                         : 'border-[#DCE5DF] bg-white'
                     }`}
                   >
@@ -968,7 +1312,7 @@ export function CurriculumView({
                       {stats.avgMastery}% / 目标 {course.targetMastery}%
                     </span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#DCE5DF]/70">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EFF4F0]">
                     <div
                       className="h-full rounded-full bg-[#1B7F5C] transition-all duration-300"
                       style={{ width: `${Math.min(100, stats.avgMastery)}%` }}
@@ -1002,7 +1346,7 @@ export function CurriculumView({
       {activeCourse && (
         <section className="qh-card overflow-hidden">
           {/* Course Detail Banner */}
-          <div className="border-b border-[#DCE5DF] bg-[#F7F9F7]/70 px-5 py-4">
+          <div className="border-b border-[#DCE5DF] bg-[#F7F9F7] px-5 py-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1190,7 +1534,7 @@ export function CurriculumView({
           </div>
 
           {/* Knowledge Nodes List */}
-          <div className="divide-y divide-[#DCE5DF]">
+          <div>
             {activeCourseNodes.length === 0 ? (
               <div className="p-8 text-center text-sm text-[#7C8F87]">
                 该课程暂无知识点，可点击右上角“新增自选学习内容”通过 AI 拆解导入。
@@ -1214,7 +1558,7 @@ export function CurriculumView({
                 return (
                   <div
                     key={node.id}
-                    className="p-5 transition hover:bg-[#F7F9F7]/40"
+                    className="border-t border-[#DCE5DF] p-5 transition first:border-t-0 hover:bg-[#F7F9F7]"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       {/* Left: Index + Node Identity */}
@@ -1314,6 +1658,15 @@ export function CurriculumView({
                         >
                           <Plus size={14} />
                           <span>排入今日</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setFeynmanNode(node)}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE] px-3 py-2 text-xs font-medium text-[#1B7F5C] transition hover:bg-[#1B7F5C] hover:text-white active:scale-[0.98]"
+                        >
+                          <Brain size={14} weight="duotone" />
+                          <span>费曼 AI 追问</span>
                         </button>
 
                         <button
@@ -1462,6 +1815,753 @@ export function CurriculumView({
           </div>
         </section>
       )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VAULT TAB 2: 数学二公式宝典 (56)                                      */}
+      {/* ==================================================================== */}
+      {vaultTab === 'formulas' && (
+        <div className="space-y-4">
+          <div className="qh-card space-y-3.5 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative min-w-[240px] flex-1">
+                <MagnifyingGlass
+                  size={15}
+                  className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[#7C8F87]"
+                />
+                <input
+                  type="text"
+                  value={formulaSearch}
+                  onChange={(e) => setFormulaSearch(e.target.value)}
+                  placeholder="搜索公式名称、章节、LaTeX 符号、用法技巧或易错陷阱（如 泰勒、拉格朗日、二次型）..."
+                  className="qh-focus-ring w-full rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] py-2 pr-3 pl-9 text-sm text-[#14241E] placeholder:text-[#7C8F87] focus:bg-white"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setFormulaFiveStarOnly((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 py-2 text-xs font-medium transition ${
+                    formulaFiveStarOnly
+                      ? 'border-[#F2D6A2] bg-[#FEF6E7] text-[#B4690E]'
+                      : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                  }`}
+                >
+                  <Star
+                    size={14}
+                    weight={formulaFiveStarOnly ? 'fill' : 'regular'}
+                    className="text-[#B4690E]"
+                  />
+                  <span>仅看五星必背</span>
+                </button>
+
+                <span className="font-mono-num text-xs text-[#7C8F87]">
+                  显示 {filteredFormulas.length} / {state.formulas.length} 条公式
+                </span>
+              </div>
+            </div>
+
+            {/* Chapter Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[#DCE5DF] pt-3">
+              <button
+                type="button"
+                onClick={() => setFormulaChapterFilter('all')}
+                className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                  formulaChapterFilter === 'all'
+                    ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                    : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:bg-white'
+                }`}
+              >
+                全部章节 ({state.formulas.length})
+              </button>
+              {formulaChapters.map((item) => (
+                <button
+                  key={item.chapter}
+                  type="button"
+                  onClick={() => setFormulaChapterFilter(item.chapter)}
+                  className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    formulaChapterFilter === item.chapter
+                      ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                      : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:bg-white'
+                  }`}
+                >
+                  {item.chapter} ({item.count})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredFormulas.length === 0 ? (
+            <div className="qh-card p-10 text-center">
+              <MathOperations
+                size={32}
+                weight="duotone"
+                className="mx-auto text-[#7C8F87]"
+              />
+              <p className="mt-2 text-sm font-medium text-[#14241E]">
+                没有匹配到相关数学二公式
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setFormulaSearch('');
+                  setFormulaChapterFilter('all');
+                  setFormulaFiveStarOnly(false);
+                }}
+                className="mt-3 rounded-[10px] border border-[#DCE5DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1B7F5C] hover:bg-[#E7F4EE]"
+              >
+                重置全部筛选
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              {filteredFormulas.map((formula) => {
+                const isAdded =
+                  Boolean(addedFormulaIds[formula.id]) ||
+                  customFlashcardFronts.has(formula.name.trim());
+                return (
+                  <article
+                    key={formula.id}
+                    className="qh-card flex flex-col justify-between p-5 transition hover:border-[#B9DEC9]"
+                  >
+                    <div className="space-y-3">
+                      {/* Header Row */}
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5 text-[11px] font-medium text-[#52665E]">
+                              {formula.chapter}
+                            </span>
+                            <span
+                              className="inline-flex items-center gap-0.5"
+                              aria-label={`重要度 ${formula.importance} 星`}
+                            >
+                              {[1, 2, 3, 4, 5].map((starIdx) => (
+                                <Star
+                                  key={starIdx}
+                                  size={12}
+                                  weight={
+                                    starIdx <= formula.importance
+                                      ? 'fill'
+                                      : 'regular'
+                                  }
+                                  className={
+                                    starIdx <= formula.importance
+                                      ? 'text-[#B4690E]'
+                                      : 'text-[#C6D4CB]'
+                                  }
+                                />
+                              ))}
+                            </span>
+                          </div>
+                          <h3 className="text-base font-semibold text-[#14241E]">
+                            <MathText text={formula.name} />
+                          </h3>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isAdded}
+                          onClick={() => handleAddFormulaToFlashcard(formula)}
+                          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border px-2.5 py-1.5 text-xs font-medium transition active:scale-[0.98] ${
+                            isAdded
+                              ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]'
+                              : 'border-[#DCE5DF] bg-white text-[#14241E] hover:border-[#1B7F5C] hover:bg-[#E7F4EE] hover:text-[#1B7F5C]'
+                          }`}
+                        >
+                          {isAdded ? (
+                            <>
+                              <Check size={13} weight="bold" />
+                              <span>已加入闪卡</span>
+                            </>
+                          ) : (
+                            <>
+                              <Cards size={13} weight="duotone" />
+                              <span>加入自定义闪卡</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      {/* Crisp Block KaTeX Equation Box */}
+                      <div className="overflow-x-auto rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] px-4 py-3 text-[#14241E]">
+                        <MathText text={`$$${formula.latex}$$`} />
+                      </div>
+
+                      {/* Usage Tip */}
+                      <div className="text-xs leading-relaxed text-[#52665E]">
+                        <span className="font-semibold text-[#1B7F5C]">
+                          考场用法：
+                        </span>
+                        <MathText text={formula.usageTip} />
+                      </div>
+
+                      {/* Amber Pitfall Callout */}
+                      {formula.pitfall && (
+                        <div className="flex items-start gap-2 rounded-[10px] border border-[#F2D6A2] bg-[#FEF6E7] px-3 py-2.5 text-xs leading-relaxed text-[#B4690E]">
+                          <Warning
+                            size={15}
+                            weight="fill"
+                            className="mt-0.5 shrink-0 text-[#B4690E]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span className="font-semibold">易错陷阱：</span>
+                            <MathText text={formula.pitfall} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VAULT TAB 3: 英语一长难句精析 (32)                                    */}
+      {/* ==================================================================== */}
+      {vaultTab === 'sentences' && (
+        <div className="space-y-4">
+          <div className="qh-card space-y-3.5 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative min-w-[240px] flex-1">
+                <MagnifyingGlass
+                  size={15}
+                  className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[#7C8F87]"
+                />
+                <input
+                  type="text"
+                  value={sentenceSearch}
+                  onChange={(e) => setSentenceSearch(e.target.value)}
+                  placeholder="搜索英文原句、主干结构、从句类型、采分点或中文译文..."
+                  className="qh-focus-ring w-full rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] py-2 pr-3 pl-9 text-sm text-[#14241E] placeholder:text-[#7C8F87] focus:bg-white"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHideTranslations((v) => !v);
+                    setRevealedTranslationIds({});
+                  }}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 py-2 text-xs font-medium transition ${
+                    hideTranslations
+                      ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                      : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                  }`}
+                >
+                  {hideTranslations ? (
+                    <EyeSlash size={14} weight="duotone" />
+                  ) : (
+                    <Eye size={14} weight="duotone" />
+                  )}
+                  <span>
+                    {hideTranslations ? '自测模式（译文已隐去）' : '隐去译文自测'}
+                  </span>
+                </button>
+                <span className="font-mono-num text-xs text-[#7C8F87]">
+                  显示 {filteredSentences.length} / {state.longSentences.length} 句
+                </span>
+              </div>
+            </div>
+
+            {/* Difficulty + Topic Filters */}
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#DCE5DF] pt-3">
+              <span className="text-xs font-medium text-[#52665E]">难度：</span>
+              {(
+                [
+                  { id: 'all', label: '全部难度' },
+                  { id: 3, label: '3星进阶' },
+                  { id: 4, label: '4星高频' },
+                  { id: 5, label: '5星压轴' },
+                ] as const
+              ).map((d) => (
+                <button
+                  key={String(d.id)}
+                  type="button"
+                  onClick={() => setSentenceDifficultyFilter(d.id)}
+                  className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    sentenceDifficultyFilter === d.id
+                      ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                      : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:bg-white'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+
+              <span className="mx-1 h-4 w-px bg-[#DCE5DF]" />
+
+              <button
+                type="button"
+                onClick={() => setSentenceTopicFilter('all')}
+                className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                  sentenceTopicFilter === 'all'
+                    ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                    : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:bg-white'
+                }`}
+              >
+                全部主题
+              </button>
+              {sentenceTopics.map((t) => (
+                <button
+                  key={t.topic}
+                  type="button"
+                  onClick={() => setSentenceTopicFilter(t.topic)}
+                  className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    sentenceTopicFilter === t.topic
+                      ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                      : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:bg-white'
+                  }`}
+                >
+                  {t.topic}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredSentences.length === 0 ? (
+            <div className="qh-card p-10 text-center">
+              <Translate
+                size={32}
+                weight="duotone"
+                className="mx-auto text-[#7C8F87]"
+              />
+              <p className="mt-2 text-sm font-medium text-[#14241E]">
+                没有匹配到符合条件的英语一长难句
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSentenceSearch('');
+                  setSentenceDifficultyFilter('all');
+                  setSentenceTopicFilter('all');
+                }}
+                className="mt-3 rounded-[10px] border border-[#DCE5DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1B7F5C] hover:bg-[#E7F4EE]"
+              >
+                重置全部筛选
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredSentences.map((item, idx) => {
+                const translationVisible =
+                  !hideTranslations || Boolean(revealedTranslationIds[item.id]);
+                const copyId = `ls-copy-${item.id}`;
+                return (
+                  <article key={item.id} className="qh-card space-y-3.5 p-5">
+                    {/* Top Metadata */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-num inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#EFF4F0] text-xs font-semibold text-[#14241E]">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-medium text-[#1B7F5C]">
+                          {item.source}
+                        </span>
+                        <span className="inline-flex items-center gap-0.5">
+                          {[1, 2, 3, 4, 5].map((lv) => (
+                            <Star
+                              key={lv}
+                              size={12}
+                              weight={lv <= item.difficulty ? 'fill' : 'regular'}
+                              className={
+                                lv <= item.difficulty
+                                  ? 'text-[#B4690E]'
+                                  : 'text-[#C6D4CB]'
+                              }
+                            />
+                          ))}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyTextToClipboard(copyId, item.sentence)
+                          }
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-1 text-xs font-medium text-[#52665E] transition hover:border-[#B9DEC9] hover:text-[#1B7F5C]"
+                        >
+                          {copiedKey === copyId ? (
+                            <>
+                              <Check size={12} weight="bold" className="text-[#1B7F5C]" />
+                              <span className="text-[#1B7F5C]">已复制</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={12} />
+                              <span>复制原句</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddSentenceToFlashcard(item)}
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-[#DCE5DF] bg-white px-2.5 py-1 text-xs font-medium text-[#14241E] transition hover:border-[#1B7F5C] hover:bg-[#E7F4EE] hover:text-[#1B7F5C]"
+                        >
+                          <Cards size={12} weight="duotone" />
+                          <span>存为闪卡</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Original English Sentence */}
+                    <p className="rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] px-4 py-3.5 text-[15px] font-medium leading-[1.85] text-[#14241E]">
+                      {item.sentence}
+                    </p>
+
+                    {/* Highlighted Main Clause */}
+                    <div className="rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE]/70 px-3.5 py-2.5">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-[#1B7F5C]">
+                        句子核心主干（Main Clause）
+                      </span>
+                      <p className="mt-1 font-mono-num text-xs font-semibold leading-relaxed text-[#14241E]">
+                        {item.mainClause}
+                      </p>
+                    </div>
+
+                    {/* Structured Clause Breakdown + Translation */}
+                    <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+                      <div className="space-y-1.5 rounded-[10px] border border-[#DCE5DF] bg-white p-3.5 lg:col-span-7">
+                        <h4 className="text-xs font-semibold text-[#14241E]">
+                          从句与修饰成分拆解
+                        </h4>
+                        <ul className="space-y-1.5">
+                          {item.clauseBreakdown.map((clause, cIdx) => (
+                            <li
+                              key={cIdx}
+                              className="flex items-start gap-2 text-xs leading-relaxed text-[#52665E]"
+                            >
+                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#1B7F5C]" />
+                              <span>{clause}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="flex flex-col justify-between space-y-2 rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] p-3.5 lg:col-span-5">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-xs font-semibold text-[#14241E]">
+                              参考译文
+                            </h4>
+                            {hideTranslations && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedTranslationIds((prev) => ({
+                                    ...prev,
+                                    [item.id]: !prev[item.id],
+                                  }))
+                                }
+                                className="text-[11px] font-medium text-[#1B7F5C] hover:underline"
+                              >
+                                {translationVisible ? '重新隐藏' : '点击核对译文'}
+                              </button>
+                            )}
+                          </div>
+                          {translationVisible ? (
+                            <p className="mt-1.5 text-xs leading-[1.8] text-[#14241E]">
+                              {item.translation}
+                            </p>
+                          ) : (
+                            <p className="mt-2 rounded-[8px] border border-dashed border-[#C6D4CB] bg-white px-3 py-3 text-center text-xs text-[#7C8F87]">
+                              先口头切分主干并尝试直译，再点击右上角「点击核对译文」检验采分点。
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Scoring Points Chips */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[11px] font-semibold text-[#52665E]">
+                        考研采分点：
+                      </span>
+                      {item.scoringPoints.map((pt, pIdx) => (
+                        <span
+                          key={pIdx}
+                          className="rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2.5 py-0.5 text-[11px] font-medium text-[#B4690E]"
+                        >
+                          {pt}
+                        </span>
+                      ))}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VAULT TAB 4: 英语一大小作文模板 (8)                                   */}
+      {/* ==================================================================== */}
+      {vaultTab === 'essays' && (
+        <div className="space-y-4">
+          {/* Switchable Part A / Part B Bar */}
+          <div className="qh-card flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEssayKind('part_a');
+                  setSelectedEssayId(partATemplates[0]?.id || '');
+                }}
+                className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border px-4 py-2 text-sm font-medium transition ${
+                  essayKind === 'part_a'
+                    ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                    : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:bg-white hover:text-[#14241E]'
+                }`}
+              >
+                <Article size={16} weight="duotone" />
+                <span>Part A 小作文 ({partATemplates.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEssayKind('part_b');
+                  setSelectedEssayId(partBTemplates[0]?.id || '');
+                }}
+                className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border px-4 py-2 text-sm font-medium transition ${
+                  essayKind === 'part_b'
+                    ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                    : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:bg-white hover:text-[#14241E]'
+                }`}
+              >
+                <BookOpenText size={16} weight="duotone" />
+                <span>Part B 大作文 ({partBTemplates.length})</span>
+              </button>
+            </div>
+
+            <span className="text-xs text-[#52665E]">
+              {essayKind === 'part_a'
+                ? '应用文 10 分 · 建议信 / 推荐信 / 通知 / 邀请信标准格式与高分句型'
+                : '图画图表大作文 20 分 · 三段五档高分框架与学术论证语料'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Left 4 Cols: Template Selector List */}
+            <div className="space-y-2.5 lg:col-span-4">
+              {visibleEssayTemplates.map((tpl, idx) => {
+                const isSelected = activeEssay?.id === tpl.id;
+                const wordCount = tpl.sampleEssay
+                  .trim()
+                  .split(/\s+/)
+                  .filter(Boolean).length;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => setSelectedEssayId(tpl.id)}
+                    className={`w-full rounded-[14px] border p-4 text-left transition ${
+                      isSelected
+                        ? 'border-[#1B7F5C] bg-[#E7F4EE]/70 shadow-xs ring-1 ring-[#1B7F5C]/20'
+                        : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-0.5 text-[10.5px] font-semibold text-[#1B7F5C]">
+                        {tpl.kind === 'part_a' ? 'Part A 小作文' : 'Part B 大作文'} · #
+                        {idx + 1}
+                      </span>
+                      <span className="font-mono-num text-[11px] text-[#7C8F87]">
+                        约 {wordCount} 词
+                      </span>
+                    </div>
+                    <h3 className="mt-2 text-sm font-semibold leading-snug text-[#14241E]">
+                      {tpl.title}
+                    </h3>
+                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#52665E]">
+                      {tpl.scenario}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Right 8 Cols: Active Essay Template Studio */}
+            {activeEssay && (
+              <div className="space-y-4 lg:col-span-8">
+                <div className="qh-card space-y-5 p-6">
+                  {/* Title + Scenario */}
+                  <div className="space-y-2 border-b border-[#DCE5DF] pb-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-semibold text-[#1B7F5C]">
+                        {activeEssay.kind === 'part_a'
+                          ? '英语一 Part A 应用文五档模板（10 分）'
+                          : '英语一 Part B 图画/图表五档模板（20 分）'}
+                      </span>
+                      <span className="font-mono-num text-xs text-[#7C8F87]">
+                        含 {activeEssay.highScoreSentences.length} 句高分万能句型
+                      </span>
+                    </div>
+                    <h2 className="text-xl font-semibold text-[#14241E]">
+                      {activeEssay.title}
+                    </h2>
+                    <div className="rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3.5 py-2.5 text-xs leading-relaxed text-[#52665E]">
+                      <strong className="text-[#14241E]">适用考场场景：</strong>
+                      {activeEssay.scenario}
+                    </div>
+                  </div>
+
+                  {/* Paragraph Structure */}
+                  <div className="space-y-2">
+                    <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#14241E]">
+                      <ListChecks
+                        size={16}
+                        weight="duotone"
+                        className="text-[#1B7F5C]"
+                      />
+                      <span>段落谋篇结构拆解</span>
+                    </h3>
+                    <ol className="space-y-2">
+                      {activeEssay.structure.map((step, sIdx) => (
+                        <li
+                          key={sIdx}
+                          className="flex items-start gap-2.5 rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3.5 py-2.5 text-xs leading-relaxed text-[#14241E]"
+                        >
+                          <span className="font-mono-num inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1B7F5C] text-[10px] font-bold text-white">
+                            {sIdx + 1}
+                          </span>
+                          <span>{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+
+                  {/* High-Score Sentences with 1-Click Copy */}
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#14241E]">
+                        <Quotes
+                          size={16}
+                          weight="duotone"
+                          className="text-[#1B7F5C]"
+                        />
+                        <span>高分亮点功能句（一键复制直接背诵）</span>
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyTextToClipboard(
+                            `all-sent-${activeEssay.id}`,
+                            activeEssay.highScoreSentences.join('\n')
+                          )
+                        }
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-[#DCE5DF] bg-white px-2.5 py-1 text-xs font-medium text-[#52665E] transition hover:border-[#1B7F5C] hover:text-[#1B7F5C]"
+                      >
+                        {copiedKey === `all-sent-${activeEssay.id}` ? (
+                          <>
+                            <Check size={12} weight="bold" className="text-[#1B7F5C]" />
+                            <span className="text-[#1B7F5C]">已复制全部句型</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={12} />
+                            <span>复制全部句型</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {activeEssay.highScoreSentences.map((sent, idx) => {
+                        const sentKey = `sent-${activeEssay.id}-${idx}`;
+                        const isCopied = copiedKey === sentKey;
+                        return (
+                          <div
+                            key={sentKey}
+                            className="flex items-start justify-between gap-3 rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE]/45 px-3.5 py-2.5"
+                          >
+                            <p className="text-[13.5px] leading-relaxed text-[#14241E]">
+                              <span className="font-mono-num mr-2 text-xs font-semibold text-[#1B7F5C]">
+                                0{idx + 1}
+                              </span>
+                              {sent}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyTextToClipboard(sentKey, sent)
+                              }
+                              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                                isCopied
+                                  ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                                  : 'border-[#DCE5DF] bg-white text-[#52665E] hover:border-[#1B7F5C] hover:text-[#1B7F5C]'
+                              }`}
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check size={11} weight="bold" />
+                                  <span>已复制</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={11} />
+                                  <span>复制</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Full Model Essay */}
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#14241E]">
+                        <BookOpenText
+                          size={16}
+                          weight="duotone"
+                          className="text-[#1B7F5C]"
+                        />
+                        <span>完整五档高分范文</span>
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyTextToClipboard(
+                            `essay-${activeEssay.id}`,
+                            activeEssay.sampleEssay
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[#1B7F5C] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#15694B]"
+                      >
+                        {copiedKey === `essay-${activeEssay.id}` ? (
+                          <>
+                            <Check size={13} weight="bold" />
+                            <span>已复制范文</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={13} />
+                            <span>一键复制完整范文</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="whitespace-pre-line rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] px-5 py-4 text-[14px] leading-[1.9] text-[#14241E]">
+                      {activeEssay.sampleEssay}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* "+ 新增自选学习内容" Slide-over Drawer Modal */}
       {drawerOpen && (
@@ -1492,7 +2592,7 @@ export function CurriculumView({
                   <span>新增自选学习内容 / 导入考研大纲</span>
                 </h2>
                 <p className="mt-0.5 text-xs text-[#52665E]">
-                  输入考研专题、粘贴考纲或导入 .md/.txt，AI 自动拆解知识点并排入每日计划
+                  支持拖拽或上传真实 .pdf / .md / .txt 讲义与考纲，AI 自动提取章节并排入每日计划
                 </p>
               </div>
               <button
@@ -1530,6 +2630,7 @@ export function CurriculumView({
                             setDailyMinutes(preset.dailyMinutes);
                             setSyllabusText(preset.syllabusText);
                             setUploadedFileName(null);
+                            setParsedDoc(null);
                             setFormError(null);
                           }}
                           className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#B9DEC9] bg-white px-3 py-1 text-xs font-medium text-[#1B7F5C] transition hover:bg-[#E7F4EE]"
@@ -1632,14 +2733,14 @@ export function CurriculumView({
                     </div>
                   </div>
 
-                  {/* Syllabus Input + File Upload */}
-                  <div className="space-y-2">
+                  {/* Real .pdf / .md / .txt Local Document Parser Dropzone + Syllabus Input */}
+                  <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label
                         htmlFor="custom-course-syllabus"
                         className="text-xs font-semibold text-[#14241E]"
                       >
-                        学习大纲 / 章节目录 / 核心主题{' '}
+                        上传本地 .pdf / .md / .txt 讲义，或手动粘贴大纲{' '}
                         <span className="text-[#C43131]">*</span>
                       </label>
 
@@ -1647,22 +2748,161 @@ export function CurriculumView({
                         <input
                           ref={fileInputRef}
                           type="file"
-                          accept=".md,.markdown,.txt,text/plain,text/markdown"
+                          accept=".pdf,.md,.markdown,.txt,application/pdf,text/plain,text/markdown"
                           onChange={handleFileUpload}
                           className="hidden"
                         />
                         <button
                           type="button"
+                          disabled={isParsingFile}
                           onClick={() => fileInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-1 text-xs font-medium text-[#14241E] transition hover:border-[#1B7F5C] hover:bg-[#E7F4EE] hover:text-[#1B7F5C]"
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-1 text-xs font-medium text-[#14241E] transition hover:border-[#1B7F5C] hover:bg-[#E7F4EE] hover:text-[#1B7F5C] disabled:opacity-60"
                         >
                           <UploadSimple size={14} />
-                          <span>导入 .md / .txt 文件</span>
+                          <span>选择 .pdf / .md / .txt</span>
                         </button>
                       </div>
                     </div>
 
-                    {uploadedFileName && (
+                    {/* Drag & Drop Local Document Upload Zone */}
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDraggingFile(true);
+                      }}
+                      onDragLeave={() => setIsDraggingFile(false)}
+                      onDrop={handleFileDrop}
+                      onClick={() => {
+                        if (!isParsingFile) fileInputRef.current?.click();
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (
+                          (e.key === 'Enter' || e.key === ' ') &&
+                          !isParsingFile
+                        ) {
+                          e.preventDefault();
+                          fileInputRef.current?.click();
+                        }
+                      }}
+                      className={`flex cursor-pointer flex-col items-center justify-center rounded-[12px] border border-dashed px-4 py-4 text-center transition ${
+                        isDraggingFile
+                          ? 'border-[#1B7F5C] bg-[#E7F4EE]'
+                          : 'border-[#B9DEC9] bg-[#F7F9F7] hover:border-[#1B7F5C] hover:bg-[#E7F4EE]'
+                      }`}
+                    >
+                      {isParsingFile ? (
+                        <div className="flex items-center gap-2 text-xs font-medium text-[#1B7F5C]">
+                          <ArrowsClockwise
+                            size={18}
+                            className="animate-spin"
+                          />
+                          <span>正在本地解析 PDF / 文档正文与章节结构...</span>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="inline-flex items-center gap-2 text-[#1B7F5C]">
+                            <FilePdf size={20} weight="duotone" />
+                            <FileText size={20} weight="duotone" />
+                          </div>
+                          <p className="mt-1.5 text-xs font-semibold text-[#14241E]">
+                            拖拽或点击上传本地考研讲义 / 大纲文档
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#7C8F87]">
+                            支持真实 .pdf（最多 60 页本地离线解析）、.md、.markdown、.txt，隐私数据不离开本机
+                          </p>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Parsed Document Metrics & Detected Chapters Preview */}
+                    {parsedDoc && (
+                      <div className="space-y-2.5 rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE]/70 p-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-full bg-[#1B7F5C] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                                {parsedDoc.fileType}
+                              </span>
+                              <span className="truncate text-xs font-semibold text-[#14241E]">
+                                {parsedDoc.fileName}
+                              </span>
+                            </div>
+                            <div className="font-mono-num flex flex-wrap items-center gap-3 text-[11px] text-[#52665E]">
+                              <span>
+                                提取页数：
+                                <strong className="text-[#14241E]">
+                                  {parsedDoc.pageCount} 页
+                                </strong>
+                              </span>
+                              <span>
+                                正文字数：
+                                <strong className="text-[#14241E]">
+                                  {parsedDoc.charCount.toLocaleString()} 字符
+                                </strong>
+                              </span>
+                              <span>
+                                自动识别章节：
+                                <strong className="text-[#1B7F5C]">
+                                  {parsedDoc.detectedChapters.length} 节
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setParsedDoc(null);
+                              setUploadedFileName(null);
+                            }}
+                            aria-label="清除已解析文档"
+                            className="rounded p-1 text-[#52665E] hover:bg-[#EFF4F0] hover:text-[#14241E]"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+
+                        {parsedDoc.detectedChapters.length > 0 && (
+                          <div className="space-y-1.5 border-t border-[#B9DEC9] pt-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-semibold text-[#1B7F5C]">
+                                已识别章节目录预览
+                              </span>
+                              {parsedDoc.detectedChapters.length > 8 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setShowAllParsedChapters((v) => !v)
+                                  }
+                                  className="text-[11px] font-medium text-[#1B7F5C] hover:underline"
+                                >
+                                  {showAllParsedChapters
+                                    ? '收起部分章节'
+                                    : `展开全部 ${parsedDoc.detectedChapters.length} 节`}
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {(showAllParsedChapters
+                                ? parsedDoc.detectedChapters
+                                : parsedDoc.detectedChapters.slice(0, 8)
+                              ).map((ch, cIdx) => (
+                                <span
+                                  key={`${ch}-${cIdx}`}
+                                  className="max-w-[230px] truncate rounded-full border border-[#B9DEC9] bg-white px-2.5 py-0.5 text-[11px] text-[#14241E]"
+                                  title={ch}
+                                >
+                                  {ch}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {!parsedDoc && uploadedFileName && (
                       <div className="flex items-center justify-between rounded-[8px] border border-[#B9DEC9] bg-[#E7F4EE] px-3 py-1.5 text-xs text-[#1B7F5C]">
                         <span className="inline-flex items-center gap-1.5 truncate font-medium">
                           <FileText size={14} weight="duotone" />
@@ -1680,10 +2920,10 @@ export function CurriculumView({
 
                     <textarea
                       id="custom-course-syllabus"
-                      rows={7}
+                      rows={6}
                       value={syllabusText}
                       onChange={(e) => setSyllabusText(e.target.value)}
-                      placeholder={`每行输入一个章节或专题（支持 LaTeX 公式），例如：\n第1章 蛋白质结构与酶动力学：米氏方程推导、竞争性抑制双倒数图\n第2章 糖酵解与三羧酸循环：限速酶调控与 ATP 净生成核算\n第3章 基因表达调控：原核操纵子与真核染色质重塑`}
+                      placeholder={`每行输入一个章节或专题（支持 LaTeX 公式），或直接上传 .pdf / .md / .txt 文档自动提取：\n第1章 蛋白质结构与酶动力学：米氏方程推导、竞争性抑制双倒数图\n第2章 糖酵解与三羧酸循环：限速酶调控与 ATP 净生成核算\n第3章 基因表达调控：原核操纵子与真核染色质重塑`}
                       className="qh-focus-ring w-full resize-y rounded-[10px] border border-[#DCE5DF] bg-white p-3.5 text-sm leading-relaxed text-[#14241E] placeholder:text-[#7C8F87]"
                     />
                   </div>
@@ -1832,7 +3072,7 @@ export function CurriculumView({
                           startAfterClassQuiz(firstNode.id);
                           onNavigate?.('exam', { examTab: 'after_class' });
                         }}
-                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE] px-3.5 py-2 text-xs font-medium text-[#1B7F5C] transition hover:bg-[#D5ECE1]"
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE] px-3.5 py-2 text-xs font-medium text-[#1B7F5C] transition hover:bg-[#1B7F5C] hover:text-white"
                       >
                         <Lightning size={14} weight="fill" />
                         <span>立即随堂测第 1 节</span>
@@ -1842,6 +3082,7 @@ export function CurriculumView({
                       type="button"
                       onClick={() => {
                         setSelectedCourseId(importPreview.course.id);
+                        setVaultTab('tree');
                         setDrawerOpen(false);
                         handleResetDrawerForm();
                       }}
@@ -1857,6 +3098,17 @@ export function CurriculumView({
           </div>
         </div>
       )}
+
+      {/* Multi-Turn Socratic Feynman AI Tutor Modal */}
+      <FeynmanTutorModal
+        node={feynmanNode}
+        courseName={
+          feynmanNode
+            ? state.courses.find((c) => c.id === feynmanNode.courseId)?.shortName
+            : undefined
+        }
+        onClose={() => setFeynmanNode(null)}
+      />
     </div>
   );
 }

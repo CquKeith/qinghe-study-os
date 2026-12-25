@@ -4,6 +4,31 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [1.2.0] - 2026-12-26
+
+Complete 6-Route Study Workspace, FSRS Flashcard Studio, 60-Day Analytics Heatmap, Fullscreen Focus Studio + Procedural Ambient Audio, 4-Tab Resource Vault + Local PDF Import, Multi-Turn Feynman Tutor, Global `⌘K` Command Palette, Light + Deep Forest Dark Theme System, and Web PWA Edition.
+
+### Added
+- **双主题视觉系统（浅色学术 × 护眼深林夜间模式 `src/styles/index.css`）**：在 `:root` / `[data-theme="light"]` 与 `[data-theme="dark"]` 上建立全套语义化 `--qh-*` 变量体系，并完成旧版 Tailwind 颜色类、KaTeX 公式与 Recharts 图表/Tooltip 的深色高对比度自动适配；支持 `index.html` 首屏防闪烁预同步与 Electron 悬浮 HUD 主题联动。
+- **6 路由侧边栏、网页体验版横幅与下载对比弹窗 (`Sidebar.tsx`, `AppShell.tsx`, `DownloadModal.tsx`)**：
+  - 升级全站 6 路由导航（今日督学 / 课程与资料库 / 闪卡背词含待复习徽标 / 测评与错题 / 学情档案 / 督学与设置），新增 `⌘K / Ctrl+K` 速查栏、深浅主题一键切换、白噪音状态胶囊。
+  - 非 Electron 浏览器环境下展示可关闭的「在线网页体验版」顶栏并拉起 `DownloadModal`，清晰对比 macOS Apple Silicon (`.dmg`/`.app`)、Windows 11 (`portable.exe`/`nsis.exe`) 与网页版，支持跨端 JSON 备份迁移指引与一键复制分享文案。
+- **全局 `⌘K / Ctrl+K` 跨库速查面板 (`CommandPalette.tsx`)**：实时全文检索全部 38 个知识节点、56 条数学二公式（KaTeX 预览）、168 个英语一高频词（IPA + 真题熟词僻义）、32 句长难句及 7 项快捷指令，支持 `↑/↓/Enter/Esc` 纯键盘操控。
+- **全屏沉浸自习室 (`FocusStudioModal.tsx`)**：大尺寸 SVG 环形进度计时与 `tabular-nums` 倒计时、KaTeX 任务标题、内置 5 档离线 Web Audio 白噪音合成控制面板（静音 / 深夜雨声 / 图书馆 / 森林溪流 / Alpha 专注 + 音量滑块）、快捷切题与一键完成进入随堂考。
+- **考研 FSRS 闪卡背诵台 (`FlashcardView.tsx`)**：
+  - 支持 4 大卡组（英语一高频词 168 / 数学二必背公式 56 / 南大生物名词 45 / 自定义闪卡）、每日目标进度条（20/30/50/80 可调）与支持实时 KaTeX 预览的自定义建卡弹窗。
+  - 双列工作台：左侧翻卡主舞台支持 `motion/react` 平滑翻面、Web Speech API 英/美式真人朗读、真题熟词僻义高亮、数学默写/看式双模式、FSRS 四档精确间隔预览与 `Space / 1-4 / R` 键盘快捷键；右侧支持实时搜索、条件筛选与分页速跳。
+- **课程知识树、4 标签资料宝库、本地 PDF 导入与多轮费曼导师 (`CurriculumView.tsx`, `FeynmanTutorModal.tsx`)**：
+  - 新增 4 标签资料宝库：课程知识树与排期、数学二公式宝典（56 条，支持章节/五星筛选与一键加闪卡）、英语一长难句精析（32 句，支持隐藏译文自测）、英语一大小作文模板（Part A 4 篇 + Part B 4 篇，高分句与范文一键复制）。
+  - 课程导入抽屉接入 `parseUploadedDocument`，支持拖放/选择本地 `.pdf` / `.md` / `.markdown` / `.txt` 讲义并预览页数、字数与自动识别章节后再进入 AI 拆解。
+  - 每个知识节点新增「费曼 AI 追问」入口，拉起 2–3 轮苏格拉底追问弹窗，实时反馈理解度评分、追问提示与大师贴士，完成后同步更新节点掌握度与 FSRS 稳定性。
+- **学情档案与 28 考研复盘中心 (`AnalyticsView.tsx`)**：
+  - 顶栏一键导出 A4 错题复习卷（HTML/打印）、Obsidian Markdown 笔记归档与 JSON 数据备份。
+  - 4 项核心 KPI、GitHub 风格 60 天青禾绿学习热力图（5 档强度 + 悬停/点击每日详情条）、Recharts 历次测评成长曲线（含右槽 80 分达标线）、四科掌握度对比/考研错因分布切换图、FSRS 记忆健康分布及自律破戒时间线。
+- **测评中心、首页、设置页与 PWA 增强 (`ExamCenterView.tsx`, `ExamLockOverlay.tsx`, `DashboardView.tsx`, `SettingsView.tsx`, `public/manifest.webmanifest`, `index.html`)**：
+  - 测评中心新增「英语一阅读专项（6 篇完整四段式文章 7/5 分屏阅读刷题）」与错题本一键导出 A4 错题卷；首页新增今日闪卡进度卡、14 天打卡微热力条与沉浸自习室入口；设置页新增外观主题、默认白噪音与快捷导出。
+  - 新增 `public/manifest.webmanifest`（`#1B7F5C` / `standalone`）与完整 PWA/OG 元信息。
+
 ## [1.1.0] - 2026-12-26
 
 Mega 28-Kaoyan Resource Library, Local PDF/Markdown/TXT Parser, Procedural Ambient Audio, Printable Exports, Multi-Turn Socratic Feynman AI, and v3 Store / 60-Day Heatmap Engine.

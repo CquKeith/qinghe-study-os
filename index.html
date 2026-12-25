@@ -1,17 +1,44 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#1B7F5C" />
+    <meta
+      name="description"
+      content="青禾学律 · QingHe StudyOS：28 考研全周期自适应排期、FSRS 闪卡背词、数学二公式宝典、英语一长难句与阅读精练、AI 费曼追问与防摸鱼自律督学系统。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="青禾学律 · QingHe StudyOS — 28 考研自适应督学系统" />
+    <meta
+      property="og:description"
+      content="内置 38 个核心知识节点、156 道精编考题、269 张 FSRS 闪卡、56 条数学二公式、32 句英语一长难句与本地 PDF/MD/TXT 考纲解析引擎，纯本地隐私安全。"
+    />
+    <meta property="og:locale" content="zh_CN" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="青禾学律" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <link
       rel="icon"
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231B7F5C'/%3E%3Cpath d='M9 22c0-7.5 5.2-12.5 14-13-0.5 8.8-5.5 14-13 14h-1v-1z' fill='%23FFFFFF' fill-opacity='0.95'/%3E%3Cpath d='M9.5 22.5L19.5 12.5' stroke='%231B7F5C' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
     />
     <title>青禾学律 · QingHe StudyOS</title>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('qinghe_study_os_state_v3_kaoyan28');
+          if (!raw) return;
+          var parsed = JSON.parse(raw);
+          var theme = parsed && parsed.theme === 'dark' ? 'dark' : 'light';
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-[#F7F9F7] text-[#14241E] antialiased selection:bg-[#1B7F5C]/15 selection:text-[#14241E]">
+  <body class="antialiased selection:bg-[#1B7F5C]/20">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

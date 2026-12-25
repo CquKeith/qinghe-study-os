@@ -55,12 +55,12 @@ const HudCard: React.FC<HudCardProps> = ({
   );
 
   const statusDotClass = payload.isDistracted
-    ? 'bg-[#C43131] qh-pulse-dot'
+    ? 'bg-[var(--qh-danger)] qh-pulse-dot'
     : payload.isActive && !payload.isPaused
-      ? 'bg-[#1B7F5C] qh-pulse-dot'
+      ? 'bg-[var(--qh-accent)] qh-pulse-dot'
       : payload.isPaused
-        ? 'bg-[#B4690E]'
-        : 'bg-[#94A3B8]';
+        ? 'bg-[var(--qh-warn)]'
+        : 'bg-[var(--qh-ink-muted)]';
 
   const displayTime = payload.isActive
     ? formatTimerMMSS(remainingSeconds)
@@ -72,15 +72,15 @@ const HudCard: React.FC<HudCardProps> = ({
       className={`${
         isElectronWindow
           ? 'w-full h-full electron-drag'
-          : 'w-[392px] h-[92px] cursor-grab active:cursor-grabbing'
-      } rounded-[14px] bg-white/96 backdrop-blur-md border px-3.5 py-2.5 flex flex-col justify-between select-none ${
+          : 'w-[396px] h-[94px] cursor-grab active:cursor-grabbing'
+      } rounded-[14px] bg-[var(--qh-surface)] backdrop-blur-md border px-3.5 py-2.5 flex flex-col justify-between select-none ${
         payload.isDistracted
           ? isElectronWindow
-            ? 'border-[#F3BEBE]'
-            : 'border-[#F3BEBE] shadow-[0_12px_32px_rgba(196,49,49,0.22)] ring-1 ring-[#C43131]/15'
+            ? 'border-[var(--qh-danger-border)]'
+            : 'border-[var(--qh-danger-border)] qh-float-shadow ring-1 ring-[#C43131]/20'
           : isElectronWindow
-            ? 'border-[#DCE5DF]'
-            : 'border-[#DCE5DF] shadow-[0_12px_32px_rgba(20,36,30,0.14)] ring-1 ring-[#14241E]/8'
+            ? 'border-[var(--qh-border)]'
+            : 'border-[var(--qh-border)] qh-float-shadow'
       }`}
     >
       {/* Top row: status dot, task title, level badge, close */}
@@ -93,11 +93,11 @@ const HudCard: React.FC<HudCardProps> = ({
           {!isElectronWindow && (
             <ArrowsOutCardinal
               size={12}
-              className="text-[#7C8F87] shrink-0"
+              className="text-[var(--qh-ink-muted)] shrink-0"
               aria-hidden="true"
             />
           )}
-          <span className="text-[12.5px] font-semibold text-[#14241E] truncate">
+          <span className="text-[12.5px] font-semibold text-[var(--qh-ink)] truncate">
             <MathText text={payload.taskTitle || '28考研 · 待开启今日专注'} />
           </span>
         </div>
@@ -106,8 +106,8 @@ const HudCard: React.FC<HudCardProps> = ({
           <span
             className={`text-[10.5px] font-mono-num font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
               payload.isDistracted
-                ? 'bg-[#FCECEC] text-[#B32626] border-[#F3BEBE]'
-                : 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                ? 'bg-[var(--qh-danger-bg)] text-[var(--qh-danger)] border-[var(--qh-danger-border)]'
+                : 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border-[var(--qh-accent-border)]'
             }`}
           >
             {getLevelShortLabel(payload.supervisionLevel)}
@@ -119,7 +119,7 @@ const HudCard: React.FC<HudCardProps> = ({
               onClose();
             }}
             aria-label="关闭悬浮督学条"
-            className="w-5 h-5 rounded-[6px] flex items-center justify-center text-[#7C8F87] hover:text-[#14241E] hover:bg-[#EFF4F0] transition"
+            className="w-5 h-5 rounded-[6px] flex items-center justify-center text-[var(--qh-ink-muted)] hover:text-[var(--qh-ink)] hover:bg-[var(--qh-surface-subtle)] transition"
           >
             <X size={13} />
           </button>
@@ -127,10 +127,10 @@ const HudCard: React.FC<HudCardProps> = ({
       </div>
 
       {/* Middle slim progress track */}
-      <div className="h-[3px] w-full rounded-full bg-[#EFF4F0] overflow-hidden">
+      <div className="h-[3px] w-full rounded-full bg-[var(--qh-surface-subtle)] overflow-hidden">
         <div
           className={`h-full rounded-full transition-all duration-300 ${
-            payload.isDistracted ? 'bg-[#C43131]' : 'bg-[#1B7F5C]'
+            payload.isDistracted ? 'bg-[var(--qh-danger)]' : 'bg-[var(--qh-accent)]'
           }`}
           style={{ width: `${Math.max(payload.isActive ? 4 : 0, progressPct)}%` }}
         />
@@ -141,23 +141,25 @@ const HudCard: React.FC<HudCardProps> = ({
         <div className="flex items-baseline gap-2 min-w-0 flex-1">
           <span
             className={`font-mono-num text-[18.5px] font-semibold leading-none tracking-tight shrink-0 ${
-              payload.isDistracted ? 'text-[#C43131]' : 'text-[#14241E]'
+              payload.isDistracted
+                ? 'text-[var(--qh-danger)]'
+                : 'text-[var(--qh-ink)]'
             }`}
           >
             {displayTime}
           </span>
           {payload.isDistracted ? (
-            <span className="text-[11.5px] text-[#B32626] font-medium font-mono-num whitespace-nowrap truncate">
+            <span className="text-[11.5px] text-[var(--qh-danger)] font-medium font-mono-num whitespace-nowrap truncate">
               分心 {payload.distractionSeconds}s/{payload.graceSeconds}s
             </span>
           ) : (
-            <div className="flex items-center gap-1 min-w-0 text-[11.5px] text-[#52665E]">
+            <div className="flex items-center gap-1 min-w-0 text-[11.5px] text-[var(--qh-ink-secondary)]">
               <span className="truncate">
                 {payload.isActive && payload.courseName
                   ? payload.courseName
                   : '28考研督学'}
               </span>
-              <span className="shrink-0 whitespace-nowrap font-mono-num text-[#15694B] font-medium">
+              <span className="shrink-0 whitespace-nowrap font-mono-num text-[var(--qh-accent-ink)] font-medium">
                 · 今日 {payload.todayProgressPct}%
               </span>
             </div>
@@ -171,7 +173,7 @@ const HudCard: React.FC<HudCardProps> = ({
               e.stopPropagation();
               onTogglePause();
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-[#DCE5DF] bg-[#F7F9F7] hover:bg-[#EFF4F0] text-[#14241E] text-[11.5px] font-medium whitespace-nowrap transition active:scale-[0.98]"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] hover:bg-[var(--qh-surface-subtle)] text-[var(--qh-ink)] text-[11.5px] font-medium whitespace-nowrap transition active:scale-[0.98]"
           >
             {payload.isActive && !payload.isPaused ? (
               <>
@@ -220,7 +222,7 @@ const DEFAULT_ELECTRON_HUD: HudStatePayload = {
 
 /**
  * Standalone Electron always-on-top mini window (`#/hud`).
- * Operates cleanly even when mounted outside <StudyProvider>.
+ * Operates cleanly even when mounted outside <StudyProvider> and syncs persisted Light/Dark theme.
  */
 const ElectronFloatingHud: React.FC<{
   onClose?: () => void;
@@ -240,39 +242,51 @@ const ElectronFloatingHud: React.FC<{
       setPayload(incoming);
     });
 
-    void desktopBridge.loadState().then((saved) => {
-      if (!saved) return;
-      const activeCourse = saved.courses.find(
-        (c) => c.id === saved.focus.courseId
-      );
-      const now = new Date();
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const todayItems = saved.tasks.filter((t) => t.date === todayStr);
-      const completedCount = todayItems.filter(
-        (t) => t.status === 'completed'
-      ).length;
-      const computedPct =
-        todayItems.length > 0
-          ? Math.round((completedCount / todayItems.length) * 100)
-          : 0;
-      setPayload((prev) => ({
-        ...prev,
-        isActive: saved.focus.isActive,
-        isPaused: saved.focus.isPaused,
-        taskTitle: saved.focus.taskTitle || prev.taskTitle,
-        courseName: activeCourse?.shortName || '28考研督学',
-        elapsedSeconds: saved.focus.elapsedSeconds,
-        targetMinutes: saved.focus.targetMinutes || 45,
-        supervisionLevel: saved.supervision.level,
-        isDistracted: saved.focus.isDistracted,
-        distractionSeconds: saved.focus.distractionStreakSeconds,
-        graceSeconds: saved.supervision.distractionGraceSeconds,
-        examLockActive: saved.focus.examLockActive,
-        todayProgressPct: computedPct,
-      }));
-    });
+    const syncPersisted = () => {
+      void desktopBridge.loadState().then((saved) => {
+        if (!saved) return;
+        const resolvedTheme = saved.theme === 'dark' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = resolvedTheme;
+        document.documentElement.style.colorScheme = resolvedTheme;
 
-    return () => unsub();
+        const activeCourse = saved.courses.find(
+          (c) => c.id === saved.focus.courseId
+        );
+        const now = new Date();
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const todayItems = saved.tasks.filter((t) => t.date === todayStr);
+        const completedCount = todayItems.filter(
+          (t) => t.status === 'completed'
+        ).length;
+        const computedPct =
+          todayItems.length > 0
+            ? Math.round((completedCount / todayItems.length) * 100)
+            : 0;
+        setPayload((prev) => ({
+          ...prev,
+          isActive: saved.focus.isActive,
+          isPaused: saved.focus.isPaused,
+          taskTitle: saved.focus.taskTitle || prev.taskTitle,
+          courseName: activeCourse?.shortName || '28考研督学',
+          elapsedSeconds: saved.focus.elapsedSeconds,
+          targetMinutes: saved.focus.targetMinutes || 45,
+          supervisionLevel: saved.supervision.level,
+          isDistracted: saved.focus.isDistracted,
+          distractionSeconds: saved.focus.distractionStreakSeconds,
+          graceSeconds: saved.supervision.distractionGraceSeconds,
+          examLockActive: saved.focus.examLockActive,
+          todayProgressPct: computedPct,
+        }));
+      });
+    };
+
+    syncPersisted();
+    const themePoll = setInterval(syncPersisted, 10000);
+
+    return () => {
+      unsub();
+      clearInterval(themePoll);
+    };
   }, []);
 
   // Local smooth 1s tick when active in standalone HUD window
@@ -347,8 +361,8 @@ const InAppFloatingHud: React.FC<{
   const [position, setPosition] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 24 };
     return {
-      x: Math.max(20, window.innerWidth - 416),
-      y: Math.max(20, window.innerHeight - 118),
+      x: Math.max(20, window.innerWidth - 420),
+      y: Math.max(20, window.innerHeight - 120),
     };
   });
 
@@ -357,8 +371,8 @@ const InAppFloatingHud: React.FC<{
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
       if (!dragOffsetRef.current) return;
-      const maxX = Math.max(12, window.innerWidth - 404);
-      const maxY = Math.max(12, window.innerHeight - 104);
+      const maxX = Math.max(12, window.innerWidth - 408);
+      const maxY = Math.max(12, window.innerHeight - 106);
       const nextX = Math.min(
         maxX,
         Math.max(12, e.clientX - dragOffsetRef.current.dx)

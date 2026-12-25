@@ -17,7 +17,9 @@ import {
   Lightbulb,
   Lightning,
   ListChecks,
+  MagnifyingGlass,
   Notebook,
+  Printer,
   Repeat,
   Sparkle,
   Target,
@@ -194,6 +196,7 @@ function PassageReaderCard({ passage }: { passage: QuestionPassage }) {
 export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) {
   const {
     state,
+    theme,
     platform,
     examSubTab,
     setExamSubTab,
@@ -207,7 +210,22 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     closeActiveQuiz,
     markMistakeResolved,
     applyExamRebalance,
+    exportMistakePaper,
   } = useStudyStore();
+
+  const isDark = theme === 'dark';
+  const chartGridStroke = isDark ? '#273C33' : '#DCE5DF';
+  const chartInkFill = isDark ? '#EBF3EF' : '#14241E';
+  const chartMutedFill = isDark ? '#A6BDB2' : '#7C8F87';
+  const chartAccent = isDark ? '#2EA87B' : '#1B7F5C';
+  const chartWarn = isDark ? '#E2A13B' : '#B4690E';
+  const chartTooltipStyle: React.CSSProperties = {
+    borderRadius: '10px',
+    border: `1px solid ${chartGridStroke}`,
+    backgroundColor: isDark ? '#14201B' : '#FFFFFF',
+    color: chartInkFill,
+    fontSize: '12px',
+  };
 
   const isMac = platform === 'darwin';
   const pasteShortcut = isMac ? '⌘V' : 'Ctrl+V';
@@ -220,6 +238,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
 
   // Filter states for sub-tabs
   const [courseFilter, setCourseFilter] = useState<string>('all');
+  const [nodeSearch, setNodeSearch] = useState<string>('');
   const [mistakeTagFilter, setMistakeTagFilter] = useState<
     'all' | MistakeErrorTag
   >('all');
@@ -228,6 +247,17 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
   const [rebalancedIds, setRebalancedIds] = useState<Record<string, string[]>>(
     {}
   );
+
+  // Dedicated English I 6-Passage Split-View Reading Drill state
+  const [activePassageTitle, setActivePassageTitle] = useState<string | null>(
+    null
+  );
+  const [passageQuestionIdx, setPassageQuestionIdx] = useState(0);
+  const [passageDraftAnswers, setPassageDraftAnswers] = useState<
+    Record<string, string>
+  >({});
+  const [passageSubmitted, setPassageSubmitted] = useState(false);
+  const [passageElapsedSec, setPassageElapsedSec] = useState(0);
 
   // Interactive quiz local draft state (synced with activeQuiz)
   const activeQuiz = state.activeQuiz;
@@ -447,10 +477,78 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     return monthly || state.examReports[0] || null;
   }, [state.examReports]);
 
+  // Live timer while dedicated English I reading passage drill is active
+  useEffect(() => {
+    if (!activePassageTitle || passageSubmitted || activeQuiz) return;
+    const timer = setInterval(() => {
+      setPassageElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activePassageTitle, passageSubmitted, activeQuiz]);
+
+  const readingPassages = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        title: string;
+        source: string;
+        passage: QuestionPassage;
+        questions: Question[];
+        primaryNodeId: string;
+      }
+    >();
+    for (const q of state.questions) {
+      if (!q.passage) continue;
+      const existing = map.get(q.passage.title);
+      if (existing) {
+        existing.questions.push(q);
+      } else {
+        map.set(q.passage.title, {
+          title: q.passage.title,
+          source: q.passage.source,
+          passage: q.passage,
+          questions: [q],
+          primaryNodeId: q.nodeId,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [state.questions]);
+
+  const activeReadingPassage = useMemo(
+    () =>
+      activePassageTitle
+        ? readingPassages.find((p) => p.title === activePassageTitle) ?? null
+        : null,
+    [readingPassages, activePassageTitle]
+  );
+
+  const openReadingPassage = useCallback((title: string) => {
+    setActivePassageTitle(title);
+    setPassageQuestionIdx(0);
+    setPassageDraftAnswers({});
+    setPassageSubmitted(false);
+    setPassageElapsedSec(0);
+  }, []);
+
   const filteredNodes = useMemo(() => {
-    if (courseFilter === 'all') return state.nodes;
-    return state.nodes.filter((n) => n.courseId === courseFilter);
-  }, [state.nodes, courseFilter]);
+    const q = nodeSearch.trim().toLowerCase();
+    return state.nodes.filter((n) => {
+      if (courseFilter !== 'all' && n.courseId !== courseFilter) return false;
+      if (!q) return true;
+      return (
+        n.title.toLowerCase().includes(q) ||
+        n.chapter.toLowerCase().includes(q) ||
+        n.summary.toLowerCase().includes(q) ||
+        n.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [state.nodes, courseFilter, nodeSearch]);
+
+  const filteredQuestionCount = useMemo(() => {
+    const allowedNodeIds = new Set(filteredNodes.map((n) => n.id));
+    return state.questions.filter((q) => allowedNodeIds.has(q.nodeId)).length;
+  }, [filteredNodes, state.questions]);
 
   const mistakeTagCounts = useMemo(() => {
     const counts: Record<string, number> = { all: 0 };
@@ -558,7 +656,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
           className={`flex flex-wrap items-center justify-between gap-4 rounded-[14px] border p-5 ${
             report.passed
               ? 'border-[#B9DEC9] bg-[#E7F4EE]/70'
-              : 'border-[#F2D6A2] bg-[#FEF6E7]/75'
+              : 'border-[#F2D6A2] bg-[#FEF6E7]'
           }`}
         >
           <div className="space-y-1">
@@ -623,31 +721,27 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                 <div className="h-60 w-full min-w-0">
                   <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                     <RadarChart data={chartData} outerRadius="72%">
-                      <PolarGrid stroke="#DCE5DF" />
+                      <PolarGrid stroke={chartGridStroke} />
                       <PolarAngleAxis
                         dataKey="courseName"
-                        tick={{ fill: '#14241E', fontSize: 12 }}
+                        tick={{ fill: chartInkFill, fontSize: 12 }}
                       />
                       <PolarRadiusAxis
                         angle={30}
                         domain={[0, 100]}
-                        tick={{ fill: '#7C8F87', fontSize: 10 }}
+                        tick={{ fill: chartMutedFill, fontSize: 10 }}
                       />
                       <Radar
                         name="掌握得分"
                         dataKey="score"
-                        stroke="#1B7F5C"
-                        fill="#1B7F5C"
+                        stroke={chartAccent}
+                        fill={chartAccent}
                         fillOpacity={0.22}
                         strokeWidth={2}
                       />
                       <Tooltip
                         formatter={(value) => [`${value ?? 0} 分`, '本场得分']}
-                        contentStyle={{
-                          borderRadius: '10px',
-                          border: '1px solid #DCE5DF',
-                          fontSize: '12px',
-                        }}
+                        contentStyle={chartTooltipStyle}
                       />
                     </RadarChart>
                   </ResponsiveContainer>
@@ -672,38 +766,34 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                   >
                     <CartesianGrid
                       strokeDasharray="3 3"
-                      stroke="#DCE5DF"
+                      stroke={chartGridStroke}
                       vertical={false}
                     />
                     <XAxis
                       dataKey="courseName"
-                      tick={{ fill: '#14241E', fontSize: 12 }}
-                      axisLine={{ stroke: '#DCE5DF' }}
+                      tick={{ fill: chartInkFill, fontSize: 12 }}
+                      axisLine={{ stroke: chartGridStroke }}
                       tickLine={false}
                     />
                     <YAxis
                       domain={[0, 100]}
-                      tick={{ fill: '#7C8F87', fontSize: 11 }}
+                      tick={{ fill: chartMutedFill, fontSize: 11 }}
                       axisLine={false}
                       tickLine={false}
                     />
                     <Tooltip
                       formatter={(value) => [`${value ?? 0} 分`, '学科得分']}
-                      contentStyle={{
-                        borderRadius: '10px',
-                        border: '1px solid #DCE5DF',
-                        fontSize: '12px',
-                      }}
+                      contentStyle={chartTooltipStyle}
                     />
                     <ReferenceLine
                       y={report.passThreshold}
-                      stroke="#1B7F5C"
+                      stroke={chartAccent}
                       strokeDasharray="4 4"
-                      strokeOpacity={0.8}
+                      strokeOpacity={0.85}
                       label={{
                         value: `达标线 ${report.passThreshold}`,
                         position: 'right',
-                        fill: '#1B7F5C',
+                        fill: chartAccent,
                         fontSize: 11,
                       }}
                     />
@@ -713,8 +803,8 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                           key={idx}
                           fill={
                             entry.score >= report.passThreshold
-                              ? '#1B7F5C'
-                              : '#B4690E'
+                              ? chartAccent
+                              : chartWarn
                           }
                         />
                       ))}
@@ -801,6 +891,328 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
       </div>
     );
   };
+
+  // ============================================================================
+  // Dedicated English I Reading Comprehension 6-Passage Split-View Runner
+  // ============================================================================
+  if (!activeQuiz && activeReadingPassage) {
+    const pQuestions = activeReadingPassage.questions;
+    const pCurrentQ =
+      pQuestions[passageQuestionIdx] ?? pQuestions[0];
+    const pIndex = readingPassages.findIndex(
+      (p) => p.title === activeReadingPassage.title
+    );
+    const nextPassage =
+      readingPassages[(pIndex + 1) % Math.max(1, readingPassages.length)];
+    const pAnsweredCount = pQuestions.filter((q) =>
+      Boolean(passageDraftAnswers[q.id])
+    ).length;
+    const pCorrectCount = passageSubmitted
+      ? pQuestions.filter((q) => {
+          const expected = Array.isArray(q.correctAnswer)
+            ? q.correctAnswer[0]
+            : q.correctAnswer;
+          return (
+            (passageDraftAnswers[q.id] || '').toUpperCase() ===
+            expected.trim().toUpperCase()
+          );
+        }).length
+      : 0;
+    const pScore = Math.round(
+      (pCorrectCount / Math.max(1, pQuestions.length)) * 100
+    );
+
+    return (
+      <div className="space-y-5 pb-8">
+        {/* Top Bar */}
+        <div className="qh-card flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setActivePassageTitle(null)}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs font-medium text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E]"
+            >
+              <ArrowLeft size={14} />
+              <span>返回测评中心</span>
+            </button>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#1B7F5C]">
+                  英语一阅读专项 · Text {pIndex + 1} / {readingPassages.length}
+                </span>
+                <span className="rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5 text-[11px] text-[#52665E]">
+                  {activeReadingPassage.source}
+                </span>
+              </div>
+              <h1 className="mt-1 text-base font-semibold text-[#14241E]">
+                {activeReadingPassage.title}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="font-mono-num flex items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs font-semibold text-[#14241E]">
+              <Timer size={15} className="text-[#1B7F5C]" />
+              <span>{formatDuration(passageElapsedSec)}</span>
+            </div>
+            <div className="font-mono-num rounded-[10px] bg-[#E7F4EE] px-3 py-1.5 text-xs font-semibold text-[#1B7F5C]">
+              {passageSubmitted
+                ? `正确 ${pCorrectCount}/${pQuestions.length} · ${pScore} 分`
+                : `已答 ${pAnsweredCount} / ${pQuestions.length}`}
+            </div>
+          </div>
+        </div>
+
+        {/* Split-View: Left 7 cols Passage + Right 5 cols Questions/Review */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <PassageReaderCard
+              passage={pCurrentQ?.passage || activeReadingPassage.passage}
+            />
+          </div>
+
+          <div className="space-y-4 lg:col-span-5">
+            {!passageSubmitted && pCurrentQ ? (
+              <>
+                <div className="qh-card p-5">
+                  <div className="flex items-center justify-between gap-2 border-b border-[#DCE5DF] pb-3">
+                    <span className="font-mono-num rounded-full bg-[#1B7F5C] px-2.5 py-0.5 text-xs font-semibold text-white">
+                      第 {passageQuestionIdx + 1} / {pQuestions.length} 题
+                    </span>
+                    <span className="font-mono-num text-xs text-[#7C8F87]">
+                      难度 {pCurrentQ.difficulty}/5
+                    </span>
+                  </div>
+
+                  <h2 className="mt-4 text-sm font-semibold leading-relaxed text-[#14241E]">
+                    <MathText text={pCurrentQ.prompt} />
+                  </h2>
+
+                  <div className="mt-4 space-y-2.5">
+                    {(pCurrentQ.options || []).map((opt, optIdx) => {
+                      const letter = extractOptionLetter(opt, optIdx);
+                      const body = stripOptionPrefix(opt);
+                      const isSelected =
+                        passageDraftAnswers[pCurrentQ.id] === letter;
+                      return (
+                        <button
+                          key={letter}
+                          type="button"
+                          onClick={() =>
+                            setPassageDraftAnswers((prev) => ({
+                              ...prev,
+                              [pCurrentQ.id]: letter,
+                            }))
+                          }
+                          className={`flex w-full items-start gap-3 rounded-[12px] border p-3 text-left transition active:scale-[0.995] ${
+                            isSelected
+                              ? 'border-[#1B7F5C] bg-[#E7F4EE]/70 ring-1 ring-[#1B7F5C]/20'
+                              : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9] hover:bg-[#F7F9F7]'
+                          }`}
+                        >
+                          <span
+                            className={`font-mono-num mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border text-xs font-semibold ${
+                              isSelected
+                                ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                                : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E]'
+                            }`}
+                          >
+                            {letter}
+                          </span>
+                          <span className="text-xs leading-relaxed text-[#14241E]">
+                            <MathText text={body} />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-5 flex items-center justify-between border-t border-[#DCE5DF] pt-4">
+                    <button
+                      type="button"
+                      disabled={passageQuestionIdx === 0}
+                      onClick={() =>
+                        setPassageQuestionIdx((i) => Math.max(0, i - 1))
+                      }
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-white px-3 py-1.5 text-xs font-medium text-[#14241E] transition hover:bg-[#EFF4F0] disabled:opacity-45"
+                    >
+                      <ArrowLeft size={13} />
+                      <span>上一题</span>
+                    </button>
+
+                    {passageQuestionIdx < pQuestions.length - 1 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPassageQuestionIdx((i) =>
+                            Math.min(pQuestions.length - 1, i + 1)
+                          )
+                        }
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#15694B]"
+                      >
+                        <span>下一题</span>
+                        <ArrowRight size={13} />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPassageSubmitted(true)}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[#15694B]"
+                      >
+                        <CheckCircle size={14} weight="fill" />
+                        <span>交卷核对精读解析</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Compact Passage Answer Sheet */}
+                <div className="qh-card p-4">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[#14241E]">
+                    <span>本篇题号导航</span>
+                    <span className="font-mono-num text-[#52665E]">
+                      {pAnsweredCount} / {pQuestions.length} 已作答
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-4 gap-2">
+                    {pQuestions.map((q, idx) => {
+                      const hasAns = Boolean(passageDraftAnswers[q.id]);
+                      const isCurrent = idx === passageQuestionIdx;
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => setPassageQuestionIdx(idx)}
+                          className={`font-mono-num flex h-9 items-center justify-center rounded-[10px] border text-xs font-semibold transition ${
+                            isCurrent
+                              ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#15694B] ring-2 ring-[#1B7F5C]'
+                              : hasAns
+                                ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]'
+                                : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E]'
+                          }`}
+                        >
+                          Q{idx + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPassageSubmitted(true)}
+                    className="mt-3.5 flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#15694B]"
+                  >
+                    <Sparkle size={14} weight="fill" />
+                    <span>立即核对答案与定位解析</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              /* Submitted Reading Passage Review */
+              <div className="space-y-3.5">
+                <div
+                  className={`rounded-[14px] border p-4 ${
+                    pScore >= 75
+                      ? 'border-[#B9DEC9] bg-[#E7F4EE]'
+                      : 'border-[#F2D6A2] bg-[#FEF6E7]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-[#14241E]">
+                        精读验收完成 · 答对 {pCorrectCount} / {pQuestions.length}{' '}
+                        题
+                      </p>
+                      <p className="mt-0.5 text-xs text-[#52665E]">
+                        点击任意题号可联动左侧原文高亮对应定位句。
+                      </p>
+                    </div>
+                    <span className="font-mono-num text-2xl font-bold text-[#1B7F5C]">
+                      {pScore} 分
+                    </span>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {nextPassage &&
+                      nextPassage.title !== activeReadingPassage.title && (
+                        <button
+                          type="button"
+                          onClick={() => openReadingPassage(nextPassage.title)}
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-[9px] bg-[#1B7F5C] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#15694B]"
+                        >
+                          <span>刷下一篇阅读</span>
+                          <ArrowRight size={13} />
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetNode = activeReadingPassage.primaryNodeId;
+                        setActivePassageTitle(null);
+                        startAfterClassQuiz(targetNode);
+                      }}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-[9px] border border-[#DCE5DF] bg-white px-3 py-1.5 text-xs font-medium text-[#14241E] transition hover:bg-[#EFF4F0]"
+                    >
+                      <Lightning size={13} weight="fill" className="text-[#1B7F5C]" />
+                      <span>做节点随堂考写入 FSRS</span>
+                    </button>
+                  </div>
+                </div>
+
+                {pQuestions.map((q, idx) => {
+                  const userAns = passageDraftAnswers[q.id] || '';
+                  const expected = Array.isArray(q.correctAnswer)
+                    ? q.correctAnswer[0]
+                    : q.correctAnswer;
+                  const isOk =
+                    userAns.toUpperCase() === expected.trim().toUpperCase();
+                  return (
+                    <div
+                      key={q.id}
+                      onClick={() => setPassageQuestionIdx(idx)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setPassageQuestionIdx(idx);
+                        }
+                      }}
+                      className={`qh-card cursor-pointer space-y-2 p-4 transition ${
+                        passageQuestionIdx === idx
+                          ? 'border-[#1B7F5C] ring-1 ring-[#1B7F5C]/25'
+                          : 'hover:border-[#B9DEC9]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono-num text-xs font-semibold text-[#14241E]">
+                          Q{idx + 1} · 你的选择：{userAns || '未选'} / 正解：
+                          {expected}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            isOk
+                              ? 'bg-[#E7F4EE] text-[#1B7F5C]'
+                              : 'bg-[#FCECEC] text-[#C43131]'
+                          }`}
+                        >
+                          {isOk ? '正确' : '错误'}
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium leading-relaxed text-[#14241E]">
+                        <MathText text={q.prompt} />
+                      </p>
+                      <div className="rounded-[8px] border border-[#DCE5DF] bg-[#F7F9F7] p-2.5 text-xs leading-relaxed text-[#52665E]">
+                        <MathText text={q.explanation} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // ============================================================================
   // Interactive Quiz Runner & Completed Grading Review Mode
@@ -957,7 +1369,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
 
         {/* Feynman / Translation / Writing Guidance Banner */}
         {q.type === 'feynman' && (
-          <div className="mt-4 flex items-start gap-2.5 rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE]/65 p-3.5 text-xs text-[#14241E]">
+          <div className="mt-4 flex items-start gap-2.5 rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE]/70 p-3.5 text-xs text-[#14241E]">
             <Brain
               size={18}
               weight="duotone"
@@ -1091,7 +1503,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                     attachImageFile(q.id, file, 'upload');
                   }
                 }}
-                className="qh-focus-ring rounded-[12px] border border-dashed border-[#B9DEC9] bg-[#F7F9F7] p-4 transition hover:border-[#1B7F5C] hover:bg-[#E7F4EE]/30"
+                className="qh-focus-ring rounded-[12px] border border-dashed border-[#B9DEC9] bg-[#F7F9F7] p-4 transition hover:border-[#1B7F5C] hover:bg-[#E7F4EE]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-start gap-2.5">
@@ -1667,43 +2079,139 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
       {/* TAB 1: 随堂练习 (after_class)                                        */}
       {/* ==================================================================== */}
       {examSubTab === 'after_class' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-[#52665E]">
-                <Funnel size={14} />
-                按考研科目筛选：
-              </span>
-              <button
-                type="button"
-                onClick={() => setCourseFilter('all')}
-                className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition ${
-                  courseFilter === 'all'
-                    ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
-                    : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
-                }`}
-              >
-                全部课程
-              </button>
-              {state.courses.map((c) => (
+        <div className="space-y-5">
+          {/* Course Filter + Fast Search across all 38 nodes / 156 questions */}
+          <div className="qh-card space-y-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-[#52665E]">
+                  <Funnel size={14} />
+                  按考研科目筛选：
+                </span>
                 <button
-                  key={c.id}
                   type="button"
-                  onClick={() => setCourseFilter(c.id)}
+                  onClick={() => setCourseFilter('all')}
                   className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition ${
-                    courseFilter === c.id
+                    courseFilter === 'all'
                       ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
                       : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
                   }`}
                 >
-                  {c.shortName}
+                  全部课程 ({state.questions.length} 题)
                 </button>
-              ))}
+                {state.courses.map((c) => {
+                  const qCount = state.questions.filter(
+                    (q) => q.courseId === c.id
+                  ).length;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setCourseFilter(c.id)}
+                      className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition ${
+                        courseFilter === c.id
+                          ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                          : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                      }`}
+                    >
+                      {c.shortName} ({qCount})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <MagnifyingGlass
+                  size={14}
+                  className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[#7C8F87]"
+                />
+                <input
+                  type="text"
+                  value={nodeSearch}
+                  onChange={(e) => setNodeSearch(e.target.value)}
+                  placeholder="快速检索节点 / 考点..."
+                  className="qh-focus-ring w-full rounded-[9px] border border-[#DCE5DF] bg-[#F7F9F7] py-1.5 pr-3 pl-8 text-xs text-[#14241E] placeholder:text-[#7C8F87] focus:bg-white"
+                />
+              </div>
             </div>
-            <span className="text-xs text-[#7C8F87]">
-              每节随堂练含单选 / 多选 / 演草纸计算推导或英语阅读写作
-            </span>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#7C8F87]">
+              <span>
+                每节随堂练含单选 / 多选 / 演草纸计算推导或英语阅读写作
+              </span>
+              <span className="font-mono-num">
+                当前显示 {filteredNodes.length} 个考点节点 · 共{' '}
+                {filteredQuestionCount} 道考题
+              </span>
+            </div>
           </div>
+
+          {/* English I Reading Comprehension 6-Passage Quick-Launch Card */}
+          {(courseFilter === 'all' || courseFilter === 'course-eng1') &&
+            readingPassages.length > 0 && (
+              <section className="qh-card p-5">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-semibold text-[#1B7F5C]">
+                        <BookOpenText size={14} weight="duotone" />
+                        <span>双栏沉浸精读 · 同义替换定位</span>
+                      </span>
+                      <span className="font-mono-num text-xs text-[#7C8F87]">
+                        {readingPassages.length} 篇全真风格文章 ·{' '}
+                        {readingPassages.reduce(
+                          (sum, p) => sum + p.questions.length,
+                          0
+                        )}{' '}
+                        道阅读真题风精编题
+                      </span>
+                    </div>
+                    <h2 className="mt-1.5 text-base font-semibold text-[#14241E]">
+                      英语一阅读专项（{readingPassages.length} 篇全真风格文章）
+                    </h2>
+                  </div>
+                  <span className="text-xs text-[#52665E]">
+                    点击任意篇章直接进入左文右题双栏精读与定位句高亮解析
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  {readingPassages.map((item, idx) => (
+                    <div
+                      key={item.title}
+                      className="flex flex-col justify-between rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] p-3.5 transition hover:border-[#B9DEC9] hover:bg-white"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono-num rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-0.5 text-[10.5px] font-semibold text-[#1B7F5C]">
+                            Text {idx + 1}
+                          </span>
+                          <span className="font-mono-num text-[11px] text-[#7C8F87]">
+                            {item.passage.paragraphs.length} 段 ·{' '}
+                            {item.questions.length} 题
+                          </span>
+                        </div>
+                        <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-[#14241E]">
+                          {item.title}
+                        </h3>
+                        <p className="truncate text-[11px] text-[#52665E]">
+                          {item.source}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => openReadingPassage(item.title)}
+                        className="mt-3 inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[#B9DEC9] bg-white px-3 py-1.5 text-xs font-medium text-[#1B7F5C] transition hover:bg-[#1B7F5C] hover:text-white active:scale-[0.98]"
+                      >
+                        <BookOpenText size={13} weight="duotone" />
+                        <span>进入双栏精读</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
             {filteredNodes.map((node) => {
@@ -1893,7 +2401,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
               </div>
 
               {/* 30% */}
-              <div className="rounded-[12px] border border-[#F3BEBE] bg-[#FCECEC]/50 p-4">
+              <div className="rounded-[12px] border border-[#F3BEBE] bg-[#FCECEC]/75 p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-[#C43131]">
                     历史错题回归检验
@@ -2151,15 +2659,26 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                 ))}
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs text-[#52665E]">
-                <input
-                  type="checkbox"
-                  checked={showResolvedMistakes}
-                  onChange={(e) => setShowResolvedMistakes(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[#1B7F5C]"
-                />
-                <span>显示已攻克错题</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => exportMistakePaper(true)}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE] px-3 py-1.5 text-xs font-semibold text-[#1B7F5C] transition hover:bg-[#1B7F5C] hover:text-white active:scale-[0.98]"
+                >
+                  <Printer size={14} weight="duotone" />
+                  <span>导出 A4 错题卷（打印/PDF）</span>
+                </button>
+
+                <label className="inline-flex items-center gap-2 text-xs text-[#52665E]">
+                  <input
+                    type="checkbox"
+                    checked={showResolvedMistakes}
+                    onChange={(e) => setShowResolvedMistakes(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[#1B7F5C]"
+                  />
+                  <span>显示已攻克错题</span>
+                </label>
+              </div>
             </div>
 
             {/* Kaoyan Error Tag Filter Pills */}
@@ -2299,7 +2818,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                     )}
 
                     <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-                      <div className="rounded-[10px] border border-[#F3BEBE]/70 bg-[#FCECEC]/40 p-3 text-xs">
+                      <div className="rounded-[10px] border border-[#F3BEBE] bg-[#FCECEC]/75 p-3 text-xs">
                         <span className="font-semibold text-[#C43131]">
                           上次错误作答：
                         </span>

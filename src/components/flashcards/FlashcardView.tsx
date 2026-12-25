@@ -1,0 +1,2234 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowCounterClockwise,
+  ArrowRight,
+  BookOpenText,
+  Brain,
+  Cards,
+  CaretLeft,
+  CaretRight,
+  Check,
+  CheckCircle,
+  Dna,
+  Eye,
+  EyeSlash,
+  Function as FunctionIcon,
+  Keyboard,
+  Lightbulb,
+  Lightning,
+  MagnifyingGlass,
+  Plus,
+  Repeat,
+  Sparkle,
+  SpeakerHigh,
+  SpeakerSlash,
+  Star,
+  Target,
+  Translate,
+  Trophy,
+  Warning,
+  X,
+} from '@phosphor-icons/react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  calculateRetrievability,
+  isFlashcardDue,
+  previewFlashcardIntervals,
+} from '../../services/fsrs';
+import { useStudyStore } from '../../store/useStudyStore';
+import type {
+  FlashcardDeckKind,
+  FlashcardItem,
+  FSRSCardState,
+  FSRSRating,
+} from '../../types';
+import { MathText } from '../common/MathText';
+
+export interface FlashcardViewProps {
+  initialDeck?: FlashcardDeckKind;
+}
+
+type SpeechAccent = 'en-GB' | 'en-US';
+type ExplorerFilter = 'all' | 'due' | 'secondary';
+
+interface DeckMeta {
+  id: FlashcardDeckKind;
+  label: string;
+  shortLabel: string;
+  courseId: string;
+  description: string;
+  icon: React.ComponentType<{ size?: number; weight?: 'regular' | 'bold' | 'duotone' | 'fill' }>;
+}
+
+const DECK_LIST: DeckMeta[] = [
+  {
+    id: 'english_vocab',
+    label: '英语一高频词',
+    shortLabel: '英语一',
+    courseId: 'course-eng1',
+    description: '真题高频核心词群 · 熟词僻义 · 词根词缀',
+    icon: Translate,
+  },
+  {
+    id: 'math_formula',
+    label: '数学二必背公式',
+    shortLabel: '数学二',
+    courseId: 'course-math2',
+    description: '高数与线代核心定理 · 适用条件 · 考场避坑',
+    icon: FunctionIcon,
+  },
+  {
+    id: 'bio_term',
+    label: '南大生物名词',
+    shortLabel: '南大生物',
+    courseId: 'course-nju-bio',
+    description: '生化/分子/细胞高频名词解释 · 实验核心原理',
+    icon: Dna,
+  },
+  {
+    id: 'custom',
+    label: '自定义闪卡',
+    shortLabel: '自定义',
+    courseId: 'course-math2',
+    description: '个人错题卡片、自建公式与专有名词沉淀',
+    icon: Sparkle,
+  },
+];
+
+const DECK_META_MAP: Record<FlashcardDeckKind, DeckMeta> = {
+  english_vocab: DECK_LIST[0],
+  math_formula: DECK_LIST[1],
+  bio_term: DECK_LIST[2],
+  custom: DECK_LIST[3],
+};
+
+const GOAL_PRESETS = [20, 30, 50, 80] as const;
+const INITIAL_VISIBLE_LIMIT = 40;
+const EXTRA_BATCH_SIZE = 15;
+
+interface StateBadgeMeta {
+  label: string;
+  className: string;
+}
+
+function getFSRSStateMeta(state: FSRSCardState, deck: FlashcardDeckKind): StateBadgeMeta {
+  switch (state) {
+    case 'new':
+      return {
+        label: deck === 'english_vocab' ? '新词' : '新卡',
+        className:
+          'bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)] border-[var(--qh-border)]',
+      };
+    case 'learning':
+      return {
+        label: '学习中',
+        className:
+          'bg-[var(--qh-warn-bg)] text-[var(--qh-warn)] border-[var(--qh-warning-border)]',
+      };
+    case 'relearning':
+      return {
+        label: '重学中',
+        className:
+          'bg-[var(--qh-danger-bg)] text-[var(--qh-danger)] border-[var(--qh-danger-border)]',
+      };
+    case 'review':
+    default:
+      return {
+        label: '复习中',
+        className:
+          'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border-[var(--qh-accent-border)]',
+      };
+  }
+}
+
+function parseMathPrompt(front: string): { chapter?: string; title: string; isPrompt: boolean } {
+  const match = front.match(/^【([^】]+)】(?:请完整默写并说出适用条件[：:]\s*)?(.*)$/);
+  if (match) {
+    return {
+      chapter: match[1].trim(),
+      title: match[2].trim() || front,
+      isPrompt: front.includes('请完整默写'),
+    };
+  }
+  return { title: front, isPrompt: false };
+}
+
+function splitMathBack(back: string): { core: string; pitfall?: string } {
+  const marker = '\n易错警示：';
+  const idx = back.indexOf(marker);
+  if (idx === -1) return { core: back };
+  return {
+    core: back.slice(0, idx).trim(),
+    pitfall: back.slice(idx + marker.length).trim(),
+  };
+}
+
+function formatCompactTitle(card: FlashcardItem): string {
+  if (card.deck === 'math_formula') {
+    return parseMathPrompt(card.front).title;
+  }
+  return card.front;
+}
+
+function buildInitialSessionQueue(
+  dueCards: FlashcardItem[]
+): { ids: string[]; mode: 'due' | 'practice' } {
+  const dueReviewCards = dueCards.filter((c) => c.fsrs.state !== 'new' && c.fsrs.reps > 0);
+  const dueNewCards = dueCards.filter((c) => c.fsrs.state === 'new' || c.fsrs.reps === 0);
+
+  if (dueReviewCards.length > 0) {
+    return {
+      ids: dueReviewCards.map((c) => c.id),
+      mode: 'due',
+    };
+  }
+
+  if (dueNewCards.length > 0) {
+    return {
+      ids: dueNewCards.slice(0, EXTRA_BATCH_SIZE).map((c) => c.id),
+      mode: 'due',
+    };
+  }
+
+  return { ids: [], mode: 'due' };
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest('[contenteditable="true"]'));
+}
+
+interface CustomCardFormState {
+  deck: FlashcardDeckKind;
+  front: string;
+  phonetic: string;
+  pos: string;
+  latex: string;
+  back: string;
+  secondaryMeaning: string;
+  mnemonic: string;
+  example: string;
+  exampleZh: string;
+}
+
+const EMPTY_FORM: CustomCardFormState = {
+  deck: 'custom',
+  front: '',
+  phonetic: '',
+  pos: '',
+  latex: '',
+  back: '',
+  secondaryMeaning: '',
+  mnemonic: '',
+  example: '',
+  exampleZh: '',
+};
+
+export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'english_vocab' }) => {
+  const {
+    state,
+    dueFlashcardsByDeck,
+    reviewFlashcardCard,
+    addCustomFlashcard,
+    setDailyVocabGoal,
+    pushToast,
+  } = useStudyStore();
+
+  const [activeDeck, setActiveDeck] = useState<FlashcardDeckKind>(initialDeck);
+  const [isFlipped, setIsFlipped] = useState(false);
+  const [accent, setAccent] = useState<SpeechAccent>('en-GB');
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [showFormulaOnFront, setShowFormulaOnFront] = useState(false);
+
+  // Per-deck session state
+  const [queueIds, setQueueIds] = useState<string[]>([]);
+  const [sessionTotal, setSessionTotal] = useState(0);
+  const [sessionDone, setSessionDone] = useState(0);
+  const [sessionGoodCount, setSessionGoodCount] = useState(0);
+  const [sessionMode, setSessionMode] = useState<'due' | 'practice'>('due');
+  const [requeuedIds, setRequeuedIds] = useState<Set<string>>(() => new Set());
+  const [pinnedCardId, setPinnedCardId] = useState<string | null>(null);
+  const [lastRatedHint, setLastRatedHint] = useState<string | null>(null);
+
+  // Right-column Deck Explorer state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [explorerFilter, setExplorerFilter] = useState<ExplorerFilter>('all');
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_LIMIT);
+
+  // Custom flashcard creation modal state
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [formState, setFormState] = useState<CustomCardFormState>(EMPTY_FORM);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const hintTimerRef = useRef<number | null>(null);
+  const initializedDeckRef = useRef<FlashcardDeckKind | null>(null);
+
+  const speechSupported = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      typeof SpeechSynthesisUtterance !== 'undefined',
+    []
+  );
+
+  // Fast card map for O(1) lookup
+  const cardById = useMemo(() => {
+    const map = new Map<string, FlashcardItem>();
+    for (const c of state.flashcards) {
+      map.set(c.id, c);
+    }
+    return map;
+  }, [state.flashcards]);
+
+  // Cards grouped by deck
+  const cardsByDeck = useMemo<Record<FlashcardDeckKind, FlashcardItem[]>>(() => {
+    const grouped: Record<FlashcardDeckKind, FlashcardItem[]> = {
+      english_vocab: [],
+      math_formula: [],
+      bio_term: [],
+      custom: [],
+    };
+    for (const card of state.flashcards) {
+      if (grouped[card.deck]) {
+        grouped[card.deck].push(card);
+      } else {
+        grouped.custom.push(card);
+      }
+    }
+    return grouped;
+  }, [state.flashcards]);
+
+  const activeDeckCards = cardsByDeck[activeDeck];
+  const activeDeckDueCards = dueFlashcardsByDeck[activeDeck];
+
+  // Stop speech when unmounting or switching cards
+  const stopSpeaking = useCallback(() => {
+    if (speechSupported) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore browser speech synthesis cancel exceptions
+      }
+    }
+    setIsSpeaking(false);
+  }, [speechSupported]);
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+      if (hintTimerRef.current !== null) {
+        window.clearTimeout(hintTimerRef.current);
+      }
+    };
+  }, [stopSpeaking]);
+
+  // Initialize queue whenever activeDeck changes (or on first mount)
+  useEffect(() => {
+    if (initializedDeckRef.current === activeDeck) return;
+    initializedDeckRef.current = activeDeck;
+
+    stopSpeaking();
+    const init = buildInitialSessionQueue(dueFlashcardsByDeck[activeDeck]);
+    setQueueIds(init.ids);
+    setSessionTotal(init.ids.length);
+    setSessionDone(0);
+    setSessionGoodCount(0);
+    setSessionMode(init.mode);
+    setRequeuedIds(new Set());
+    setPinnedCardId(null);
+    setIsFlipped(false);
+    setSearchQuery('');
+    setExplorerFilter('all');
+    setVisibleLimit(INITIAL_VISIBLE_LIMIT);
+    setLastRatedHint(null);
+  }, [activeDeck, dueFlashcardsByDeck, stopSpeaking]);
+
+  // Keep queue ids valid if cards are ever deleted/reset
+  const validQueueIds = useMemo(
+    () => queueIds.filter((id) => cardById.has(id)),
+    [queueIds, cardById]
+  );
+
+  // Resolve current displayed card
+  const currentCard: FlashcardItem | null = useMemo(() => {
+    if (pinnedCardId) {
+      const pinned = cardById.get(pinnedCardId);
+      if (pinned && pinned.deck === activeDeck) return pinned;
+    }
+    if (validQueueIds.length > 0) {
+      return cardById.get(validQueueIds[0]) ?? null;
+    }
+    return null;
+  }, [pinnedCardId, validQueueIds, cardById, activeDeck]);
+
+  const isPinnedOutsideQueue = Boolean(
+    pinnedCardId && currentCard && currentCard.id === pinnedCardId && validQueueIds[0] !== pinnedCardId
+  );
+
+  const isRequeuedCurrent = Boolean(currentCard && requeuedIds.has(currentCard.id));
+
+  // Predict FSRS intervals for the active card
+  const predictedIntervals = useMemo(() => {
+    if (!currentCard) return null;
+    return previewFlashcardIntervals(currentCard.fsrs);
+  }, [currentCard]);
+
+  // Speech Synthesis helper
+  const speakText = useCallback(
+    (text: string, customAccent?: SpeechAccent) => {
+      const cleaned = text.trim();
+      if (!cleaned) return;
+      if (!speechSupported) {
+        pushToast({
+          kind: 'warning',
+          title: '当前环境不支持浏览器语音朗读',
+          detail: '请使用 Chrome / Edge / Electron 桌面版以启用 Web Speech 真人发音。',
+        });
+        return;
+      }
+
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(cleaned);
+        const targetLang = customAccent ?? accent;
+        utterance.lang = targetLang;
+        utterance.rate = cleaned.includes(' ') ? 0.96 : 0.9;
+        utterance.pitch = 1.0;
+
+        const voices = window.speechSynthesis.getVoices();
+        if (voices.length > 0) {
+          const exactVoice =
+            voices.find(
+              (v) => v.lang.toLowerCase() === targetLang.toLowerCase() && v.localService
+            ) ??
+            voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ??
+            voices.find((v) => v.lang.toLowerCase().startsWith(targetLang.slice(0, 2).toLowerCase()));
+          if (exactVoice) {
+            utterance.voice = exactVoice;
+          }
+        }
+
+        utterance.onstart = () => setIsSpeaking(true);
+        utterance.onend = () => setIsSpeaking(false);
+        utterance.onerror = () => setIsSpeaking(false);
+
+        setIsSpeaking(true);
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        setIsSpeaking(false);
+        pushToast({
+          kind: 'warning',
+          title: '语音朗读启动失败',
+          detail: '系统语音引擎暂时不可用，请稍后重试。',
+        });
+      }
+    },
+    [accent, pushToast, speechSupported]
+  );
+
+  // Transient subtle rating feedback chip
+  const flashFeedback = useCallback((message: string) => {
+    setLastRatedHint(message);
+    if (hintTimerRef.current !== null) {
+      window.clearTimeout(hintTimerRef.current);
+    }
+    hintTimerRef.current = window.setTimeout(() => {
+      setLastRatedHint(null);
+    }, 2400);
+  }, []);
+
+  // Handle FSRS 1-4 rating
+  const handleRate = useCallback(
+    (rating: FSRSRating) => {
+      if (!currentCard) return;
+      stopSpeaking();
+
+      const updated = reviewFlashcardCard(currentCard.id, rating);
+      const nextPreview = predictedIntervals?.[rating] ?? '已更新';
+
+      setIsFlipped(false);
+
+      if (isPinnedOutsideQueue) {
+        setPinnedCardId(null);
+        flashFeedback(
+          rating === 1
+            ? `已记录「忘记重来」· 下次间隔 ${nextPreview}`
+            : `速查评分已同步 FSRS · 下次复习 ${nextPreview}`
+        );
+        return;
+      }
+
+      if (rating === 1) {
+        // Re-queue forgotten card within current round for active reinforcement
+        setRequeuedIds((prev) => {
+          const next = new Set(prev);
+          next.add(currentCard.id);
+          return next;
+        });
+        setQueueIds((prev) => {
+          const remaining = prev.filter((id) => id !== currentCard.id);
+          if (remaining.length === 0) {
+            return [currentCard.id];
+          }
+          const insertPos = Math.min(3, remaining.length);
+          const next = [...remaining];
+          next.splice(insertPos, 0, currentCard.id);
+          return next;
+        });
+        flashFeedback('已标为「忘记重来」· 将在本轮稍后再次抽测');
+      } else {
+        setSessionDone((prev) => prev + 1);
+        if (rating >= 3) {
+          setSessionGoodCount((prev) => prev + 1);
+        }
+        setRequeuedIds((prev) => {
+          if (!prev.has(currentCard.id)) return prev;
+          const next = new Set(prev);
+          next.delete(currentCard.id);
+          return next;
+        });
+        setQueueIds((prev) => prev.filter((id) => id !== currentCard.id));
+        const labelMap: Record<2 | 3 | 4, string> = {
+          2: '模糊困难',
+          3: '记得良好',
+          4: '秒答简单',
+        };
+        flashFeedback(
+          `已评「${labelMap[rating]}」· 下次复习 ${nextPreview}${updated ? `（稳定度 ${updated.fsrs.stability}d）` : ''}`
+        );
+      }
+    },
+    [currentCard, flashFeedback, isPinnedOutsideQueue, predictedIntervals, reviewFlashcardCard, stopSpeaking]
+  );
+
+  // Jump straight to any card from Explorer
+  const handleSelectCard = useCallback(
+    (card: FlashcardItem) => {
+      stopSpeaking();
+      setIsFlipped(false);
+      if (validQueueIds.includes(card.id)) {
+        setPinnedCardId(null);
+        setQueueIds((prev) => [card.id, ...prev.filter((id) => id !== card.id)]);
+      } else {
+        setPinnedCardId(card.id);
+      }
+    },
+    [stopSpeaking, validQueueIds]
+  );
+
+  // Cycle current queue forward/backward without rating (peek mode)
+  const handleStepQueue = useCallback(
+    (direction: 'prev' | 'next') => {
+      stopSpeaking();
+      setIsFlipped(false);
+      if (isPinnedOutsideQueue) {
+        setPinnedCardId(null);
+        return;
+      }
+      if (validQueueIds.length <= 1) return;
+      setQueueIds((prev) => {
+        const clean = prev.filter((id) => cardById.has(id));
+        if (clean.length <= 1) return clean;
+        if (direction === 'next') {
+          return [...clean.slice(1), clean[0]];
+        }
+        return [clean[clean.length - 1], ...clean.slice(0, -1)];
+      });
+    },
+    [cardById, isPinnedOutsideQueue, stopSpeaking, validQueueIds.length]
+  );
+
+  // Continue practicing 15 more new/due cards OR enter free review mode
+  const handleLoadExtraPractice = useCallback(() => {
+    stopSpeaking();
+    const now = new Date();
+    const remainingDue = dueFlashcardsByDeck[activeDeck];
+    let nextBatch: FlashcardItem[];
+    let nextMode: 'due' | 'practice' = 'due';
+
+    if (remainingDue.length > 0) {
+      nextBatch = remainingDue.slice(0, EXTRA_BATCH_SIZE);
+      nextMode = 'due';
+    } else {
+      // All due cards completed: pick 15 cards ordered by lowest FSRS retrievability
+      nextBatch = [...activeDeckCards]
+        .sort((a, b) => calculateRetrievability(a.fsrs, now) - calculateRetrievability(b.fsrs, now))
+        .slice(0, EXTRA_BATCH_SIZE);
+      nextMode = 'practice';
+    }
+
+    const ids = nextBatch.map((c) => c.id);
+    setQueueIds(ids);
+    setSessionTotal(ids.length);
+    setSessionDone(0);
+    setSessionGoodCount(0);
+    setSessionMode(nextMode);
+    setRequeuedIds(new Set());
+    setPinnedCardId(null);
+    setIsFlipped(false);
+
+    if (ids.length > 0) {
+      flashFeedback(
+        nextMode === 'due'
+          ? `已装载 ${ids.length} 张新卡 / 待复习卡，继续冲刺`
+          : `已开启巩固复习模式 · 优先抽取遗忘风险最高的 ${ids.length} 张卡`
+      );
+    }
+  }, [activeDeck, activeDeckCards, dueFlashcardsByDeck, flashFeedback, stopSpeaking]);
+
+  // Global keyboard shortcuts (Space flip, 1-4 rate, R speak, Esc closes modal)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (createModalOpen) {
+        if (event.key === 'Escape') {
+          setCreateModalOpen(false);
+        }
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableElement(event.target)) return;
+      if (!currentCard) return;
+
+      if (event.code === 'Space' || event.key === ' ') {
+        event.preventDefault();
+        setIsFlipped((prev) => !prev);
+        return;
+      }
+
+      if (event.key === 'r' || event.key === 'R') {
+        if (currentCard.deck === 'english_vocab') {
+          event.preventDefault();
+          speakText(currentCard.front);
+        } else if (currentCard.example) {
+          event.preventDefault();
+          speakText(currentCard.example);
+        }
+        return;
+      }
+
+      if (isFlipped && (event.key === '1' || event.key === '2' || event.key === '3' || event.key === '4')) {
+        event.preventDefault();
+        handleRate(Number(event.key) as FSRSRating);
+        return;
+      }
+
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        handleStepQueue('next');
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        handleStepQueue('prev');
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [createModalOpen, currentCard, handleRate, handleStepQueue, isFlipped, speakText]);
+
+  // Explorer counts & filtered cards
+  const explorerStats = useMemo(() => {
+    const now = new Date();
+    let dueCount = 0;
+    let secondaryCount = 0;
+    for (const c of activeDeckCards) {
+      if (isFlashcardDue(c, now)) dueCount += 1;
+      if (c.secondaryMeaning && c.secondaryMeaning.trim().length > 0) secondaryCount += 1;
+    }
+    return {
+      total: activeDeckCards.length,
+      dueCount,
+      secondaryCount,
+    };
+  }, [activeDeckCards]);
+
+  const filteredExplorerCards = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const now = new Date();
+
+    return activeDeckCards.filter((card) => {
+      if (explorerFilter === 'due' && !isFlashcardDue(card, now)) return false;
+      if (
+        explorerFilter === 'secondary' &&
+        !(card.secondaryMeaning && card.secondaryMeaning.trim().length > 0)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = [
+        card.front,
+        card.phonetic ?? '',
+        card.pos ?? '',
+        card.back,
+        card.secondaryMeaning ?? '',
+        card.mnemonic ?? '',
+        card.example ?? '',
+        card.exampleZh ?? '',
+        card.latex ?? '',
+        ...card.tags,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [activeDeckCards, explorerFilter, searchQuery]);
+
+  const visibleExplorerCards = useMemo(
+    () => filteredExplorerCards.slice(0, visibleLimit),
+    [filteredExplorerCards, visibleLimit]
+  );
+
+  // Reset pagination when filter/search changes
+  useEffect(() => {
+    setVisibleLimit(INITIAL_VISIBLE_LIMIT);
+  }, [searchQuery, explorerFilter, activeDeck]);
+
+  // Daily goal progress calculations
+  const goalPct = useMemo(() => {
+    if (state.dailyVocabGoal <= 0) return 0;
+    return Math.min(100, Math.round((state.vocabReviewedToday / state.dailyVocabGoal) * 100));
+  }, [state.dailyVocabGoal, state.vocabReviewedToday]);
+
+  const isDailyGoalReached = state.vocabReviewedToday >= state.dailyVocabGoal;
+
+  // Next deck suggestion when active deck finishes
+  const nextSuggestedDeck = useMemo(() => {
+    return DECK_LIST.find(
+      (d) => d.id !== activeDeck && dueFlashcardsByDeck[d.id].length > 0
+    );
+  }, [activeDeck, dueFlashcardsByDeck]);
+
+  // Open create modal pre-selecting appropriate deck
+  const openCreateModal = useCallback(() => {
+    setFormState({
+      ...EMPTY_FORM,
+      deck: activeDeck === 'custom' ? 'custom' : activeDeck,
+    });
+    setFormError(null);
+    setCreateModalOpen(true);
+  }, [activeDeck]);
+
+  // Submit new custom flashcard
+  const handleCreateSubmit = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      const front = formState.front.trim();
+      const back = formState.back.trim();
+
+      if (!front) {
+        setFormError('请填写闪卡正面内容（单词、公式名称或生物学术语）。');
+        return;
+      }
+      if (!back) {
+        setFormError('请填写闪卡背面核心释义或解析。');
+        return;
+      }
+
+      const targetDeck = formState.deck;
+      const meta = DECK_META_MAP[targetDeck];
+      const created = addCustomFlashcard({
+        deck: targetDeck,
+        courseId: meta.courseId,
+        front,
+        phonetic: formState.phonetic.trim() || undefined,
+        pos: formState.pos.trim() || undefined,
+        latex: formState.latex.trim() || undefined,
+        back,
+        secondaryMeaning: formState.secondaryMeaning.trim() || undefined,
+        mnemonic: formState.mnemonic.trim() || undefined,
+        example: formState.example.trim() || undefined,
+        exampleZh: formState.exampleZh.trim() || undefined,
+        frequency: 4,
+        tags: [meta.shortLabel, '自建闪卡'],
+      });
+
+      setCreateModalOpen(false);
+      setFormError(null);
+      setFormState(EMPTY_FORM);
+
+      if (targetDeck !== activeDeck) {
+        initializedDeckRef.current = targetDeck;
+        setActiveDeck(targetDeck);
+        setQueueIds([created.id]);
+        setSessionTotal(1);
+        setSessionDone(0);
+        setSessionGoodCount(0);
+        setSessionMode('due');
+        setPinnedCardId(null);
+      } else {
+        setPinnedCardId(null);
+        setQueueIds((prev) => [created.id, ...prev.filter((id) => id !== created.id)]);
+        setSessionTotal((prev) => Math.max(prev + 1, 1));
+      }
+      setIsFlipped(false);
+    },
+    [activeDeck, addCustomFlashcard, formState]
+  );
+
+  // Derived stage card details
+  const activeDeckMeta = DECK_META_MAP[activeDeck];
+  const currentIndexDisplay = useMemo(() => {
+    if (!currentCard) return null;
+    if (isPinnedOutsideQueue) {
+      return '速查直达';
+    }
+    const total = Math.max(sessionTotal, sessionDone + validQueueIds.length);
+    const currentPos = Math.min(total, sessionDone + 1);
+    const suffix = sessionMode === 'practice' ? '巩固复习' : '待复习';
+    return `${currentPos} / ${total} ${suffix}`;
+  }, [currentCard, isPinnedOutsideQueue, sessionDone, sessionMode, sessionTotal, validQueueIds.length]);
+
+  const handleCardSurfaceClick = useCallback(() => {
+    if (!currentCard) return;
+    // Do not accidentally flip while highlighting text
+    const sel = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
+    if (sel && sel.length > 0) return;
+    setIsFlipped((prev) => !prev);
+  }, [currentCard]);
+
+  // Parsed fields for Math II / Back rendering
+  const parsedMathFront = currentCard?.deck === 'math_formula' ? parseMathPrompt(currentCard.front) : null;
+  const parsedMathBack = currentCard?.deck === 'math_formula' ? splitMathBack(currentCard.back) : null;
+
+  const shouldRenderSeparateMnemonic = useMemo(() => {
+    if (!currentCard?.mnemonic) return false;
+    if (currentCard.deck === 'math_formula') {
+      const normalizedMnemonic = currentCard.mnemonic.trim();
+      if (!normalizedMnemonic) return false;
+      if (currentCard.back.includes(normalizedMnemonic)) return false;
+    }
+    return true;
+  }, [currentCard]);
+
+  const remainingDueAfterBatch = Math.max(0, activeDeckDueCards.length - validQueueIds.length);
+
+  return (
+    <div className="space-y-5">
+      {/* =====================================================================
+          1. Top Header & Daily Goal Strip
+         ===================================================================== */}
+      <header className="qh-card p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
+                <Cards size={20} weight="duotone" />
+              </span>
+              <h1 className="text-[21px] font-bold tracking-tight text-[var(--qh-ink)]">
+                考研 FSRS 闪卡背诵台
+              </h1>
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)]">
+                <Lightning size={12} weight="fill" className="text-[var(--qh-accent)]" />
+                FSRS v4.5 动态间隔记忆
+              </span>
+            </div>
+            <p className="mt-1.5 text-xs text-[var(--qh-ink-secondary)]">
+              主动回忆优先 · 支持英语一真题熟词僻义与英/美真人朗读、数二 KaTeX 公式默写、南大生物学名词精背。
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Daily Vocab / Flashcard Goal Card */}
+            <div className="flex min-w-[270px] flex-col gap-2 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--qh-ink)]">
+                  <Target size={14} weight="duotone" className="text-[var(--qh-accent)]" />
+                  今日背诵进度
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-num text-xs font-bold text-[var(--qh-accent-ink)]">
+                    {state.vocabReviewedToday} / {state.dailyVocabGoal}
+                  </span>
+                  {isDailyGoalReached && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--qh-accent-ink)]">
+                      <Check size={10} weight="bold" />
+                      已达标
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--qh-border)]">
+                <div
+                  className="h-full rounded-full bg-[var(--qh-accent)] transition-all duration-300"
+                  style={{ width: `${goalPct}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[11px] text-[var(--qh-ink-muted)]">每日目标</span>
+                <div className="inline-flex items-center gap-1">
+                  {GOAL_PRESETS.map((preset) => {
+                    const active = state.dailyVocabGoal === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setDailyVocabGoal(preset)}
+                        className={`font-mono-num rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition ${
+                          active
+                            ? 'bg-[var(--qh-accent)] text-white shadow-xs'
+                            : 'border border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-ink)]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* + New Custom Flashcard Button */}
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99]"
+            >
+              <Plus size={15} weight="bold" />
+              新建自定义闪卡
+            </button>
+          </div>
+        </div>
+
+        {/* 4 Deck Selector Tabs */}
+        <div
+          role="tablist"
+          aria-label="闪卡卡组切换"
+          className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4"
+        >
+          {DECK_LIST.map((deck) => {
+            const Icon = deck.icon;
+            const total = cardsByDeck[deck.id].length;
+            const dueCount = dueFlashcardsByDeck[deck.id].length;
+            const isActive = activeDeck === deck.id;
+
+            return (
+              <button
+                key={deck.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveDeck(deck.id)}
+                className={`group flex items-center justify-between gap-3 rounded-[12px] border px-3.5 py-3 text-left transition ${
+                  isActive
+                    ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] shadow-xs'
+                    : 'border-[var(--qh-border)] bg-[var(--qh-surface)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-surface-elevated)]'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] transition ${
+                      isActive
+                        ? 'bg-[var(--qh-accent)] text-white'
+                        : 'bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)] group-hover:text-[var(--qh-accent)]'
+                    }`}
+                  >
+                    <Icon size={17} weight={isActive ? 'fill' : 'duotone'} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold text-[var(--qh-ink)]">
+                      {deck.label}
+                    </div>
+                    <div className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
+                      共 {total} 张
+                    </div>
+                  </div>
+                </div>
+
+                <span
+                  className={`font-mono-num shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    dueCount > 0
+                      ? isActive
+                        ? 'bg-[var(--qh-accent)] text-white'
+                        : 'border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                      : 'bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-muted)]'
+                  }`}
+                >
+                  {dueCount > 0 ? `${dueCount} 待背` : '已清空'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      {/* =====================================================================
+          2. Main 2-Column Study Layout (~64% Left Stage / ~36% Right Explorer)
+         ===================================================================== */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,64fr)_minmax(0,36fr)] lg:items-start">
+        {/* LEFT COLUMN (~64%): Interactive Flip Flashcard Stage */}
+        <section className="flex min-w-0 flex-col gap-3.5">
+          {currentCard ? (
+            <div className="qh-card flex flex-col overflow-hidden">
+              {/* Crisp Card Stage Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Deck Pill */}
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--qh-accent-ink)]">
+                    <activeDeckMeta.icon size={13} weight="duotone" />
+                    {activeDeckMeta.label}
+                  </span>
+
+                  {/* FSRS Card State Badge */}
+                  {(() => {
+                    const st = getFSRSStateMeta(currentCard.fsrs.state, currentCard.deck);
+                    return (
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${st.className}`}
+                      >
+                        {st.label}
+                      </span>
+                    );
+                  })()}
+
+                  {/* Frequency Stars */}
+                  {typeof currentCard.frequency === 'number' && (
+                    <span
+                      title={`考研考频 ${currentCard.frequency} / 5`}
+                      className="inline-flex items-center gap-0.5 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5"
+                    >
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Star
+                          key={star}
+                          size={11}
+                          weight={star <= (currentCard.frequency ?? 0) ? 'fill' : 'regular'}
+                          className={
+                            star <= (currentCard.frequency ?? 0)
+                              ? 'text-[var(--qh-warn)]'
+                              : 'text-[var(--qh-border-strong)]'
+                          }
+                        />
+                      ))}
+                    </span>
+                  )}
+
+                  {isRequeuedCurrent && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--qh-danger)]">
+                      <Repeat size={11} weight="bold" />
+                      本轮复现
+                    </span>
+                  )}
+                </div>
+
+                {/* Right controls: Index + Speech (English) / Formula Preview (Math) */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Math Formula Front Mode Toggle */}
+                  {currentCard.deck === 'math_formula' && currentCard.latex && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowFormulaOnFront((prev) => !prev);
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                        showFormulaOnFront
+                          ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                          : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                      }`}
+                    >
+                      {showFormulaOnFront ? <Eye size={13} /> : <EyeSlash size={13} />}
+                      {showFormulaOnFront ? '看式辨析' : '默写模式'}
+                    </button>
+                  )}
+
+                  {/* Web Speech API Pronunciation Controls (English Vocab) */}
+                  {currentCard.deck === 'english_vocab' && (
+                    <div
+                      className="inline-flex items-center gap-1 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] p-0.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setAccent('en-GB')}
+                        className={`rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition ${
+                          accent === 'en-GB'
+                            ? 'bg-[var(--qh-accent)] text-white'
+                            : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                        }`}
+                      >
+                        英式
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAccent('en-US')}
+                        className={`rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition ${
+                          accent === 'en-US'
+                            ? 'bg-[var(--qh-accent)] text-white'
+                            : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                        }`}
+                      >
+                        美式
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => speakText(currentCard.front)}
+                        disabled={!speechSupported}
+                        title={
+                          speechSupported
+                            ? `朗读发音 (${accent}) · 快捷键 R`
+                            : '当前浏览器不支持 Web Speech API'
+                        }
+                        className={`inline-flex items-center gap-1 rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                          !speechSupported
+                            ? 'cursor-not-allowed text-[var(--qh-ink-muted)] opacity-50'
+                            : isSpeaking
+                              ? 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                              : 'text-[var(--qh-accent-ink)] hover:bg-[var(--qh-accent-tint)]'
+                        }`}
+                      >
+                        {speechSupported ? (
+                          <SpeakerHigh
+                            size={13}
+                            weight={isSpeaking ? 'fill' : 'bold'}
+                            className={isSpeaking ? 'animate-pulse' : ''}
+                          />
+                        ) : (
+                          <SpeakerSlash size={13} />
+                        )}
+                        朗读
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Card Progress Index Pill */}
+                  <div className="inline-flex items-center gap-1">
+                    {isPinnedOutsideQueue ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinnedCardId(null);
+                          setIsFlipped(false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)] hover:opacity-90"
+                      >
+                        <ArrowCounterClockwise size={11} weight="bold" />
+                        返回队列
+                      </button>
+                    ) : (
+                      <div className="inline-flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleStepQueue('prev')}
+                          disabled={validQueueIds.length <= 1}
+                          aria-label="上一张卡片"
+                          className="rounded-[6px] p-1 text-[var(--qh-ink-muted)] transition hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)] disabled:opacity-35"
+                        >
+                          <CaretLeft size={13} weight="bold" />
+                        </button>
+                        <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--qh-ink-secondary)]">
+                          {currentIndexDisplay}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleStepQueue('next')}
+                          disabled={validQueueIds.length <= 1}
+                          aria-label="跳过到下一张卡片"
+                          className="rounded-[6px] p-1 text-[var(--qh-ink-muted)] transition hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)] disabled:opacity-35"
+                        >
+                          <CaretRight size={13} weight="bold" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Flip Stage Body */}
+              <div
+                className="relative flex min-h-[395px] cursor-pointer flex-col justify-between px-6 py-7 sm:px-9 sm:py-8"
+                style={{ perspective: '1200px' }}
+                onClick={handleCardSurfaceClick}
+              >
+                <AnimatePresence mode="wait" initial={false}>
+                  {!isFlipped ? (
+                    /* ================= FRONT FACE ================= */
+                    <motion.div
+                      key={`${currentCard.id}-front`}
+                      initial={{ opacity: 0, rotateY: -12, scale: 0.985 }}
+                      animate={{ opacity: 1, rotateY: 0, scale: 1 }}
+                      exit={{ opacity: 0, rotateY: 12, scale: 0.985 }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      className="flex flex-1 flex-col items-center justify-center py-4 text-center"
+                    >
+                      {currentCard.deck === 'english_vocab' && (
+                        <>
+                          <div className="select-text text-[40px] font-bold leading-tight tracking-tight text-[var(--qh-ink)] sm:text-[48px]">
+                            {currentCard.front}
+                          </div>
+
+                          <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2.5">
+                            {currentCard.pos && (
+                              <span className="rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                                {currentCard.pos}
+                              </span>
+                            )}
+                            {currentCard.phonetic && (
+                              <span className="font-mono-num select-text text-[15px] text-[var(--qh-ink-secondary)]">
+                                {currentCard.phonetic}
+                              </span>
+                            )}
+                            {speechSupported && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  speakText(currentCard.front);
+                                }}
+                                aria-label="点击朗读单词发音"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-accent-ink)] transition hover:border-[var(--qh-accent)] hover:bg-[var(--qh-accent-tint)]"
+                              >
+                                <SpeakerHigh size={14} weight={isSpeaking ? 'fill' : 'bold'} />
+                              </button>
+                            )}
+                          </div>
+
+                          {currentCard.secondaryMeaning && (
+                            <span className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3 py-1 text-[11.5px] font-semibold text-[var(--qh-warn)]">
+                              <Lightbulb size={13} weight="fill" />
+                              含考研真题熟词僻义 · 请重点回忆
+                            </span>
+                          )}
+                        </>
+                      )}
+
+                      {currentCard.deck === 'math_formula' && parsedMathFront && (
+                        <div className="w-full max-w-[600px] space-y-4">
+                          {parsedMathFront.chapter && (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-1 text-xs font-semibold text-[var(--qh-ink-secondary)]">
+                              <FunctionIcon size={13} weight="duotone" className="text-[var(--qh-accent)]" />
+                              {parsedMathFront.chapter}
+                            </span>
+                          )}
+
+                          <h2 className="select-text text-[24px] font-bold leading-snug text-[var(--qh-ink)] sm:text-[28px]">
+                            <MathText text={parsedMathFront.title} />
+                          </h2>
+
+                          {showFormulaOnFront && currentCard.latex ? (
+                            <div
+                              className="w-full text-left"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="rounded-[12px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface-elevated)] px-4 py-3 text-[15px] text-[var(--qh-ink)]">
+                                <MathText text={`$$${currentCard.latex}$$`} />
+                              </div>
+                              <p className="mt-2 text-center text-xs text-[var(--qh-ink-muted)]">
+                                请口述该公式的适用前提、解题套路与考场易错点
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="mx-auto max-w-[440px] rounded-[12px] border border-dashed border-[var(--qh-border-strong)] bg-[var(--qh-surface-elevated)] px-5 py-4">
+                              <p className="text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                                请在草稿纸上完整默写公式推导形式，并尝试口述适用条件与易错陷阱。
+                              </p>
+                              {currentCard.latex && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setShowFormulaOnFront(true);
+                                  }}
+                                  className="mt-2.5 inline-flex items-center gap-1 text-[11.5px] font-semibold text-[var(--qh-accent-ink)] hover:underline"
+                                >
+                                  <Eye size={13} />
+                                  切换为「看式辨析」显示公式
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {(currentCard.deck === 'bio_term' || currentCard.deck === 'custom') && (
+                        <div className="w-full max-w-[580px] space-y-3.5">
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-0.5 text-xs font-medium text-[var(--qh-ink-secondary)]">
+                            {currentCard.pos || (currentCard.deck === 'bio_term' ? '南大生物学 · 名词解释' : '自定义闪卡')}
+                          </span>
+
+                          <h2 className="select-text text-[28px] font-bold leading-snug text-[var(--qh-ink)] sm:text-[34px]">
+                            <MathText text={currentCard.front} />
+                          </h2>
+
+                          {currentCard.phonetic && (
+                            <p className="font-mono-num text-sm text-[var(--qh-ink-secondary)]">
+                              {currentCard.phonetic}
+                            </p>
+                          )}
+
+                          {currentCard.deck === 'custom' && currentCard.latex && showFormulaOnFront && (
+                            <div
+                              className="pt-1 text-left"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <MathText text={`$$${currentCard.latex}$$`} />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Tags row on Front */}
+                      {currentCard.tags.length > 0 && (
+                        <div className="mt-6 flex flex-wrap items-center justify-center gap-1.5">
+                          {currentCard.tags.slice(0, 4).map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-[11px] text-[var(--qh-ink-muted)]"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Bottom Flip Hint */}
+                      <div className="mt-8 inline-flex items-center gap-2 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 py-1.5 text-xs text-[var(--qh-ink-secondary)]">
+                        <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)]">
+                          Space
+                        </kbd>
+                        <span>按 Space 键或点击卡片翻面查看解析</span>
+                      </div>
+                    </motion.div>
+                  ) : (
+                    /* ================= BACK FACE ================= */
+                    <motion.div
+                      key={`${currentCard.id}-back`}
+                      initial={{ opacity: 0, rotateY: 12, scale: 0.985 }}
+                      animate={{ opacity: 1, rotateY: 0, scale: 1 }}
+                      exit={{ opacity: 0, rotateY: -12, scale: 0.985 }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      className="flex flex-1 flex-col gap-4 text-left"
+                    >
+                      {/* Mini Front Reference Header */}
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--qh-border)] pb-3.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-2.5">
+                            <h2 className="select-text text-[22px] font-bold leading-snug text-[var(--qh-ink)]">
+                              <MathText
+                                text={
+                                  parsedMathFront ? parsedMathFront.title : currentCard.front
+                                }
+                              />
+                            </h2>
+                            {currentCard.pos && (
+                              <span className="rounded-full bg-[var(--qh-accent-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                                {currentCard.pos}
+                              </span>
+                            )}
+                            {currentCard.phonetic && (
+                              <span className="font-mono-num text-xs text-[var(--qh-ink-secondary)]">
+                                {currentCard.phonetic}
+                              </span>
+                            )}
+                          </div>
+                          {parsedMathFront?.chapter && (
+                            <p className="mt-0.5 text-[11.5px] text-[var(--qh-ink-muted)]">
+                              {parsedMathFront.chapter}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          {currentCard.deck === 'english_vocab' && speechSupported && (
+                            <button
+                              type="button"
+                              onClick={() => speakText(currentCard.front)}
+                              className="inline-flex items-center gap-1 rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)]"
+                            >
+                              <SpeakerHigh size={13} weight="bold" />
+                              再听一遍
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setIsFlipped(false)}
+                            className="inline-flex items-center gap-1 rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]"
+                          >
+                            <ArrowCounterClockwise size={12} />
+                            翻回正面
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* KaTeX Equation Display (whenever card.latex is present) */}
+                      {currentCard.latex && (
+                        <div
+                          className="rounded-[12px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface-elevated)] px-4 py-3"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--qh-accent-ink)]">
+                            <FunctionIcon size={13} weight="bold" />
+                            核心公式表达式
+                          </div>
+                          <div className="select-text text-[15px] text-[var(--qh-ink)]">
+                            <MathText text={`$$${currentCard.latex}$$`} />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Core Meaning / Explanation */}
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--qh-ink-muted)]">
+                          {currentCard.deck === 'math_formula' ? '解题用法与适用条件' : '核心释义'}
+                        </div>
+                        <div className="select-text whitespace-pre-line text-[15.5px] font-medium leading-relaxed text-[var(--qh-ink)]">
+                          <MathText text={parsedMathBack ? parsedMathBack.core : currentCard.back} />
+                        </div>
+                      </div>
+
+                      {/* Prominent Amber Callout: 真题熟词僻义 (whenever secondaryMeaning is present) */}
+                      {currentCard.secondaryMeaning && (
+                        <div className="relative overflow-hidden rounded-[12px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-4 py-3.5">
+                          <span
+                            className="absolute inset-y-0 left-0 w-1 bg-[var(--qh-warn)]"
+                            aria-hidden="true"
+                          />
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--qh-warn)]">
+                            <Lightbulb size={15} weight="fill" />
+                            <span>
+                              {currentCard.deck === 'bio_term'
+                                ? '真题熟词僻义 · 南大高频考点延展'
+                                : '真题熟词僻义'}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 select-text text-[13.5px] font-medium leading-relaxed text-[var(--qh-ink)]">
+                            <MathText text={currentCard.secondaryMeaning} />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Math Pitfall Amber Callout (if present in math_formula back) */}
+                      {parsedMathBack?.pitfall && (
+                        <div className="relative overflow-hidden rounded-[12px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-4 py-3.5">
+                          <span
+                            className="absolute inset-y-0 left-0 w-1 bg-[var(--qh-warn)]"
+                            aria-hidden="true"
+                          />
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--qh-warn)]">
+                            <Warning size={15} weight="fill" />
+                            <span>易错警示 · 考场避坑</span>
+                          </div>
+                          <div className="mt-1.5 select-text text-[13.5px] leading-relaxed text-[var(--qh-ink)]">
+                            <MathText text={parsedMathBack.pitfall} />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Root / Affix / Mnemonic Block */}
+                      {shouldRenderSeparateMnemonic && currentCard.mnemonic && (
+                        <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-4 py-3">
+                          <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--qh-accent-ink)]">
+                            <Brain size={14} weight="duotone" />
+                            <span>
+                              {currentCard.deck === 'english_vocab'
+                                ? '词根词缀 · 记忆锚点'
+                                : '记忆口诀 · 原理锚点'}
+                            </span>
+                          </div>
+                          <div className="mt-1 select-text text-[13px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                            <MathText text={currentCard.mnemonic} />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Academic Example + Chinese Translation */}
+                      {currentCard.example && (
+                        <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 py-3.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--qh-ink-muted)]">
+                              <BookOpenText size={13} weight="duotone" className="text-[var(--qh-accent)]" />
+                              学术真题风格例句
+                            </span>
+                            {speechSupported && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  speakText(currentCard.example ?? '');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 text-[11px] font-medium text-[var(--qh-accent-ink)] transition hover:bg-[var(--qh-accent-tint)]"
+                              >
+                                <SpeakerHigh size={12} weight="bold" />
+                                朗读例句
+                              </button>
+                            )}
+                          </div>
+                          <p className="mt-1.5 select-text border-l-2 border-[var(--qh-accent)] pl-3 text-[13.5px] leading-relaxed text-[var(--qh-ink)]">
+                            <MathText text={currentCard.example} />
+                          </p>
+                          {currentCard.exampleZh && (
+                            <p className="mt-1.5 select-text pl-3.5 text-[12.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                              <MathText text={currentCard.exampleZh} />
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Tags + FSRS telemetry footer */}
+                      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[var(--qh-ink-muted)]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {currentCard.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2 py-0.5"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                        <span className="font-mono-num">
+                          已复习 {currentCard.fsrs.reps} 次 · 记忆稳定度 {currentCard.fsrs.stability} 天
+                        </span>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {/* Card Action Footer: Flip CTA OR 4-Grade FSRS Rating Bar */}
+              <div className="border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-4">
+                {!isFlipped ? (
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs text-[var(--qh-ink-secondary)]">
+                      先在脑中检索答案，再翻面进行 FSRS 诚实评分。
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setIsFlipped(true)}
+                      className="inline-flex items-center justify-center gap-2 rounded-[10px] bg-[var(--qh-accent)] px-6 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99]"
+                    >
+                      翻面查看解析
+                      <kbd className="font-mono-num rounded-[5px] bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                        Space
+                      </kbd>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between text-[11.5px] text-[var(--qh-ink-secondary)]">
+                      <span className="font-medium">根据回忆流畅度选择 FSRS 评分（自动调度下次复习间隔）：</span>
+                      <span className="font-mono-num hidden text-[var(--qh-ink-muted)] sm:inline">
+                        快捷键 1 / 2 / 3 / 4
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                      {/* [1] Again */}
+                      <button
+                        type="button"
+                        onClick={() => handleRate(1)}
+                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-danger)] active:scale-[0.98]"
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span className="text-[13px] font-bold text-[var(--qh-danger)]">
+                            忘记重来
+                          </span>
+                          <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-danger-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--qh-danger)]">
+                            1
+                          </kbd>
+                        </div>
+                        <span className="font-mono-num text-[11px] text-[var(--qh-danger)] opacity-90">
+                          {predictedIntervals?.[1] ?? '12 小时'} · 本轮复测
+                        </span>
+                      </button>
+
+                      {/* [2] Hard */}
+                      <button
+                        type="button"
+                        onClick={() => handleRate(2)}
+                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-warn)] active:scale-[0.98]"
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span className="text-[13px] font-bold text-[var(--qh-warn)]">
+                            模糊困难
+                          </span>
+                          <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-warning-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--qh-warn)]">
+                            2
+                          </kbd>
+                        </div>
+                        <span className="font-mono-num text-[11px] text-[var(--qh-warn)] opacity-90">
+                          下次：{predictedIntervals?.[2] ?? '1 天'}
+                        </span>
+                      </button>
+
+                      {/* [3] Good */}
+                      <button
+                        type="button"
+                        onClick={() => handleRate(3)}
+                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-accent)] active:scale-[0.98]"
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span className="text-[13px] font-bold text-[var(--qh-accent-ink)]">
+                            记得良好
+                          </span>
+                          <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--qh-accent-ink)]">
+                            3
+                          </kbd>
+                        </div>
+                        <span className="font-mono-num text-[11px] text-[var(--qh-accent-ink)] opacity-90">
+                          下次：{predictedIntervals?.[3] ?? '3 天'}
+                        </span>
+                      </button>
+
+                      {/* [4] Easy */}
+                      <button
+                        type="button"
+                        onClick={() => handleRate(4)}
+                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-accent)] active:scale-[0.98]"
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span className="text-[13px] font-bold text-[var(--qh-ink)]">
+                            秒答简单
+                          </span>
+                          <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--qh-ink-secondary)]">
+                            4
+                          </kbd>
+                        </div>
+                        <span className="font-mono-num text-[11px] text-[var(--qh-ink-secondary)]">
+                          下次：{predictedIntervals?.[4] ?? '6 天'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : activeDeckCards.length === 0 ? (
+            /* ================= EMPTY CUSTOM DECK STATE ================= */
+            <div className="qh-card flex min-h-[465px] flex-col items-center justify-center p-10 text-center">
+              <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
+                <Sparkle size={28} weight="duotone" />
+              </span>
+              <h2 className="mt-4 text-lg font-bold text-[var(--qh-ink)]">
+                「{activeDeckMeta.label}」暂无闪卡
+              </h2>
+              <p className="mt-2 max-w-[420px] text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                把刷题遇到的高频熟词僻义、容易遗忘的数二中值定理变形或南大生物名词录入专属卡组，系统将自动纳入 FSRS 间隔复习计划。
+              </p>
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="mt-6 inline-flex items-center gap-1.5 rounded-[10px] bg-[var(--qh-accent)] px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)]"
+              >
+                <Plus size={15} weight="bold" />
+                新建第一张自定义闪卡
+              </button>
+            </div>
+          ) : (
+            /* ================= DECK ROUND COMPLETION CELEBRATION ================= */
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.25 }}
+              className="qh-card flex min-h-[465px] flex-col items-center justify-center p-8 text-center sm:p-10"
+            >
+              <span className="inline-flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
+                <Trophy size={34} weight="duotone" />
+              </span>
+
+              <span className="mt-4 inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-0.5 text-[11.5px] font-semibold text-[var(--qh-accent-ink)]">
+                <CheckCircle size={13} weight="fill" />
+                本轮队列已完成
+              </span>
+
+              <h2 className="mt-3 text-[22px] font-bold tracking-tight text-[var(--qh-ink)]">
+                「{activeDeckMeta.label}」待复习队列已清空
+              </h2>
+              <p className="mt-1.5 max-w-[460px] text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                FSRS 算法已根据你的记忆流畅度重新计算下一次最佳复习时间。
+                {activeDeckDueCards.length > 0
+                  ? `当前卡组还有 ${activeDeckDueCards.length} 张待背新卡，可立即继续加练。`
+                  : '本卡组当前所有到期任务均已完成，可开启智能巩固复习模式继续强化。'}
+              </p>
+
+              {/* Session Summary Metrics */}
+              <div className="mt-6 grid w-full max-w-[460px] grid-cols-3 gap-3">
+                <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3 py-3">
+                  <div className="font-mono-num text-xl font-bold text-[var(--qh-ink)]">
+                    {sessionDone}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--qh-ink-muted)]">本轮完成张数</div>
+                </div>
+                <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3 py-3">
+                  <div className="font-mono-num text-xl font-bold text-[var(--qh-accent-ink)]">
+                    {sessionDone > 0 ? `${Math.round((sessionGoodCount / sessionDone) * 100)}%` : '100%'}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--qh-ink-muted)]">良好 / 秒答率</div>
+                </div>
+                <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3 py-3">
+                  <div className="font-mono-num text-xl font-bold text-[var(--qh-ink)]">
+                    {state.vocabReviewedToday}/{state.dailyVocabGoal}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--qh-ink-muted)]">今日目标累计</div>
+                </div>
+              </div>
+
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleLoadExtraPractice}
+                  className="inline-flex items-center gap-2 rounded-[10px] bg-[var(--qh-accent)] px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)]"
+                >
+                  <Lightning size={15} weight="fill" />
+                  继续加练 15 张新卡 / 复习模式
+                </button>
+
+                {nextSuggestedDeck && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveDeck(nextSuggestedDeck.id)}
+                    className="inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 py-2.5 text-xs font-semibold text-[var(--qh-ink)] transition hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-accent-ink)]"
+                  >
+                    切换至 {nextSuggestedDeck.label} ({dueFlashcardsByDeck[nextSuggestedDeck.id].length})
+                    <ArrowRight size={13} weight="bold" />
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          )}
+
+          {/* Compact Keyboard Shortcut & Feedback Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 py-2.5 text-[11.5px]">
+            <div className="flex flex-wrap items-center gap-3 text-[var(--qh-ink-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--qh-ink-secondary)]">
+                <Keyboard size={14} weight="duotone" className="text-[var(--qh-accent)]" />
+                键盘速背
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="font-mono-num rounded border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--qh-ink)]">
+                  Space
+                </kbd>
+                翻面
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="font-mono-num rounded border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--qh-ink)]">
+                  1-4
+                </kbd>
+                FSRS 评分
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="font-mono-num rounded border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--qh-ink)]">
+                  R
+                </kbd>
+                朗读发音
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {lastRatedHint ? (
+                <span className="inline-flex items-center gap-1 font-medium text-[var(--qh-accent-ink)]">
+                  <CheckCircle size={13} weight="fill" />
+                  {lastRatedHint}
+                </span>
+              ) : remainingDueAfterBatch > 0 ? (
+                <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
+                  队列外尚余 {remainingDueAfterBatch} 张待背新卡
+                </span>
+              ) : (
+                <span className="text-[11px] text-[var(--qh-ink-muted)]">
+                  {activeDeckMeta.description}
+                </span>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* RIGHT COLUMN (~36%): Deck Explorer & Quick Lookup List */}
+        <aside className="qh-card flex min-w-0 flex-col overflow-hidden lg:max-h-[670px]">
+          <div className="space-y-3 border-b border-[var(--qh-border)] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-bold text-[var(--qh-ink)]">
+                  卡组速查目录
+                </h2>
+                <p className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
+                  匹配 {filteredExplorerCards.length} / {explorerStats.total} 张 · 点击直达背诵
+                </p>
+              </div>
+              {activeDeckCards.length > 0 && validQueueIds.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleLoadExtraPractice}
+                  className="shrink-0 rounded-[8px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--qh-accent-ink)] hover:opacity-90"
+                >
+                  加练 15 张
+                </button>
+              )}
+            </div>
+
+            {/* Search Input */}
+            <div className="relative">
+              <MagnifyingGlass
+                size={15}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--qh-ink-muted)]"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜单词 / 熟词僻义 / 公式 / 生物术语"
+                aria-label="搜索当前卡组闪卡"
+                className="w-full rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] py-2 pl-9 pr-8 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] transition focus:border-[var(--qh-accent)] focus:bg-[var(--qh-surface)] focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="清空搜索"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--qh-ink-muted)] hover:text-[var(--qh-ink)]"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+
+            {/* Filter Toggle Pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: '全部', count: explorerStats.total },
+                  { id: 'due', label: '待复习', count: explorerStats.dueCount },
+                  { id: 'secondary', label: '含熟词僻义', count: explorerStats.secondaryCount },
+                ] as const
+              ).map((item) => {
+                const active = explorerFilter === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setExplorerFilter(item.id)}
+                    className={`inline-flex items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                      active
+                        ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] font-semibold text-[var(--qh-accent-ink)]'
+                        : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    <span className="font-mono-num text-[10.5px] opacity-80">{item.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Scrollable Card List (capped to visibleLimit for snappy DOM) */}
+          <div className="flex-1 divide-y divide-[var(--qh-border)] overflow-y-auto">
+            {visibleExplorerCards.length === 0 ? (
+              <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                <MagnifyingGlass size={26} className="text-[var(--qh-ink-muted)] opacity-70" />
+                <p className="mt-2.5 text-xs font-medium text-[var(--qh-ink-secondary)]">
+                  没有找到匹配的闪卡
+                </p>
+                {(searchQuery || explorerFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setExplorerFilter('all');
+                    }}
+                    className="mt-3 rounded-[8px] border border-[var(--qh-border)] px-3 py-1 text-[11px] font-semibold text-[var(--qh-accent-ink)] hover:bg-[var(--qh-accent-tint)]"
+                  >
+                    重置筛选条件
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {visibleExplorerCards.map((card) => {
+                  const isCurrent = currentCard?.id === card.id;
+                  const due = isFlashcardDue(card);
+                  const stateMeta = getFSRSStateMeta(card.fsrs.state, card.deck);
+                  const compactTitle = formatCompactTitle(card);
+                  const compactBack =
+                    card.deck === 'math_formula' ? splitMathBack(card.back).core : card.back;
+
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => handleSelectCard(card)}
+                      className={`group relative flex w-full flex-col gap-1 px-4 py-3 text-left transition ${
+                        isCurrent
+                          ? 'bg-[var(--qh-accent-tint)]'
+                          : 'hover:bg-[var(--qh-surface-subtle)]'
+                      }`}
+                    >
+                      {isCurrent && (
+                        <span
+                          className="absolute inset-y-0 left-0 w-[3px] bg-[var(--qh-accent)]"
+                          aria-hidden="true"
+                        />
+                      )}
+
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                due ? 'bg-[var(--qh-accent)]' : 'bg-[var(--qh-border-strong)]'
+                              }`}
+                              title={due ? '待复习 / 新卡' : '记忆稳定中'}
+                            />
+                            <span className="truncate text-[13px] font-semibold text-[var(--qh-ink)]">
+                              <MathText text={compactTitle} />
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {card.secondaryMeaning && (
+                            <span className="rounded bg-[var(--qh-warn-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--qh-warn)]">
+                              {card.deck === 'english_vocab' ? '僻义' : '延展'}
+                            </span>
+                          )}
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${stateMeta.className}`}
+                          >
+                            {stateMeta.label}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="line-clamp-1 pl-3 text-[11.5px] text-[var(--qh-ink-secondary)]">
+                        {card.phonetic ? (
+                          <span className="font-mono-num mr-1.5 text-[11px] text-[var(--qh-ink-muted)]">
+                            {card.phonetic}
+                          </span>
+                        ) : null}
+                        <span>{compactBack.replace(/\$/g, '')}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {filteredExplorerCards.length > visibleLimit && (
+                  <div className="p-3 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((prev) => prev + INITIAL_VISIBLE_LIMIT)}
+                      className="w-full rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] py-2 text-xs font-semibold text-[var(--qh-accent-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)]"
+                    >
+                      加载更多（还剩 {filteredExplorerCards.length - visibleLimit} 张）
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {/* =====================================================================
+          3. + 新建自定义闪卡 Modal
+         ===================================================================== */}
+      <AnimatePresence>
+        {createModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+            onClick={() => setCreateModalOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="create-flashcard-title"
+              className="qh-float-shadow flex max-h-[88vh] w-full max-w-[580px] flex-col overflow-hidden rounded-[16px] border border-[var(--qh-border)] bg-[var(--qh-surface)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between border-b border-[var(--qh-border)] px-5 py-4">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
+                    <Plus size={16} weight="bold" />
+                  </span>
+                  <div>
+                    <h3
+                      id="create-flashcard-title"
+                      className="text-sm font-bold text-[var(--qh-ink)]"
+                    >
+                      新建自定义 FSRS 闪卡
+                    </h3>
+                    <p className="text-[11px] text-[var(--qh-ink-muted)]">
+                      支持 KaTeX 数学公式、音标与考研熟词僻义高亮卡片
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreateModalOpen(false)}
+                  aria-label="关闭弹窗"
+                  className="rounded-[8px] p-1.5 text-[var(--qh-ink-muted)] transition hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)]"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <form onSubmit={handleCreateSubmit} className="flex flex-1 flex-col overflow-hidden">
+                <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+                  {/* Deck Selection */}
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-[var(--qh-ink)]">
+                      归属卡组
+                    </label>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {DECK_LIST.map((d) => {
+                        const active = formState.deck === d.id;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => setFormState((prev) => ({ ...prev, deck: d.id }))}
+                            className={`rounded-[9px] border px-2.5 py-2 text-xs font-medium transition ${
+                              active
+                                ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] font-semibold text-[var(--qh-accent-ink)]'
+                                : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                            }`}
+                          >
+                            {d.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Front */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="fc-front"
+                      className="block text-xs font-semibold text-[var(--qh-ink)]"
+                    >
+                      正面内容（词条 / 公式名 / 术语）<span className="text-[var(--qh-danger)]">*</span>
+                    </label>
+                    <input
+                      id="fc-front"
+                      type="text"
+                      required
+                      value={formState.front}
+                      onChange={(e) =>
+                        setFormState((prev) => ({ ...prev, front: e.target.value }))
+                      }
+                      placeholder={
+                        formState.deck === 'english_vocab'
+                          ? '例如：compromise'
+                          : formState.deck === 'math_formula'
+                            ? '例如：泰勒公式带佩亚诺余项展开'
+                            : '例如：变构酶（Allosteric Enzyme）或 $K_m$'
+                      }
+                      className="w-full rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-2 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Optional Phonetic / POS */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="fc-phonetic"
+                        className="block text-xs font-semibold text-[var(--qh-ink)]"
+                      >
+                        音标 / 副标注（选填）
+                      </label>
+                      <input
+                        id="fc-phonetic"
+                        type="text"
+                        value={formState.phonetic}
+                        onChange={(e) =>
+                          setFormState((prev) => ({ ...prev, phonetic: e.target.value }))
+                        }
+                        placeholder="例如：/ˈkɒmprəmaɪz/"
+                        className="w-full rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-2 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="fc-pos"
+                        className="block text-xs font-semibold text-[var(--qh-ink)]"
+                      >
+                        词性 / 分类标签（选填）
+                      </label>
+                      <input
+                        id="fc-pos"
+                        type="text"
+                        value={formState.pos}
+                        onChange={(e) =>
+                          setFormState((prev) => ({ ...prev, pos: e.target.value }))
+                        }
+                        placeholder="例如：v. / n. 或 生物化学"
+                        className="w-full rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-2 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Optional Raw LaTeX with Live KaTeX Preview */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="fc-latex"
+                      className="block text-xs font-semibold text-[var(--qh-ink)]"
+                    >
+                      LaTeX 核心公式（选填，无需输入 $$）
+                    </label>
+                    <input
+                      id="fc-latex"
+                      type="text"
+                      value={formState.latex}
+                      onChange={(e) =>
+                        setFormState((prev) => ({ ...prev, latex: e.target.value }))
+                      }
+                      placeholder="例如：\int_a^b f(x)\,dx = F(b) - F(a)"
+                      className="font-mono-num w-full rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-2 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:outline-none"
+                    />
+                    {formState.latex.trim() && (
+                      <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3 py-2 text-xs">
+                        <span className="text-[10.5px] text-[var(--qh-ink-muted)]">
+                          KaTeX 实时预览：
+                        </span>
+                        <MathText text={`$$${formState.latex.trim()}$$`} />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Back (Core Meaning) */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="fc-back"
+                      className="block text-xs font-semibold text-[var(--qh-ink)]"
+                    >
+                      背面核心释义 / 解析<span className="text-[var(--qh-danger)]">*</span>
+                    </label>
+                    <textarea
+                      id="fc-back"
+                      rows={3}
+                      required
+                      value={formState.back}
+                      onChange={(e) =>
+                        setFormState((prev) => ({ ...prev, back: e.target.value }))
+                      }
+                      placeholder="填写核心含义、定理适用条件或名词定义（支持行内 $LaTeX$ 公式）"
+                      className="w-full resize-none rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-2 text-xs leading-relaxed text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Secondary Meaning */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="fc-secondary"
+                      className="block text-xs font-semibold text-[var(--qh-warn)]"
+                    >
+                      真题熟词僻义 / 深度延展（选填，翻面将以琥珀色高亮）
+                    </label>
+                    <input
+                      id="fc-secondary"
+                      type="text"
+                      value={formState.secondaryMeaning}
+                      onChange={(e) =>
+                        setFormState((prev) => ({
+                          ...prev,
+                          secondaryMeaning: e.target.value,
+                        }))
+                      }
+                      placeholder="例如：真题熟词僻义：v. 损害，危及（系统安全/免疫功能）"
+                      className="w-full rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-2 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Mnemonic */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="fc-mnemonic"
+                      className="block text-xs font-semibold text-[var(--qh-ink)]"
+                    >
+                      助记 / 词根词缀 / 易错口诀（选填）
+                    </label>
+                    <input
+                      id="fc-mnemonic"
+                      type="text"
+                      value={formState.mnemonic}
+                      onChange={(e) =>
+                        setFormState((prev) => ({ ...prev, mnemonic: e.target.value }))
+                      }
+                      placeholder="例如：com-(共同) + promise(承诺) → 互相妥协；过度妥协即损害底线"
+                      className="w-full rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-2 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Example + ExampleZh */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="fc-example"
+                        className="block text-xs font-semibold text-[var(--qh-ink)]"
+                      >
+                        例句 / 应用案例（选填）
+                      </label>
+                      <textarea
+                        id="fc-example"
+                        rows={2}
+                        value={formState.example}
+                        onChange={(e) =>
+                          setFormState((prev) => ({ ...prev, example: e.target.value }))
+                        }
+                        placeholder="英文真题例句或具体题目场景"
+                        className="w-full resize-none rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-2 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="fc-example-zh"
+                        className="block text-xs font-semibold text-[var(--qh-ink)]"
+                      >
+                        例句中文参考（选填）
+                      </label>
+                      <textarea
+                        id="fc-example-zh"
+                        rows={2}
+                        value={formState.exampleZh}
+                        onChange={(e) =>
+                          setFormState((prev) => ({ ...prev, exampleZh: e.target.value }))
+                        }
+                        placeholder="对应中文翻译或思路点拨"
+                        className="w-full resize-none rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-2 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {formError && (
+                    <div className="rounded-[10px] border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-3 py-2 text-xs font-medium text-[var(--qh-danger)]">
+                      {formError}
+                    </div>
+                  )}
+                </div>
+
+                {/* Modal Footer */}
+                <div className="flex items-center justify-end gap-2.5 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalOpen(false)}
+                    className="rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 py-2 text-xs font-semibold text-[var(--qh-ink-secondary)] transition hover:text-[var(--qh-ink)]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-[9px] bg-[var(--qh-accent)] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)]"
+                  >
+                    <Check size={14} weight="bold" />
+                    保存并加入 FSRS 队列
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};

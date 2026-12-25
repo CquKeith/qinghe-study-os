@@ -94,6 +94,7 @@ function renderPassageSnippetParagraph(
 export function ExamLockOverlay() {
   const {
     state,
+    theme,
     platform,
     examLock,
     isGrading,
@@ -103,6 +104,8 @@ export function ExamLockOverlay() {
     unlockExamLock,
     emergencyEscapeLock,
   } = useStudyStore();
+
+  const isDark = theme === 'dark';
 
   const isMac = platform === 'darwin';
   const pasteShortcut = isMac ? '⌘V' : 'Ctrl+V';
@@ -398,8 +401,14 @@ export function ExamLockOverlay() {
       aria-modal="true"
       aria-label="Lv.3 随堂考锁屏考场"
     >
-      {/* Crisp Single-Row Deep-Pine Top Status Strip (#14241E) */}
-      <header className="shrink-0 bg-[#14241E] px-6 py-3.5 text-white shadow-sm">
+      {/* Crisp Single-Row Deep-Pine Top Status Strip (Light & Dark Forest Safe) */}
+      <header
+        className={`shrink-0 px-6 py-3.5 shadow-sm ${
+          isDark
+            ? 'border-b border-[#273C33] bg-[#08100D] text-[#EBF3EF]'
+            : 'bg-[#14241E] text-white'
+        }`}
+      >
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#C43131] px-3 py-1 text-xs font-semibold text-white">
@@ -569,7 +578,9 @@ export function ExamLockOverlay() {
                       <span
                         className={`font-mono-num inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold text-white ${
                           !isCompleted
-                            ? 'bg-[#14241E]'
+                            ? isDark
+                              ? 'bg-[#2EA87B]'
+                              : 'bg-[#14241E]'
                             : isCorrect
                               ? 'bg-[#1B7F5C]'
                               : 'bg-[#C43131]'
@@ -637,7 +648,7 @@ export function ExamLockOverlay() {
                     </div>
                   )}
 
-                  <div className="mt-3 text-sm font-semibold leading-relaxed text-[#14241E]">
+                  <div className="mt-3 overflow-x-auto text-sm font-semibold leading-relaxed text-[#14241E]">
                     <MathText text={q.prompt} />
                   </div>
 
@@ -668,7 +679,7 @@ export function ExamLockOverlay() {
                                 className={`flex w-full items-start gap-3 rounded-[10px] border p-3 text-left text-sm transition active:scale-[0.995] ${
                                   selected
                                     ? 'border-[#1B7F5C] bg-[#E7F4EE]/70 ring-1 ring-[#1B7F5C]/20'
-                                    : 'border-[#DCE5DF] bg-[#F7F9F7]/40 hover:border-[#B9DEC9] hover:bg-white'
+                                    : 'border-[#DCE5DF] bg-[#F7F9F7] hover:border-[#B9DEC9] hover:bg-white'
                                 }`}
                               >
                                 <span
@@ -684,7 +695,7 @@ export function ExamLockOverlay() {
                                     letter
                                   )}
                                 </span>
-                                <span className="leading-relaxed text-[#14241E]">
+                                <span className="min-w-0 flex-1 overflow-x-auto leading-relaxed text-[#14241E]">
                                   <MathText text={body} />
                                 </span>
                               </button>
@@ -784,7 +795,7 @@ export function ExamLockOverlay() {
                             />
                           </div>
                         </div>
-                        <div className="rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE]/50 p-3 text-xs">
+                        <div className="rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE]/55 p-3 text-xs">
                           <span className="font-semibold text-[#1B7F5C]">
                             正确答案：
                           </span>
@@ -914,7 +925,7 @@ export function ExamLockOverlay() {
               <button
                 type="button"
                 onClick={() => setEscapePanelOpen(false)}
-                className="rounded-[8px] p-1.5 text-[#52665E] transition hover:bg-white/70 hover:text-[#14241E]"
+                className="rounded-[8px] p-1.5 text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E]"
                 aria-label="关闭紧急逃生面板"
               >
                 <X size={16} />
