@@ -1,0 +1,1602 @@
+import { execFile } from 'node:child_process';
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { app, BrowserWindow, Notification, shell } from 'electron';
+import type {
+  ActiveWindowInfo,
+  EnforceFocusAction,
+  MonitorEventPayload,
+  SupervisionConfig,
+  WindowClassification,
+} from '../src/types/index';
+
+interface RawActiveWindow {
+  appName: string;
+  windowTitle: string;
+  pid?: number;
+  bundleId?: string;
+  url?: string;
+  processPath?: string;
+  timestamp: number;
+}
+
+interface WinAppRuleAlias {
+  processes?: string[];
+  titleKeywords?: string[];
+}
+
+export const HOSTS_START_MARKER = '# >>> QINGHE_STUDY_OS_BLOCK_START';
+export const HOSTS_END_MARKER = '# <<< QINGHE_STUDY_OS_BLOCK_END';
+
+const LEGACY_HOSTS_START_MARKER = '# >>> QINGHE-STUDY-OS-FOCUS-BLOCK-START >>>';
+const LEGACY_HOSTS_END_MARKER = '# <<< QINGHE-STUDY-OS-FOCUS-BLOCK-END <<<';
+
+const VALID_DOMAIN_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+const WIN32_POLL_INTERVAL_MS = 3000;
+const DEFAULT_POLL_INTERVAL_MS = 3000;
+
+export const DEFAULT_WIN11_HOSTS_DOMAINS: string[] = [
+  'bilibili.com',
+  'douyin.com',
+  'kuaishou.com',
+  'weibo.com',
+  'xiaohongshu.com',
+  'zhihu.com',
+  'tieba.baidu.com',
+  'huya.com',
+  'douyu.com',
+  'store.steampowered.com',
+];
+
+const DOMAIN_KEYWORD_ALIASES: Record<string, string[]> = {
+  'bilibili.com': ['bilibili', '哔哩哔哩', 'b站'],
+  'douyin.com': ['douyin', '抖音'],
+  'kuaishou.com': ['kuaishou', '快手'],
+  'tiktok.com': ['tiktok'],
+  'weibo.com': ['weibo', '微博'],
+  'xiaohongshu.com': ['xiaohongshu', '小红书'],
+  'youtube.com': ['youtube'],
+  'iqiyi.com': ['iqiyi', '爱奇艺'],
+  'youku.com': ['youku', '优酷'],
+  'v.qq.com': ['腾讯视频', 'v.qq.com'],
+  'huya.com': ['huya', '虎牙', '虎牙直播'],
+  'douyu.com': ['douyu', '斗鱼', '斗鱼直播'],
+  'twitch.tv': ['twitch'],
+  'tieba.baidu.com': ['贴吧', '百度贴吧', 'tieba'],
+  'nga.cn': ['nga'],
+  'zhihu.com': ['知乎', 'zhihu'],
+  'taobao.com': ['淘宝', 'taobao'],
+  'jd.com': ['京东', 'jd.com'],
+  '4399.com': ['4399'],
+  'store.steampowered.com': ['steam', 'steamcommunity'],
+  'channels.weixin.qq.com': ['视频号', '微信视频号', 'wechatchannels'],
+};
+
+// Cross-platform (Win11 + macOS) process, bundleId & window-title aliases for game & entertainment classification
+const BILIBILI_ALIAS: WinAppRuleAlias = {
+  processes: ['bilibili', 'bilibilidesktop', '哔哩哔哩', 'com.bilibili.bilibili'],
+  titleKeywords: ['哔哩哔哩', 'bilibili', 'b站'],
+};
+const DOUYIN_ALIAS: WinAppRuleAlias = {
+  processes: ['douyin', 'douyin_desktop', 'douyinlive', '抖音', 'com.bytedance.douyin'],
+  titleKeywords: ['抖音', 'douyin'],
+};
+const KUAISHOU_ALIAS: WinAppRuleAlias = {
+  processes: ['kuaishou', 'kwai', 'kuaishou_desktop', '快手'],
+  titleKeywords: ['快手', 'kuaishou'],
+};
+const WEIBO_ALIAS: WinAppRuleAlias = {
+  processes: ['weibo', '微博', 'com.sina.weibo'],
+  titleKeywords: ['微博', 'weibo'],
+};
+const XIAOHONGSHU_ALIAS: WinAppRuleAlias = {
+  processes: ['xiaohongshu', 'xhs', '小红书', 'com.xingin.discover'],
+  titleKeywords: ['小红书', 'xiaohongshu'],
+};
+const ZHIHU_ALIAS: WinAppRuleAlias = {
+  processes: ['zhihu', '知乎'],
+  titleKeywords: ['知乎', 'zhihu'],
+};
+const TIEBA_ALIAS: WinAppRuleAlias = {
+  processes: ['tieba'],
+  titleKeywords: ['百度贴吧', '贴吧', 'tieba'],
+};
+const HUYA_ALIAS: WinAppRuleAlias = {
+  processes: ['huya', 'huyaclient', 'hymini'],
+  titleKeywords: ['虎牙直播', '虎牙', 'huya'],
+};
+const DOUYU_ALIAS: WinAppRuleAlias = {
+  processes: ['douyu', 'douyuclient'],
+  titleKeywords: ['斗鱼直播', '斗鱼', 'douyu'],
+};
+const YOUTUBE_ALIAS: WinAppRuleAlias = {
+  processes: ['youtube', 'youtube music'],
+  titleKeywords: ['youtube'],
+};
+const LEAGUE_ALIAS: WinAppRuleAlias = {
+  processes: [
+    'leagueclient',
+    'leagueclientux',
+    'leagueclientuxrender',
+    'league of legends',
+  ],
+  titleKeywords: ['league of legends', '英雄联盟'],
+};
+const YUANSHEN_ALIAS: WinAppRuleAlias = {
+  processes: [
+    'yuanshen',
+    'genshinimpact',
+    'hyp',
+    'starrail',
+    'zenlesszonezero',
+  ],
+  titleKeywords: ['原神', 'genshin impact', '崩坏：星穹铁道'],
+};
+const WECHAT_CHANNELS_ALIAS: WinAppRuleAlias = {
+  processes: ['wechatchannels'],
+  titleKeywords: ['微信视频号', '视频号', 'wechat channels'],
+};
+
+const WIN11_APP_RULE_ALIASES: Record<string, WinAppRuleAlias> = {
+  steam: {
+    processes: [
+      'steam',
+      'steam_osx',
+      'steamwebhelper',
+      'gameoverlayui',
+      'steamservice',
+      'com.valvesoftware.steam',
+    ],
+    titleKeywords: ['steam'],
+  },
+  wegame: {
+    processes: ['wegame', 'tgp_daemon', 'rail', 'wegame_launcher'],
+    titleKeywords: ['wegame', '腾讯游戏'],
+  },
+  leagueclient: LEAGUE_ALIAS,
+  '英雄联盟': LEAGUE_ALIAS,
+  valorant: {
+    processes: [
+      'valorant',
+      'valorant-win64-shipping',
+      'riotclientux',
+      'riotclientservices',
+    ],
+    titleKeywords: ['valorant', '无畏契约'],
+  },
+  yuanshen: YUANSHEN_ALIAS,
+  '原神': YUANSHEN_ALIAS,
+  bilibili: BILIBILI_ALIAS,
+  '哔哩哔哩': BILIBILI_ALIAS,
+  douyin: DOUYIN_ALIAS,
+  '抖音': DOUYIN_ALIAS,
+  kuaishou: KUAISHOU_ALIAS,
+  '快手': KUAISHOU_ALIAS,
+  weibo: WEIBO_ALIAS,
+  '微博': WEIBO_ALIAS,
+  xiaohongshu: XIAOHONGSHU_ALIAS,
+  '小红书': XIAOHONGSHU_ALIAS,
+  youtube: YOUTUBE_ALIAS,
+  zhihu: ZHIHU_ALIAS,
+  '知乎': ZHIHU_ALIAS,
+  tieba: TIEBA_ALIAS,
+  '贴吧': TIEBA_ALIAS,
+  huya: HUYA_ALIAS,
+  '虎牙': HUYA_ALIAS,
+  douyu: DOUYU_ALIAS,
+  '斗鱼': DOUYU_ALIAS,
+  wechatchannels: WECHAT_CHANNELS_ALIAS,
+  '微信视频号': WECHAT_CHANNELS_ALIAS,
+};
+
+// Strict system & self-process safety allowlist: NEVER minimize or kill these.
+const PROTECTED_PROCESSES = new Set([
+  'explorer',
+  'system',
+  'idle',
+  'svchost',
+  'csrss',
+  'wininit',
+  'winlogon',
+  'lsass',
+  'services',
+  'smss',
+  'dwm',
+  'taskmgr',
+  'taskhostw',
+  'sihost',
+  'ctfmon',
+  'fontdrvhost',
+  'searchhost',
+  'shellexperiencehost',
+  'startmenuexperiencehost',
+  'applicationframehost',
+  'runtimebroker',
+  'conhost',
+  'cmd',
+  'powershell',
+  'pwsh',
+  'windowsterminal',
+  'openconsole',
+  'finder',
+  'windowserver',
+  'loginwindow',
+  'dock',
+  'systemuiserver',
+  'controlcenter',
+  'notificationcenter',
+  'spotlight',
+  'screencaptureui',
+  'coreautha',
+  'securityagent',
+  'universalcontrol',
+  'electron',
+  'qinghe',
+  'qinghe-study-os',
+  'qinghe studyos',
+  '青禾学律',
+  '青禾学律 qinghe studyos',
+]);
+
+// Browsers & study tools that may hold active study tabs or unsaved notes:
+// close_app MUST NEVER terminate them; safely degrade to minimize_app instead.
+const NON_KILLABLE_BROWSER_OR_STUDY_PROCESSES = new Set([
+  'chrome',
+  'google chrome',
+  'msedge',
+  'microsoft edge',
+  'firefox',
+  'brave',
+  'brave browser',
+  'opera',
+  'vivaldi',
+  'arc',
+  'safari',
+  '360chrome',
+  '360se',
+  'qqbrowser',
+  'quark',
+  'sogouexplorer',
+  'browser',
+  'wechat',
+  '微信',
+  'qq',
+  'dingtalk',
+  'feishu',
+  'lark',
+  'wps',
+  'wps office',
+  'winword',
+  'microsoft word',
+  'excel',
+  'microsoft excel',
+  'powerpnt',
+  'microsoft powerpoint',
+  'acrobat',
+  'foxitpdfreader',
+  'preview',
+  'notes',
+  'books',
+  'pages',
+  'numbers',
+  'keynote',
+  'zotero',
+  'obsidian',
+  'notion',
+  'anki',
+  'onenote',
+  'typora',
+  'code',
+  'visual studio code',
+  'terminal',
+  'iterm2',
+  'node',
+  'devenv',
+  'idea64',
+  'pycharm64',
+]);
+
+// Explicit standalone game & distraction clients eligible for hard close_app on Win11
+const STANDALONE_TERMINATABLE_PROCESSES = new Set([
+  'steam',
+  'steamwebhelper',
+  'gameoverlayui',
+  'wegame',
+  'tgp_daemon',
+  'wegame_launcher',
+  'leagueclient',
+  'leagueclientux',
+  'leagueclientuxrender',
+  'league of legends',
+  'valorant',
+  'valorant-win64-shipping',
+  'riotclientux',
+  'yuanshen',
+  'genshinimpact',
+  'starrail',
+  'zenlesszonezero',
+  'hyp',
+  'bilibilidesktop',
+  'douyin',
+  'douyin_desktop',
+  'douyinlive',
+  'kuaishou',
+  'kuaishou_desktop',
+  'huyaclient',
+  'douyuclient',
+  'epicgameslauncher',
+  'battle.net',
+  'cs2',
+  'dota2',
+  'tslgame',
+  'pubg',
+  'minecraft',
+]);
+
+function execFileAsync(
+  file: string,
+  args: string[],
+  timeoutMs = 3000
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      file,
+      args,
+      {
+        timeout: timeoutMs,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
+      }
+    );
+  });
+}
+
+function encodePowerShellCommand(script: string): string {
+  return Buffer.from(script, 'utf16le').toString('base64');
+}
+
+const WIN32_FOREGROUND_PS = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = 'SilentlyContinue'
+if (-not ("QingHeWin32" -as [type])) {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class QingHeWin32 {
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+}
+"@
+}
+$hwnd = [QingHeWin32]::GetForegroundWindow()
+if ($hwnd -eq [IntPtr]::Zero) {
+  Write-Output '{"appName":"","windowTitle":"","pid":0,"processPath":""}'
+  exit 0
+}
+$len = [QingHeWin32]::GetWindowTextLength($hwnd)
+$sb = New-Object System.Text.StringBuilder ([Math]::Max($len + 2, 256))
+[void][QingHeWin32]::GetWindowText($hwnd, $sb, $sb.Capacity)
+$title = $sb.ToString()
+[uint32]$procId = 0
+[void][QingHeWin32]::GetWindowThreadProcessId($hwnd, [ref]$procId)
+$appName = ''
+$procPath = ''
+if ($procId -gt 0) {
+  $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+  if ($proc) {
+    $appName = $proc.ProcessName
+    try { $procPath = $proc.MainModule.FileName } catch { $procPath = '' }
+  }
+}
+$obj = [PSCustomObject]@{
+  appName = $appName
+  windowTitle = $title
+  pid = [int]$procId
+  processPath = $procPath
+}
+$obj | ConvertTo-Json -Compress
+`.trim();
+
+const WIN32_FOREGROUND_ENCODED = encodePowerShellCommand(WIN32_FOREGROUND_PS);
+
+const DARWIN_FOREGROUND_APPLESCRIPT = `
+set appName to ""
+set bundleId to ""
+set procPid to 0
+set winTitle to ""
+tell application "System Events"
+  set frontProc to first application process whose frontmost is true
+  try
+    set appName to name of frontProc
+  end try
+  try
+    set bundleId to bundle identifier of frontProc
+  end try
+  try
+    set procPid to unix id of frontProc
+  end try
+  try
+    if (count of windows of frontProc) > 0 then
+      set winTitle to name of front window of frontProc
+    end if
+  on error
+    set winTitle to ""
+  end try
+end tell
+return appName & linefeed & bundleId & linefeed & (procPid as string) & linefeed & winTitle
+`.trim();
+
+function buildDarwinBrowserTabScript(browserAppName: string): string {
+  if (browserAppName === 'Safari') {
+    return `
+set tabTitle to ""
+set tabUrl to ""
+try
+  tell application "Safari"
+    if (count of windows) > 0 then
+      try
+        set tabTitle to name of current tab of front window
+      end try
+      try
+        set tabUrl to URL of current tab of front window
+      end try
+    end if
+  end tell
+end try
+return tabTitle & linefeed & tabUrl
+`.trim();
+  }
+
+  // Chromium-family & Arc share active tab title/URL AppleScript dictionary
+  return `
+set tabTitle to ""
+set tabUrl to ""
+try
+  tell application "${browserAppName}"
+    if (count of windows) > 0 then
+      try
+        set tabTitle to title of active tab of front window
+      end try
+      try
+        set tabUrl to URL of active tab of front window
+      end try
+    end if
+  end tell
+end try
+return tabTitle & linefeed & tabUrl
+`.trim();
+}
+
+function resolveDarwinSupportedBrowser(
+  appName: string,
+  bundleId?: string
+): string | null {
+  const lowerName = appName.trim().toLowerCase();
+  const lowerBundle = (bundleId ?? '').trim().toLowerCase();
+
+  if (lowerName === 'google chrome' || lowerBundle === 'com.google.chrome') {
+    return 'Google Chrome';
+  }
+  if (lowerName === 'safari' || lowerBundle === 'com.apple.safari') {
+    return 'Safari';
+  }
+  if (lowerName === 'arc' || lowerBundle === 'company.thebrowser.browser') {
+    return 'Arc';
+  }
+  if (lowerName === 'microsoft edge' || lowerBundle === 'com.microsoft.edgemac') {
+    return 'Microsoft Edge';
+  }
+  if (lowerName === 'brave browser' || lowerBundle === 'com.brave.browser') {
+    return 'Brave Browser';
+  }
+  return null;
+}
+
+async function queryDarwinActiveBrowserTab(
+  appName: string,
+  bundleId?: string
+): Promise<{ title: string; url: string } | null> {
+  const supportedBrowser = resolveDarwinSupportedBrowser(appName, bundleId);
+  if (!supportedBrowser) return null;
+
+  try {
+    const script = buildDarwinBrowserTabScript(supportedBrowser);
+    const { stdout } = await execFileAsync('osascript', ['-e', script], 1200);
+    const lines = stdout.replace(/\r/g, '').split('\n');
+    const title = (lines[0] ?? '').trim();
+    const url = (lines[1] ?? '').trim();
+    if (!title && !url) return null;
+    return { title, url };
+  } catch {
+    // Never fail or spam errors if macOS Automation permission is not granted yet
+    return null;
+  }
+}
+
+export async function queryRawActiveWindow(): Promise<RawActiveWindow | null> {
+  const now = Date.now();
+
+  if (process.platform === 'win32') {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-EncodedCommand',
+        WIN32_FOREGROUND_ENCODED,
+      ],
+      3500
+    );
+    const trimmed = stdout.trim();
+    if (!trimmed) return null;
+    const parsed = JSON.parse(trimmed) as {
+      appName?: string;
+      windowTitle?: string;
+      pid?: number;
+      processPath?: string;
+    };
+    const appName = (parsed.appName ?? '').trim();
+    const windowTitle = (parsed.windowTitle ?? '').trim();
+    if (!appName && !windowTitle) return null;
+    return {
+      appName: appName || 'Unknown',
+      windowTitle,
+      pid: typeof parsed.pid === 'number' && parsed.pid > 0 ? parsed.pid : undefined,
+      processPath: parsed.processPath ? parsed.processPath.trim() : undefined,
+      timestamp: now,
+    };
+  }
+
+  if (process.platform === 'darwin') {
+    const { stdout } = await execFileAsync(
+      'osascript',
+      ['-e', DARWIN_FOREGROUND_APPLESCRIPT],
+      2500
+    );
+    const lines = stdout.replace(/\r/g, '').split('\n');
+    const appName = (lines[0] ?? '').trim();
+    const bundleId = (lines[1] ?? '').trim() || undefined;
+    const pidParsed = Number.parseInt((lines[2] ?? '').trim(), 10);
+    let windowTitle = lines.slice(3).join(' ').trim();
+    let url: string | undefined;
+
+    if (appName) {
+      const browserTab = await queryDarwinActiveBrowserTab(appName, bundleId);
+      if (browserTab) {
+        if (browserTab.url) {
+          url = browserTab.url;
+        }
+        if (browserTab.title) {
+          if (!windowTitle) {
+            windowTitle = browserTab.title;
+          } else if (
+            !windowTitle.toLowerCase().includes(browserTab.title.toLowerCase())
+          ) {
+            windowTitle = `${browserTab.title} — ${windowTitle}`;
+          }
+        }
+      }
+    }
+
+    if (!appName && !windowTitle) return null;
+    return {
+      appName: appName || 'Unknown',
+      windowTitle,
+      bundleId,
+      url,
+      pid: Number.isFinite(pidParsed) && pidParsed > 0 ? pidParsed : undefined,
+      timestamp: now,
+    };
+  }
+
+  return null;
+}
+
+function normalizeToken(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function normalizeProcessName(appName?: string): string {
+  return normalizeToken(appName ?? '').replace(/\.exe$/i, '');
+}
+
+function isSelfPid(pid?: number): boolean {
+  return (
+    typeof pid === 'number' &&
+    (pid <= 4 || pid === process.pid || pid === process.ppid)
+  );
+}
+
+function isSelfWindow(raw: RawActiveWindow): boolean {
+  if (typeof raw.pid === 'number' && raw.pid === process.pid) {
+    return true;
+  }
+
+  const haystack = [
+    raw.appName,
+    raw.windowTitle,
+    raw.bundleId ?? '',
+    raw.processPath ?? '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  return (
+    haystack.includes('qinghe') ||
+    haystack.includes('青禾学律') ||
+    haystack.includes('com.qinghe.studyos')
+  );
+}
+
+function getDomainMatchTokens(domainEntry: string): string[] {
+  const clean = normalizeToken(domainEntry)
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .split('/')[0];
+  if (!clean) return [];
+
+  const tokens = new Set<string>([clean]);
+  const rootLabel = clean.split('.')[0];
+  if (rootLabel && rootLabel.length >= 3) {
+    tokens.add(rootLabel);
+  }
+  const aliases = DOMAIN_KEYWORD_ALIASES[clean];
+  if (aliases) {
+    for (const alias of aliases) {
+      tokens.add(alias.toLowerCase());
+    }
+  }
+  return Array.from(tokens);
+}
+
+function matchesAppRule(
+  appRule: string,
+  appNameBase: string,
+  titleLower: string,
+  pathLower: string,
+  bundleLower: string
+): boolean {
+  const rule = normalizeToken(appRule);
+  if (!rule) return false;
+  const ruleBase = rule.replace(/\.exe$/i, '');
+
+  // Special handling for WeChat Channels (微信视频号): runs inside WeChatAppEx / WeChat
+  // so only match when title explicitly indicates Video Channels / Live / Mini-Game, never normal chat.
+  if (ruleBase === 'wechatchannels' || ruleBase === '微信视频号' || ruleBase === '视频号') {
+    const isWeChatHost =
+      appNameBase === 'wechatappex' ||
+      appNameBase === 'wechat' ||
+      appNameBase === '微信' ||
+      bundleLower.includes('xinwechat');
+    const channelTitleHit =
+      titleLower.includes('视频号') ||
+      titleLower.includes('wechat channels') ||
+      (isWeChatHost &&
+        (titleLower.includes('直播') ||
+          titleLower.includes('channels') ||
+          titleLower.includes('小游戏')));
+    return appNameBase === 'wechatchannels' || channelTitleHit;
+  }
+
+  if (
+    appNameBase === rule ||
+    appNameBase === ruleBase ||
+    appNameBase.includes(ruleBase) ||
+    pathLower.includes(ruleBase) ||
+    bundleLower.includes(ruleBase) ||
+    (ruleBase.length >= 3 && titleLower.includes(ruleBase))
+  ) {
+    return true;
+  }
+
+  const alias = WIN11_APP_RULE_ALIASES[ruleBase];
+  if (!alias) return false;
+
+  if (alias.processes) {
+    for (const procToken of alias.processes) {
+      if (
+        appNameBase === procToken ||
+        appNameBase.includes(procToken) ||
+        pathLower.includes(procToken) ||
+        bundleLower.includes(procToken)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  if (alias.titleKeywords) {
+    for (const kw of alias.titleKeywords) {
+      if (kw && titleLower.includes(kw)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+export function classifyActiveWindow(
+  raw: RawActiveWindow,
+  config: SupervisionConfig | null
+): ActiveWindowInfo {
+  if (isSelfWindow(raw)) {
+    return {
+      ...raw,
+      classification: 'whitelist',
+      matchedRule: 'self:qinghe',
+    };
+  }
+
+  if (!config) {
+    return {
+      ...raw,
+      classification: 'neutral',
+    };
+  }
+
+  const appNameBase = normalizeProcessName(raw.appName);
+  const titleLower = normalizeToken(raw.windowTitle);
+  const urlLower = normalizeToken(raw.url ?? '');
+  const pathLower = normalizeToken(raw.processPath ?? '');
+  const bundleLower = normalizeToken(raw.bundleId ?? '');
+  const titleAndUrl = `${titleLower} ${urlLower}`;
+
+  // 1. Check blacklisted domains first (catches Bilibili/Douyin/Kuaishou/Zhihu/Tieba inside whitelisted browsers)
+  for (const domain of config.blacklistDomains ?? []) {
+    const tokens = getDomainMatchTokens(domain);
+    for (const token of tokens) {
+      if (token && titleAndUrl.includes(token)) {
+        return {
+          ...raw,
+          classification: 'blacklist',
+          matchedRule: `domain:${domain}`,
+        };
+      }
+    }
+  }
+
+  // 2. Check blacklisted game & entertainment applications (Win11 + macOS process/bundleId/title/url aliases)
+  for (const appRule of config.blacklistApps ?? []) {
+    if (matchesAppRule(appRule, appNameBase, titleAndUrl, pathLower, bundleLower)) {
+      return {
+        ...raw,
+        classification: 'blacklist',
+        matchedRule: `app:${appRule}`,
+      };
+    }
+  }
+
+  // 3. Check whitelisted study applications
+  for (const whiteRule of config.whitelistApps ?? []) {
+    const rule = normalizeToken(whiteRule);
+    if (!rule) continue;
+    const ruleBase = rule.replace(/\.exe$/i, '');
+    if (
+      appNameBase === rule ||
+      appNameBase === ruleBase ||
+      appNameBase.includes(ruleBase) ||
+      pathLower.includes(ruleBase) ||
+      bundleLower.includes(ruleBase)
+    ) {
+      return {
+        ...raw,
+        classification: 'whitelist',
+        matchedRule: `whitelist:${whiteRule}`,
+      };
+    }
+  }
+
+  const classification: WindowClassification = 'neutral';
+  return {
+    ...raw,
+    classification,
+  };
+}
+
+function isProtectedProcess(appName?: string): boolean {
+  if (!appName) return false;
+  const clean = normalizeProcessName(appName);
+  if (!clean) return true;
+  if (PROTECTED_PROCESSES.has(clean)) return true;
+  return (
+    clean.includes('qinghe') ||
+    clean.includes('青禾') ||
+    clean.includes('electron')
+  );
+}
+
+function isNonKillableBrowserOrStudyProcess(appName?: string): boolean {
+  if (!appName) return false;
+  const clean = normalizeProcessName(appName);
+  if (!clean) return true;
+  return NON_KILLABLE_BROWSER_OR_STUDY_PROCESSES.has(clean);
+}
+
+function isExplicitStandaloneDistractionProcess(appName?: string): boolean {
+  if (!appName) return false;
+  const clean = normalizeProcessName(appName);
+  if (!clean) return false;
+  if (STANDALONE_TERMINATABLE_PROCESSES.has(clean)) return true;
+  // Also allow matching known Win11 game/entertainment alias process tokens
+  for (const alias of Object.values(WIN11_APP_RULE_ALIASES)) {
+    if (alias.processes?.some((proc) => clean === proc || clean.includes(proc))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeWindowsProcessName(appName: string): string {
+  return appName.replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5 ]/g, '').trim();
+}
+
+async function minimizeWin32Process(
+  targetPid: number,
+  safeName: string
+): Promise<void> {
+  const escapedName = safeName.replace(/'/g, "''");
+  const ps = `
+$ErrorActionPreference = 'SilentlyContinue'
+if (-not ("QingHeWin32Act" -as [type])) {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class QingHeWin32Act {
+  [DllImport("user32.dll")]
+  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")]
+  public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+}
+"@
+}
+$SW_MINIMIZE = 6
+$fgHwnd = [QingHeWin32Act]::GetForegroundWindow()
+[uint32]$fgPid = 0
+if ($fgHwnd -ne [IntPtr]::Zero) {
+  [void][QingHeWin32Act]::GetWindowThreadProcessId($fgHwnd, [ref]$fgPid)
+}
+$procs = @()
+if (${targetPid} -gt 4) {
+  $p = Get-Process -Id ${targetPid} -ErrorAction SilentlyContinue
+  if ($p) { $procs += $p }
+} elseif ('${escapedName}' -ne '') {
+  $procs = Get-Process -Name '${escapedName}' -ErrorAction SilentlyContinue
+}
+foreach ($proc in $procs) {
+  if ($proc.Id -eq ${process.pid} -or $proc.Id -le 4) { continue }
+  if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
+    [void][QingHeWin32Act]::ShowWindow($proc.MainWindowHandle, $SW_MINIMIZE)
+    [void][QingHeWin32Act]::ShowWindowAsync($proc.MainWindowHandle, $SW_MINIMIZE)
+  }
+  if ($fgHwnd -ne [IntPtr]::Zero -and [int]$fgPid -eq $proc.Id) {
+    [void][QingHeWin32Act]::ShowWindow($fgHwnd, $SW_MINIMIZE)
+  }
+}
+`.trim();
+
+  await execFileAsync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-EncodedCommand',
+      encodePowerShellCommand(ps),
+    ],
+    3500
+  );
+}
+
+export async function enforceFocusActionOnSystem(
+  action: EnforceFocusAction,
+  mainWindow: BrowserWindow | null
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    switch (action.type) {
+      case 'bring_to_front': {
+        if (process.platform === 'darwin') {
+          try {
+            app.focus({ steal: true });
+          } catch {
+            // ignore focus steal failure
+          }
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) {
+            mainWindow.restore();
+          }
+          mainWindow.show();
+          mainWindow.focus();
+          mainWindow.moveTop();
+        }
+        if ((action.title || action.body) && Notification.isSupported()) {
+          const notification = new Notification({
+            title: action.title || '青禾学律 · 专注督学提醒',
+            body: action.body || '已将学习窗口拉回前台。',
+            silent: false,
+          });
+          notification.show();
+        }
+        return { ok: true };
+      }
+
+      case 'sound_alert': {
+        shell.beep();
+        return { ok: true };
+      }
+
+      case 'notify': {
+        if (Notification.isSupported()) {
+          const notification = new Notification({
+            title: action.title || '青禾学律 · 专注督学提醒',
+            body: action.body || '检测到你偏离当前学习任务，请尽快回到学习窗口。',
+            silent: false,
+          });
+          notification.on('click', () => {
+            if (process.platform === 'darwin') {
+              try {
+                app.focus({ steal: true });
+              } catch {
+                // ignore focus steal failure
+              }
+            }
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              if (mainWindow.isMinimized()) mainWindow.restore();
+              mainWindow.show();
+              mainWindow.focus();
+              mainWindow.moveTop();
+            }
+          });
+          notification.show();
+        }
+        return { ok: true };
+      }
+
+      case 'minimize_app': {
+        if (isSelfPid(action.pid) || isProtectedProcess(action.appName)) {
+          return {
+            ok: false,
+            error: 'Refused to minimize protected system or self process.',
+          };
+        }
+
+        if (process.platform === 'win32') {
+          const targetPid =
+            typeof action.pid === 'number' &&
+            Number.isInteger(action.pid) &&
+            action.pid > 4
+              ? action.pid
+              : 0;
+          const safeName = sanitizeWindowsProcessName(
+            (action.appName ?? '').replace(/\.exe$/i, '')
+          );
+          if (targetPid === 0 && !safeName) {
+            return { ok: false, error: 'Missing pid or appName for minimize_app.' };
+          }
+          await minimizeWin32Process(targetPid, safeName);
+          return { ok: true };
+        }
+
+        if (process.platform === 'darwin' && action.appName) {
+          const targetAppName = action.appName.replace(/[\r\n\0]/g, '').trim();
+          if (!targetAppName || isProtectedProcess(targetAppName)) {
+            return {
+              ok: false,
+              error: 'Refused to hide protected macOS system or self process.',
+            };
+          }
+          const hideScript = `
+on run argv
+  set targetApp to item 1 of argv
+  if targetApp is "" or targetApp is "Finder" or targetApp is "Electron" or targetApp is "Dock" or targetApp is "SystemUIServer" or targetApp is "ControlCenter" or targetApp is "loginwindow" or targetApp is "NotificationCenter" or targetApp is "Spotlight" then
+    return
+  end if
+  try
+    tell application "System Events"
+      if exists process targetApp then
+        set procRef to process targetApp
+        try
+          set procUnixId to unix id of procRef
+          if procUnixId is equal to ${process.pid} or procUnixId is equal to ${process.ppid} then return
+        end try
+        set visible of procRef to false
+      end if
+    end tell
+  end try
+end run
+`.trim();
+          await execFileAsync('osascript', ['-e', hideScript, targetAppName], 2500);
+          return { ok: true };
+        }
+
+        return { ok: true };
+      }
+
+      case 'close_app': {
+        if (isSelfPid(action.pid) || isProtectedProcess(action.appName)) {
+          return {
+            ok: false,
+            error: 'Refused to close protected system or self process.',
+          };
+        }
+
+        // Strict browser/study-tab protection: NEVER terminate browsers or study apps via Stop-Process.
+        // Safely fall back to minimizing the window and bringing QingHe to the front.
+        if (
+          isNonKillableBrowserOrStudyProcess(action.appName) ||
+          !isExplicitStandaloneDistractionProcess(action.appName)
+        ) {
+          const minimizeRes = await enforceFocusActionOnSystem(
+            {
+              type: 'minimize_app',
+              appName: action.appName,
+              pid: action.pid,
+            },
+            mainWindow
+          );
+          await enforceFocusActionOnSystem(
+            { type: 'bring_to_front' },
+            mainWindow
+          );
+          return minimizeRes;
+        }
+
+        if (process.platform === 'win32') {
+          const targetPid =
+            typeof action.pid === 'number' &&
+            Number.isInteger(action.pid) &&
+            action.pid > 4
+              ? action.pid
+              : 0;
+          const safeName = sanitizeWindowsProcessName(
+            (action.appName ?? '').replace(/\.exe$/i, '')
+          );
+          if (targetPid === 0 && !safeName) {
+            return { ok: false, error: 'Missing pid or appName for close_app.' };
+          }
+          const escapedName = safeName.replace(/'/g, "''");
+          const runtimeDenyList = Array.from(
+            new Set([
+              ...PROTECTED_PROCESSES,
+              ...NON_KILLABLE_BROWSER_OR_STUDY_PROCESSES,
+            ])
+          )
+            .map((name) => `'${name.replace(/'/g, "''")}'`)
+            .join(',');
+
+          const ps = `
+$ErrorActionPreference = 'SilentlyContinue'
+$selfPid = ${process.pid}
+$parentPid = ${process.ppid}
+$denyNames = @(${runtimeDenyList})
+$procs = @()
+if (${targetPid} -gt 4) {
+  $p = Get-Process -Id ${targetPid} -ErrorAction SilentlyContinue
+  if ($p) { $procs += $p }
+} elseif ('${escapedName}' -ne '') {
+  $procs = Get-Process -Name '${escapedName}' -ErrorAction SilentlyContinue
+}
+foreach ($proc in $procs) {
+  if ($proc.Id -le 4 -or $proc.Id -eq $selfPid -or $proc.Id -eq $parentPid) { continue }
+  $pname = ($proc.ProcessName + '').ToLowerInvariant()
+  if ($denyNames -contains $pname -or $pname -like '*qinghe*' -or $pname -like '*electron*') { continue }
+  $closed = $false
+  try { $closed = $proc.CloseMainWindow() } catch {}
+  if ($closed) {
+    Start-Sleep -Milliseconds 200
+  }
+  if (-not $proc.HasExited) {
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+  }
+}
+`.trim();
+          await execFileAsync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-ExecutionPolicy',
+              'Bypass',
+              '-EncodedCommand',
+              encodePowerShellCommand(ps),
+            ],
+            4000
+          );
+          return { ok: true };
+        }
+
+        if (process.platform === 'darwin' && action.appName) {
+          const targetAppName = action.appName.replace(/[\r\n\0]/g, '').trim();
+          if (!targetAppName || isProtectedProcess(targetAppName)) {
+            return {
+              ok: false,
+              error: 'Refused to close protected macOS system or self process.',
+            };
+          }
+          const quitScript = `
+on run argv
+  set targetApp to item 1 of argv
+  if targetApp is "" or targetApp is "Finder" or targetApp is "Electron" or targetApp is "Dock" then
+    return
+  end if
+  try
+    tell application targetApp to quit
+  end try
+end run
+`.trim();
+          await execFileAsync('osascript', ['-e', quitScript, targetAppName], 2500);
+          return { ok: true };
+        }
+
+        return { ok: true };
+      }
+
+      default:
+        return { ok: false, error: 'Unknown focus enforcement action.' };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: message };
+  }
+}
+
+// ============================================================================
+// Safe, Atomic Windows / macOS Hosts Blocker with Crash-Proof Cleanup
+// ============================================================================
+
+function getHostsFilePath(): string {
+  if (process.platform === 'win32') {
+    const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+    return path.join(systemRoot, 'System32', 'drivers', 'etc', 'hosts');
+  }
+  return '/etc/hosts';
+}
+
+function stripRangeByMarkers(
+  content: string,
+  startMarker: string,
+  endMarker: string
+): string {
+  let result = content;
+  while (true) {
+    const startIdx = result.indexOf(startMarker);
+    if (startIdx === -1) break;
+    const endIdx = result.indexOf(endMarker, startIdx + startMarker.length);
+    if (endIdx === -1) {
+      // Malformed/truncated marker block: trim from startMarker to EOF safely
+      result = result.slice(0, startIdx).replace(/\s+$/, '') + '\n';
+      break;
+    }
+    const before = result.slice(0, startIdx).replace(/\s+$/, '');
+    const after = result.slice(endIdx + endMarker.length).replace(/^\s+/, '');
+    if (!before) {
+      result = after ? `${after}\n` : '';
+    } else if (!after) {
+      result = `${before}\n`;
+    } else {
+      result = `${before}\n\n${after}\n`;
+    }
+  }
+  return result;
+}
+
+function stripMarkedHostsBlock(content: string): string {
+  let cleaned = stripRangeByMarkers(content, HOSTS_START_MARKER, HOSTS_END_MARKER);
+  cleaned = stripRangeByMarkers(
+    cleaned,
+    LEGACY_HOSTS_START_MARKER,
+    LEGACY_HOSTS_END_MARKER
+  );
+  return cleaned;
+}
+
+function containsQingHeHostsMarker(content: string): boolean {
+  return (
+    content.includes(HOSTS_START_MARKER) ||
+    content.includes(LEGACY_HOSTS_START_MARKER)
+  );
+}
+
+async function writeHostsAtomically(
+  hostsPath: string,
+  nextContent: string
+): Promise<void> {
+  const tempPath = `${hostsPath}.qinghe.tmp.${process.pid}.${Date.now()}`;
+  try {
+    await fs.writeFile(tempPath, nextContent, 'utf8');
+    try {
+      await fs.rename(tempPath, hostsPath);
+    } catch {
+      // Fallback when Windows Defender / OS handle prevents atomic rename on System32\drivers\etc\hosts
+      await fs.writeFile(hostsPath, nextContent, 'utf8');
+      await fs.unlink(tempPath).catch(() => undefined);
+    }
+  } catch (error) {
+    await fs.unlink(tempPath).catch(() => undefined);
+    throw error;
+  }
+}
+
+function flushDnsCacheBestEffort(): void {
+  if (process.platform === 'win32') {
+    void execFileAsync('ipconfig.exe', ['/flushdns'], 2000).catch(() => undefined);
+  } else if (process.platform === 'darwin') {
+    void execFileAsync('dscacheutil', ['-flushcache'], 2000).catch(() => undefined);
+  }
+}
+
+export async function applyHostsBlock(
+  domains: string[]
+): Promise<{
+  ok: boolean;
+  requiresAdmin?: boolean;
+  blockedCount?: number;
+  error?: string;
+}> {
+  const sourceList = domains.length > 0 ? domains : DEFAULT_WIN11_HOSTS_DOMAINS;
+  const validDomains = Array.from(
+    new Set(
+      sourceList
+        .map((d) =>
+          d
+            .trim()
+            .toLowerCase()
+            .replace(/^https?:\/\//, '')
+            .split('/')[0]
+        )
+        .filter((d) => VALID_DOMAIN_RE.test(d))
+    )
+  );
+
+  if (validDomains.length === 0) {
+    return { ok: true, blockedCount: 0 };
+  }
+
+  const hostsPath = getHostsFilePath();
+  try {
+    const current = await fs.readFile(hostsPath, 'utf8');
+    const cleaned = stripMarkedHostsBlock(current).trimEnd();
+    const lines: string[] = [HOSTS_START_MARKER];
+    for (const domain of validDomains) {
+      lines.push(`127.0.0.1 ${domain}`);
+      lines.push(`::1 ${domain}`);
+      if (!domain.startsWith('www.')) {
+        lines.push(`127.0.0.1 www.${domain}`);
+        lines.push(`::1 www.${domain}`);
+      }
+    }
+    lines.push(HOSTS_END_MARKER);
+    const eol = process.platform === 'win32' ? '\r\n' : '\n';
+    const nextContent = `${cleaned}${eol}${eol}${lines.join(eol)}${eol}`;
+    await writeHostsAtomically(hostsPath, nextContent);
+    flushDnsCacheBestEffort();
+    return { ok: true, blockedCount: validDomains.length };
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    const requiresAdmin = err.code === 'EACCES' || err.code === 'EPERM';
+    return {
+      ok: false,
+      requiresAdmin,
+      error: requiresAdmin
+        ? process.platform === 'win32'
+          ? '写入 Windows 系统 hosts 文件需要管理员权限。请右键青禾学律图标选择「以管理员身份运行」即可启用域名级屏蔽；当前已自动保持窗口级强自律监控。'
+          : '写入系统 /etc/hosts 文件需要管理员权限；当前已自动保持窗口级强自律监控。'
+        : err.message,
+    };
+  }
+}
+
+export async function restoreHostsFile(): Promise<{
+  ok: boolean;
+  restored?: boolean;
+  requiresAdmin?: boolean;
+  error?: string;
+}> {
+  const hostsPath = getHostsFilePath();
+  try {
+    const current = await fs.readFile(hostsPath, 'utf8');
+    if (!containsQingHeHostsMarker(current)) {
+      return { ok: true, restored: false };
+    }
+    const cleaned = stripMarkedHostsBlock(current);
+    await writeHostsAtomically(hostsPath, cleaned);
+    flushDnsCacheBestEffort();
+    return { ok: true, restored: true };
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    const requiresAdmin = err.code === 'EACCES' || err.code === 'EPERM';
+    return {
+      ok: false,
+      restored: false,
+      requiresAdmin,
+      error: requiresAdmin
+        ? '恢复系统 hosts 文件需要管理员权限，请右键「以管理员身份运行」青禾学律后自动恢复。'
+        : err.message,
+    };
+  }
+}
+
+export function restoreHostsFileSync(): boolean {
+  const hostsPath = getHostsFilePath();
+  try {
+    const current = fsSync.readFileSync(hostsPath, 'utf8');
+    if (!containsQingHeHostsMarker(current)) {
+      return true;
+    }
+    const cleaned = stripMarkedHostsBlock(current);
+    fsSync.writeFileSync(hostsPath, cleaned, 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ============================================================================
+// Study Monitor Engine (3s Win11 High-Intensity Polling)
+// ============================================================================
+
+export interface MonitorEngineCallbacks {
+  onEvent: (event: MonitorEventPayload) => void;
+  getMainWindow: () => BrowserWindow | null;
+}
+
+export class StudyMonitorEngine {
+  private config: SupervisionConfig | null = null;
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private inFlight = false;
+  private distractionSeconds = 0;
+  private lastTickAt = 0;
+  private wasDistracted = false;
+  private lastWarningAt = 0;
+  private limitTriggeredForStreak = false;
+  private examLockActive = false;
+  private errorReported = false;
+  private lastActiveWindow: ActiveWindowInfo | null = null;
+  private readonly callbacks: MonitorEngineCallbacks;
+
+  constructor(callbacks: MonitorEngineCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  public getConfig(): SupervisionConfig | null {
+    return this.config;
+  }
+
+  public getLastWindow(): ActiveWindowInfo | null {
+    return this.lastActiveWindow;
+  }
+
+  public setExamLockActive(active: boolean): void {
+    this.examLockActive = active;
+    if (!active) {
+      // Reset streak after user unlocks from exam lock
+      this.distractionSeconds = 0;
+      this.wasDistracted = false;
+      this.limitTriggeredForStreak = false;
+      this.lastWarningAt = 0;
+    }
+  }
+
+  public async getActiveWindow(): Promise<ActiveWindowInfo | null> {
+    try {
+      const raw = await queryRawActiveWindow();
+      if (!raw) return null;
+      const classified = classifyActiveWindow(raw, this.config);
+      this.lastActiveWindow = classified;
+      return classified;
+    } catch {
+      return null;
+    }
+  }
+
+  public start(config: SupervisionConfig): { ok: boolean; error?: string } {
+    this.config = { ...config };
+    this.errorReported = false;
+
+    if (!this.pollTimer) {
+      const intervalMs =
+        process.platform === 'win32'
+          ? WIN32_POLL_INTERVAL_MS
+          : DEFAULT_POLL_INTERVAL_MS;
+      this.lastTickAt = Date.now();
+      this.pollTimer = setInterval(() => {
+        void this.pollOnce();
+      }, intervalMs);
+      void this.pollOnce();
+    }
+
+    return { ok: true };
+  }
+
+  public stop(): { ok: boolean } {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.distractionSeconds = 0;
+    this.wasDistracted = false;
+    this.limitTriggeredForStreak = false;
+    this.lastWarningAt = 0;
+    this.lastTickAt = 0;
+    return { ok: true };
+  }
+
+  private async pollOnce(): Promise<void> {
+    if (this.inFlight || !this.config) return;
+    this.inFlight = true;
+
+    try {
+      const raw = await queryRawActiveWindow();
+      const now = Date.now();
+      const deltaSeconds =
+        this.lastTickAt > 0
+          ? Math.max(1, Math.min(6, Math.round((now - this.lastTickAt) / 1000)))
+          : 3;
+      this.lastTickAt = now;
+
+      if (!raw) {
+        return;
+      }
+
+      const activeWindow = classifyActiveWindow(raw, this.config);
+      this.lastActiveWindow = activeWindow;
+      const graceSeconds = Math.max(10, this.config.distractionGraceSeconds || 30);
+
+      if (this.examLockActive) {
+        this.callbacks.onEvent({
+          type: 'tick',
+          window: activeWindow,
+          distractionSeconds: 0,
+          graceSeconds,
+        });
+        return;
+      }
+
+      if (activeWindow.classification === 'blacklist') {
+        this.distractionSeconds += deltaSeconds;
+        this.wasDistracted = true;
+
+        if (this.distractionSeconds >= graceSeconds && !this.limitTriggeredForStreak) {
+          this.limitTriggeredForStreak = true;
+          const level = this.config.level;
+          const message =
+            level === 'exam_lock'
+              ? `检测到停留在分心窗口「${activeWindow.appName}」已达 ${this.distractionSeconds} 秒，触发随堂考锁屏！`
+              : level === 'focus'
+                ? `检测到分心窗口「${activeWindow.appName}」超时（${this.distractionSeconds} 秒），执行强专注干预！`
+                : `检测到在「${activeWindow.appName}」分心已达 ${this.distractionSeconds} 秒，请尽快返回学习。`;
+
+          this.callbacks.onEvent({
+            type: 'distraction_limit_reached',
+            window: activeWindow,
+            distractionSeconds: this.distractionSeconds,
+            graceSeconds,
+            message,
+          });
+
+          // Ensure immediate physical interruption on Win11 even if renderer is background-throttled
+          if (level === 'focus') {
+            if (this.config.enableSoundAlerts) {
+              await enforceFocusActionOnSystem(
+                { type: 'sound_alert' },
+                this.callbacks.getMainWindow()
+              );
+            }
+            if (this.config.enableAutoMinimize) {
+              await enforceFocusActionOnSystem(
+                {
+                  type: 'minimize_app',
+                  appName: activeWindow.appName,
+                  pid: activeWindow.pid,
+                },
+                this.callbacks.getMainWindow()
+              );
+            }
+            await enforceFocusActionOnSystem(
+              { type: 'bring_to_front' },
+              this.callbacks.getMainWindow()
+            );
+          }
+          return;
+        }
+
+        const remaining = Math.max(0, graceSeconds - this.distractionSeconds);
+        const shouldWarn =
+          this.lastWarningAt === 0 ||
+          now - this.lastWarningAt >= 12000 ||
+          (remaining > 0 && remaining <= 12 && now - this.lastWarningAt >= 5000);
+
+        if (shouldWarn && !this.limitTriggeredForStreak) {
+          this.lastWarningAt = now;
+          this.callbacks.onEvent({
+            type: 'distraction_warning',
+            window: activeWindow,
+            distractionSeconds: this.distractionSeconds,
+            graceSeconds,
+            message: `正在浏览分心窗口「${activeWindow.appName}」，还有 ${remaining} 秒将触发督学干预。`,
+          });
+          return;
+        }
+
+        this.callbacks.onEvent({
+          type: 'tick',
+          window: activeWindow,
+          distractionSeconds: this.distractionSeconds,
+          graceSeconds,
+        });
+        return;
+      }
+
+      if (this.wasDistracted) {
+        this.distractionSeconds = 0;
+        this.wasDistracted = false;
+        this.limitTriggeredForStreak = false;
+        this.lastWarningAt = 0;
+
+        this.callbacks.onEvent({
+          type: 'focus_restored',
+          window: activeWindow,
+          distractionSeconds: 0,
+          graceSeconds,
+          message: `已返回学习环境（${activeWindow.appName}），专注计时继续。`,
+        });
+        return;
+      }
+
+      this.callbacks.onEvent({
+        type: 'tick',
+        window: activeWindow,
+        distractionSeconds: 0,
+        graceSeconds,
+      });
+    } catch (error) {
+      if (!this.errorReported) {
+        this.errorReported = true;
+        const message = error instanceof Error ? error.message : String(error);
+        const fallbackWindow: ActiveWindowInfo = {
+          appName: 'System',
+          windowTitle: '',
+          timestamp: Date.now(),
+          classification: 'neutral',
+        };
+        this.callbacks.onEvent({
+          type: 'monitor_error',
+          window: fallbackWindow,
+          distractionSeconds: this.distractionSeconds,
+          graceSeconds: this.config?.distractionGraceSeconds ?? 30,
+          message:
+            process.platform === 'darwin'
+              ? `窗口采集降级运行（可在系统设置 → 隐私与安全性 → 辅助功能中授予权限）：${message}`
+              : `活动窗口采集遇到异常，将在下一轮自动重试：${message}`,
+        });
+      }
+    } finally {
+      this.inFlight = false;
+    }
+  }
+}

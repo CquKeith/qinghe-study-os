@@ -1,0 +1,1552 @@
+import React, { useRef, useState } from 'react';
+import {
+  Alarm,
+  AppleLogo,
+  ArrowCounterClockwise,
+  Bell,
+  Check,
+  CheckCircle,
+  Cpu,
+  DownloadSimple,
+  Eye,
+  EyeSlash,
+  GlobeSimpleX,
+  Info,
+  Key,
+  LockKey,
+  PlugsConnected,
+  Plus,
+  Power,
+  ShieldCheck,
+  ShieldWarning,
+  SlidersHorizontal,
+  TerminalWindow,
+  Timer,
+  UploadSimple,
+  WarningCircle,
+  WindowsLogo,
+  X,
+} from '@phosphor-icons/react';
+import { useStudyStore } from '../../store/useStudyStore';
+import type {
+  ActiveRoute,
+  AiConnectionTestResult,
+  AiProvider,
+  SupervisionLevel,
+} from '../../types';
+
+export interface SettingsViewProps {
+  onNavigate?: (route: ActiveRoute) => void;
+}
+
+const WEEKDAY_OPTIONS = [
+  { value: 0, label: '每周日' },
+  { value: 1, label: '每周一' },
+  { value: 2, label: '每周二' },
+  { value: 3, label: '每周三' },
+  { value: 4, label: '每周四' },
+  { value: 5, label: '每周五' },
+  { value: 6, label: '每周六' },
+];
+
+const GEMINI_MODELS = [
+  { value: 'gemini-2.5-flash', label: 'gemini-2.5-flash（速度与性价比平衡 · 推荐）' },
+  { value: 'gemini-2.5-pro', label: 'gemini-2.5-pro（数二深度推导与英一精批）' },
+  { value: 'gemini-2.0-flash', label: 'gemini-2.0-flash（轻量高速）' },
+  { value: 'gemini-1.5-pro', label: 'gemini-1.5-pro（长文本大纲拆解）' },
+];
+
+const SUPERVISION_RANK: Record<SupervisionLevel, number> = {
+  gentle: 1,
+  focus: 2,
+  exam_lock: 3,
+};
+
+interface TagEditorProps {
+  label: string;
+  hint: string;
+  items: string[];
+  placeholder: string;
+  tone: 'whitelist' | 'blacklist_app' | 'blacklist_domain';
+  disableRemove?: boolean;
+  onChange: (next: string[]) => void;
+}
+
+const TagListEditor: React.FC<TagEditorProps> = ({
+  label,
+  hint,
+  items,
+  placeholder,
+  tone,
+  disableRemove = false,
+  onChange,
+}) => {
+  const [draft, setDraft] = useState('');
+
+  const handleAdd = () => {
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+    if (items.some((i) => i.toLowerCase() === trimmed.toLowerCase())) {
+      setDraft('');
+      return;
+    }
+    onChange([...items, trimmed]);
+    setDraft('');
+  };
+
+  const handleRemove = (item: string) => {
+    if (disableRemove) return;
+    onChange(items.filter((x) => x !== item));
+  };
+
+  const tagClass =
+    tone === 'whitelist'
+      ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+      : tone === 'blacklist_app'
+        ? 'bg-[#FCECEC] text-[#B32626] border-[#F3BEBE]'
+        : 'bg-[#FEF6E7] text-[#9A5507] border-[#F2D6A2]';
+
+  return (
+    <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-[13px] font-semibold text-[#14241E]">{label}</div>
+          <div className="text-[11.5px] text-[#52665E] mt-0.5">{hint}</div>
+        </div>
+        {disableRemove && (
+          <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#9A5507] border border-[#F2D6A2] shrink-0 whitespace-nowrap">
+            <LockKey size={11} weight="duotone" />
+            <span>禁删</span>
+          </span>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleAdd();
+            }
+          }}
+          placeholder={placeholder}
+          className="flex-1 min-w-0 px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] text-[13px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+        />
+        <button
+          type="button"
+          onClick={handleAdd}
+          className="inline-flex items-center gap-1 px-3 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12.5px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98]"
+        >
+          <Plus size={14} />
+          <span>添加</span>
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5 min-h-[28px]">
+        {items.length === 0 ? (
+          <span className="text-[12px] text-[#7C8F87]">暂无条目</span>
+        ) : (
+          items.map((item) => (
+            <span
+              key={item}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[12px] font-medium ${tagClass}`}
+            >
+              <span>{item}</span>
+              <button
+                type="button"
+                disabled={disableRemove}
+                onClick={() => handleRemove(item)}
+                title={
+                  disableRemove
+                    ? '专注期防放水锁生效中：禁止删除黑名单条目'
+                    : `移除 ${item}`
+                }
+                aria-label={`移除 ${item}`}
+                className={
+                  disableRemove
+                    ? 'opacity-30 cursor-not-allowed'
+                    : 'opacity-70 hover:opacity-100 transition'
+                }
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const SettingsView: React.FC<SettingsViewProps> = () => {
+  const {
+    state,
+    isElectron,
+    platform,
+    isSettingsLocked,
+    updateSettings,
+    updateAiConfig,
+    setAutoLaunch,
+    toggleHostsBlock,
+    reopenOnboarding,
+    testAiEngine,
+    exportStateJson,
+    importStateJson,
+    resetDemoData,
+    pushToast,
+  } = useStudyStore();
+
+  const { supervision, aiConfig } = state;
+
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showOpenaiKey, setShowOpenaiKey] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [testResult, setTestResult] = useState<AiConnectionTestResult | null>(
+    null
+  );
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [togglingAutoLaunch, setTogglingAutoLaunch] = useState(false);
+  const [togglingHosts, setTogglingHosts] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const supervisionTiers: Array<{
+    level: SupervisionLevel;
+    code: string;
+    title: string;
+    badge: string;
+    recommended?: boolean;
+    description: string;
+    highlights: string[];
+    icon: React.ComponentType<{ size?: number; weight?: 'regular' | 'duotone' }>;
+  }> = [
+    {
+      level: 'gentle',
+      code: 'Lv.1',
+      title: '温和提醒',
+      badge: '自觉模式',
+      description: '前台应用监控 + 桌面浮窗与温和弹窗督学，不强制接管或打断窗口。',
+      highlights: ['实时记录专注与摸鱼时长', '超宽限弹出温和督学提醒'],
+      icon: Bell,
+    },
+    {
+      level: 'focus',
+      code: 'Lv.2',
+      title: '专注拦截',
+      badge: '强效护航',
+      description: '前台监控 + 超时自动最小化或关闭黑名单摸鱼软件，并拉回青禾学律。',
+      highlights: ['自动最小化/拦截摸鱼软件', '记录分心日志并扣减自律分'],
+      icon: ShieldWarning,
+    },
+    {
+      level: 'exam_lock',
+      code: 'Lv.3',
+      title: '随堂考解锁',
+      badge: '默认推荐',
+      recommended: true,
+      description:
+        '摸鱼超标或到达考评节点强制全屏锁屏，必须现场答对达标分数才可解锁桌面。',
+      highlights: [
+        `答对 ≥ ${supervision.passThreshold}% 达标解锁，未过重抽变式题`,
+        `高摩擦应急逃生（${supervision.emergencyCooldownSeconds}s 冷静期 + 确认口令 + 扣 15 分）`,
+      ],
+      icon: LockKey,
+    },
+  ];
+
+  const aiProviders: Array<{
+    id: AiProvider;
+    title: string;
+    subtitle: string;
+    badge?: string;
+  }> = [
+    {
+      id: 'builtin',
+      title: '内置智能引擎',
+      subtitle: '零配置离线可用 · 大纲拆解与批改',
+    },
+    {
+      id: 'gemini_api',
+      title: 'Gemini API',
+      subtitle: '直连 Google Gemini · 数二演草纸拍照批改',
+      badge: '推荐',
+    },
+    {
+      id: 'gemini_cli',
+      title: '本机 Gemini CLI',
+      subtitle: '免填 API Key · 复用本机命令行认证',
+    },
+    {
+      id: 'openai_compatible',
+      title: 'OpenAI 兼容接口',
+      subtitle: '支持自定义 Base URL 与任意兼容模型',
+    },
+  ];
+
+  const handleTestAi = async () => {
+    setTestingAi(true);
+    setTestResult(null);
+    try {
+      const res = await testAiEngine();
+      setTestResult(res);
+    } finally {
+      setTestingAi(false);
+    }
+  };
+
+  const handleToggleAutoLaunch = async (enabled: boolean) => {
+    setTogglingAutoLaunch(true);
+    try {
+      await setAutoLaunch(enabled);
+    } finally {
+      setTogglingAutoLaunch(false);
+    }
+  };
+
+  const handleToggleHosts = async (enabled: boolean) => {
+    if (isSettingsLocked && !enabled) return;
+    setTogglingHosts(true);
+    try {
+      await toggleHostsBlock(enabled, supervision.blacklistDomains);
+    } finally {
+      setTogglingHosts(false);
+    }
+  };
+
+  const handleExportJson = () => {
+    const json = exportStateJson();
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `qinghe-study-backup-${dateStamp}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    pushToast({
+      kind: 'success',
+      title: '学习档案备份已导出',
+      detail: `已下载 qinghe-study-backup-${dateStamp}.json`,
+    });
+  };
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      if (text) {
+        importStateJson(text);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const currentRank = SUPERVISION_RANK[supervision.level];
+  const hostsActive = Boolean(state.hostsBlockActive || supervision.enableHostsBlock);
+  const isMac = platform === 'darwin';
+  const osShortLabel = isMac ? 'macOS' : 'Win11';
+  const osFullLabel = isMac ? 'macOS' : 'Windows 11';
+  const pasteShortcut = isMac ? '⌘V' : 'Ctrl+V';
+  const emergencyShortcutSpaced = isMac
+    ? '⌘ + Shift + Option + E'
+    : 'Ctrl + Shift + Alt + E';
+
+  return (
+    <div className="space-y-6">
+      {/* Page Header */}
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-tight text-[#14241E]">
+            督学与 AI 智能体设置
+          </h1>
+          <p className="mt-1 text-[13px] text-[#52665E]">
+            管理 {osShortLabel} 强自律接管强度、防放水锁、防摸鱼黑名单、Gemini 大模型接口与本地学习档案
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={reopenOnboarding}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12.5px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+          >
+            <SlidersHorizontal size={14} weight="duotone" className="text-[#1B7F5C]" />
+            <span>重新打开首次配置向导</span>
+          </button>
+          <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#15694B] bg-[#E7F4EE] border border-[#B9DEC9] px-3 py-1.5 rounded-full">
+            <CheckCircle size={14} weight="duotone" />
+            <span>自动本地持久化</span>
+          </span>
+        </div>
+      </header>
+
+      {/* Anti-Cheating Lock Banner when focusing or exam-locked */}
+      {isSettingsLocked && (
+        <section
+          role="status"
+          className="rounded-[14px] border border-[#F2D6A2] bg-[#FEF6E7] px-5 py-4 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div className="w-9 h-9 rounded-[10px] bg-[#B4690E] text-white flex items-center justify-center shrink-0">
+              <LockKey size={19} weight="duotone" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[14px] font-semibold text-[#7A4406]">
+                  专注期防放水锁生效中：完成当前任务后方可调低强度
+                </span>
+              </div>
+              <p className="mt-1 text-[12px] text-[#8C5514] leading-relaxed">
+                当前正在专注计时或考评锁屏中。已锁定削弱类操作（不可从 Lv.3 降档、不可拉长宽限秒数、不可关闭防放水锁、不可删除黑名单条目）；提高严管强度与新增黑名单不受限制。
+              </p>
+            </div>
+          </div>
+          <span className="font-mono-num text-[11.5px] font-semibold px-2.5 py-1 rounded-full bg-white text-[#9A5507] border border-[#F2D6A2] shrink-0">
+            防自我放水已锁定
+          </span>
+        </section>
+      )}
+
+      {/* Section 1: Computer Takeover Intensity (3-Tier Radio Cards, Default Lv.3) */}
+      <section className="qh-card p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck size={20} weight="duotone" className="text-[#1B7F5C]" />
+            <div>
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                {osShortLabel} 接管电脑强度设置
+              </h2>
+              <p className="text-[12.5px] text-[#52665E]">
+                28 考研强自律默认开启 Lv.3 随堂考解锁，摸鱼超时即强制全屏考评
+              </p>
+            </div>
+          </div>
+          <span className="font-mono-num text-[12px] font-semibold px-2.5 py-1 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]">
+            当前：{supervisionTiers.find((t) => t.level === supervision.level)?.code}{' '}
+            {supervisionTiers.find((t) => t.level === supervision.level)?.title}
+          </span>
+        </div>
+
+        <div
+          className="grid grid-cols-1 md:grid-cols-3 gap-4"
+          role="radiogroup"
+          aria-label="接管电脑强度档位"
+        >
+          {supervisionTiers.map((tier) => {
+            const Icon = tier.icon;
+            const selected = supervision.level === tier.level;
+            const isDowngradeLocked =
+              isSettingsLocked && SUPERVISION_RANK[tier.level] < currentRank;
+
+            return (
+              <button
+                key={tier.level}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={isDowngradeLocked}
+                title={
+                  isDowngradeLocked
+                    ? '专注期防放水锁生效中：完成当前任务后方可调低强度'
+                    : undefined
+                }
+                onClick={() => updateSettings({ level: tier.level })}
+                className={`text-left rounded-[14px] p-4 border transition flex flex-col justify-between qh-focus-ring ${
+                  selected
+                    ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7] shadow-[0_2px_10px_rgba(27,127,92,0.08)]'
+                    : isDowngradeLocked
+                      ? 'border-[#E6EDE8] bg-[#F7F9F7] opacity-60 cursor-not-allowed'
+                      : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9] active:scale-[0.99]'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-[12px] font-mono-num font-semibold px-2.5 py-0.5 rounded-full ${
+                        selected
+                          ? 'bg-[#1B7F5C] text-white'
+                          : 'bg-[#EFF4F0] text-[#52665E]'
+                      }`}
+                    >
+                      <Icon size={14} weight="duotone" />
+                      <span>{tier.code}</span>
+                    </span>
+
+                    <div className="flex items-center gap-1.5">
+                      {isDowngradeLocked ? (
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#9A5507] border border-[#F2D6A2]">
+                          <LockKey size={11} weight="duotone" />
+                          <span>专注已锁</span>
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            tier.recommended
+                              ? 'bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]'
+                              : 'bg-[#F7F9F7] text-[#52665E] border border-[#DCE5DF]'
+                          }`}
+                        >
+                          {tier.badge}
+                        </span>
+                      )}
+                      <span
+                        className={`w-5 h-5 rounded-full flex items-center justify-center border ${
+                          selected
+                            ? 'bg-[#1B7F5C] border-[#1B7F5C] text-white'
+                            : 'bg-white border-[#C6D4CB]'
+                        }`}
+                      >
+                        {selected && <Check size={12} weight="bold" />}
+                      </span>
+                    </div>
+                  </div>
+
+                  <h3 className="mt-3 text-[15px] font-semibold text-[#14241E]">
+                    {tier.code} {tier.title}
+                  </h3>
+                  <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#52665E]">
+                    {tier.description}
+                  </p>
+                </div>
+
+                <ul className="mt-3.5 pt-3 border-t border-[#E4EDE7] space-y-1.5">
+                  {tier.highlights.map((h) => (
+                    <li
+                      key={h}
+                      className="flex items-start gap-1.5 text-[11.5px] text-[#52665E]"
+                    >
+                      <Check
+                        size={13}
+                        weight="bold"
+                        className="text-[#1B7F5C] mt-0.5 shrink-0"
+                      />
+                      <span>{h}</span>
+                    </li>
+                  ))}
+                </ul>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Section 2: Win11 Hardcore Anti-Self-Sabotage & System Guards */}
+      <section className="qh-card p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <LockKey size={20} weight="duotone" className="text-[#1B7F5C]" />
+            <div>
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                {osShortLabel} 强自律防放水与系统级守卫
+              </h2>
+              <p className="text-[12.5px] text-[#52665E]">
+                防止专注期间临时放宽规则，并支持开机自启、Hosts 域名屏蔽与每日定时随堂复盘
+              </p>
+            </div>
+          </div>
+          <span className="font-mono-num text-[11.5px] font-medium px-2.5 py-1 rounded-full bg-[#EFF4F0] text-[#52665E] border border-[#DCE5DF]">
+            累计破戒记录：{state.breakageLogs?.length ?? 0} 次
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* 1. Strict Lock During Focus */}
+          <div
+            className={`rounded-[12px] border p-4 flex items-start justify-between gap-3 ${
+              supervision.strictLockDuringFocus
+                ? 'border-[#B9DEC9] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-[#FAFDFB]'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <LockKey
+                size={18}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0 mt-0.5"
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13.5px] font-semibold text-[#14241E]">
+                    专注期锁死设置（防自我放水）
+                  </span>
+                  {isSettingsLocked && supervision.strictLockDuringFocus && (
+                    <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#9A5507] border border-[#F2D6A2]">
+                      已锁定
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-[12px] text-[#52665E] leading-relaxed">
+                  开启专注计时或进入考评锁屏后，禁止降档、延长宽限时间、关闭本开关或删除黑名单，防止临时心软。
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              aria-label="专注期锁死设置（防自我放水）"
+              checked={supervision.strictLockDuringFocus}
+              disabled={isSettingsLocked && supervision.strictLockDuringFocus}
+              onChange={(e) =>
+                updateSettings({ strictLockDuringFocus: e.target.checked })
+              }
+              className="w-4 h-4 mt-1 accent-[#1B7F5C] rounded shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+            />
+          </div>
+
+          {/* 2. System Auto-Launch on Startup */}
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Power
+                size={18}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0 mt-0.5"
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13.5px] font-semibold text-[#14241E]">
+                    {osShortLabel} 开机自启
+                  </span>
+                  <span className="text-[10.5px] font-mono-num px-2 py-0.5 rounded-full bg-white text-[#52665E] border border-[#DCE5DF]">
+                    {supervision.autoLaunchOnStartup ? '已开启' : '未开启'}
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] text-[#52665E] leading-relaxed">
+                  开机登录 {osFullLabel} 后自动静默驻留{isMac ? '顶部菜单栏' : '托盘'}并恢复 28 考研今日督学状态。
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              aria-label={`${osShortLabel} 开机自启`}
+              checked={supervision.autoLaunchOnStartup}
+              disabled={togglingAutoLaunch}
+              onChange={(e) => void handleToggleAutoLaunch(e.target.checked)}
+              className="w-4 h-4 mt-1 accent-[#1B7F5C] rounded shrink-0"
+            />
+          </div>
+
+          {/* 3. Hosts Entertainment Site Block */}
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <GlobeSimpleX
+                size={18}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0 mt-0.5"
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13.5px] font-semibold text-[#14241E]">
+                    专注期 Hosts 屏蔽娱乐网站
+                  </span>
+                  <span
+                    className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border ${
+                      hostsActive
+                        ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                        : 'bg-white text-[#52665E] border-[#DCE5DF]'
+                    }`}
+                  >
+                    {hostsActive ? '已生效' : '未启用'}
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] text-[#52665E] leading-relaxed">
+                  将黑名单娱乐域名写入 {isMac ? 'macOS /etc/hosts' : 'Windows Hosts'} 标记区段（需管理员权限），退出专注后自动安全还原。
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              aria-label="专注期 Hosts 屏蔽娱乐网站"
+              checked={supervision.enableHostsBlock}
+              disabled={
+                togglingHosts ||
+                (isSettingsLocked && supervision.enableHostsBlock)
+              }
+              onChange={(e) => void handleToggleHosts(e.target.checked)}
+              className="w-4 h-4 mt-1 accent-[#1B7F5C] rounded shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+            />
+          </div>
+
+          {/* 4. Daily Scheduled Auto-Quiz (Default 21:00) */}
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-2.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Alarm
+                  size={18}
+                  weight="duotone"
+                  className="text-[#1B7F5C] shrink-0 mt-0.5"
+                />
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-semibold text-[#14241E]">
+                    每日定时随堂复盘（默认 21:00）
+                  </div>
+                  <p className="mt-0.5 text-[12px] text-[#52665E]">
+                    到点自动唤起当日数学二/英语一错题与核心点随堂检验
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="开启每日定时随堂复盘"
+                checked={supervision.enableDailyAutoQuiz}
+                onChange={(e) =>
+                  updateSettings({ enableDailyAutoQuiz: e.target.checked })
+                }
+                className="w-4 h-4 mt-1 accent-[#1B7F5C] rounded shrink-0"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <label
+                htmlFor="daily-auto-quiz-time"
+                className="text-[12px] font-medium text-[#52665E]"
+              >
+                每日触发时间
+              </label>
+              <input
+                id="daily-auto-quiz-time"
+                type="time"
+                value={supervision.dailyAutoQuizTime || '21:00'}
+                disabled={!supervision.enableDailyAutoQuiz}
+                onChange={(e) =>
+                  updateSettings({ dailyAutoQuizTime: e.target.value || '21:00' })
+                }
+                className="px-2.5 py-1.5 rounded-[9px] bg-white border border-[#DCE5DF] font-mono-num text-[13px] font-semibold text-[#14241E] focus:outline-none focus:border-[#1B7F5C] disabled:opacity-50"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 3: Supervision Parameters & Lists */}
+      <section className="qh-card p-6 space-y-6">
+        <div>
+          <h2 className="text-[16px] font-semibold text-[#14241E]">
+            督学参数、冷静期与白黑名单
+          </h2>
+          <p className="text-[12.5px] text-[#52665E] mt-0.5">
+            调节随堂考解锁标准、摸鱼宽限时长、应急逃生冷静期、每日预算与周测/月考周期
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Unlock Pass Threshold Slider */}
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="pass-threshold-slider"
+                className="text-[13px] font-semibold text-[#14241E]"
+              >
+                随堂考解锁及格线
+              </label>
+              <span className="font-mono-num text-[18px] font-semibold text-[#1B7F5C]">
+                {supervision.passThreshold}%
+              </span>
+            </div>
+            <input
+              id="pass-threshold-slider"
+              type="range"
+              min={60}
+              max={100}
+              step={5}
+              value={supervision.passThreshold}
+              onChange={(e) => {
+                const nextVal = Number(e.target.value);
+                if (isSettingsLocked && nextVal < supervision.passThreshold) {
+                  return;
+                }
+                updateSettings({ passThreshold: nextVal });
+              }}
+              className="w-full qh-slider"
+            />
+            <div className="flex items-center justify-between text-[11px] font-mono-num text-[#7C8F87]">
+              <span>60%（宽松）</span>
+              <span className="text-[#15694B] font-medium">80%（默认）</span>
+              <span>100%（全对解锁）</span>
+            </div>
+          </div>
+
+          {/* Distraction Grace Seconds */}
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="grace-seconds-input"
+                className="block text-[13px] font-semibold text-[#14241E]"
+              >
+                摸鱼宽限秒数（默认 30 秒）
+              </label>
+              {isSettingsLocked && (
+                <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#9A5507] border border-[#F2D6A2]">
+                  禁拉长
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="grace-seconds-input"
+                type="number"
+                min={10}
+                max={isSettingsLocked ? supervision.distractionGraceSeconds : 600}
+                step={5}
+                value={supervision.distractionGraceSeconds}
+                onChange={(e) => {
+                  const clamped = Math.max(
+                    10,
+                    Math.min(600, Number(e.target.value) || 30)
+                  );
+                  if (
+                    isSettingsLocked &&
+                    clamped > supervision.distractionGraceSeconds
+                  ) {
+                    return;
+                  }
+                  updateSettings({ distractionGraceSeconds: clamped });
+                }}
+                className="w-24 px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[13.5px] font-semibold text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+              />
+              <div className="flex items-center gap-1.5">
+                {[15, 30, 60, 90].map((sec) => {
+                  const lockedRaise =
+                    isSettingsLocked &&
+                    sec > supervision.distractionGraceSeconds;
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      disabled={lockedRaise}
+                      title={
+                        lockedRaise
+                          ? '专注期防放水锁生效中：不可拉长宽限秒数'
+                          : undefined
+                      }
+                      onClick={() =>
+                        updateSettings({ distractionGraceSeconds: sec })
+                      }
+                      className={`px-2.5 py-1.5 rounded-[8px] font-mono-num text-[12px] font-medium border transition ${
+                        supervision.distractionGraceSeconds === sec
+                          ? 'bg-[#1B7F5C] text-white border-[#1B7F5C]'
+                          : lockedRaise
+                            ? 'bg-[#F7F9F7] text-[#A2B4AC] border-[#E6EDE8] cursor-not-allowed'
+                            : 'bg-white text-[#52665E] border-[#DCE5DF] hover:bg-[#EFF4F0]'
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-[11.5px] text-[#52665E]">
+              停留黑名单窗口超过该时长后，自动触发当前档位处置
+            </p>
+          </div>
+
+          {/* Emergency Escape Cooldown Seconds */}
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="emergency-cooldown-input"
+                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E]"
+              >
+                <Timer size={15} weight="duotone" className="text-[#1B7F5C]" />
+                <span>应急逃生冷静期（默认 30 秒）</span>
+              </label>
+              <span className="font-mono-num text-[12px] font-semibold text-[#15694B]">
+                {supervision.emergencyCooldownSeconds} 秒
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="emergency-cooldown-input"
+                type="number"
+                min={isSettingsLocked ? supervision.emergencyCooldownSeconds : 10}
+                max={180}
+                step={5}
+                value={supervision.emergencyCooldownSeconds}
+                onChange={(e) => {
+                  const clamped = Math.max(
+                    10,
+                    Math.min(180, Number(e.target.value) || 30)
+                  );
+                  if (
+                    isSettingsLocked &&
+                    clamped < supervision.emergencyCooldownSeconds
+                  ) {
+                    return;
+                  }
+                  updateSettings({ emergencyCooldownSeconds: clamped });
+                }}
+                className="w-24 px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[13.5px] font-semibold text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+              />
+              <div className="flex items-center gap-1.5">
+                {[15, 30, 60, 90].map((sec) => {
+                  const lockedShorten =
+                    isSettingsLocked &&
+                    sec < supervision.emergencyCooldownSeconds;
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      disabled={lockedShorten}
+                      onClick={() =>
+                        updateSettings({ emergencyCooldownSeconds: sec })
+                      }
+                      className={`px-2.5 py-1.5 rounded-[8px] font-mono-num text-[12px] font-medium border transition ${
+                        supervision.emergencyCooldownSeconds === sec
+                          ? 'bg-[#1B7F5C] text-white border-[#1B7F5C]'
+                          : lockedShorten
+                            ? 'bg-[#F7F9F7] text-[#A2B4AC] border-[#E6EDE8] cursor-not-allowed'
+                            : 'bg-white text-[#52665E] border-[#DCE5DF] hover:bg-[#EFF4F0]'
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-[11.5px] text-[#52665E]">
+              锁屏状态下申请紧急逃生需等待冷静倒计时结束并输入确认口令，同时记入破戒记录
+            </p>
+          </div>
+
+          {/* Daily Study Budget */}
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="daily-budget-input"
+                className="text-[13px] font-semibold text-[#14241E]"
+              >
+                每日学习时间预算（分钟）
+              </label>
+              <span className="font-mono-num text-[12px] text-[#15694B] font-medium">
+                ≈ {(supervision.dailyBudgetMinutes / 60).toFixed(1)} 小时/天
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="daily-budget-input"
+                type="number"
+                min={60}
+                max={600}
+                step={15}
+                value={supervision.dailyBudgetMinutes}
+                onChange={(e) =>
+                  updateSettings({
+                    dailyBudgetMinutes: Math.max(
+                      60,
+                      Math.min(600, Number(e.target.value) || 240)
+                    ),
+                  })
+                }
+                className="w-24 px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[13.5px] font-semibold text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+              />
+              {[180, 240, 300, 360].map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => updateSettings({ dailyBudgetMinutes: mins })}
+                  className={`px-2.5 py-1.5 rounded-[8px] font-mono-num text-[12px] font-medium border transition ${
+                    supervision.dailyBudgetMinutes === mins
+                      ? 'bg-[#1B7F5C] text-white border-[#1B7F5C]'
+                      : 'bg-white text-[#52665E] border-[#DCE5DF] hover:bg-[#EFF4F0]'
+                  }`}
+                >
+                  {mins}m
+                </button>
+              ))}
+            </div>
+            <p className="text-[11.5px] text-[#52665E]">
+              AI 自动排期与每日超负荷预警均以此预算为上限基准
+            </p>
+          </div>
+
+          {/* Weekly Exam Day & Monthly Exam Day */}
+          <div className="md:col-span-2 rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+            <div>
+              <label
+                htmlFor="weekly-exam-day"
+                className="block text-[13px] font-semibold text-[#14241E] mb-2"
+              >
+                例行周测日
+              </label>
+              <select
+                id="weekly-exam-day"
+                value={supervision.weeklyExamDay}
+                onChange={(e) =>
+                  updateSettings({ weeklyExamDay: Number(e.target.value) })
+                }
+                className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] text-[13px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+              >
+                {WEEKDAY_OPTIONS.map((w) => (
+                  <option key={w.value} value={w.value}>
+                    {w.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="monthly-exam-day"
+                className="block text-[13px] font-semibold text-[#14241E] mb-2"
+              >
+                例行月考日
+              </label>
+              <select
+                id="monthly-exam-day"
+                value={supervision.monthlyExamDay}
+                onChange={(e) =>
+                  updateSettings({ monthlyExamDay: Number(e.target.value) })
+                }
+                className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] text-[13px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+              >
+                {Array.from({ length: 28 }, (_, idx) => idx + 1).map((d) => (
+                  <option key={d} value={d}>
+                    每月 {d} 日
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2 flex flex-wrap items-center gap-4 pb-1.5">
+              <label className="inline-flex items-center gap-2 text-[12.5px] text-[#14241E]">
+                <input
+                  type="checkbox"
+                  checked={supervision.enableAutoMinimize}
+                  onChange={(e) =>
+                    updateSettings({ enableAutoMinimize: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-[#1B7F5C] rounded"
+                />
+                <span>Lv.2 拦截时自动最小化摸鱼窗口</span>
+              </label>
+              <label className="inline-flex items-center gap-2 text-[12.5px] text-[#14241E]">
+                <input
+                  type="checkbox"
+                  checked={supervision.enableSoundAlerts}
+                  onChange={(e) =>
+                    updateSettings({ enableSoundAlerts: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-[#1B7F5C] rounded"
+                />
+                <span>启用告警提示音</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        {/* Whitelist & Blacklist Tag Editors */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <TagListEditor
+            label="学习白名单应用"
+            hint="专注期间始终放行的刷题、PDF、笔记与文献工具"
+            items={supervision.whitelistApps}
+            placeholder="例如：Anki、Notion、Edge"
+            tone="whitelist"
+            onChange={(whitelistApps) => updateSettings({ whitelistApps })}
+          />
+          <TagListEditor
+            label="摸鱼黑名单应用"
+            hint="检测到停留超宽限即触发拦截或随堂考锁屏"
+            items={supervision.blacklistApps}
+            placeholder="例如：Steam、WeGame"
+            tone="blacklist_app"
+            disableRemove={isSettingsLocked}
+            onChange={(blacklistApps) => updateSettings({ blacklistApps })}
+          />
+          <TagListEditor
+            label="摸鱼黑名单域名"
+            hint="识别浏览器标题/URL 及 Hosts 屏蔽列表"
+            items={supervision.blacklistDomains}
+            placeholder="例如：bilibili.com"
+            tone="blacklist_domain"
+            disableRemove={isSettingsLocked}
+            onChange={(blacklistDomains) => updateSettings({ blacklistDomains })}
+          />
+        </div>
+      </section>
+
+      {/* Section 4: AI Agent Configuration (Native Gemini Support) */}
+      <section className="qh-card p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cpu size={20} weight="duotone" className="text-[#1B7F5C]" />
+            <div>
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                AI 智能体配置（原生适配 Gemini）
+              </h2>
+              <p className="text-[12.5px] text-[#52665E]">
+                驱动考研数学二演草纸拍照/截图步骤分批改、英语一翻译作文五档精批与课程大纲拆解
+              </p>
+            </div>
+          </div>
+          <span className="text-[12px] font-medium text-[#52665E] bg-[#EFF4F0] px-2.5 py-1 rounded-full">
+            支持零配置回退内置引擎
+          </span>
+        </div>
+
+        {/* Provider Selector Cards */}
+        <div
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+          role="radiogroup"
+          aria-label="AI 引擎提供方"
+        >
+          {aiProviders.map((p) => {
+            const active = aiConfig.provider === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => {
+                  updateAiConfig({ provider: p.id });
+                  setTestResult(null);
+                }}
+                className={`text-left p-3.5 rounded-[12px] border transition qh-focus-ring active:scale-[0.99] ${
+                  active
+                    ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                    : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13.5px] font-semibold text-[#14241E]">
+                    {p.title}
+                  </span>
+                  {p.badge && (
+                    <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]">
+                      {p.badge}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-[11.5px] text-[#52665E] leading-relaxed">
+                  {p.subtitle}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Provider-Specific Configuration Form */}
+        <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-4">
+          {aiConfig.provider === 'builtin' && (
+            <div className="flex items-start gap-3">
+              <Info
+                size={20}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0 mt-0.5"
+              />
+              <div className="text-[13px] text-[#52665E] leading-relaxed">
+                <strong className="text-[#14241E]">
+                  内置智能引擎已就绪（无需任何 API Key）：
+                </strong>
+                可离线解析任意考研教材目录与大纲文本、生成结构化知识点与练习题，并按采分点批改数学二推导题与英语一翻译作文。如需多模态识别手写演草纸照片，可随时切换至{' '}
+                <strong className="text-[#15694B]">Gemini API</strong> 或{' '}
+                <strong className="text-[#15694B]">本机 Gemini CLI</strong>。
+              </div>
+            </div>
+          )}
+
+          {aiConfig.provider === 'gemini_api' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="gemini-api-key"
+                  className="flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E] mb-1.5"
+                >
+                  <Key size={14} className="text-[#1B7F5C]" />
+                  <span>Gemini API Key</span>
+                </label>
+                <div className="relative">
+                  <input
+                    id="gemini-api-key"
+                    type={showGeminiKey ? 'text' : 'password'}
+                    value={aiConfig.geminiApiKey}
+                    onChange={(e) =>
+                      updateAiConfig({ geminiApiKey: e.target.value })
+                    }
+                    placeholder="AIzaSy...（仅保存在本机，不上传第三方）"
+                    className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[13px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiKey((v) => !v)}
+                    aria-label={showGeminiKey ? '隐藏 API Key' : '显示 API Key'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+                  >
+                    {showGeminiKey ? <EyeSlash size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gemini-model-select"
+                  className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
+                >
+                  Gemini 模型版本
+                </label>
+                <select
+                  id="gemini-model-select"
+                  value={aiConfig.geminiModel}
+                  onChange={(e) =>
+                    updateAiConfig({ geminiModel: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] text-[13px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                >
+                  {GEMINI_MODELS.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-2 flex flex-wrap items-center gap-5 pt-1">
+                <label className="inline-flex items-center gap-2 text-[12.5px] text-[#14241E]">
+                  <input
+                    type="checkbox"
+                    checked={aiConfig.enableMultimodalGrading}
+                    onChange={(e) =>
+                      updateAiConfig({
+                        enableMultimodalGrading: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-[#1B7F5C] rounded"
+                  />
+                  <span>
+                    启用多模态拍照批改（支持考研数二演草纸拍照 / {pasteShortcut} 截图逐行批改）
+                  </span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-[12.5px] text-[#14241E]">
+                  <input
+                    type="checkbox"
+                    checked={aiConfig.fallbackToBuiltin}
+                    onChange={(e) =>
+                      updateAiConfig({ fallbackToBuiltin: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-[#1B7F5C] rounded"
+                  />
+                  <span>网络受限时自动回退内置智能引擎</span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {aiConfig.provider === 'gemini_cli' && (
+            <div className="space-y-3">
+              <div className="max-w-md">
+                <label
+                  htmlFor="gemini-cli-command"
+                  className="flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E] mb-1.5"
+                >
+                  <TerminalWindow size={14} className="text-[#1B7F5C]" />
+                  <span>本机 Gemini CLI 命令名或路径</span>
+                </label>
+                <input
+                  id="gemini-cli-command"
+                  type="text"
+                  value={aiConfig.geminiCliCommand}
+                  onChange={(e) =>
+                    updateAiConfig({ geminiCliCommand: e.target.value })
+                  }
+                  placeholder="gemini"
+                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[13px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                />
+              </div>
+              <p className="text-[12px] text-[#52665E]">
+                在 Electron 桌面客户端下可直接调用本机已登录的{' '}
+                <code className="font-mono-num px-1.5 py-0.5 rounded bg-[#EFF4F0] text-[#14241E]">
+                  gemini
+                </code>{' '}
+                CLI，无需单独申请 API Key；纯浏览器模式下将自动回退内置引擎。
+              </p>
+            </div>
+          )}
+
+          {aiConfig.provider === 'openai_compatible' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label
+                  htmlFor="openai-base-url"
+                  className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
+                >
+                  API Base URL
+                </label>
+                <input
+                  id="openai-base-url"
+                  type="url"
+                  value={aiConfig.openaiBaseUrl}
+                  onChange={(e) =>
+                    updateAiConfig({ openaiBaseUrl: e.target.value })
+                  }
+                  placeholder="https://api.openai.com/v1"
+                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="openai-api-key"
+                  className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
+                >
+                  API Key
+                </label>
+                <div className="relative">
+                  <input
+                    id="openai-api-key"
+                    type={showOpenaiKey ? 'text' : 'password'}
+                    value={aiConfig.openaiApiKey}
+                    onChange={(e) =>
+                      updateAiConfig({ openaiApiKey: e.target.value })
+                    }
+                    placeholder="sk-..."
+                    className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOpenaiKey((v) => !v)}
+                    aria-label={showOpenaiKey ? '隐藏 Key' : '显示 Key'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+                  >
+                    {showOpenaiKey ? <EyeSlash size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="openai-model"
+                  className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
+                >
+                  模型名称
+                </label>
+                <input
+                  id="openai-model"
+                  type="text"
+                  value={aiConfig.openaiModel}
+                  onChange={(e) =>
+                    updateAiConfig({ openaiModel: e.target.value })
+                  }
+                  placeholder="gpt-4o-mini"
+                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Live Connection Test Action + Feedback */}
+          <div className="pt-2 border-t border-[#E4EDE7] flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => void handleTestAi()}
+              disabled={testingAi}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] disabled:opacity-60 text-white text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            >
+              <PlugsConnected size={16} weight="duotone" />
+              <span>{testingAi ? '正在测试连接...' : '测试连接'}</span>
+            </button>
+
+            {testResult && (
+              <div
+                className={`flex-1 min-w-[240px] flex items-center gap-2 px-3.5 py-2 rounded-[10px] border text-[12.5px] ${
+                  testResult.ok
+                    ? 'bg-[#E7F4EE] border-[#B9DEC9] text-[#15694B]'
+                    : 'bg-[#FEF6E7] border-[#F2D6A2] text-[#9A5507]'
+                }`}
+              >
+                {testResult.ok ? (
+                  <CheckCircle size={16} weight="duotone" className="shrink-0" />
+                ) : (
+                  <WarningCircle size={16} weight="duotone" className="shrink-0" />
+                )}
+                <span className="flex-1 min-w-0">{testResult.message}</span>
+                <span className="font-mono-num text-[11.5px] opacity-80 shrink-0">
+                  {testResult.latencyMs}ms
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Section 5: Data Backup + Windows 11 .exe Quick Reference */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Data Backup & Reset */}
+        <section className="qh-card p-6 flex flex-col justify-between space-y-4">
+          <div>
+            <h2 className="text-[16px] font-semibold text-[#14241E]">
+              本地数据备份与向导恢复
+            </h2>
+            <p className="mt-1 text-[12.5px] text-[#52665E]">
+              全部 28 考研大纲、FSRS 复习曲线、错题本与破戒记录均存储在本地设备，可随时导出迁移。
+            </p>
+            <div className="mt-3 grid grid-cols-4 gap-2">
+              <div className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] p-2.5 text-center">
+                <div className="font-mono-num text-[16px] font-semibold text-[#14241E]">
+                  {state.courses.length}
+                </div>
+                <div className="text-[11px] text-[#52665E]">门课程</div>
+              </div>
+              <div className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] p-2.5 text-center">
+                <div className="font-mono-num text-[16px] font-semibold text-[#14241E]">
+                  {state.nodes.length}
+                </div>
+                <div className="text-[11px] text-[#52665E]">知识点</div>
+              </div>
+              <div className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] p-2.5 text-center">
+                <div className="font-mono-num text-[16px] font-semibold text-[#14241E]">
+                  {state.tasks.length}
+                </div>
+                <div className="text-[11px] text-[#52665E]">排期任务</div>
+              </div>
+              <div className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] p-2.5 text-center">
+                <div className="font-mono-num text-[16px] font-semibold text-[#14241E]">
+                  {state.mistakes.length}
+                </div>
+                <div className="text-[11px] text-[#52665E]">错题记录</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-[#EFF4F0] space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[13px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98]"
+              >
+                <DownloadSimple size={15} />
+                <span>导出 JSON 备份</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[13px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98]"
+              >
+                <UploadSimple size={15} />
+                <span>导入 JSON 恢复</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+
+              {!confirmReset ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#FCECEC] hover:bg-[#F9DADA] border border-[#F3BEBE] text-[13px] font-medium text-[#B32626] whitespace-nowrap transition active:scale-[0.98]"
+                >
+                  <ArrowCounterClockwise size={15} />
+                  <span>重置 28 考研初始档案</span>
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetDemoData();
+                      setConfirmReset(false);
+                    }}
+                    className="px-3 py-2 rounded-[10px] bg-[#C43131] hover:bg-[#A82424] text-white text-[12.5px] font-medium whitespace-nowrap transition"
+                  >
+                    确认重置档案
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] text-[#52665E] text-[12.5px] font-medium whitespace-nowrap"
+                  >
+                    取消
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Native Desktop Double-Click & Guard Quick Reference */}
+        <section className="qh-card p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {isMac ? (
+                <AppleLogo
+                  size={20}
+                  weight="duotone"
+                  className="text-[#1B7F5C]"
+                />
+              ) : (
+                <WindowsLogo
+                  size={20}
+                  weight="duotone"
+                  className="text-[#1B7F5C]"
+                />
+              )}
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                {isMac
+                  ? 'macOS 原生桌面运行与守卫速查'
+                  : 'Windows 11 双击运行与守卫速查'}
+              </h2>
+            </div>
+            <span className="text-[11.5px] font-mono-num font-medium px-2.5 py-0.5 rounded-full bg-[#EFF4F0] text-[#52665E] border border-[#DCE5DF]">
+              {isElectron ? `Electron · ${platform}` : `Web 演示 · ${platform}`}
+            </span>
+          </div>
+
+          <ol className="space-y-2.5 text-[12.5px] text-[#52665E] leading-relaxed">
+            <li className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] px-3.5 py-2.5">
+              <div className="font-semibold text-[#14241E]">
+                {isMac
+                  ? '1. 双击打开 .app / .dmg 原生应用（Apple Silicon）'
+                  : '1. 双击运行免安装便携版 / 安装版 .exe'}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <code className="font-mono-num text-[12px] px-2 py-0.5 rounded bg-white border border-[#DCE5DF] text-[#15694B]">
+                  {isMac ? 'npm run dist:mac' : 'npm run dist:win'}
+                </code>
+                <span>
+                  {isMac
+                    ? '输出至 release/ 目录，支持 Apple Silicon (arm64) 双击即用'
+                    : '输出至 release/ 目录，拷贝给 Win11 电脑双击即用'}
+                </span>
+              </div>
+            </li>
+            <li className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] px-3.5 py-2.5">
+              <div className="font-semibold text-[#14241E]">
+                {isMac
+                  ? '2. macOS 前台应用、浏览器标签与防反悔锁'
+                  : '2. Win11 前台进程监控与防反悔锁'}
+              </div>
+              <div className="mt-0.5">
+                {isMac
+                  ? `内置原生 AppleScript 前台应用与 Chrome / Safari / Arc / Edge / Brave 标签页遥测，识别 Steam、B站、抖音、微博、小红书等娱乐窗口，超 ${supervision.distractionGraceSeconds}s 触发强接管。`
+                  : `内置原生 PowerShell 前台窗口遥测（零 C++ 编译依赖），识别 Steam、B站、WeGame 等娱乐窗口，超 ${supervision.distractionGraceSeconds}s 触发强接管。`}
+              </div>
+            </li>
+            <li className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] px-3.5 py-2.5">
+              <div className="font-semibold text-[#14241E]">
+                3. 高摩擦紧急逃生与防误锁兜底
+              </div>
+              <div className="mt-0.5">
+                锁屏下按{' '}
+                <code className="font-mono-num text-[11.5px] px-1.5 py-0.5 rounded bg-white border border-[#DCE5DF] text-[#14241E]">
+                  {emergencyShortcutSpaced}
+                </code>{' '}
+                或点击底部紧急逃生按钮，完成 {supervision.emergencyCooldownSeconds} 秒冷静倒计时与口令确认可解锁（记入破戒记录并扣 15 分）。
+              </div>
+            </li>
+          </ol>
+        </section>
+      </div>
+    </div>
+  );
+};

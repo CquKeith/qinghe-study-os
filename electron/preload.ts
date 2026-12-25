@@ -1,0 +1,85 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { IpcRendererEvent } from 'electron';
+import type {
+  DesktopBridgeAPI,
+  EnforceFocusAction,
+  ExamLockPayload,
+  HudStatePayload,
+  MonitorEventPayload,
+  StudyAppState,
+  SupervisionConfig,
+} from '../src/types/index';
+
+function subscribe<T>(
+  channel: string,
+  cb: (payload: T) => void
+): () => void {
+  const listener = (_event: IpcRendererEvent, payload: T) => {
+    cb(payload);
+  };
+  ipcRenderer.on(channel, listener);
+  return () => {
+    ipcRenderer.removeListener(channel, listener);
+  };
+}
+
+const desktopBridgeApi: DesktopBridgeAPI = {
+  isElectron: () => true,
+
+  getPlatform: () => ipcRenderer.invoke('desktop:get-platform'),
+
+  getActiveWindow: () => ipcRenderer.invoke('monitor:get-active-window'),
+
+  startMonitoring: (config: SupervisionConfig) =>
+    ipcRenderer.invoke('monitor:start', config),
+
+  stopMonitoring: () => ipcRenderer.invoke('monitor:stop'),
+
+  onMonitorEvent: (cb: (event: MonitorEventPayload) => void) =>
+    subscribe<MonitorEventPayload>('monitor:event', cb),
+
+  toggleFloatingHud: (open?: boolean) =>
+    ipcRenderer.invoke('hud:toggle', open),
+
+  syncHudState: (payload: HudStatePayload) =>
+    ipcRenderer.invoke('hud:sync-state', payload),
+
+  onHudState: (cb: (payload: HudStatePayload) => void) =>
+    subscribe<HudStatePayload>('hud:state', cb),
+
+  enterExamLock: (payload: ExamLockPayload) =>
+    ipcRenderer.invoke('exam-lock:enter', payload),
+
+  exitExamLock: () => ipcRenderer.invoke('exam-lock:exit'),
+
+  onTriggerExamLock: (cb: (payload: ExamLockPayload) => void) =>
+    subscribe<ExamLockPayload>('exam-lock:trigger', cb),
+
+  onEmergencyEscape: (cb: () => void) => {
+    const listener = () => {
+      cb();
+    };
+    ipcRenderer.on('exam-lock:emergency-escape', listener);
+    return () => {
+      ipcRenderer.removeListener('exam-lock:emergency-escape', listener);
+    };
+  },
+
+  loadState: () => ipcRenderer.invoke('state:load'),
+
+  saveState: (state: StudyAppState) => ipcRenderer.invoke('state:save', state),
+
+  runGeminiCli: (prompt: string, command?: string) =>
+    ipcRenderer.invoke('ai:run-gemini-cli', prompt, command),
+
+  enforceFocusAction: (action: EnforceFocusAction) =>
+    ipcRenderer.invoke('monitor:enforce-action', action),
+
+  setAutoLaunch: (enabled: boolean) =>
+    ipcRenderer.invoke('set-auto-launch', enabled),
+
+  toggleHostsBlock: (enabled: boolean, domains?: string[]) =>
+    ipcRenderer.invoke('toggle-hosts-block', enabled, domains),
+};
+
+contextBridge.exposeInMainWorld('qingheDesktop', desktopBridgeApi);

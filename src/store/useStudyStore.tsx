@@ -1,0 +1,2422 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createInitialFocusState, createSeedData } from '../data/seedData';
+import {
+  decomposeCourseSyllabus,
+  generateExamSummary,
+  generateVariantQuestions,
+  gradeAnswer,
+  testAiConnection,
+} from '../services/aiAgent';
+import { desktopBridge } from '../services/desktopBridge';
+import {
+  assembleAfterClassQuiz,
+  assembleExamLockQuiz,
+  assembleMistakeDrillQuiz,
+  assembleMonthlyExam,
+  assembleWeeklyExam,
+  isNodeDue,
+  scoreToFSRSRating,
+  updateFSRSState,
+  updateNodeMastery,
+} from '../services/fsrs';
+import {
+  STUDY_STAGE_META,
+  applyStageCourseWeights,
+  calculateWorkloadMetrics,
+  daysBetween,
+  formatDateKey,
+  generateDailySchedule,
+  getSevenDayWorkload,
+  rebalanceFromExamReport,
+  rescheduleOverdueTasks,
+  scheduleCourseNodes,
+  type DayWorkloadItem,
+} from '../services/planner';
+import {
+  clearPersistedState,
+  exportStateToJson,
+  loadPersistedState,
+  parseImportedStateJson,
+  savePersistedState,
+} from '../services/storage';
+import type {
+  ActiveRoute,
+  AiConfig,
+  AiConnectionTestResult,
+  AnswerRecord,
+  BreakageLog,
+  Course,
+  CourseBreakdownItem,
+  CourseImportInput,
+  CourseImportResult,
+  DistractionLog,
+  ErrorReason,
+  ExamReport,
+  HudStatePayload,
+  KnowledgeNode,
+  MistakeErrorTag,
+  MistakeItem,
+  MonitorEventPayload,
+  OnboardingPatch,
+  QuestionSubjectKind,
+  QuizMode,
+  QuizSession,
+  StudentProfile,
+  StudyAppState,
+  StudyStage,
+  StudyTask,
+  SupervisionConfig,
+  SupervisionLevel,
+  ToastMessage,
+  WorkloadMetrics,
+} from '../types';
+
+export type ExamSubTab = 'after_class' | 'weekly' | 'monthly' | 'mistakes';
+
+export interface ExamLockViewModel {
+  active: boolean;
+  reason: string | null;
+  appName: string | null;
+  windowTitle: string | null;
+  triggeredAt: string | null;
+  questionCount: number;
+  passThreshold: number;
+  session: QuizSession | null;
+}
+
+export interface QuizSubmissionInput {
+  [questionId: string]: {
+    userAnswer: string | string[];
+    imageDataUrl?: string;
+  };
+}
+
+export interface StudyContextValue {
+  // Core state
+  state: StudyAppState;
+  isHydrated: boolean;
+  isElectron: boolean;
+  platform: string;
+  isMonitoring: boolean;
+  isGrading: boolean;
+  isGeneratingCourse: boolean;
+  isSimulatingDistraction: boolean;
+  isSettingsLocked: boolean;
+
+  // Navigation & UI chrome state
+  activeRoute: ActiveRoute;
+  setActiveRoute: (route: ActiveRoute) => void;
+  examSubTab: ExamSubTab;
+  setExamSubTab: (tab: ExamSubTab) => void;
+  selectedCourseId: string | null;
+  setSelectedCourseId: (courseId: string | null) => void;
+  floatingHudOpen: boolean;
+  toggleFloatingHud: (open?: boolean) => Promise<void>;
+  toasts: ToastMessage[];
+  pushToast: (toast: Omit<ToastMessage, 'id' | 'createdAt'>) => void;
+  dismissToast: (id: string) => void;
+
+  // Derived selectors
+  todayKey: string;
+  daysUntilExam: number;
+  todayTasks: StudyTask[];
+  todayWorkload: WorkloadMetrics;
+  sevenDayWorkload: DayWorkloadItem[];
+  overdueTasks: StudyTask[];
+  unresolvedMistakes: MistakeItem[];
+  dueNodes: KnowledgeNode[];
+  nextExamCourse: Course | null;
+  examLock: ExamLockViewModel;
+  hudPayload: HudStatePayload;
+
+  // Kaoyan Profile, Stage & Onboarding actions
+  setStudyStage: (stage: StudyStage) => void;
+  updateStudentProfile: (patch: Partial<StudentProfile>) => void;
+  completeOnboarding: (patch?: OnboardingPatch) => void;
+  reopenOnboarding: () => void;
+
+  // Courses & Curriculum actions
+  addCustomCourse: (input: CourseImportInput) => Promise<CourseImportResult>;
+  updateNodeNotes: (nodeId: string, notes: string) => void;
+  updateCourse: (courseId: string, patch: Partial<Course>) => void;
+  deleteCourse: (courseId: string) => void;
+
+  // Planner & Task actions
+  generateSchedule: (horizonDays?: number) => { addedCount: number; summary: string };
+  rescheduleOverdue: () => { movedCount: number; summary: string };
+  addManualTask: (task: Omit<StudyTask, 'id' | 'status' | 'actualMinutes'>) => void;
+  toggleTaskComplete: (taskId: string) => void;
+  skipTask: (taskId: string) => void;
+  applyExamRebalance: (reportId: string) => string[];
+
+  // Focus & Computer Supervision actions
+  startFocusTask: (taskId: string) => void;
+  startQuickFocus: (courseId?: string) => void;
+  pauseFocus: () => void;
+  resumeFocus: () => void;
+  stopFocus: () => void;
+  completeTaskAndStartQuiz: (taskId?: string) => void;
+  startMonitoring: () => Promise<void>;
+  stopMonitoring: () => Promise<void>;
+  simulateDistraction: (appName?: string, windowTitle?: string) => void;
+  cancelSimulatedDistraction: () => void;
+  triggerExamLock: (reason?: string, appName?: string, windowTitle?: string) => void;
+  retryExamLockWithVariants: () => Promise<void>;
+  unlockExamLock: () => Promise<void>;
+  emergencyEscapeLock: (reason?: string, confirmationPhrase?: string) => Promise<void>;
+  setAutoLaunch: (
+    enabled: boolean
+  ) => Promise<{ ok: boolean; enabled: boolean; message?: string }>;
+  toggleHostsBlock: (
+    enabled: boolean,
+    domains?: string[]
+  ) => Promise<{ ok: boolean; active: boolean; message?: string }>;
+
+  // Exam & Mistake actions
+  startAfterClassQuiz: (nodeId: string, taskId?: string) => void;
+  startExam: (
+    mode: QuizMode,
+    options?: { courseId?: string; nodeId?: string; taskId?: string }
+  ) => void;
+  saveDraftAnswer: (
+    questionId: string,
+    userAnswer: string | string[],
+    imageDataUrl?: string,
+    isExamLock?: boolean
+  ) => void;
+  submitQuiz: (
+    answersInput?: QuizSubmissionInput,
+    isExamLock?: boolean
+  ) => Promise<{ session: QuizSession; report: ExamReport | null }>;
+  submitExam: (
+    answersInput?: QuizSubmissionInput,
+    isExamLock?: boolean
+  ) => Promise<{ session: QuizSession; report: ExamReport | null }>;
+  closeActiveQuiz: () => void;
+  markMistakeResolved: (mistakeId: string, resolved?: boolean) => void;
+  startMistakeDrill: (courseId?: string) => void;
+
+  // Settings, AI & Persistence actions
+  updateSettings: (patch: Partial<SupervisionConfig>) => void;
+  updateAiConfig: (patch: Partial<AiConfig>) => void;
+  testAiEngine: () => Promise<AiConnectionTestResult>;
+  exportStateJson: () => string;
+  importStateJson: (rawJson: string) => { ok: boolean; error?: string };
+  resetDemoData: () => void;
+}
+
+const StudyContext = createContext<StudyContextValue | null>(null);
+
+const SUPERVISION_RANK: Record<SupervisionLevel, number> = {
+  gentle: 1,
+  focus: 2,
+  exam_lock: 3,
+};
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function errorReasonToTag(
+  reason?: ErrorReason,
+  subjectKind?: QuestionSubjectKind
+): MistakeErrorTag {
+  if (subjectKind === 'math2') {
+    switch (reason) {
+      case 'memory':
+        return '公式忘背';
+      case 'careless':
+        return '计算失误';
+      case 'application':
+        return '思路卡壳';
+      case 'incomplete':
+        return '推导缺步';
+      case 'concept':
+      default:
+        return '审题漏条件';
+    }
+  }
+  if (subjectKind === 'english1') {
+    switch (reason) {
+      case 'memory':
+        return '词汇辨析';
+      case 'careless':
+        return '审题漏条件';
+      case 'application':
+      case 'incomplete':
+        return '长难句拆解';
+      case 'concept':
+      default:
+        return '概念混淆';
+    }
+  }
+  switch (reason) {
+    case 'memory':
+      return '记忆模糊';
+    case 'careless':
+      return '粗心大意';
+    case 'application':
+      return '思路卡壳';
+    case 'incomplete':
+      return '推导缺步';
+    case 'concept':
+    default:
+      return '概念混淆';
+  }
+}
+
+export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const [state, setState] = useState<StudyAppState>(() => createSeedData());
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [platform, setPlatform] = useState('web');
+  const [isMonitoring, setIsMonitoring] = useState(false);
+  const [isGrading, setIsGrading] = useState(false);
+  const [isGeneratingCourse, setIsGeneratingCourse] = useState(false);
+  const [isSimulatingDistraction, setIsSimulatingDistraction] = useState(false);
+
+  const [activeRoute, setActiveRouteState] = useState<ActiveRoute>('dashboard');
+  const [examSubTab, setExamSubTab] = useState<ExamSubTab>('after_class');
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [floatingHudOpen, setFloatingHudOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const setActiveRoute = useCallback((route: ActiveRoute) => {
+    setActiveRouteState(route);
+    setToasts([]);
+  }, []);
+
+  const isElectron = useMemo(() => desktopBridge.isElectron(), []);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const platformRef = useRef(platform);
+  platformRef.current = platform;
+
+  const lastDailyQuizDateRef = useRef<string | null>(null);
+  const simTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const simAppRef = useRef<{ appName: string; windowTitle: string }>({
+    appName: 'Steam / Bilibili',
+    windowTitle: 'Steam / 哔哩哔哩 (bilibili.com) - 游戏推荐视频 [Win11 摸鱼演练]',
+  });
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (toast: Omit<ToastMessage, 'id' | 'createdAt'>) => {
+      const id = makeId('toast');
+      const item: ToastMessage = { ...toast, id, createdAt: Date.now() };
+      setToasts((prev) => [...prev.slice(-3), item]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3400);
+    },
+    []
+  );
+
+  // Hydrate persisted state & platform info on mount
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const [loaded, plat] = await Promise.all([
+          loadPersistedState(),
+          desktopBridge.getPlatform().catch(() => 'web'),
+        ]);
+        if (!alive) return;
+        setPlatform(plat);
+        if (loaded) {
+          setState(loaded);
+          if (loaded.courses.length > 0) {
+            setSelectedCourseId(loaded.courses[0].id);
+          }
+        } else {
+          setSelectedCourseId((prev) => prev ?? stateRef.current.courses[0]?.id ?? null);
+        }
+      } finally {
+        if (alive) setIsHydrated(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Debounced persistence whenever state changes after hydration
+  useEffect(() => {
+    if (!isHydrated) return;
+    const timer = setTimeout(() => {
+      void savePersistedState(state);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [state, isHydrated]);
+
+  const todayKey = formatDateKey();
+
+  const daysUntilExam = useMemo(() => {
+    const target = state.studentProfile.examTargetDate || '2027-12-18';
+    return Math.max(0, daysBetween(todayKey, target));
+  }, [state.studentProfile.examTargetDate, todayKey]);
+
+  const isSettingsLocked = useMemo(
+    () =>
+      Boolean(
+        state.supervision.strictLockDuringFocus &&
+          (state.focus.isActive || state.focus.examLockActive)
+      ),
+    [
+      state.supervision.strictLockDuringFocus,
+      state.focus.isActive,
+      state.focus.examLockActive,
+    ]
+  );
+
+  // ============================================================================
+  // Core Lock & Distraction Enforcement Helpers
+  // ============================================================================
+
+  const triggerExamLock = useCallback(
+    (reason?: string, appName?: string, windowTitle?: string) => {
+      if (simTimerRef.current) {
+        clearInterval(simTimerRef.current);
+        simTimerRef.current = null;
+      }
+      setIsSimulatingDistraction(false);
+
+      const current = stateRef.current;
+      const resolvedReason =
+        reason ||
+        (appName
+          ? `检测到持续摸鱼（超出 ${current.supervision.distractionGraceSeconds} 秒严管宽限），已触发 28 考研全屏随堂考锁屏`
+          : '主动触发 / 每日定时复盘锁屏：完成随堂检验达标后即可解锁桌面');
+
+      const questionCount = current.focus.examLockQuestionCount || 3;
+      const lockSession = assembleExamLockQuiz(
+        current.nodes,
+        current.questions,
+        current.mistakes,
+        current.supervision.passThreshold,
+        resolvedReason,
+        questionCount
+      );
+      const triggeredAt = new Date().toISOString();
+
+      const logEntry: DistractionLog = {
+        id: makeId('dist'),
+        timestamp: triggeredAt,
+        appName: appName || current.focus.lastActiveWindow?.appName || '随堂考督学触发',
+        windowTitle:
+          windowTitle ||
+          current.focus.lastActiveWindow?.windowTitle ||
+          resolvedReason,
+        durationSeconds: Math.max(
+          current.focus.distractionStreakSeconds,
+          current.supervision.distractionGraceSeconds
+        ),
+        severity: 'exam_lock',
+        actionTaken: `已触发 Lv.3 全屏随堂考锁屏（需 ≥ ${current.supervision.passThreshold}% 解锁）`,
+        resolved: false,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        examLockQuiz: lockSession,
+        distractionLogs: [logEntry, ...prev.distractionLogs].slice(0, 50),
+        focus: {
+          ...prev.focus,
+          isPaused: true,
+          isDistracted: true,
+          examLockActive: true,
+          examLockReason: resolvedReason,
+          examLockAppName: appName || null,
+          examLockWindowTitle: windowTitle || null,
+          examLockTriggeredAt: triggeredAt,
+        },
+      }));
+
+      void desktopBridge.enterExamLock({
+        reason: resolvedReason,
+        appName,
+        windowTitle,
+        questionCount,
+        passThreshold: current.supervision.passThreshold,
+        triggeredAt,
+      });
+    },
+    []
+  );
+
+  const handleDistractionThresholdReached = useCallback(
+    (appName: string, windowTitle: string, durationSeconds: number, pid?: number) => {
+      const current = stateRef.current;
+      const level = current.supervision.level;
+
+      if (level === 'exam_lock') {
+        triggerExamLock(
+          `检测到持续摸鱼（超出 ${current.supervision.distractionGraceSeconds} 秒严管宽限），已触发全屏随堂考锁屏`,
+          appName,
+          windowTitle
+        );
+        return;
+      }
+
+      if (level === 'focus') {
+        const logEntry: DistractionLog = {
+          id: makeId('dist'),
+          timestamp: new Date().toISOString(),
+          appName,
+          windowTitle,
+          durationSeconds,
+          severity: 'intervened',
+          actionTaken: `Lv.2 专注拦截：自动最小化/阻断 ${appName}、拉回青禾学律并扣除 3 点自律分`,
+          resolved: true,
+        };
+
+        setState((prev) => ({
+          ...prev,
+          studentProfile: {
+            ...prev.studentProfile,
+            disciplineScore: Math.max(0, prev.studentProfile.disciplineScore - 3),
+          },
+          distractionLogs: [logEntry, ...prev.distractionLogs].slice(0, 50),
+          focus: {
+            ...prev.focus,
+            isDistracted: false,
+            distractionStreakSeconds: 0,
+            lastActiveWindow: {
+              appName: 'QingHe StudyOS',
+              windowTitle: '已由 Lv.2 专注拦截拉回 28 考研学习界面',
+              timestamp: Date.now(),
+              classification: 'whitelist',
+              matchedRule: 'QingHe StudyOS',
+            },
+          },
+        }));
+
+        if (current.supervision.enableAutoMinimize) {
+          void desktopBridge.enforceFocusAction({
+            type: 'minimize_app',
+            appName,
+            pid,
+          });
+        }
+        void desktopBridge.enforceFocusAction({
+          type: 'bring_to_front',
+          title: '青禾学律 · Lv.2 专注拦截',
+          body: `检测到 ${appName} 分心超限，已自动拦截并拉回 28 考研任务（自律分 -3）。`,
+        });
+        pushToast({
+          kind: 'danger',
+          title: 'Lv.2 专注拦截已执行',
+          detail: `已尝试拦截 ${appName} 并拉回学习界面，自律分 -3。`,
+        });
+        return;
+      }
+
+      // Lv.1 gentle warning
+      const logEntry: DistractionLog = {
+        id: makeId('dist'),
+        timestamp: new Date().toISOString(),
+        appName,
+        windowTitle,
+        durationSeconds,
+        severity: 'warning',
+        actionTaken: 'Lv.1 温和提醒：弹出 28 考研督学提醒劝回学习',
+        resolved: true,
+      };
+      setState((prev) => ({
+        ...prev,
+        distractionLogs: [logEntry, ...prev.distractionLogs].slice(0, 50),
+        focus: {
+          ...prev.focus,
+          isDistracted: false,
+          distractionStreakSeconds: 0,
+        },
+      }));
+      void desktopBridge.enforceFocusAction({
+        type: 'notify',
+        title: '青禾学律 · 28 考研温和提醒',
+        body: `你已在 ${appName} 停留超过宽限，距离南京大学生物学初试越来越近，快回到数学二/英语一任务！`,
+      });
+      pushToast({
+        kind: 'warning',
+        title: 'Lv.1 温和督学提醒',
+        detail: `检测到在 ${appName} 停留过久，建议立即切回当前考研学习任务。`,
+      });
+    },
+    [pushToast, triggerExamLock]
+  );
+
+  const unlockExamLock = useCallback(async () => {
+    setState((prev) => {
+      const updatedLogs = prev.distractionLogs.map((log, idx) =>
+        idx === 0 && log.severity === 'exam_lock' && !log.resolved
+          ? {
+              ...log,
+              resolved: true,
+              actionTaken: `${log.actionTaken} · 已达标解锁`,
+            }
+          : log
+      );
+      return {
+        ...prev,
+        examLockQuiz: null,
+        distractionLogs: updatedLogs,
+        studentProfile: {
+          ...prev.studentProfile,
+          disciplineScore: Math.min(100, prev.studentProfile.disciplineScore + 1),
+        },
+        focus: {
+          ...prev.focus,
+          examLockActive: false,
+          examLockReason: null,
+          examLockAppName: null,
+          examLockWindowTitle: null,
+          examLockTriggeredAt: null,
+          isDistracted: false,
+          distractionStreakSeconds: 0,
+          isPaused: false,
+          lastActiveWindow: {
+            appName: 'QingHe StudyOS',
+            windowTitle: '随堂考已通关 · 恢复 28 考研专注',
+            timestamp: Date.now(),
+            classification: 'whitelist',
+            matchedRule: 'QingHe StudyOS',
+          },
+        },
+      };
+    });
+
+    await desktopBridge.exitExamLock();
+    pushToast({
+      kind: 'success',
+      title: '随堂考达标，桌面已解锁',
+      detail: '考研知识点已即时巩固，自律分 +1，继续保持节奏！',
+    });
+  }, [pushToast]);
+
+  const emergencyEscapeLock = useCallback(
+    async (
+      reason = '用户触发高摩擦紧急逃生解锁（记入破戒档案）',
+      confirmationPhrase?: string
+    ) => {
+      if (simTimerRef.current) {
+        clearInterval(simTimerRef.current);
+        simTimerRef.current = null;
+      }
+      setIsSimulatingDistraction(false);
+
+      const penaltyPoints = 15;
+      const nowIso = new Date().toISOString();
+      const breakageEntry: BreakageLog = {
+        id: makeId('break'),
+        timestamp: nowIso,
+        reason,
+        penaltyPoints,
+        confirmationPhrase,
+      };
+      const logEntry: DistractionLog = {
+        id: makeId('escape'),
+        timestamp: nowIso,
+        appName: '破戒紧急逃生通道',
+        windowTitle: confirmationPhrase
+          ? `${reason}（确认口令：${confirmationPhrase}）`
+          : reason,
+        durationSeconds: 0,
+        severity: 'warning',
+        actionTaken: `已记入破戒档案并扣除 ${penaltyPoints} 点自律分`,
+        resolved: true,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        examLockQuiz: null,
+        studentProfile: {
+          ...prev.studentProfile,
+          disciplineScore: Math.max(0, prev.studentProfile.disciplineScore - penaltyPoints),
+        },
+        breakageLogs: [breakageEntry, ...prev.breakageLogs].slice(0, 50),
+        distractionLogs: [logEntry, ...prev.distractionLogs].slice(0, 50),
+        focus: {
+          ...prev.focus,
+          examLockActive: false,
+          examLockReason: null,
+          examLockAppName: null,
+          examLockWindowTitle: null,
+          examLockTriggeredAt: null,
+          isDistracted: false,
+          distractionStreakSeconds: 0,
+          emergencyEscapeUnlockedAt: nowIso,
+        },
+      }));
+
+      await desktopBridge.exitExamLock();
+      pushToast({
+        kind: 'danger',
+        title: `已通过破戒应急通道解锁（自律分 -${penaltyPoints}）`,
+        detail: '本次破戒已永久记入督学日志，处理完紧急事务后请立即补测！',
+      });
+    },
+    [pushToast]
+  );
+
+  // Subscribe to Electron / desktopBridge IPC monitor, trigger lock & emergency escape events
+  useEffect(() => {
+    const unsubMonitor = desktopBridge.onMonitorEvent((event: MonitorEventPayload) => {
+      if (isSimulatingDistraction) return;
+
+      if (event.type === 'tick' || event.type === 'focus_restored') {
+        setState((prev) => ({
+          ...prev,
+          focus: {
+            ...prev.focus,
+            lastActiveWindow: event.window,
+            isDistracted: event.window.classification === 'blacklist',
+            distractionStreakSeconds:
+              event.type === 'focus_restored' ? 0 : event.distractionSeconds,
+          },
+        }));
+      } else if (event.type === 'distraction_warning') {
+        setState((prev) => ({
+          ...prev,
+          focus: {
+            ...prev.focus,
+            lastActiveWindow: event.window,
+            isDistracted: true,
+            distractionStreakSeconds: event.distractionSeconds,
+          },
+        }));
+      } else if (event.type === 'distraction_limit_reached') {
+        if (!stateRef.current.focus.examLockActive) {
+          handleDistractionThresholdReached(
+            event.window.appName,
+            event.window.windowTitle,
+            event.distractionSeconds,
+            event.window.pid
+          );
+        }
+      }
+    });
+
+    const unsubTriggerLock = desktopBridge.onTriggerExamLock((payload) => {
+      if (!stateRef.current.focus.examLockActive) {
+        triggerExamLock(payload.reason, payload.appName, payload.windowTitle);
+      }
+    });
+
+    const unsubEscape = desktopBridge.onEmergencyEscape(() => {
+      if (stateRef.current.focus.examLockActive) {
+        const shortcut =
+          platformRef.current === 'darwin'
+            ? '⌘+Shift+Option+E'
+            : 'Ctrl+Shift+Alt+E';
+        void emergencyEscapeLock(
+          `通过全局紧急快捷键 ${shortcut} 触发破戒逃生解锁`,
+          'SHORTCUT-ESCAPE'
+        );
+      }
+    });
+
+    return () => {
+      unsubMonitor();
+      unsubTriggerLock();
+      unsubEscape();
+    };
+  }, [
+    emergencyEscapeLock,
+    handleDistractionThresholdReached,
+    isSimulatingDistraction,
+    triggerExamLock,
+  ]);
+
+  // Daily auto-quiz schedule check (fires once per day at configured time when monitoring is active)
+  useEffect(() => {
+    if (!isHydrated || !state.supervision.enableDailyAutoQuiz) return;
+    const checkDailyQuiz = () => {
+      const current = stateRef.current;
+      if (
+        !current.supervision.enableDailyAutoQuiz ||
+        !current.onboardingCompleted ||
+        current.focus.examLockActive ||
+        current.activeQuiz ||
+        !isMonitoring
+      ) {
+        return;
+      }
+      const now = new Date();
+      const tKey = formatDateKey(now);
+      if (lastDailyQuizDateRef.current === tKey) return;
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      if (`${hh}:${mm}` === current.supervision.dailyAutoQuizTime) {
+        lastDailyQuizDateRef.current = tKey;
+        triggerExamLock(
+          `每日 ${current.supervision.dailyAutoQuizTime} 定时随堂复盘：检验今日数学二与英语一掌握度`
+        );
+      }
+    };
+    const timer = setInterval(checkDailyQuiz, 30000);
+    return () => clearInterval(timer);
+  }, [isHydrated, isMonitoring, state.supervision.enableDailyAutoQuiz, triggerExamLock]);
+
+  // 1-second focus timer tick
+  useEffect(() => {
+    if (!state.focus.isActive || state.focus.isPaused || state.focus.examLockActive) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setState((prev) => {
+        if (!prev.focus.isActive || prev.focus.isPaused || prev.focus.examLockActive) {
+          return prev;
+        }
+        const nextElapsed = prev.focus.elapsedSeconds + 1;
+        const minuteCompleted = nextElapsed > 0 && nextElapsed % 60 === 0;
+        const tKey = formatDateKey();
+
+        let nextTasks = prev.tasks;
+        let nextStats = prev.dailyStats;
+
+        if (minuteCompleted) {
+          if (prev.focus.taskId) {
+            nextTasks = prev.tasks.map((t) =>
+              t.id === prev.focus.taskId
+                ? { ...t, actualMinutes: t.actualMinutes + 1 }
+                : t
+            );
+          }
+          const hasToday = prev.dailyStats.some((d) => d.date === tKey);
+          nextStats = hasToday
+            ? prev.dailyStats.map((d) =>
+                d.date === tKey ? { ...d, focusMinutes: d.focusMinutes + 1 } : d
+              )
+            : [
+                ...prev.dailyStats.slice(-6),
+                {
+                  date: tKey,
+                  focusMinutes: 1,
+                  targetMinutes: prev.supervision.dailyBudgetMinutes,
+                  tasksCompleted: 0,
+                  tasksPlanned: prev.tasks.filter((t) => t.date === tKey).length,
+                  distractionCount: 0,
+                  distractionMinutes: 0,
+                  quizAvgScore: null,
+                  masteryDelta: 0,
+                },
+              ];
+        }
+
+        return {
+          ...prev,
+          tasks: nextTasks,
+          dailyStats: nextStats,
+          focus: {
+            ...prev.focus,
+            elapsedSeconds: nextElapsed,
+          },
+        };
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [state.focus.isActive, state.focus.isPaused, state.focus.examLockActive]);
+
+  // Cleanup simulated distraction timer on unmount
+  useEffect(() => {
+    return () => {
+      if (simTimerRef.current) {
+        clearInterval(simTimerRef.current);
+      }
+    };
+  }, []);
+
+  // ============================================================================
+  // Derived Selectors
+  // ============================================================================
+
+  const todayTasks = useMemo(
+    () => state.tasks.filter((t) => t.date === todayKey && t.status !== 'skipped'),
+    [state.tasks, todayKey]
+  );
+
+  const overdueTasks = useMemo(
+    () =>
+      state.tasks.filter(
+        (t) =>
+          t.status === 'overdue' ||
+          (t.date < todayKey && t.status !== 'completed' && t.status !== 'skipped')
+      ),
+    [state.tasks, todayKey]
+  );
+
+  const unresolvedMistakes = useMemo(
+    () => state.mistakes.filter((m) => !m.resolved),
+    [state.mistakes]
+  );
+
+  const dueNodes = useMemo(
+    () => state.nodes.filter((n) => isNodeDue(n)),
+    [state.nodes]
+  );
+
+  const todayWorkload = useMemo(
+    () =>
+      calculateWorkloadMetrics(
+        state.tasks,
+        state.nodes,
+        state.mistakes,
+        state.supervision.dailyBudgetMinutes,
+        todayKey
+      ),
+    [
+      state.tasks,
+      state.nodes,
+      state.mistakes,
+      state.supervision.dailyBudgetMinutes,
+      todayKey,
+    ]
+  );
+
+  const sevenDayWorkload = useMemo(
+    () =>
+      getSevenDayWorkload(
+        state.tasks,
+        state.supervision.dailyBudgetMinutes,
+        todayKey
+      ),
+    [state.tasks, state.supervision.dailyBudgetMinutes, todayKey]
+  );
+
+  const nextExamCourse = useMemo(() => {
+    const withExams = state.courses
+      .filter((c) => c.examDate && daysBetween(todayKey, c.examDate) >= 0)
+      .sort((a, b) => (a.examDate || '').localeCompare(b.examDate || ''));
+    return withExams[0] || state.courses[0] || null;
+  }, [state.courses, todayKey]);
+
+  const examLock: ExamLockViewModel = useMemo(
+    () => ({
+      active: state.focus.examLockActive,
+      reason: state.focus.examLockReason,
+      appName: state.focus.examLockAppName ?? null,
+      windowTitle: state.focus.examLockWindowTitle ?? null,
+      triggeredAt: state.focus.examLockTriggeredAt ?? null,
+      questionCount: state.focus.examLockQuestionCount,
+      passThreshold: state.supervision.passThreshold,
+      session: state.examLockQuiz,
+    }),
+    [state.focus, state.supervision.passThreshold, state.examLockQuiz]
+  );
+
+  const hudPayload: HudStatePayload = useMemo(() => {
+    const activeCourse = state.courses.find((c) => c.id === state.focus.courseId);
+    const totalCount = todayTasks.length;
+    const doneCount = todayTasks.filter((t) => t.status === 'completed').length;
+    const todayProgressPct =
+      totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+
+    return {
+      isActive: state.focus.isActive,
+      isPaused: state.focus.isPaused,
+      taskTitle: state.focus.taskTitle,
+      courseName: activeCourse?.shortName || '28考研督学',
+      elapsedSeconds: state.focus.elapsedSeconds,
+      targetMinutes: state.focus.targetMinutes,
+      supervisionLevel: state.supervision.level,
+      isDistracted: state.focus.isDistracted,
+      distractionSeconds: state.focus.distractionStreakSeconds,
+      graceSeconds: state.supervision.distractionGraceSeconds,
+      examLockActive: state.focus.examLockActive,
+      currentAppName: state.focus.lastActiveWindow?.appName,
+      todayProgressPct,
+    };
+  }, [state.courses, state.focus, state.supervision, todayTasks]);
+
+  // Sync HUD payload to Electron Floating HUD / BroadcastChannel whenever it changes
+  useEffect(() => {
+    if (!isHydrated) return;
+    void desktopBridge.syncHudState(hudPayload);
+  }, [hudPayload, isHydrated]);
+
+  // ============================================================================
+  // Kaoyan Stage, Profile & Onboarding Actions
+  // ============================================================================
+
+  const setStudyStage = useCallback(
+    (stage: StudyStage) => {
+      setState((prev) => ({
+        ...prev,
+        studentProfile: {
+          ...prev.studentProfile,
+          studyStage: stage,
+        },
+        courses: applyStageCourseWeights(prev.courses, stage),
+      }));
+      const meta = STUDY_STAGE_META[stage];
+      pushToast({
+        kind: 'success',
+        title: `已切换至「${meta.label}」`,
+        detail: meta.focusHint,
+      });
+    },
+    [pushToast]
+  );
+
+  const updateStudentProfile = useCallback((patch: Partial<StudentProfile>) => {
+    setState((prev) => {
+      const nextStage = patch.studyStage;
+      return {
+        ...prev,
+        studentProfile: {
+          ...prev.studentProfile,
+          ...patch,
+        },
+        courses: nextStage
+          ? applyStageCourseWeights(prev.courses, nextStage)
+          : prev.courses,
+      };
+    });
+  }, []);
+
+  const completeOnboarding = useCallback(
+    (patch?: OnboardingPatch) => {
+      setState((prev) => {
+        const nextStage = patch?.studyStage ?? prev.studentProfile.studyStage;
+        const nextProfile: StudentProfile = {
+          ...prev.studentProfile,
+          targetUniversity:
+            patch?.targetUniversity ?? prev.studentProfile.targetUniversity,
+          targetMajor: patch?.targetMajor ?? prev.studentProfile.targetMajor,
+          examTargetDate:
+            patch?.examTargetDate ?? prev.studentProfile.examTargetDate,
+          examCohort: patch?.examCohort ?? prev.studentProfile.examCohort,
+          studyStage: nextStage,
+        };
+        const nextSupervision: SupervisionConfig = {
+          ...prev.supervision,
+          ...(patch?.supervision || {}),
+          ...(typeof patch?.dailyBudgetMinutes === 'number'
+            ? { dailyBudgetMinutes: patch.dailyBudgetMinutes }
+            : {}),
+        };
+        const nextAiConfig: AiConfig = {
+          ...prev.aiConfig,
+          ...(patch?.aiConfig || {}),
+        };
+        const nextCourses = applyStageCourseWeights(prev.courses, nextStage);
+
+        return {
+          ...prev,
+          onboardingCompleted: true,
+          studentProfile: nextProfile,
+          supervision: nextSupervision,
+          aiConfig: nextAiConfig,
+          courses: nextCourses,
+        };
+      });
+
+      if (patch?.supervision?.autoLaunchOnStartup !== undefined) {
+        void desktopBridge
+          .setAutoLaunch(patch.supervision.autoLaunchOnStartup)
+          .catch(() => undefined);
+      }
+
+      pushToast({
+        kind: 'success',
+        title: '28 考研督学档案已就绪！',
+        detail: '目标：南京大学生物学。数学二 + 英语一主线已锁定，明天正式起跑！',
+      });
+    },
+    [pushToast]
+  );
+
+  const reopenOnboarding = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      onboardingCompleted: false,
+    }));
+  }, []);
+
+  // ============================================================================
+  // Courses & Planner Actions
+  // ============================================================================
+
+  const toggleFloatingHud = useCallback(
+    async (open?: boolean) => {
+      const target = typeof open === 'boolean' ? open : !floatingHudOpen;
+      const res = await desktopBridge.toggleFloatingHud(target);
+      setFloatingHudOpen(res.open);
+    },
+    [floatingHudOpen]
+  );
+
+  const addCustomCourse = useCallback(
+    async (input: CourseImportInput): Promise<CourseImportResult> => {
+      setIsGeneratingCourse(true);
+      try {
+        const result = await decomposeCourseSyllabus(input, stateRef.current.aiConfig);
+        const scheduledTasks = scheduleCourseNodes(
+          result.course,
+          result.nodes,
+          stateRef.current.tasks,
+          stateRef.current.supervision.dailyBudgetMinutes,
+          formatDateKey()
+        );
+
+        setState((prev) => ({
+          ...prev,
+          courses: [...prev.courses, result.course],
+          nodes: [...prev.nodes, ...result.nodes],
+          questions: [...prev.questions, ...result.questions],
+          tasks: [...prev.tasks, ...scheduledTasks],
+        }));
+
+        setSelectedCourseId(result.course.id);
+        pushToast({
+          kind: 'success',
+          title: `《${result.course.shortName}》已智能拆解并排期`,
+          detail: `生成 ${result.nodes.length} 个考研专题、${result.questions.length} 道配套题，并自动排入 ${scheduledTasks.length} 项任务。`,
+        });
+        return result;
+      } finally {
+        setIsGeneratingCourse(false);
+      }
+    },
+    [pushToast]
+  );
+
+  const updateNodeNotes = useCallback((nodeId: string, notes: string) => {
+    setState((prev) => ({
+      ...prev,
+      nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, notes } : n)),
+    }));
+  }, []);
+
+  const updateCourse = useCallback((courseId: string, patch: Partial<Course>) => {
+    setState((prev) => ({
+      ...prev,
+      courses: prev.courses.map((c) => (c.id === courseId ? { ...c, ...patch } : c)),
+    }));
+  }, []);
+
+  const deleteCourse = useCallback(
+    (courseId: string) => {
+      setState((prev) => ({
+        ...prev,
+        courses: prev.courses.filter((c) => c.id !== courseId),
+        nodes: prev.nodes.filter((n) => n.courseId !== courseId),
+        tasks: prev.tasks.filter((t) => t.courseId !== courseId),
+        questions: prev.questions.filter((q) => q.courseId !== courseId),
+        mistakes: prev.mistakes.filter((m) => m.courseId !== courseId),
+      }));
+      pushToast({
+        kind: 'info',
+        title: '课程已移除',
+        detail: '关联知识点与未完成排期任务已同步清理。',
+      });
+    },
+    [pushToast]
+  );
+
+  const generateSchedule = useCallback(
+    (horizonDays = 7) => {
+      const current = stateRef.current;
+      const res = generateDailySchedule(
+        current.courses,
+        current.nodes,
+        current.mistakes,
+        current.tasks,
+        current.supervision,
+        formatDateKey(),
+        horizonDays,
+        current.studentProfile.studyStage
+      );
+      setState((prev) => ({ ...prev, tasks: res.tasks }));
+      pushToast({
+        kind: res.addedCount > 0 ? 'success' : 'info',
+        title: 'AI 自动排期已完成',
+        detail: res.summary,
+      });
+      return { addedCount: res.addedCount, summary: res.summary };
+    },
+    [pushToast]
+  );
+
+  const rescheduleOverdue = useCallback(() => {
+    const current = stateRef.current;
+    const res = rescheduleOverdueTasks(
+      current.tasks,
+      current.supervision.dailyBudgetMinutes,
+      formatDateKey()
+    );
+    setState((prev) => ({ ...prev, tasks: res.tasks }));
+    pushToast({
+      kind: res.movedCount > 0 ? 'success' : 'info',
+      title: '逾期任务智能重排',
+      detail: res.summary,
+    });
+    return { movedCount: res.movedCount, summary: res.summary };
+  }, [pushToast]);
+
+  const addManualTask = useCallback(
+    (task: Omit<StudyTask, 'id' | 'status' | 'actualMinutes'>) => {
+      const created: StudyTask = {
+        ...task,
+        id: makeId('task-manual'),
+        status: 'pending',
+        actualMinutes: 0,
+      };
+      setState((prev) => ({ ...prev, tasks: [...prev.tasks, created] }));
+      pushToast({
+        kind: 'success',
+        title: '已添加学习任务',
+        detail: `${created.title}（${created.plannedMinutes} 分钟）`,
+      });
+    },
+    [pushToast]
+  );
+
+  const toggleTaskComplete = useCallback((taskId: string) => {
+    const tKey = formatDateKey();
+    setState((prev) => {
+      const target = prev.tasks.find((t) => t.id === taskId);
+      if (!target) return prev;
+      const nextDone = target.status !== 'completed';
+      const nextTasks = prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: nextDone ? ('completed' as const) : ('pending' as const),
+              completedAt: nextDone ? new Date().toISOString() : undefined,
+              actualMinutes: nextDone
+                ? Math.max(t.actualMinutes, t.plannedMinutes)
+                : t.actualMinutes,
+            }
+          : t
+      );
+      const completedToday = nextTasks.filter(
+        (t) => t.date === tKey && t.status === 'completed'
+      ).length;
+      const nextStats = prev.dailyStats.map((d) =>
+        d.date === tKey ? { ...d, tasksCompleted: completedToday } : d
+      );
+      return { ...prev, tasks: nextTasks, dailyStats: nextStats };
+    });
+  }, []);
+
+  const skipTask = useCallback((taskId: string) => {
+    setState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? { ...t, status: 'skipped' as const } : t
+      ),
+    }));
+  }, []);
+
+  const applyExamRebalance = useCallback(
+    (reportId: string): string[] => {
+      const current = stateRef.current;
+      const report = current.examReports.find((r) => r.id === reportId);
+      if (!report) return [];
+
+      const res = rebalanceFromExamReport(
+        report,
+        current.courses,
+        current.nodes,
+        current.tasks,
+        current.supervision.dailyBudgetMinutes,
+        formatDateKey()
+      );
+
+      setState((prev) => ({
+        ...prev,
+        courses: res.courses,
+        tasks: res.tasks,
+        examReports: prev.examReports.map((r) =>
+          r.id === reportId ? { ...r, planAdjustments: res.adjustments } : r
+        ),
+      }));
+
+      pushToast({
+        kind: 'success',
+        title: '已根据考情薄弱点重排下阶段计划',
+        detail: res.adjustments[0] || '已完成学科权重与薄弱节点定向排期。',
+      });
+      return res.adjustments;
+    },
+    [pushToast]
+  );
+
+  // ============================================================================
+  // Focus, Monitoring, AutoLaunch & Hosts Block Actions
+  // ============================================================================
+
+  const startMonitoring = useCallback(async () => {
+    const res = await desktopBridge.startMonitoring(stateRef.current.supervision);
+    if (res.ok) {
+      setIsMonitoring(true);
+    } else {
+      pushToast({
+        kind: 'warning',
+        title: '窗口监控未完全授权',
+        detail: res.error || '当前处于安全演示监控模式，可使用模拟摸鱼测试闭环。',
+      });
+    }
+  }, [pushToast]);
+
+  const stopMonitoring = useCallback(async () => {
+    await desktopBridge.stopMonitoring();
+    setIsMonitoring(false);
+  }, []);
+
+  const setAutoLaunch = useCallback(
+    async (
+      enabled: boolean
+    ): Promise<{ ok: boolean; enabled: boolean; message?: string }> => {
+      const res = await desktopBridge.setAutoLaunch(enabled);
+      setState((prev) => ({
+        ...prev,
+        supervision: {
+          ...prev.supervision,
+          autoLaunchOnStartup: res.ok ? res.enabled : prev.supervision.autoLaunchOnStartup,
+        },
+      }));
+      const isMac = platformRef.current === 'darwin';
+      pushToast({
+        kind: res.ok ? 'success' : 'warning',
+        title: res.ok
+          ? res.enabled
+            ? isMac
+              ? '已开启 macOS 开机自启'
+              : '已开启 Win11 开机自启'
+            : '已关闭开机自启'
+          : '开机自启设置未生效',
+        detail:
+          res.message ||
+          (res.enabled
+            ? isMac
+              ? '系统登录 macOS 后将自动启动青禾学律督学守护。'
+              : '系统登录 Windows 11 后将自动启动青禾学律督学守护。'
+            : '已取消登录自启项。'),
+      });
+      return res;
+    },
+    [pushToast]
+  );
+
+  const toggleHostsBlock = useCallback(
+    async (
+      enabled: boolean,
+      domains?: string[]
+    ): Promise<{ ok: boolean; active: boolean; message?: string }> => {
+      const current = stateRef.current;
+      const locked = Boolean(
+        current.supervision.strictLockDuringFocus &&
+          (current.focus.isActive || current.focus.examLockActive)
+      );
+      if (locked && !enabled && current.hostsBlockActive) {
+        pushToast({
+          kind: 'warning',
+          title: '专注期防放水锁生效中',
+          detail: '当前专注任务尚未结束，禁止中途解除娱乐网站 Hosts 屏蔽！',
+        });
+        return {
+          ok: false,
+          active: true,
+          message: '专注期防放水锁生效中，无法解除 Hosts 屏蔽。',
+        };
+      }
+
+      const targetDomains = domains ?? current.supervision.blacklistDomains;
+      const res = await desktopBridge.toggleHostsBlock(enabled, targetDomains);
+      setState((prev) => ({
+        ...prev,
+        hostsBlockActive: res.active,
+        supervision: {
+          ...prev.supervision,
+          enableHostsBlock: res.ok ? enabled : prev.supervision.enableHostsBlock,
+        },
+      }));
+      pushToast({
+        kind: res.ok ? 'success' : 'warning',
+        title: res.ok
+          ? res.active
+            ? '专注期娱乐域名 Hosts 屏蔽已生效'
+            : 'Hosts 娱乐域名屏蔽已恢复'
+          : 'Hosts 屏蔽需要管理员权限',
+        detail:
+          res.message ||
+          (res.active
+            ? `已拦截 ${targetDomains.length} 个娱乐网站，专注结束或退出程序时将自动恢复网络。`
+            : '系统 hosts 文件已安全还原。'),
+      });
+      return res;
+    },
+    [pushToast]
+  );
+
+  const startFocusTask = useCallback(
+    (taskId: string) => {
+      const current = stateRef.current;
+      const task = current.tasks.find((t) => t.id === taskId);
+      if (!task) return;
+
+      setState((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? { ...t, status: 'in_progress' as const }
+            : t.status === 'in_progress'
+              ? { ...t, status: 'pending' as const }
+              : t
+        ),
+        focus: {
+          ...prev.focus,
+          isActive: true,
+          isPaused: false,
+          taskId: task.id,
+          courseId: task.courseId,
+          nodeId: task.nodeId,
+          taskTitle: task.title,
+          targetMinutes: task.plannedMinutes,
+          elapsedSeconds: task.actualMinutes * 60,
+          startedAt: new Date().toISOString(),
+          isDistracted: false,
+          distractionStreakSeconds: 0,
+        },
+      }));
+
+      void startMonitoring();
+      if (current.supervision.enableHostsBlock) {
+        void desktopBridge
+          .toggleHostsBlock(true, current.supervision.blacklistDomains)
+          .then((res) => {
+            if (res.active) {
+              setState((prev) => ({ ...prev, hostsBlockActive: true }));
+            }
+          })
+          .catch(() => undefined);
+      }
+      pushToast({
+        kind: 'info',
+        title: '28 考研专注督学已启动',
+        detail: `正在专注：${task.title}（${task.plannedMinutes} 分钟${
+          current.supervision.strictLockDuringFocus ? ' · 防放水锁已激活' : ''
+        }）`,
+      });
+    },
+    [pushToast, startMonitoring]
+  );
+
+  const startQuickFocus = useCallback(
+    (courseId?: string) => {
+      const current = stateRef.current;
+      const tKey = formatDateKey();
+      const nextTask = current.tasks.find(
+        (t) =>
+          t.date === tKey &&
+          t.status !== 'completed' &&
+          t.status !== 'skipped' &&
+          (!courseId || t.courseId === courseId)
+      );
+      if (nextTask) {
+        startFocusTask(nextTask.id);
+        return;
+      }
+      const fallbackCourse =
+        current.courses.find((c) => c.id === courseId) || current.courses[0];
+      const fallbackNode = current.nodes.find((n) => n.courseId === fallbackCourse?.id);
+      setState((prev) => ({
+        ...prev,
+        focus: {
+          ...prev.focus,
+          isActive: true,
+          isPaused: false,
+          taskId: null,
+          courseId: fallbackCourse?.id || null,
+          nodeId: fallbackNode?.id || null,
+          taskTitle: fallbackNode
+            ? `自由专注：${fallbackNode.title}`
+            : '28 考研番茄钟深度学习',
+          targetMinutes: prev.supervision.pomodoroMinutes || 45,
+          elapsedSeconds: 0,
+          startedAt: new Date().toISOString(),
+          isDistracted: false,
+          distractionStreakSeconds: 0,
+        },
+      }));
+      void startMonitoring();
+      if (current.supervision.enableHostsBlock) {
+        void desktopBridge
+          .toggleHostsBlock(true, current.supervision.blacklistDomains)
+          .then((res) => {
+            if (res.active) {
+              setState((prev) => ({ ...prev, hostsBlockActive: true }));
+            }
+          })
+          .catch(() => undefined);
+      }
+    },
+    [startFocusTask, startMonitoring]
+  );
+
+  const pauseFocus = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      focus: { ...prev.focus, isPaused: true },
+    }));
+  }, []);
+
+  const resumeFocus = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      focus: { ...prev.focus, isPaused: false },
+    }));
+  }, []);
+
+  const stopFocus = useCallback(() => {
+    const wasHostsActive = stateRef.current.hostsBlockActive;
+    setState((prev) => ({
+      ...prev,
+      hostsBlockActive: false,
+      tasks: prev.tasks.map((t) =>
+        t.status === 'in_progress' ? { ...t, status: 'pending' as const } : t
+      ),
+      focus: {
+        ...createInitialFocusState(),
+        lastActiveWindow: prev.focus.lastActiveWindow,
+      },
+    }));
+    void stopMonitoring();
+    if (wasHostsActive) {
+      void desktopBridge.toggleHostsBlock(false).catch(() => undefined);
+    }
+  }, [stopMonitoring]);
+
+  const cancelSimulatedDistraction = useCallback(() => {
+    if (simTimerRef.current) {
+      clearInterval(simTimerRef.current);
+      simTimerRef.current = null;
+    }
+    setIsSimulatingDistraction(false);
+    setState((prev) => ({
+      ...prev,
+      focus: {
+        ...prev.focus,
+        isDistracted: false,
+        distractionStreakSeconds: 0,
+        lastActiveWindow: {
+          appName: 'QingHe StudyOS',
+          windowTitle: '青禾学律 · 已主动回归 28 考研学习状态',
+          timestamp: Date.now(),
+          classification: 'whitelist',
+          matchedRule: 'QingHe StudyOS',
+        },
+      },
+    }));
+    pushToast({
+      kind: 'success',
+      title: '已回归学习窗口',
+      detail: '分心计数已清零，保持专注！',
+    });
+  }, [pushToast]);
+
+  const simulateDistraction = useCallback(
+    (appName = 'Steam / Bilibili', windowTitle?: string) => {
+      const resolvedTitle =
+        windowTitle ??
+        (platformRef.current === 'darwin'
+          ? 'Steam / 哔哩哔哩 (bilibili.com) - 游戏推荐视频 [macOS 摸鱼演练]'
+          : 'Steam / 哔哩哔哩 (bilibili.com) - 游戏推荐视频 [Win11 摸鱼演练]');
+      if (simTimerRef.current) {
+        clearInterval(simTimerRef.current);
+        simTimerRef.current = null;
+      }
+
+      simAppRef.current = { appName, windowTitle: resolvedTitle };
+      setIsSimulatingDistraction(true);
+
+      const grace = Math.max(10, stateRef.current.supervision.distractionGraceSeconds);
+      const stepSeconds = Math.max(1, Math.ceil(grace / 5));
+      let simulatedElapsed = stepSeconds;
+
+      setState((prev) => ({
+        ...prev,
+        focus: {
+          ...prev.focus,
+          isDistracted: true,
+          distractionStreakSeconds: simulatedElapsed,
+          lastActiveWindow: {
+            appName,
+            windowTitle: resolvedTitle,
+            timestamp: Date.now(),
+            classification: 'blacklist',
+            matchedRule: 'blacklist:demo',
+          },
+        },
+      }));
+
+      pushToast({
+        kind: 'warning',
+        title: `检测到疑似摸鱼：${appName}`,
+        detail: `宽限倒计时中（演练加速 5 秒），到期将触发当前档位处置（${
+          stateRef.current.supervision.level === 'exam_lock'
+            ? 'Lv.3 随堂考锁屏'
+            : stateRef.current.supervision.level === 'focus'
+              ? 'Lv.2 专注拦截'
+              : 'Lv.1 温和提醒'
+        }）。`,
+      });
+
+      simTimerRef.current = setInterval(() => {
+        simulatedElapsed += stepSeconds;
+        const currentGrace = Math.max(
+          10,
+          stateRef.current.supervision.distractionGraceSeconds
+        );
+        if (simulatedElapsed >= currentGrace) {
+          if (simTimerRef.current) {
+            clearInterval(simTimerRef.current);
+            simTimerRef.current = null;
+          }
+          setIsSimulatingDistraction(false);
+          handleDistractionThresholdReached(
+            simAppRef.current.appName,
+            simAppRef.current.windowTitle,
+            currentGrace
+          );
+        } else {
+          setState((prev) => ({
+            ...prev,
+            focus: {
+              ...prev.focus,
+              isDistracted: true,
+              distractionStreakSeconds: simulatedElapsed,
+              lastActiveWindow: {
+                appName: simAppRef.current.appName,
+                windowTitle: simAppRef.current.windowTitle,
+                timestamp: Date.now(),
+                classification: 'blacklist',
+                matchedRule: 'blacklist:demo',
+              },
+            },
+          }));
+        }
+      }, 1000);
+    },
+    [handleDistractionThresholdReached, pushToast]
+  );
+
+  // ============================================================================
+  // Quiz & Exam Actions
+  // ============================================================================
+
+  const startAfterClassQuiz = useCallback(
+    (nodeId: string, taskId?: string) => {
+      const current = stateRef.current;
+      const node = current.nodes.find((n) => n.id === nodeId) || current.nodes[0];
+      if (!node) return;
+      const session = assembleAfterClassQuiz(
+        node,
+        current.questions,
+        current.supervision.passThreshold,
+        taskId
+      );
+      setState((prev) => ({ ...prev, activeQuiz: session }));
+      setExamSubTab('after_class');
+      setActiveRoute('exam');
+    },
+    [setActiveRoute]
+  );
+
+  const completeTaskAndStartQuiz = useCallback(
+    (taskId?: string) => {
+      const current = stateRef.current;
+      const targetId = taskId || current.focus.taskId;
+      const task = current.tasks.find((t) => t.id === targetId);
+      if (task) {
+        startAfterClassQuiz(task.nodeId, task.id);
+      } else if (current.focus.nodeId) {
+        startAfterClassQuiz(current.focus.nodeId);
+      } else if (current.nodes[0]) {
+        startAfterClassQuiz(current.nodes[0].id);
+      }
+    },
+    [startAfterClassQuiz]
+  );
+
+  const startExam = useCallback(
+    (
+      mode: QuizMode,
+      options?: { courseId?: string; nodeId?: string; taskId?: string }
+    ) => {
+      const current = stateRef.current;
+      if (mode === 'lock_penalty') {
+        triggerExamLock('主动启动 Lv.3 随堂考锁屏演练：达标即可解锁桌面');
+        return;
+      }
+
+      let session: QuizSession;
+      if (mode === 'after_class') {
+        const node =
+          current.nodes.find((n) => n.id === options?.nodeId) ||
+          current.nodes.find((n) => n.courseId === options?.courseId) ||
+          current.nodes[0];
+        if (!node) return;
+        session = assembleAfterClassQuiz(
+          node,
+          current.questions,
+          current.supervision.passThreshold,
+          options?.taskId
+        );
+        setExamSubTab('after_class');
+      } else if (mode === 'weekly') {
+        session = assembleWeeklyExam(
+          current.nodes,
+          current.questions,
+          current.mistakes,
+          current.supervision.passThreshold,
+          10
+        );
+        setExamSubTab('weekly');
+      } else if (mode === 'monthly') {
+        session = assembleMonthlyExam(
+          current.courses,
+          current.nodes,
+          current.questions,
+          current.mistakes,
+          current.supervision.passThreshold,
+          12
+        );
+        setExamSubTab('monthly');
+      } else {
+        session = assembleMistakeDrillQuiz(
+          current.mistakes,
+          current.questions,
+          current.supervision.passThreshold,
+          options?.courseId,
+          6
+        );
+        setExamSubTab('mistakes');
+      }
+
+      setState((prev) => ({ ...prev, activeQuiz: session }));
+      setActiveRoute('exam');
+    },
+    [setActiveRoute, triggerExamLock]
+  );
+
+  const startMistakeDrill = useCallback(
+    (courseId?: string) => {
+      startExam('mistake_drill', { courseId });
+    },
+    [startExam]
+  );
+
+  const saveDraftAnswer = useCallback(
+    (
+      questionId: string,
+      userAnswer: string | string[],
+      imageDataUrl?: string,
+      isExamLock = false
+    ) => {
+      setState((prev) => {
+        const target = isExamLock ? prev.examLockQuiz : prev.activeQuiz;
+        if (!target) return prev;
+        const existing = target.answers[questionId];
+        const nextDraft: AnswerRecord = {
+          questionId,
+          userAnswer,
+          imageDataUrl: imageDataUrl !== undefined ? imageDataUrl : existing?.imageDataUrl,
+          isCorrect: existing?.isCorrect ?? false,
+          score: existing?.score ?? 0,
+          aiFeedback: existing?.aiFeedback ?? '',
+          answeredAt: new Date().toISOString(),
+        };
+        const updatedSession: QuizSession = {
+          ...target,
+          answers: { ...target.answers, [questionId]: nextDraft },
+        };
+        return isExamLock
+          ? { ...prev, examLockQuiz: updatedSession }
+          : { ...prev, activeQuiz: updatedSession };
+      });
+    },
+    []
+  );
+
+  const submitQuiz = useCallback(
+    async (
+      answersInput?: QuizSubmissionInput,
+      isExamLock = false
+    ): Promise<{ session: QuizSession; report: ExamReport | null }> => {
+      const current = stateRef.current;
+      const targetSession = isExamLock ? current.examLockQuiz : current.activeQuiz;
+      if (!targetSession) {
+        throw new Error('当前没有进行中的测评会话');
+      }
+
+      setIsGrading(true);
+      setState((prev) =>
+        isExamLock && prev.examLockQuiz
+          ? { ...prev, examLockQuiz: { ...prev.examLockQuiz, status: 'grading' } }
+          : prev.activeQuiz
+            ? { ...prev, activeQuiz: { ...prev.activeQuiz, status: 'grading' } }
+            : prev
+      );
+
+      try {
+        const gradedAnswers: Record<string, AnswerRecord> = {};
+        for (const question of targetSession.questions) {
+          const override = answersInput?.[question.id];
+          const draft = targetSession.answers[question.id];
+          const userAnswer = override?.userAnswer ?? draft?.userAnswer ?? '';
+          const imageDataUrl = override?.imageDataUrl ?? draft?.imageDataUrl;
+          gradedAnswers[question.id] = await gradeAnswer(
+            question,
+            userAnswer,
+            current.aiConfig,
+            imageDataUrl
+          );
+        }
+
+        const records = Object.values(gradedAnswers);
+        const totalQuestions = Math.max(1, targetSession.questions.length);
+        const totalScore = Math.round(
+          records.reduce((sum, r) => sum + r.score, 0) / totalQuestions
+        );
+        const correctCount = records.filter((r) => r.isCorrect).length;
+        const passed = totalScore >= targetSession.passThreshold;
+        const submittedAt = new Date().toISOString();
+        const durationSeconds = Math.max(
+          15,
+          Math.round(
+            (new Date(submittedAt).getTime() -
+              new Date(targetSession.startedAt).getTime()) /
+              1000
+          )
+        );
+
+        const completedSession: QuizSession = {
+          ...targetSession,
+          answers: gradedAnswers,
+          submittedAt,
+          totalScore,
+          passed,
+          status: 'completed',
+        };
+
+        const nodeScores = new Map<string, number[]>();
+        for (const q of targetSession.questions) {
+          const rec = gradedAnswers[q.id];
+          if (!rec) continue;
+          const arr = nodeScores.get(q.nodeId) ?? [];
+          arr.push(rec.score);
+          nodeScores.set(q.nodeId, arr);
+        }
+
+        const weakNodeIds: string[] = [];
+        const updatedNodes = current.nodes.map((node) => {
+          const scores = nodeScores.get(node.id);
+          if (!scores || scores.length === 0) return node;
+          const avg = Math.round(
+            scores.reduce((a, b) => a + b, 0) / scores.length
+          );
+          if (avg < targetSession.passThreshold) {
+            weakNodeIds.push(node.id);
+          }
+          const rating = scoreToFSRSRating(avg);
+          return {
+            ...node,
+            mastery: updateNodeMastery(node.mastery, avg, rating),
+            fsrs: updateFSRSState(node.fsrs, rating),
+          };
+        });
+
+        const nextMistakes = [...current.mistakes];
+        for (const q of targetSession.questions) {
+          const rec = gradedAnswers[q.id];
+          if (!rec) continue;
+          const existingIdx = nextMistakes.findIndex((m) => m.questionId === q.id);
+
+          if (!rec.isCorrect) {
+            const nextReview = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+            const resolvedTag =
+              rec.errorTag || errorReasonToTag(rec.errorReason, q.subjectKind);
+            if (existingIdx >= 0) {
+              nextMistakes[existingIdx] = {
+                ...nextMistakes[existingIdx],
+                wrongAnswer: rec.userAnswer,
+                errorTag: resolvedTag,
+                aiDiagnosis: rec.aiFeedback,
+                wrongCount: nextMistakes[existingIdx].wrongCount + 1,
+                resolved: false,
+                lastWrongAt: submittedAt,
+                nextReviewAt: nextReview,
+              };
+            } else {
+              nextMistakes.unshift({
+                id: makeId('mistake'),
+                questionId: q.id,
+                courseId: q.courseId,
+                nodeId: q.nodeId,
+                wrongAnswer: rec.userAnswer,
+                errorTag: resolvedTag,
+                aiDiagnosis: rec.aiFeedback,
+                wrongCount: 1,
+                resolved: false,
+                lastWrongAt: submittedAt,
+                nextReviewAt: nextReview,
+              });
+            }
+          } else if (existingIdx >= 0 && rec.score >= 85) {
+            nextMistakes[existingIdx] = {
+              ...nextMistakes[existingIdx],
+              resolved: true,
+            };
+          }
+        }
+
+        let generatedReport: ExamReport | null = null;
+        if (!isExamLock) {
+          const courseBreakdown: CourseBreakdownItem[] = [];
+          const courseGroup = new Map<
+            string,
+            { total: number; correct: number; scoreSum: number }
+          >();
+          for (const q of targetSession.questions) {
+            const rec = gradedAnswers[q.id];
+            const entry = courseGroup.get(q.courseId) ?? {
+              total: 0,
+              correct: 0,
+              scoreSum: 0,
+            };
+            entry.total += 1;
+            if (rec?.isCorrect) entry.correct += 1;
+            entry.scoreSum += rec?.score ?? 0;
+            courseGroup.set(q.courseId, entry);
+          }
+
+          for (const [cId, agg] of courseGroup.entries()) {
+            const course = current.courses.find((c) => c.id === cId);
+            courseBreakdown.push({
+              courseId: cId,
+              courseName: course?.shortName || '自选课程',
+              score: Math.round(agg.scoreSum / Math.max(1, agg.total)),
+              total: agg.total,
+              correct: agg.correct,
+            });
+          }
+
+          const draftReport: Omit<ExamReport, 'aiSummary' | 'planAdjustments'> = {
+            id: makeId('report'),
+            mode: targetSession.mode,
+            title: targetSession.title,
+            date: formatDateKey(),
+            createdAt: submittedAt,
+            totalQuestions,
+            correctCount,
+            score: totalScore,
+            passed,
+            passThreshold: targetSession.passThreshold,
+            durationSeconds,
+            courseBreakdown,
+            weakNodeIds: Array.from(new Set(weakNodeIds)),
+          };
+
+          const aiSummary = await generateExamSummary(
+            draftReport,
+            updatedNodes,
+            current.courses,
+            current.aiConfig
+          );
+
+          generatedReport = {
+            ...draftReport,
+            aiSummary,
+            planAdjustments: [],
+          };
+        }
+
+        const tKey = formatDateKey();
+
+        setState((prev) => {
+          const nextTasks = targetSession.taskId
+            ? prev.tasks.map((t) =>
+                t.id === targetSession.taskId
+                  ? {
+                      ...t,
+                      status: passed ? ('completed' as const) : t.status,
+                      completedAt: passed ? submittedAt : t.completedAt,
+                      quizPassed: passed,
+                      quizScore: totalScore,
+                      actualMinutes: passed
+                        ? Math.max(t.actualMinutes, t.plannedMinutes)
+                        : t.actualMinutes,
+                    }
+                  : t
+              )
+            : prev.tasks;
+
+          const completedTodayCount = nextTasks.filter(
+            (t) => t.date === tKey && t.status === 'completed'
+          ).length;
+
+          const nextStats = prev.dailyStats.map((d) =>
+            d.date === tKey
+              ? {
+                  ...d,
+                  tasksCompleted: completedTodayCount,
+                  quizAvgScore:
+                    d.quizAvgScore !== null
+                      ? Math.round((d.quizAvgScore + totalScore) / 2)
+                      : totalScore,
+                  masteryDelta: d.masteryDelta + (passed ? 2 : 0),
+                }
+              : d
+          );
+
+          return {
+            ...prev,
+            nodes: updatedNodes,
+            mistakes: nextMistakes,
+            tasks: nextTasks,
+            dailyStats: nextStats,
+            examReports: generatedReport
+              ? [generatedReport, ...prev.examReports].slice(0, 30)
+              : prev.examReports,
+            activeQuiz: isExamLock ? prev.activeQuiz : completedSession,
+            examLockQuiz: isExamLock ? completedSession : prev.examLockQuiz,
+          };
+        });
+
+        if (!isExamLock) {
+          pushToast({
+            kind: passed ? 'success' : 'warning',
+            title: passed
+              ? `测评达标 · ${totalScore} 分！`
+              : `测评完成 · ${totalScore} 分（未达 ${targetSession.passThreshold} 分线）`,
+            detail: passed
+              ? 'FSRS 记忆稳定度与 28 考研掌握度已自动更新。'
+              : '错题已打标归档至错题本，建议一键根据薄弱点重排复习计划。',
+          });
+        }
+
+        return { session: completedSession, report: generatedReport };
+      } finally {
+        setIsGrading(false);
+      }
+    },
+    [pushToast]
+  );
+
+  const retryExamLockWithVariants = useCallback(async () => {
+    const current = stateRef.current;
+    const prevLock = current.examLockQuiz;
+    const excludeIds = prevLock?.questions.map((q) => q.id) || [];
+
+    const unusedCount = current.questions.filter(
+      (q) => !excludeIds.includes(q.id)
+    ).length;
+
+    let nextSession: QuizSession;
+    if (unusedCount >= (current.focus.examLockQuestionCount || 3)) {
+      nextSession = assembleExamLockQuiz(
+        current.nodes,
+        current.questions,
+        current.mistakes,
+        current.supervision.passThreshold,
+        current.focus.examLockReason || '变式重测解锁验证',
+        current.focus.examLockQuestionCount || 3,
+        excludeIds
+      );
+    } else {
+      const variants = await generateVariantQuestions(
+        prevLock?.questions || current.questions.slice(0, 3),
+        current.nodes,
+        current.aiConfig
+      );
+      nextSession = {
+        id: makeId('quiz-lock-var'),
+        mode: 'lock_penalty',
+        title: 'Lv.3 随堂考变式重测解锁 · 28 考研',
+        nodeIds: Array.from(new Set(variants.map((v) => v.nodeId))),
+        questions: variants,
+        answers: {},
+        passThreshold: current.supervision.passThreshold,
+        startedAt: new Date().toISOString(),
+        status: 'in_progress',
+        triggerReason: current.focus.examLockReason || '变式重测解锁验证',
+      };
+    }
+
+    setState((prev) => ({
+      ...prev,
+      examLockQuiz: nextSession,
+    }));
+  }, []);
+
+  const closeActiveQuiz = useCallback(() => {
+    setState((prev) => ({ ...prev, activeQuiz: null }));
+  }, []);
+
+  const markMistakeResolved = useCallback((mistakeId: string, resolved = true) => {
+    setState((prev) => ({
+      ...prev,
+      mistakes: prev.mistakes.map((m) =>
+        m.id === mistakeId ? { ...m, resolved } : m
+      ),
+    }));
+  }, []);
+
+  // ============================================================================
+  // Settings (with Anti-Self-Sabotage Lock Guard), AI Config & Persistence Actions
+  // ============================================================================
+
+  const updateSettings = useCallback(
+    (patch: Partial<SupervisionConfig>) => {
+      const current = stateRef.current;
+      const locked = Boolean(
+        current.supervision.strictLockDuringFocus &&
+          (current.focus.isActive || current.focus.examLockActive)
+      );
+
+      let blockedAttempt = false;
+      const sanitizedPatch: Partial<SupervisionConfig> = { ...patch };
+
+      if (locked) {
+        const cur = current.supervision;
+        if (
+          sanitizedPatch.level &&
+          SUPERVISION_RANK[sanitizedPatch.level] < SUPERVISION_RANK[cur.level]
+        ) {
+          delete sanitizedPatch.level;
+          blockedAttempt = true;
+        }
+        if (
+          typeof sanitizedPatch.distractionGraceSeconds === 'number' &&
+          sanitizedPatch.distractionGraceSeconds > cur.distractionGraceSeconds
+        ) {
+          delete sanitizedPatch.distractionGraceSeconds;
+          blockedAttempt = true;
+        }
+        if (sanitizedPatch.strictLockDuringFocus === false) {
+          delete sanitizedPatch.strictLockDuringFocus;
+          blockedAttempt = true;
+        }
+        if (
+          typeof sanitizedPatch.passThreshold === 'number' &&
+          sanitizedPatch.passThreshold < cur.passThreshold
+        ) {
+          delete sanitizedPatch.passThreshold;
+          blockedAttempt = true;
+        }
+        if (
+          typeof sanitizedPatch.emergencyCooldownSeconds === 'number' &&
+          sanitizedPatch.emergencyCooldownSeconds < cur.emergencyCooldownSeconds
+        ) {
+          delete sanitizedPatch.emergencyCooldownSeconds;
+          blockedAttempt = true;
+        }
+        if (sanitizedPatch.enableAutoMinimize === false && cur.enableAutoMinimize) {
+          delete sanitizedPatch.enableAutoMinimize;
+          blockedAttempt = true;
+        }
+        if (sanitizedPatch.enableHostsBlock === false && cur.enableHostsBlock) {
+          delete sanitizedPatch.enableHostsBlock;
+          blockedAttempt = true;
+        }
+        if (Array.isArray(sanitizedPatch.blacklistApps)) {
+          const nextSet = new Set(sanitizedPatch.blacklistApps);
+          const removedAny = cur.blacklistApps.some((app) => !nextSet.has(app));
+          if (removedAny) {
+            delete sanitizedPatch.blacklistApps;
+            blockedAttempt = true;
+          }
+        }
+        if (Array.isArray(sanitizedPatch.blacklistDomains)) {
+          const nextSet = new Set(sanitizedPatch.blacklistDomains);
+          const removedAny = cur.blacklistDomains.some((dom) => !nextSet.has(dom));
+          if (removedAny) {
+            delete sanitizedPatch.blacklistDomains;
+            blockedAttempt = true;
+          }
+        }
+      }
+
+      if (blockedAttempt) {
+        pushToast({
+          kind: 'warning',
+          title: '专注期防放水锁生效中',
+          detail: '完成当前专注任务并退出锁屏后，方可调低督学强度、拉长宽限或删除黑名单项。',
+        });
+      }
+
+      if (Object.keys(sanitizedPatch).length === 0) {
+        return;
+      }
+
+      setState((prev) => {
+        const nextSupervision: SupervisionConfig = {
+          ...prev.supervision,
+          ...sanitizedPatch,
+        };
+        if (isMonitoring) {
+          void desktopBridge.startMonitoring(nextSupervision);
+        }
+        return {
+          ...prev,
+          supervision: nextSupervision,
+        };
+      });
+
+      if (!blockedAttempt) {
+        pushToast({
+          kind: 'success',
+          title: '督学配置已保存',
+          detail: sanitizedPatch.level
+            ? `接管强度已切换为 ${
+                sanitizedPatch.level === 'exam_lock'
+                  ? 'Lv.3 随堂考解锁'
+                  : sanitizedPatch.level === 'focus'
+                    ? 'Lv.2 专注拦截'
+                    : 'Lv.1 温和提醒'
+              }`
+            : '新规则已即时生效。',
+        });
+      }
+    },
+    [isMonitoring, pushToast]
+  );
+
+  const updateAiConfig = useCallback((patch: Partial<AiConfig>) => {
+    setState((prev) => ({
+      ...prev,
+      aiConfig: {
+        ...prev.aiConfig,
+        ...patch,
+      },
+    }));
+  }, []);
+
+  const testAiEngine = useCallback(async (): Promise<AiConnectionTestResult> => {
+    const res = await testAiConnection(stateRef.current.aiConfig);
+    pushToast({
+      kind: res.ok ? 'success' : 'warning',
+      title: res.ok ? 'AI 智能体连通正常' : 'AI 连接测试未通过',
+      detail: res.message,
+    });
+    return res;
+  }, [pushToast]);
+
+  const exportStateJson = useCallback(() => {
+    return exportStateToJson(stateRef.current);
+  }, []);
+
+  const importStateJson = useCallback(
+    (rawJson: string): { ok: boolean; error?: string } => {
+      const parsed = parseImportedStateJson(rawJson);
+      if (!parsed.ok || !parsed.state) {
+        pushToast({
+          kind: 'danger',
+          title: '导入数据失败',
+          detail: parsed.error || '文件格式不正确',
+        });
+        return { ok: false, error: parsed.error };
+      }
+      setState(parsed.state);
+      pushToast({
+        kind: 'success',
+        title: '学习档案已成功导入',
+        detail: `已恢复 ${parsed.state.courses.length} 门课程与 ${parsed.state.nodes.length} 个知识点。`,
+      });
+      return { ok: true };
+    },
+    [pushToast]
+  );
+
+  const resetDemoData = useCallback(() => {
+    clearPersistedState();
+    const fresh = createSeedData();
+    setState(fresh);
+    setSelectedCourseId(fresh.courses[0]?.id ?? null);
+    pushToast({
+      kind: 'info',
+      title: '已重置 28 考研（南京大学生物学）演示档案',
+      detail: '数二 + 英一核心题库、南大生物学框架与 Lv.3 高强度防摸鱼配置已恢复初始状态。',
+    });
+  }, [pushToast]);
+
+  const value: StudyContextValue = useMemo(
+    () => ({
+      state,
+      isHydrated,
+      isElectron,
+      platform,
+      isMonitoring,
+      isGrading,
+      isGeneratingCourse,
+      isSimulatingDistraction,
+      isSettingsLocked,
+      activeRoute,
+      setActiveRoute,
+      examSubTab,
+      setExamSubTab,
+      selectedCourseId,
+      setSelectedCourseId,
+      floatingHudOpen,
+      toggleFloatingHud,
+      toasts,
+      pushToast,
+      dismissToast,
+      todayKey,
+      daysUntilExam,
+      todayTasks,
+      todayWorkload,
+      sevenDayWorkload,
+      overdueTasks,
+      unresolvedMistakes,
+      dueNodes,
+      nextExamCourse,
+      examLock,
+      hudPayload,
+      setStudyStage,
+      updateStudentProfile,
+      completeOnboarding,
+      reopenOnboarding,
+      addCustomCourse,
+      updateNodeNotes,
+      updateCourse,
+      deleteCourse,
+      generateSchedule,
+      rescheduleOverdue,
+      addManualTask,
+      toggleTaskComplete,
+      skipTask,
+      applyExamRebalance,
+      startFocusTask,
+      startQuickFocus,
+      pauseFocus,
+      resumeFocus,
+      stopFocus,
+      completeTaskAndStartQuiz,
+      startMonitoring,
+      stopMonitoring,
+      simulateDistraction,
+      cancelSimulatedDistraction,
+      triggerExamLock,
+      retryExamLockWithVariants,
+      unlockExamLock,
+      emergencyEscapeLock,
+      setAutoLaunch,
+      toggleHostsBlock,
+      startAfterClassQuiz,
+      startExam,
+      saveDraftAnswer,
+      submitQuiz,
+      submitExam: submitQuiz,
+      closeActiveQuiz,
+      markMistakeResolved,
+      startMistakeDrill,
+      updateSettings,
+      updateAiConfig,
+      testAiEngine,
+      exportStateJson,
+      importStateJson,
+      resetDemoData,
+    }),
+    [
+      state,
+      isHydrated,
+      isElectron,
+      platform,
+      isMonitoring,
+      isGrading,
+      isGeneratingCourse,
+      isSimulatingDistraction,
+      isSettingsLocked,
+      activeRoute,
+      setActiveRoute,
+      examSubTab,
+      selectedCourseId,
+      floatingHudOpen,
+      toggleFloatingHud,
+      toasts,
+      pushToast,
+      dismissToast,
+      todayKey,
+      daysUntilExam,
+      todayTasks,
+      todayWorkload,
+      sevenDayWorkload,
+      overdueTasks,
+      unresolvedMistakes,
+      dueNodes,
+      nextExamCourse,
+      examLock,
+      hudPayload,
+      setStudyStage,
+      updateStudentProfile,
+      completeOnboarding,
+      reopenOnboarding,
+      addCustomCourse,
+      updateNodeNotes,
+      updateCourse,
+      deleteCourse,
+      generateSchedule,
+      rescheduleOverdue,
+      addManualTask,
+      toggleTaskComplete,
+      skipTask,
+      applyExamRebalance,
+      startFocusTask,
+      startQuickFocus,
+      pauseFocus,
+      resumeFocus,
+      stopFocus,
+      completeTaskAndStartQuiz,
+      startMonitoring,
+      stopMonitoring,
+      simulateDistraction,
+      cancelSimulatedDistraction,
+      triggerExamLock,
+      retryExamLockWithVariants,
+      unlockExamLock,
+      emergencyEscapeLock,
+      setAutoLaunch,
+      toggleHostsBlock,
+      startAfterClassQuiz,
+      startExam,
+      saveDraftAnswer,
+      submitQuiz,
+      closeActiveQuiz,
+      markMistakeResolved,
+      startMistakeDrill,
+      updateSettings,
+      updateAiConfig,
+      testAiEngine,
+      exportStateJson,
+      importStateJson,
+      resetDemoData,
+    ]
+  );
+
+  return <StudyContext.Provider value={value}>{children}</StudyContext.Provider>;
+};
+
+export function useStudyStore(): StudyContextValue {
+  const ctx = useContext(StudyContext);
+  if (!ctx) {
+    throw new Error('useStudyStore must be used inside <StudyProvider>');
+  }
+  return ctx;
+}

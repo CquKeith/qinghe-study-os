@@ -1,0 +1,496 @@
+import type {
+  ActiveWindowInfo,
+  DesktopBridgeAPI,
+  EnforceFocusAction,
+  ExamLockPayload,
+  GeminiCliResult,
+  HudStatePayload,
+  MonitorEventPayload,
+  StudyAppState,
+  SupervisionConfig,
+} from '../types/index';
+
+const STORAGE_KEY = 'qinghe_study_os_state_v2_kaoyan28';
+const HUD_STORAGE_KEY = 'qinghe_study_os_hud_v2_kaoyan28';
+const HUD_CHANNEL_NAME = 'qinghe-study-os-hud';
+
+function hasElectronBridge(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.qingheDesktop);
+}
+
+function getBrowserPlatform(): string {
+  if (typeof navigator === 'undefined') return 'web';
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes('win')) return 'web-win32';
+  if (ua.includes('mac')) return 'web-darwin';
+  if (ua.includes('linux')) return 'web-linux';
+  return 'web';
+}
+
+function createBrowserFallbackBridge(): DesktopBridgeAPI {
+  let monitorTimer: ReturnType<typeof setInterval> | null = null;
+  let monitorConfig: SupervisionConfig | null = null;
+  let distractionSeconds = 0;
+  let lastTickAt = 0;
+  let wasHidden = false;
+  let limitReached = false;
+  let examLockActive = false;
+  let floatingHudOpen = false;
+  let lastHudPayload: HudStatePayload | null = null;
+
+  const monitorListeners = new Set<(event: MonitorEventPayload) => void>();
+  const hudListeners = new Set<(payload: HudStatePayload) => void>();
+  const triggerExamLockListeners = new Set<(payload: ExamLockPayload) => void>();
+  const emergencyEscapeListeners = new Set<() => void>();
+
+  let broadcastChannel: BroadcastChannel | null = null;
+  if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
+    try {
+      broadcastChannel = new BroadcastChannel(HUD_CHANNEL_NAME);
+      broadcastChannel.onmessage = (event: MessageEvent<HudStatePayload>) => {
+        if (!event.data || typeof event.data !== 'object') return;
+        lastHudPayload = event.data;
+        hudListeners.forEach((cb) => cb(event.data));
+      };
+    } catch {
+      broadcastChannel = null;
+    }
+  }
+
+  let hotkeyBound = false;
+  const ensureEmergencyHotkeyBound = (): void => {
+    if (hotkeyBound || typeof window === 'undefined') return;
+    hotkeyBound = true;
+    window.addEventListener('keydown', (event: KeyboardEvent) => {
+      const hasPrimaryModifier = event.ctrlKey || event.metaKey;
+      if (
+        hasPrimaryModifier &&
+        event.shiftKey &&
+        event.altKey &&
+        event.key.toLowerCase() === 'e'
+      ) {
+        event.preventDefault();
+        examLockActive = false;
+        emergencyEscapeListeners.forEach((cb) => cb());
+      }
+    });
+  };
+
+  const buildSimulatedWindow = (isHidden: boolean): ActiveWindowInfo => {
+    const now = Date.now();
+    if (isHidden) {
+      return {
+        appName: 'Browser (后台标签页)',
+        windowTitle: '已切换离开青禾学律学习标签页',
+        timestamp: now,
+        classification: 'blacklist',
+        matchedRule: 'browser:tab_hidden',
+      };
+    }
+    return {
+      appName: 'QingHe StudyOS (Web)',
+      windowTitle:
+        typeof document !== 'undefined' && document.title
+          ? document.title
+          : '青禾学律 · QingHe StudyOS',
+      timestamp: now,
+      classification: 'whitelist',
+      matchedRule: 'self:browser',
+    };
+  };
+
+  const emitMonitorEvent = (event: MonitorEventPayload): void => {
+    monitorListeners.forEach((cb) => {
+      try {
+        cb(event);
+      } catch {
+        // Ignore subscriber error to keep monitor loop stable
+      }
+    });
+  };
+
+  const pollBrowserVisibility = (): void => {
+    if (!monitorConfig || typeof document === 'undefined') return;
+    const now = Date.now();
+    const deltaSeconds =
+      lastTickAt > 0
+        ? Math.max(1, Math.min(6, Math.round((now - lastTickAt) / 1000)))
+        : 3;
+    lastTickAt = now;
+
+    const graceSeconds = Math.max(10, monitorConfig.distractionGraceSeconds || 30);
+    const isHidden = document.visibilityState === 'hidden';
+    const currentWindow = buildSimulatedWindow(isHidden);
+
+    if (examLockActive) {
+      emitMonitorEvent({
+        type: 'tick',
+        window: currentWindow,
+        distractionSeconds: 0,
+        graceSeconds,
+      });
+      return;
+    }
+
+    if (isHidden) {
+      distractionSeconds += deltaSeconds;
+      wasHidden = true;
+
+      if (distractionSeconds >= graceSeconds && !limitReached) {
+        limitReached = true;
+        const message = `检测到离开学习页面已达 ${distractionSeconds} 秒（超过 ${graceSeconds} 秒宽限期）。`;
+        emitMonitorEvent({
+          type: 'distraction_limit_reached',
+          window: currentWindow,
+          distractionSeconds,
+          graceSeconds,
+          message,
+        });
+        return;
+      }
+
+      emitMonitorEvent({
+        type: 'distraction_warning',
+        window: currentWindow,
+        distractionSeconds,
+        graceSeconds,
+        message: `已切离学习标签页 ${distractionSeconds} 秒，请尽快返回。`,
+      });
+      return;
+    }
+
+    if (wasHidden) {
+      distractionSeconds = 0;
+      wasHidden = false;
+      limitReached = false;
+      emitMonitorEvent({
+        type: 'focus_restored',
+        window: currentWindow,
+        distractionSeconds: 0,
+        graceSeconds,
+        message: '已返回学习页面，专注计时恢复。',
+      });
+      return;
+    }
+
+    emitMonitorEvent({
+      type: 'tick',
+      window: currentWindow,
+      distractionSeconds: 0,
+      graceSeconds,
+    });
+  };
+
+  const handleVisibilityChange = (): void => {
+    pollBrowserVisibility();
+  };
+
+  return {
+    isElectron: () => false,
+
+    getPlatform: async () => getBrowserPlatform(),
+
+    getActiveWindow: async () => {
+      const isHidden =
+        typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      return buildSimulatedWindow(isHidden);
+    },
+
+    startMonitoring: async (config: SupervisionConfig) => {
+      ensureEmergencyHotkeyBound();
+      monitorConfig = { ...config };
+      if (!monitorTimer) {
+        lastTickAt = Date.now();
+        monitorTimer = setInterval(pollBrowserVisibility, 3000);
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', handleVisibilityChange);
+        }
+        pollBrowserVisibility();
+      }
+      return { ok: true };
+    },
+
+    stopMonitoring: async () => {
+      if (monitorTimer) {
+        clearInterval(monitorTimer);
+        monitorTimer = null;
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      distractionSeconds = 0;
+      wasHidden = false;
+      limitReached = false;
+      lastTickAt = 0;
+      return { ok: true };
+    },
+
+    onMonitorEvent: (cb) => {
+      monitorListeners.add(cb);
+      return () => {
+        monitorListeners.delete(cb);
+      };
+    },
+
+    toggleFloatingHud: async (open?: boolean) => {
+      const next = typeof open === 'boolean' ? open : !floatingHudOpen;
+      floatingHudOpen = next;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('qinghe:hud-toggle', { detail: { open: next } })
+        );
+      }
+      return { ok: true, open: next };
+    },
+
+    syncHudState: async (payload: HudStatePayload) => {
+      lastHudPayload = payload;
+      hudListeners.forEach((cb) => cb(payload));
+      try {
+        broadcastChannel?.postMessage(payload);
+      } catch {
+        // Ignore broadcast error
+      }
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(HUD_STORAGE_KEY, JSON.stringify(payload));
+        }
+      } catch {
+        // Ignore storage quota error
+      }
+    },
+
+    onHudState: (cb) => {
+      hudListeners.add(cb);
+      if (lastHudPayload) {
+        cb(lastHudPayload);
+      } else if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          const cached = window.localStorage.getItem(HUD_STORAGE_KEY);
+          if (cached) {
+            cb(JSON.parse(cached) as HudStatePayload);
+          }
+        } catch {
+          // Ignore malformed cached HUD payload
+        }
+      }
+      return () => {
+        hudListeners.delete(cb);
+      };
+    },
+
+    enterExamLock: async (payload: ExamLockPayload) => {
+      ensureEmergencyHotkeyBound();
+      examLockActive = true;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('qinghe:exam-lock', { detail: { active: true, payload } })
+        );
+      }
+      return { ok: true };
+    },
+
+    exitExamLock: async () => {
+      examLockActive = false;
+      distractionSeconds = 0;
+      wasHidden = false;
+      limitReached = false;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('qinghe:exam-lock', { detail: { active: false } })
+        );
+      }
+      return { ok: true };
+    },
+
+    onTriggerExamLock: (cb) => {
+      ensureEmergencyHotkeyBound();
+      triggerExamLockListeners.add(cb);
+      return () => {
+        triggerExamLockListeners.delete(cb);
+      };
+    },
+
+    onEmergencyEscape: (cb) => {
+      ensureEmergencyHotkeyBound();
+      emergencyEscapeListeners.add(cb);
+      return () => {
+        emergencyEscapeListeners.delete(cb);
+      };
+    },
+
+    loadState: async () => {
+      if (typeof window === 'undefined' || !window.localStorage) return null;
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (!raw) return null;
+        return JSON.parse(raw) as StudyAppState;
+      } catch {
+        return null;
+      }
+    },
+
+    saveState: async (state: StudyAppState) => {
+      if (typeof window === 'undefined' || !window.localStorage) {
+        return { ok: false, error: 'localStorage unavailable' };
+      }
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        return { ok: true };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { ok: false, error: message };
+      }
+    },
+
+    runGeminiCli: async (_prompt: string, _command?: string): Promise<GeminiCliResult> => {
+      return {
+        ok: false,
+        error:
+          '当前为浏览器预览模式，无法直接调用本机 Gemini CLI。请使用 Windows 11 桌面版 .exe，或在「设置」中配置 Gemini API Key / 内置智能引擎。',
+      };
+    },
+
+    enforceFocusAction: async (action: EnforceFocusAction) => {
+      if (typeof window === 'undefined') return { ok: true };
+      try {
+        if (action.type === 'bring_to_front') {
+          window.focus();
+        } else if (
+          action.type === 'notify' &&
+          typeof Notification !== 'undefined' &&
+          Notification.permission === 'granted'
+        ) {
+          new Notification(action.title || '青禾学律 · 督学提醒', {
+            body: action.body || '检测到偏离学习页面，请尽快返回。',
+          });
+        }
+        return { ok: true };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { ok: false, error: message };
+      }
+    },
+
+    setAutoLaunch: async (enabled: boolean) => {
+      const next = Boolean(enabled);
+      return {
+        ok: true,
+        enabled: next,
+        message: next
+          ? '浏览器预览模式已记录「开机自启」偏好；在 Windows 11 桌面版 .exe 中将写入系统登录启动项。'
+          : '已关闭「开机自启」偏好。',
+      };
+    },
+
+    toggleHostsBlock: async (enabled: boolean, domains?: string[]) => {
+      const next = Boolean(enabled);
+      const count = Array.isArray(domains) ? domains.length : 0;
+      return {
+        ok: true,
+        active: next,
+        message: next
+          ? `浏览器预览模式已模拟启用域名屏蔽（${count > 0 ? `${count} 个娱乐站点` : '默认娱乐站点'}）；在 Windows 11 桌面版 .exe 中右键「以管理员身份运行」可写入系统 hosts。`
+          : '已关闭浏览器预览模式下的域名屏蔽模拟。',
+      };
+    },
+  };
+}
+
+const fallbackBridge = createBrowserFallbackBridge();
+
+export const desktopBridge: DesktopBridgeAPI = {
+  isElectron: () => (hasElectronBridge() ? window.qingheDesktop!.isElectron() : false),
+
+  getPlatform: () =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.getPlatform()
+      : fallbackBridge.getPlatform(),
+
+  getActiveWindow: () =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.getActiveWindow()
+      : fallbackBridge.getActiveWindow(),
+
+  startMonitoring: (config) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.startMonitoring(config)
+      : fallbackBridge.startMonitoring(config),
+
+  stopMonitoring: () =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.stopMonitoring()
+      : fallbackBridge.stopMonitoring(),
+
+  onMonitorEvent: (cb) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.onMonitorEvent(cb)
+      : fallbackBridge.onMonitorEvent(cb),
+
+  toggleFloatingHud: (open) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.toggleFloatingHud(open)
+      : fallbackBridge.toggleFloatingHud(open),
+
+  syncHudState: (payload) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.syncHudState(payload)
+      : fallbackBridge.syncHudState(payload),
+
+  onHudState: (cb) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.onHudState(cb)
+      : fallbackBridge.onHudState(cb),
+
+  enterExamLock: (payload) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.enterExamLock(payload)
+      : fallbackBridge.enterExamLock(payload),
+
+  exitExamLock: () =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.exitExamLock()
+      : fallbackBridge.exitExamLock(),
+
+  onTriggerExamLock: (cb) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.onTriggerExamLock(cb)
+      : fallbackBridge.onTriggerExamLock(cb),
+
+  onEmergencyEscape: (cb) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.onEmergencyEscape(cb)
+      : fallbackBridge.onEmergencyEscape(cb),
+
+  loadState: () =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.loadState()
+      : fallbackBridge.loadState(),
+
+  saveState: (state) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.saveState(state)
+      : fallbackBridge.saveState(state),
+
+  runGeminiCli: (prompt, command) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.runGeminiCli(prompt, command)
+      : fallbackBridge.runGeminiCli(prompt, command),
+
+  enforceFocusAction: (action) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.enforceFocusAction(action)
+      : fallbackBridge.enforceFocusAction(action),
+
+  setAutoLaunch: (enabled) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.setAutoLaunch(enabled)
+      : fallbackBridge.setAutoLaunch(enabled),
+
+  toggleHostsBlock: (enabled, domains) =>
+    hasElectronBridge()
+      ? window.qingheDesktop!.toggleHostsBlock(enabled, domains)
+      : fallbackBridge.toggleHostsBlock(enabled, domains),
+};
+
+export default desktopBridge;

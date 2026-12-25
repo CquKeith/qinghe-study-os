@@ -1,0 +1,715 @@
+import type {
+  Course,
+  ExamReport,
+  KnowledgeNode,
+  MistakeItem,
+  StudyStage,
+  StudyTask,
+  SupervisionConfig,
+  TaskCategory,
+  WorkloadMetrics,
+} from '../types';
+import { calculateRetrievability, isNodeDue } from './fsrs';
+
+export const STUDY_STAGE_META: Record<
+  StudyStage,
+  { label: string; shortLabel: string; focusHint: string; periodHint: string }
+> = {
+  foundation: {
+    label: '基础夯实阶段',
+    shortLabel: '基础',
+    focusHint: '数学二 + 英语一双核主攻，南大专业课轻量熟悉，政治占位不抢时',
+    periodHint: '2026.12 - 2027.06',
+  },
+  reinforcement: {
+    label: '暑期强化阶段',
+    shortLabel: '强化',
+    focusHint: '数二刷题提速 + 英一真题精研 + 南大生物学专业课全面提权，政治启动',
+    periodHint: '2027.07 - 2027.09',
+  },
+  sprint: {
+    label: '全科冲刺阶段',
+    shortLabel: '冲刺',
+    focusHint: '真题套卷限时模考 + 南大专业课背诵输出 + 政治肖四/肖八密集抢分',
+    periodHint: '2027.10 - 2027.12',
+  },
+};
+
+const STAGE_CATEGORY_WEIGHTS: Record<
+  StudyStage,
+  {
+    kaoyan_math: { weight: number; dailyMinutes: number };
+    kaoyan_english: { weight: number; dailyMinutes: number };
+    kaoyan_major: { weight: number; dailyMinutes: number };
+    kaoyan_politics: { weight: number; dailyMinutes: number };
+  }
+> = {
+  foundation: {
+    kaoyan_math: { weight: 1.5, dailyMinutes: 120 },
+    kaoyan_english: { weight: 1.4, dailyMinutes: 90 },
+    kaoyan_major: { weight: 0.75, dailyMinutes: 30 },
+    kaoyan_politics: { weight: 0.35, dailyMinutes: 15 },
+  },
+  reinforcement: {
+    kaoyan_math: { weight: 1.4, dailyMinutes: 110 },
+    kaoyan_english: { weight: 1.2, dailyMinutes: 75 },
+    kaoyan_major: { weight: 1.35, dailyMinutes: 85 },
+    kaoyan_politics: { weight: 0.85, dailyMinutes: 40 },
+  },
+  sprint: {
+    kaoyan_math: { weight: 1.3, dailyMinutes: 95 },
+    kaoyan_english: { weight: 1.1, dailyMinutes: 60 },
+    kaoyan_major: { weight: 1.45, dailyMinutes: 95 },
+    kaoyan_politics: { weight: 1.3, dailyMinutes: 65 },
+  },
+};
+
+/**
+ * Rebalance Kaoyan course weights & recommended daily minutes when switching between
+ * foundation / reinforcement / sprint stages.
+ */
+export function applyStageCourseWeights(
+  courses: Course[],
+  stage: StudyStage
+): Course[] {
+  const table = STAGE_CATEGORY_WEIGHTS[stage];
+  return courses.map((course) => {
+    if (course.category === 'kaoyan_math' || course.id === 'course-math2') {
+      return { ...course, ...table.kaoyan_math };
+    }
+    if (course.category === 'kaoyan_english' || course.id === 'course-eng1') {
+      return { ...course, ...table.kaoyan_english };
+    }
+    if (course.category === 'kaoyan_major' || course.id === 'course-nju-bio') {
+      return { ...course, ...table.kaoyan_major };
+    }
+    if (course.category === 'kaoyan_politics' || course.id === 'course-politics') {
+      return { ...course, ...table.kaoyan_politics };
+    }
+    return course;
+  });
+}
+
+export function formatDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addDays(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + days);
+  return formatDateKey(dt);
+}
+
+export function daysBetween(fromDateKey: string, toDateKey: string): number {
+  const [y1, m1, d1] = fromDateKey.split('-').map(Number);
+  const [y2, m2, d2] = toDateKey.split('-').map(Number);
+  const a = new Date(y1, (m1 || 1) - 1, d1 || 1).getTime();
+  const b = new Date(y2, (m2 || 1) - 1, d2 || 1).getTime();
+  return Math.round((b - a) / (24 * 60 * 60 * 1000));
+}
+
+function makeTaskId(prefix = 'task'): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function getDayShortLabel(dateKey: string, todayKey: string): string {
+  if (dateKey === todayKey) return '今天';
+  if (dateKey === addDays(todayKey, 1)) return '明天';
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  return `${m}/${d} ${WEEKDAY_LABELS[dt.getDay()]}`;
+}
+
+function assignTimeSlot(minutesBefore: number, duration: number): string {
+  // Start scheduling blocks from 08:30 (Kaoyan rhythm), breaking for lunch 12:00-14:00 & dinner 17:30-19:00
+  let startMin = 8 * 60 + 30 + minutesBefore;
+  if (startMin >= 12 * 60 && startMin < 14 * 60) {
+    startMin += 120;
+  } else if (startMin >= 17 * 60 + 30 && startMin < 19 * 60) {
+    startMin += 90;
+  }
+  const endMin = Math.min(22 * 60 + 30, startMin + duration);
+  const fmt = (total: number) =>
+    `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  return `${fmt(startMin)}-${fmt(endMin)}`;
+}
+
+export function calculateWorkloadMetrics(
+  tasks: StudyTask[],
+  nodes: KnowledgeNode[],
+  mistakes: MistakeItem[],
+  budgetMinutes: number,
+  dateKey: string = formatDateKey()
+): WorkloadMetrics {
+  const byCategory: WorkloadMetrics['byCategory'] = {
+    new_learn: { count: 0, minutes: 0, completed: 0 },
+    review: { count: 0, minutes: 0, completed: 0 },
+    practice: { count: 0, minutes: 0, completed: 0 },
+    mistake: { count: 0, minutes: 0, completed: 0 },
+  };
+
+  let plannedMinutes = 0;
+  let completedMinutes = 0;
+  let overdueCount = 0;
+
+  for (const task of tasks) {
+    if (
+      task.status === 'overdue' ||
+      (task.date < dateKey && task.status !== 'completed' && task.status !== 'skipped')
+    ) {
+      overdueCount += 1;
+    }
+    if (task.date !== dateKey || task.status === 'skipped') continue;
+
+    plannedMinutes += task.plannedMinutes;
+    byCategory[task.category].count += 1;
+    byCategory[task.category].minutes += task.plannedMinutes;
+
+    if (task.status === 'completed') {
+      completedMinutes += task.actualMinutes || task.plannedMinutes;
+      byCategory[task.category].completed += 1;
+    }
+  }
+
+  const now = new Date();
+  const dueReviewCount = nodes.filter((n) => isNodeDue(n, now)).length;
+  const unresolvedMistakeCount = mistakes.filter((m) => !m.resolved).length;
+  const remainingMinutes = Math.max(0, plannedMinutes - completedMinutes);
+  const utilizationPct =
+    budgetMinutes > 0 ? Math.round((plannedMinutes / budgetMinutes) * 100) : 0;
+
+  return {
+    date: dateKey,
+    budgetMinutes,
+    plannedMinutes,
+    completedMinutes,
+    remainingMinutes,
+    overdueCount,
+    dueReviewCount,
+    unresolvedMistakeCount,
+    utilizationPct,
+    byCategory,
+  };
+}
+
+export interface DayWorkloadItem {
+  date: string;
+  label: string;
+  plannedMinutes: number;
+  completedMinutes: number;
+  budgetMinutes: number;
+  overloaded: boolean;
+  taskCount: number;
+}
+
+export function getSevenDayWorkload(
+  tasks: StudyTask[],
+  budgetMinutes: number,
+  startDate: string = formatDateKey()
+): DayWorkloadItem[] {
+  const result: DayWorkloadItem[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    const date = addDays(startDate, i);
+    const dayTasks = tasks.filter(
+      (t) => t.date === date && t.status !== 'skipped'
+    );
+    const plannedMinutes = dayTasks.reduce((sum, t) => sum + t.plannedMinutes, 0);
+    const completedMinutes = dayTasks
+      .filter((t) => t.status === 'completed')
+      .reduce((sum, t) => sum + (t.actualMinutes || t.plannedMinutes), 0);
+
+    result.push({
+      date,
+      label: getDayShortLabel(date, startDate),
+      plannedMinutes,
+      completedMinutes,
+      budgetMinutes,
+      overloaded: plannedMinutes > budgetMinutes,
+      taskCount: dayTasks.length,
+    });
+  }
+  return result;
+}
+
+/**
+ * Automatically schedule new learning, FSRS reviews, practice drills, and mistake remediation
+ * across a rolling horizon while strictly respecting dailyBudgetMinutes and Kaoyan stage weights.
+ */
+export function generateDailySchedule(
+  courses: Course[],
+  nodes: KnowledgeNode[],
+  mistakes: MistakeItem[],
+  existingTasks: StudyTask[],
+  config: SupervisionConfig,
+  startDate: string = formatDateKey(),
+  horizonDays = 7,
+  studyStage: StudyStage = 'foundation'
+): { tasks: StudyTask[]; addedCount: number; summary: string } {
+  const courseMap = new Map(courses.map((c) => [c.id, c]));
+  const tasks = [...existingTasks];
+  const budget = Math.max(60, config.dailyBudgetMinutes || 240);
+
+  const dayMinutesMap = new Map<string, number>();
+  const existingKeys = new Set<string>();
+
+  for (const t of tasks) {
+    if (t.status === 'skipped') continue;
+    existingKeys.add(`${t.date}|${t.nodeId}|${t.category}`);
+    dayMinutesMap.set(t.date, (dayMinutesMap.get(t.date) ?? 0) + t.plannedMinutes);
+  }
+
+  const now = new Date();
+  const candidates: Array<{
+    preferredDayOffset: number;
+    category: TaskCategory;
+    node: KnowledgeNode;
+    minutes: number;
+    priority: 1 | 2 | 3;
+    score: number;
+    title: string;
+    description: string;
+  }> = [];
+
+  // Helper: in foundation stage, gently deprioritize placeholder politics nodes so Math II & English I dominate
+  const stageMultiplier = (course?: Course): number => {
+    if (!course) return 1.0;
+    if (studyStage === 'foundation') {
+      if (course.category === 'kaoyan_math' || course.category === 'kaoyan_english') {
+        return 1.35;
+      }
+      if (course.category === 'kaoyan_politics') {
+        return 0.4;
+      }
+      if (course.category === 'kaoyan_major') {
+        return 0.78;
+      }
+    } else if (studyStage === 'reinforcement') {
+      if (course.category === 'kaoyan_major' || course.category === 'kaoyan_math') {
+        return 1.25;
+      }
+    } else if (studyStage === 'sprint') {
+      if (course.category === 'kaoyan_major' || course.category === 'kaoyan_politics') {
+        return 1.3;
+      }
+    }
+    return 1.0;
+  };
+
+  // 1) Unresolved mistakes -> mistake category
+  const unresolvedByNode = new Map<string, MistakeItem[]>();
+  for (const m of mistakes) {
+    if (m.resolved) continue;
+    const list = unresolvedByNode.get(m.nodeId) ?? [];
+    list.push(m);
+    unresolvedByNode.set(m.nodeId, list);
+  }
+
+  for (const [nodeId, mList] of unresolvedByNode.entries()) {
+    const node = nodes.find((n) => n.id === nodeId);
+    if (!node) continue;
+    const course = courseMap.get(node.courseId);
+    const mult = stageMultiplier(course);
+    candidates.push({
+      preferredDayOffset: 0,
+      category: 'mistake',
+      node,
+      minutes: Math.min(35, Math.max(15, mList.length * 14)),
+      priority: 1,
+      score: (100 + mList.length * 10 + (course?.weight ?? 1) * 20) * mult,
+      title: `错题攻克：${node.title}`,
+      description: `包含 ${mList.length} 道待清零错题，针对「${mList[0].errorTag}」进行变式复测。`,
+    });
+  }
+
+  // 2) Due FSRS nodes -> review category
+  for (const node of nodes) {
+    const course = courseMap.get(node.courseId);
+    const weight = course?.weight ?? 1.0;
+    const mult = stageMultiplier(course);
+
+    // In foundation stage, skip scheduling politics heavy practice/new_learn automatically unless very few tasks exist
+    const isLowStagePlaceholder =
+      studyStage === 'foundation' && course?.category === 'kaoyan_politics';
+
+    const reviewDateKey = formatDateKey(new Date(node.fsrs.nextReviewAt));
+    const offset = Math.max(0, daysBetween(startDate, reviewDateKey));
+    const retrievability = calculateRetrievability(node.fsrs, now);
+
+    if (offset < horizonDays && (!isLowStagePlaceholder || offset >= 3)) {
+      candidates.push({
+        preferredDayOffset: isLowStagePlaceholder ? Math.max(3, offset) : offset,
+        category: 'review',
+        node,
+        minutes: isLowStagePlaceholder
+          ? 15
+          : Math.max(20, Math.min(35, Math.round(node.estimatedMinutes * 0.72))),
+        priority: offset === 0 && !isLowStagePlaceholder ? 1 : 2,
+        score: ((1 - retrievability) * 80 + weight * 24 + (offset === 0 ? 25 : 0)) * mult,
+        title: `FSRS 间隔复习：${node.title}`,
+        description: `当前记忆保留率约 ${Math.round(retrievability * 100)}%，按 FSRS 遗忘曲线精准加固。`,
+      });
+    }
+
+    // 3) Low-mastery or new nodes -> new_learn & practice
+    if ((node.mastery < 75 || node.fsrs.state === 'new') && !isLowStagePlaceholder) {
+      const urgencyBoost = course?.examDate
+        ? Math.max(2, Math.min(25, Math.round(360 / Math.max(15, daysBetween(startDate, course.examDate)))))
+        : 5;
+      candidates.push({
+        preferredDayOffset: node.fsrs.state === 'new' ? 0 : 1,
+        category: 'new_learn',
+        node,
+        minutes: Math.max(25, Math.min(45, node.estimatedMinutes)),
+        priority: node.mastery < 60 && weight >= 1.1 ? 1 : 2,
+        score: ((100 - node.mastery) * 0.8 + weight * 28 + urgencyBoost) * mult,
+        title: `新知精学：${node.title}`,
+        description: `当前掌握度 ${node.mastery}%，完成核心推导/精读后立即触发随堂验真。`,
+      });
+
+      candidates.push({
+        preferredDayOffset: 2,
+        category: 'practice',
+        node,
+        minutes: course?.category === 'kaoyan_math' ? 35 : 25,
+        priority: weight >= 1.2 ? 1 : 2,
+        score: ((100 - node.mastery) * 0.65 + weight * 20) * mult,
+        title: `随堂刷题：${node.title}`,
+        description: `通过考研真题风格选择/演算/翻译题检验迁移能力，要求 ≥ ${config.passThreshold}% 达标。`,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  let addedCount = 0;
+
+  for (const cand of candidates) {
+    let alreadyInHorizon = false;
+    for (let d = 0; d < horizonDays; d += 1) {
+      const checkDate = addDays(startDate, d);
+      if (existingKeys.has(`${checkDate}|${cand.node.id}|${cand.category}`)) {
+        alreadyInHorizon = true;
+        break;
+      }
+    }
+    if (alreadyInHorizon) continue;
+
+    for (let d = cand.preferredDayOffset; d < horizonDays; d += 1) {
+      const targetDate = addDays(startDate, d);
+      const used = dayMinutesMap.get(targetDate) ?? 0;
+      if (used + cand.minutes <= budget) {
+        const newTask: StudyTask = {
+          id: makeTaskId('plan'),
+          date: targetDate,
+          category: cand.category,
+          status: 'pending',
+          plannedMinutes: cand.minutes,
+          actualMinutes: 0,
+          courseId: cand.node.courseId,
+          nodeId: cand.node.id,
+          title: cand.title,
+          description: cand.description,
+          priority: cand.priority,
+          scheduledSlot: assignTimeSlot(used, cand.minutes),
+        };
+        tasks.push(newTask);
+        dayMinutesMap.set(targetDate, used + cand.minutes);
+        existingKeys.add(`${targetDate}|${cand.node.id}|${cand.category}`);
+        addedCount += 1;
+        break;
+      }
+    }
+  }
+
+  const stageName = STUDY_STAGE_META[studyStage].label;
+  const summary =
+    addedCount > 0
+      ? `已按「${stageName}」权重与每日 ${budget} 分钟预算，编排未来 ${horizonDays} 天共 ${addedCount} 项四类任务。`
+      : `未来 ${horizonDays} 天任务已按「${stageName}」每日 ${budget} 分钟预算饱和排满，无需重复排课。`;
+
+  return { tasks, addedCount, summary };
+}
+
+/**
+ * Schedule initial tasks for newly added custom course nodes across upcoming days.
+ */
+export function scheduleCourseNodes(
+  course: Course,
+  newNodes: KnowledgeNode[],
+  existingTasks: StudyTask[],
+  budgetMinutes: number,
+  startDate: string = formatDateKey()
+): StudyTask[] {
+  const budget = Math.max(60, budgetMinutes || 240);
+  const dayMinutesMap = new Map<string, number>();
+
+  for (const t of existingTasks) {
+    if (t.status === 'skipped') continue;
+    dayMinutesMap.set(t.date, (dayMinutesMap.get(t.date) ?? 0) + t.plannedMinutes);
+  }
+
+  const created: StudyTask[] = [];
+  let cursorDay = 0;
+
+  for (let i = 0; i < newNodes.length; i += 1) {
+    const node = newNodes[i];
+    const learnMinutes = Math.max(20, Math.min(45, node.estimatedMinutes));
+
+    let chosenDate = addDays(startDate, cursorDay);
+    for (let offset = cursorDay; offset < cursorDay + 10; offset += 1) {
+      const candidate = addDays(startDate, offset);
+      const used = dayMinutesMap.get(candidate) ?? 0;
+      if (used + learnMinutes <= budget || offset === cursorDay + 9) {
+        chosenDate = candidate;
+        cursorDay = offset;
+        break;
+      }
+    }
+
+    const usedOnLearnDay = dayMinutesMap.get(chosenDate) ?? 0;
+    created.push({
+      id: makeTaskId('custom-learn'),
+      date: chosenDate,
+      category: 'new_learn',
+      status: 'pending',
+      plannedMinutes: learnMinutes,
+      actualMinutes: 0,
+      courseId: course.id,
+      nodeId: node.id,
+      title: `新知精学：${node.title}`,
+      description: `《${course.shortName}》自选考研大纲拆解节点 · ${node.chapter}`,
+      priority: i === 0 ? 1 : 2,
+      scheduledSlot: assignTimeSlot(usedOnLearnDay, learnMinutes),
+    });
+    dayMinutesMap.set(chosenDate, usedOnLearnDay + learnMinutes);
+
+    if (i < 3) {
+      const practiceDate = addDays(chosenDate, 1);
+      const usedPractice = dayMinutesMap.get(practiceDate) ?? 0;
+      created.push({
+        id: makeTaskId('custom-prac'),
+        date: practiceDate,
+        category: 'practice',
+        status: 'pending',
+        plannedMinutes: 25,
+        actualMinutes: 0,
+        courseId: course.id,
+        nodeId: node.id,
+        title: `随堂刷题：${node.title}`,
+        description: `巩固《${course.shortName}》核心考点，完成后自动更新 FSRS 记忆曲线。`,
+        priority: 2,
+        scheduledSlot: assignTimeSlot(usedPractice, 25),
+      });
+      dayMinutesMap.set(practiceDate, usedPractice + 25);
+    }
+  }
+
+  return created;
+}
+
+/**
+ * Roll over incomplete tasks from past dates / overdue state into today and upcoming days
+ * without exceeding dailyBudgetMinutes whenever capacity allows.
+ */
+export function rescheduleOverdueTasks(
+  tasks: StudyTask[],
+  budgetMinutes: number,
+  todayKey: string = formatDateKey()
+): { tasks: StudyTask[]; movedCount: number; summary: string } {
+  const budget = Math.max(60, budgetMinutes || 240);
+  const overdueIds = new Set<string>();
+
+  for (const t of tasks) {
+    if (
+      t.status === 'overdue' ||
+      (t.date < todayKey && t.status !== 'completed' && t.status !== 'skipped')
+    ) {
+      overdueIds.add(t.id);
+    }
+  }
+
+  if (overdueIds.size === 0) {
+    return {
+      tasks,
+      movedCount: 0,
+      summary: '当前没有逾期任务，28 考研节奏保持良好！',
+    };
+  }
+
+  const dayLoad = new Map<string, number>();
+  for (const t of tasks) {
+    if (overdueIds.has(t.id) || t.status === 'skipped') continue;
+    if (t.date >= todayKey) {
+      dayLoad.set(t.date, (dayLoad.get(t.date) ?? 0) + t.plannedMinutes);
+    }
+  }
+
+  const overdueList = tasks
+    .filter((t) => overdueIds.has(t.id))
+    .sort((a, b) => a.priority - b.priority || a.date.localeCompare(b.date));
+
+  const reassigned = new Map<string, { date: string; slot: string; from: string }>();
+
+  for (const item of overdueList) {
+    let targetDate = todayKey;
+    let placed = false;
+    for (let offset = 0; offset < 7; offset += 1) {
+      const candidate = addDays(todayKey, offset);
+      const used = dayLoad.get(candidate) ?? 0;
+      if (used + item.plannedMinutes <= budget) {
+        targetDate = candidate;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      let bestDate = todayKey;
+      let minLoad = Infinity;
+      for (let offset = 0; offset < 3; offset += 1) {
+        const candidate = addDays(todayKey, offset);
+        const used = dayLoad.get(candidate) ?? 0;
+        if (used < minLoad) {
+          minLoad = used;
+          bestDate = candidate;
+        }
+      }
+      targetDate = bestDate;
+    }
+
+    const used = dayLoad.get(targetDate) ?? 0;
+    reassigned.set(item.id, {
+      date: targetDate,
+      slot: assignTimeSlot(used, item.plannedMinutes),
+      from: item.rolledOverFrom || item.date,
+    });
+    dayLoad.set(targetDate, used + item.plannedMinutes);
+  }
+
+  const updatedTasks = tasks.map((t) => {
+    const move = reassigned.get(t.id);
+    if (!move) return t;
+    return {
+      ...t,
+      date: move.date,
+      status: 'pending' as const,
+      scheduledSlot: move.slot,
+      rolledOverFrom: move.from,
+      title: t.title.replace(/^逾期(复习|刷题|错题|任务)：/, '顺延补学：'),
+    };
+  });
+
+  const movedCount = overdueList.length;
+  const targetDatesSummary = Array.from(
+    new Set(Array.from(reassigned.values()).map((r) => getDayShortLabel(r.date, todayKey)))
+  ).join('、');
+
+  return {
+    tasks: updatedTasks,
+    movedCount,
+    summary: `已将 ${movedCount} 项逾期任务平滑重排至 ${targetDatesSummary}，避开单日过载。`,
+  };
+}
+
+/**
+ * Post-exam adaptive rebalancing:
+ * Raises priority weights of courses scoring below passThreshold and injects
+ * targeted mistake/review remediation tasks for weak nodes over the next 3 days.
+ */
+export function rebalanceFromExamReport(
+  report: ExamReport,
+  courses: Course[],
+  nodes: KnowledgeNode[],
+  tasks: StudyTask[],
+  budgetMinutes: number,
+  todayKey: string = formatDateKey()
+): { courses: Course[]; tasks: StudyTask[]; adjustments: string[] } {
+  const adjustments: string[] = [];
+  const breakdownMap = new Map(report.courseBreakdown.map((b) => [b.courseId, b]));
+
+  const updatedCourses = courses.map((course) => {
+    const item = breakdownMap.get(course.id);
+    if (!item) return course;
+    if (item.score < report.passThreshold) {
+      const nextWeight = Number(Math.min(1.9, course.weight + 0.2).toFixed(2));
+      adjustments.push(
+        `《${course.shortName}》得分 ${item.score}%（低于 ${report.passThreshold}%），排期权重提升至 ${nextWeight}x`
+      );
+      return { ...course, weight: nextWeight };
+    }
+    if (item.score >= 92 && course.weight > 0.85) {
+      const nextWeight = Number(Math.max(0.8, course.weight - 0.1).toFixed(2));
+      adjustments.push(
+        `《${course.shortName}》表现优异（${item.score}%），权重适度回调至 ${nextWeight}x 以匀出复习时间`
+      );
+      return { ...course, weight: nextWeight };
+    }
+    return course;
+  });
+
+  const budget = Math.max(60, budgetMinutes || 240);
+  const dayLoad = new Map<string, number>();
+  for (const t of tasks) {
+    if (t.status === 'skipped') continue;
+    dayLoad.set(t.date, (dayLoad.get(t.date) ?? 0) + t.plannedMinutes);
+  }
+
+  const nextTasks = [...tasks];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+  report.weakNodeIds.forEach((nodeId, index) => {
+    const node = nodeMap.get(nodeId);
+    if (!node) return;
+    const duration = 30;
+    let targetDate = addDays(todayKey, Math.min(2, index));
+    for (let offset = 0; offset < 4; offset += 1) {
+      const cand = addDays(todayKey, offset);
+      if ((dayLoad.get(cand) ?? 0) + duration <= budget) {
+        targetDate = cand;
+        break;
+      }
+    }
+    const used = dayLoad.get(targetDate) ?? 0;
+    const exists = nextTasks.some(
+      (t) =>
+        t.date === targetDate &&
+        t.nodeId === nodeId &&
+        t.category === 'mistake' &&
+        t.status !== 'completed'
+    );
+    if (!exists) {
+      nextTasks.push({
+        id: makeTaskId('rebal'),
+        date: targetDate,
+        category: 'mistake',
+        status: 'pending',
+        plannedMinutes: duration,
+        actualMinutes: 0,
+        courseId: node.courseId,
+        nodeId: node.id,
+        title: `考后定向攻坚：${node.title}`,
+        description: `根据《${report.title}》薄弱诊断自动插入，完成后触发随堂复测。`,
+        priority: 1,
+        scheduledSlot: assignTimeSlot(used, duration),
+      });
+      dayLoad.set(targetDate, used + duration);
+      adjustments.push(
+        `已于 ${getDayShortLabel(targetDate, todayKey)} 插入薄弱点定向任务：「${node.title}」（${duration} 分钟）`
+      );
+    }
+  });
+
+  if (adjustments.length === 0) {
+    adjustments.push('本次测评各科均衡达标，维持现有 28 考研排期节奏并按 FSRS 曲线稳步推进。');
+  }
+
+  return {
+    courses: updatedCourses,
+    tasks: nextTasks,
+    adjustments,
+  };
+}

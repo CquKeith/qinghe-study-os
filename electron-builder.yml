@@ -1,0 +1,50 @@
+appId: com.qinghe.studyos
+productName: 青禾学律 QingHe StudyOS
+copyright: Copyright © 2026 QingHe StudyOS
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+asar: true
+win:
+  executableName: QingHe-StudyOS
+  signAndEditExecutable: false
+  target:
+    - target: portable
+      arch:
+        - x64
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+  artifactName: QingHe-StudyOS-${version}-win-${arch}.${ext}
+portable:
+  artifactName: QingHe-StudyOS-${version}-win-${arch}-portable.${ext}
+  requestExecutionLevel: user
+nsis:
+  artifactName: QingHe-StudyOS-${version}-win-${arch}-nsis.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 青禾学律 28考研
+  perMachine: false
+  unicode: true
+mac:
+  category: public.app-category.education
+  icon: build/icon.icns
+  identity: null
+  hardenedRuntime: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  artifactName: QingHe-StudyOS-${version}-mac-${arch}.${ext}

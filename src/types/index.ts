@@ -1,0 +1,537 @@
+// ============================================================================
+// 青禾学律 · QingHe StudyOS — Shared TypeScript Contracts
+// ============================================================================
+
+export type StudyStage = 'foundation' | 'reinforcement' | 'sprint';
+
+export type SupervisionLevel = 'gentle' | 'focus' | 'exam_lock';
+
+export type TaskCategory = 'new_learn' | 'review' | 'practice' | 'mistake';
+
+export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'skipped' | 'overdue';
+
+export type CourseCategory =
+  | 'kaoyan_math'
+  | 'kaoyan_english'
+  | 'kaoyan_major'
+  | 'kaoyan_politics'
+  | 'agronomy_core'
+  | 'agronomy_breeding'
+  | 'ai_tech'
+  | 'custom';
+
+export type ActiveRoute = 'dashboard' | 'curriculum' | 'exam' | 'settings';
+
+export type NavTab = ActiveRoute;
+
+export interface Course {
+  id: string;
+  name: string;
+  shortName: string;
+  category: CourseCategory;
+  instructor?: string;
+  semester?: string;
+  color: string;
+  description: string;
+  examDate?: string; // YYYY-MM-DD
+  targetMastery: number; // 0-100
+  weight: number; // Priority multiplier (0.6 - 2.0), updated by post-exam rebalancing
+  dailyMinutes?: number;
+  createdAt: string;
+}
+
+export type FSRSRating = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
+
+export type FSRSCardState = 'new' | 'learning' | 'review' | 'relearning';
+
+export interface FSRSState {
+  stability: number; // Estimated days until 90% retrievability
+  difficultyScore: number; // 1.0 - 10.0
+  nextReviewAt: string; // ISO timestamp
+  lastReviewedAt?: string; // ISO timestamp
+  reps: number;
+  lapses: number;
+  state: FSRSCardState;
+}
+
+export interface KnowledgeNode {
+  id: string;
+  courseId: string;
+  chapter: string;
+  title: string;
+  summary: string;
+  keyPoints: string[];
+  formulasOrTerms?: string[];
+  notes?: string;
+  mastery: number; // 0-100
+  difficulty: 1 | 2 | 3 | 4 | 5;
+  estimatedMinutes: number;
+  tags: string[];
+  fsrs: FSRSState;
+}
+
+export interface StudyTask {
+  id: string;
+  date: string; // YYYY-MM-DD
+  category: TaskCategory;
+  status: TaskStatus;
+  plannedMinutes: number;
+  actualMinutes: number;
+  courseId: string;
+  nodeId: string;
+  title: string;
+  description?: string;
+  priority: 1 | 2 | 3; // 1=High, 2=Normal, 3=Low
+  scheduledSlot?: string;
+  completedAt?: string;
+  quizPassed?: boolean;
+  quizScore?: number;
+  rolledOverFrom?: string;
+}
+
+export type QuestionType = 'single' | 'multi' | 'short_answer' | 'feynman';
+
+export type QuestionSubjectKind =
+  | 'math2'
+  | 'english1'
+  | 'biology'
+  | 'politics'
+  | 'general';
+
+export interface QuestionPassage {
+  title: string;
+  source: string;
+  paragraphs: string[];
+  highlightSentence?: string;
+}
+
+export interface Question {
+  id: string;
+  courseId: string;
+  nodeId: string;
+  type: QuestionType;
+  prompt: string;
+  options?: string[]; // e.g. ["A. ...", "B. ..."]
+  correctAnswer: string | string[]; // Option letter(s) or reference text
+  rubricKeywords?: string[]; // Core concepts for offline/AI rubric grading
+  gradingRubric?: string[]; // Step-by-step Kaoyan grading rubric items
+  passage?: QuestionPassage; // Multi-paragraph passage for English I reading comprehension
+  subjectKind?: QuestionSubjectKind;
+  explanation: string;
+  difficulty: 1 | 2 | 3 | 4 | 5;
+  source?: 'seed' | 'ai_generated' | 'mistake_variant';
+  createdAt?: string;
+}
+
+export type QuizMode =
+  | 'after_class'
+  | 'weekly'
+  | 'monthly'
+  | 'lock_penalty'
+  | 'mistake_drill';
+
+export type ErrorReason =
+  | 'concept'
+  | 'memory'
+  | 'careless'
+  | 'application'
+  | 'incomplete';
+
+export interface AnswerRecord {
+  questionId: string;
+  userAnswer: string | string[];
+  imageDataUrl?: string; // Optional base64 photo of handwritten work for multimodal grading
+  isCorrect: boolean;
+  score: number; // 0-100
+  aiFeedback: string;
+  errorReason?: ErrorReason;
+  errorTag?: MistakeErrorTag;
+  stepBreakdown?: string[];
+  bandEstimate?: string;
+  answeredAt: string;
+}
+
+export interface QuizComposition {
+  recentCount: number; // 60% 本周新学
+  mistakeCount: number; // 30% 历史错题
+  criticalCount: number; // 10% 遗忘临界点
+}
+
+export interface QuizSession {
+  id: string;
+  mode: QuizMode;
+  title: string;
+  courseId?: string;
+  nodeIds: string[];
+  taskId?: string;
+  questions: Question[];
+  answers: Record<string, AnswerRecord>;
+  passThreshold: number;
+  startedAt: string;
+  submittedAt?: string;
+  totalScore?: number;
+  passed?: boolean;
+  status: 'in_progress' | 'grading' | 'completed';
+  triggerReason?: string;
+  composition?: QuizComposition;
+}
+
+export type MistakeErrorTag =
+  | '计算失误'
+  | '思路卡壳'
+  | '公式忘背'
+  | '审题漏条件'
+  | '长难句拆解'
+  | '词汇辨析'
+  | '概念混淆'
+  | '粗心大意'
+  | '推导缺步'
+  | '记忆模糊';
+
+export interface MistakeItem {
+  id: string;
+  questionId: string;
+  courseId: string;
+  nodeId: string;
+  wrongAnswer: string | string[];
+  errorTag: MistakeErrorTag;
+  aiDiagnosis: string;
+  wrongCount: number;
+  resolved: boolean;
+  lastWrongAt: string;
+  nextReviewAt: string;
+}
+
+export interface CourseBreakdownItem {
+  courseId: string;
+  courseName: string;
+  score: number;
+  total: number;
+  correct: number;
+}
+
+export interface ExamReport {
+  id: string;
+  mode: QuizMode;
+  title: string;
+  date: string; // YYYY-MM-DD
+  createdAt: string;
+  totalQuestions: number;
+  correctCount: number;
+  score: number; // 0-100
+  passed: boolean;
+  passThreshold: number;
+  durationSeconds: number;
+  courseBreakdown: CourseBreakdownItem[];
+  weakNodeIds: string[];
+  aiSummary: string;
+  planAdjustments: string[];
+}
+
+export type AiProvider =
+  | 'builtin'
+  | 'gemini_api'
+  | 'gemini_cli'
+  | 'openai_compatible';
+
+export interface AiConfig {
+  provider: AiProvider;
+  geminiApiKey: string;
+  geminiModel: string;
+  openaiBaseUrl: string;
+  openaiApiKey: string;
+  openaiModel: string;
+  geminiCliCommand: string;
+  enableMultimodalGrading: boolean;
+  fallbackToBuiltin: boolean;
+}
+
+export interface SupervisionConfig {
+  level: SupervisionLevel;
+  passThreshold: number; // Default 80
+  dailyBudgetMinutes: number; // Default 240
+  distractionGraceSeconds: number; // Default 30 (Win11 强自律严管)
+  strictLockDuringFocus: boolean; // Default true (专注期/锁屏期防自我放水锁)
+  autoLaunchOnStartup: boolean; // Default false (Win11 开机自启)
+  enableHostsBlock: boolean; // Default false (专注期 hosts 屏蔽娱乐域名)
+  dailyAutoQuizTime: string; // Default '21:00'
+  enableDailyAutoQuiz: boolean; // Default true
+  emergencyCooldownSeconds: number; // Default 30 (应急逃生冷静倒计时秒数)
+  whitelistApps: string[];
+  blacklistApps: string[];
+  blacklistDomains: string[];
+  weeklyExamDay: number; // 0=Sunday .. 6=Saturday
+  monthlyExamDay: number; // 1..28
+  enableAutoMinimize: boolean;
+  enableSoundAlerts: boolean;
+  pomodoroMinutes: number;
+  breakMinutes: number;
+}
+
+export interface BreakageLog {
+  id: string;
+  timestamp: string;
+  reason: string;
+  penaltyPoints: number;
+  confirmationPhrase?: string;
+}
+
+export type WindowClassification = 'whitelist' | 'blacklist' | 'neutral';
+
+export interface ActiveWindowInfo {
+  appName: string;
+  windowTitle: string;
+  pid?: number;
+  bundleId?: string;
+  url?: string;
+  processPath?: string;
+  timestamp: number;
+  classification: WindowClassification;
+  matchedRule?: string;
+}
+
+export interface DistractionLog {
+  id: string;
+  timestamp: string;
+  appName: string;
+  windowTitle: string;
+  durationSeconds: number;
+  severity: 'warning' | 'intervened' | 'exam_lock';
+  actionTaken: string;
+  resolved: boolean;
+}
+
+export interface FocusSessionState {
+  isActive: boolean;
+  isPaused: boolean;
+  taskId: string | null;
+  courseId: string | null;
+  nodeId: string | null;
+  taskTitle: string;
+  targetMinutes: number;
+  elapsedSeconds: number;
+  startedAt: string | null;
+  distractionStreakSeconds: number;
+  isDistracted: boolean;
+  lastActiveWindow: ActiveWindowInfo | null;
+  examLockActive: boolean;
+  examLockReason: string | null;
+  examLockAppName?: string | null;
+  examLockWindowTitle?: string | null;
+  examLockTriggeredAt?: string | null;
+  examLockQuestionCount: number;
+  emergencyEscapeUnlockedAt?: string | null;
+}
+
+export interface DailyStat {
+  date: string; // YYYY-MM-DD
+  focusMinutes: number;
+  targetMinutes: number;
+  tasksCompleted: number;
+  tasksPlanned: number;
+  distractionCount: number;
+  distractionMinutes: number;
+  quizAvgScore: number | null;
+  masteryDelta: number;
+}
+
+export interface StudentProfile {
+  name: string;
+  school: string;
+  major: string;
+  grade: string;
+  motto: string;
+  streakDays: number;
+  disciplineScore: number; // 0-100 自律分
+  targetUniversity: string; // '南京大学'
+  targetMajor: string; // '生物学'
+  examTargetDate: string; // '2027-12-18'
+  examCohort: string; // '28 考研'
+  studyStage: StudyStage; // 'foundation' | 'reinforcement' | 'sprint'
+}
+
+export interface OnboardingPatch {
+  targetUniversity?: string;
+  targetMajor?: string;
+  examTargetDate?: string;
+  examCohort?: string;
+  studyStage?: StudyStage;
+  dailyBudgetMinutes?: number;
+  supervision?: Partial<SupervisionConfig>;
+  aiConfig?: Partial<AiConfig>;
+}
+
+export interface StudyAppState {
+  version: number;
+  onboardingCompleted: boolean;
+  hostsBlockActive?: boolean;
+  studentProfile: StudentProfile;
+  courses: Course[];
+  nodes: KnowledgeNode[];
+  tasks: StudyTask[];
+  questions: Question[];
+  mistakes: MistakeItem[];
+  examReports: ExamReport[];
+  distractionLogs: DistractionLog[];
+  breakageLogs: BreakageLog[];
+  dailyStats: DailyStat[];
+  supervision: SupervisionConfig;
+  aiConfig: AiConfig;
+  focus: FocusSessionState;
+  activeQuiz: QuizSession | null;
+  examLockQuiz: QuizSession | null;
+  lastSyncedAt: string;
+}
+
+export interface ToastMessage {
+  id: string;
+  kind: 'info' | 'success' | 'warning' | 'danger';
+  title: string;
+  detail?: string;
+  createdAt: number;
+}
+
+// ============================================================================
+// Desktop IPC Bridge & HUD Payloads
+// ============================================================================
+
+export type MonitorEventType =
+  | 'tick'
+  | 'distraction_warning'
+  | 'distraction_limit_reached'
+  | 'focus_restored'
+  | 'monitor_error';
+
+export interface MonitorEventPayload {
+  type: MonitorEventType;
+  window: ActiveWindowInfo;
+  distractionSeconds: number;
+  graceSeconds: number;
+  message?: string;
+}
+
+export interface HudStatePayload {
+  isActive: boolean;
+  isPaused: boolean;
+  taskTitle: string;
+  courseName: string;
+  elapsedSeconds: number;
+  targetMinutes: number;
+  supervisionLevel: SupervisionLevel;
+  isDistracted: boolean;
+  distractionSeconds: number;
+  graceSeconds: number;
+  examLockActive: boolean;
+  currentAppName?: string;
+  todayProgressPct: number;
+}
+
+export interface ExamLockPayload {
+  reason: string;
+  appName?: string;
+  windowTitle?: string;
+  questionCount: number;
+  passThreshold: number;
+  triggeredAt: string;
+}
+
+export interface EnforceFocusAction {
+  type: 'notify' | 'minimize_app' | 'close_app' | 'bring_to_front' | 'sound_alert';
+  appName?: string;
+  pid?: number;
+  title?: string;
+  body?: string;
+}
+
+export interface GeminiCliResult {
+  ok: boolean;
+  output?: string;
+  error?: string;
+}
+
+export interface DesktopBridgeAPI {
+  isElectron: () => boolean;
+  getPlatform: () => Promise<string>;
+  getActiveWindow: () => Promise<ActiveWindowInfo | null>;
+  startMonitoring: (
+    config: SupervisionConfig
+  ) => Promise<{ ok: boolean; error?: string }>;
+  stopMonitoring: () => Promise<{ ok: boolean }>;
+  onMonitorEvent: (cb: (event: MonitorEventPayload) => void) => () => void;
+  toggleFloatingHud: (
+    open?: boolean
+  ) => Promise<{ ok: boolean; open: boolean }>;
+  syncHudState: (payload: HudStatePayload) => Promise<void>;
+  onHudState: (cb: (payload: HudStatePayload) => void) => () => void;
+  enterExamLock: (payload: ExamLockPayload) => Promise<{ ok: boolean }>;
+  exitExamLock: () => Promise<{ ok: boolean }>;
+  onTriggerExamLock: (cb: (payload: ExamLockPayload) => void) => () => void;
+  onEmergencyEscape: (cb: () => void) => () => void;
+  loadState: () => Promise<StudyAppState | null>;
+  saveState: (state: StudyAppState) => Promise<{ ok: boolean; error?: string }>;
+  runGeminiCli: (
+    prompt: string,
+    command?: string
+  ) => Promise<GeminiCliResult>;
+  enforceFocusAction: (
+    action: EnforceFocusAction
+  ) => Promise<{ ok: boolean; error?: string }>;
+  setAutoLaunch: (
+    enabled: boolean
+  ) => Promise<{ ok: boolean; enabled: boolean; message?: string }>;
+  toggleHostsBlock: (
+    enabled: boolean,
+    domains?: string[]
+  ) => Promise<{ ok: boolean; active: boolean; message?: string }>;
+}
+
+// ============================================================================
+// AI & Planner Helper Contracts
+// ============================================================================
+
+export interface CourseImportInput {
+  courseName: string;
+  shortName?: string;
+  category?: CourseCategory;
+  examDate?: string;
+  dailyMinutes?: number;
+  syllabusText: string;
+  color?: string;
+}
+
+export interface CourseImportResult {
+  course: Course;
+  nodes: KnowledgeNode[];
+  questions: Question[];
+  providerUsed: AiProvider;
+  notes: string;
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean;
+  provider: AiProvider;
+  latencyMs: number;
+  message: string;
+}
+
+export interface WorkloadMetrics {
+  date: string;
+  budgetMinutes: number;
+  plannedMinutes: number;
+  completedMinutes: number;
+  remainingMinutes: number;
+  overdueCount: number;
+  dueReviewCount: number;
+  unresolvedMistakeCount: number;
+  utilizationPct: number;
+  byCategory: Record<
+    TaskCategory,
+    { count: number; minutes: number; completed: number }
+  >;
+}
+
+declare global {
+  interface Window {
+    qingheDesktop?: DesktopBridgeAPI;
+  }
+}

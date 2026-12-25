@@ -1,0 +1,2409 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowsClockwise,
+  BookOpenText,
+  Brain,
+  Camera,
+  ChartBar,
+  Check,
+  CheckCircle,
+  ClipboardText,
+  Clock,
+  Exam,
+  Funnel,
+  Image,
+  Lightbulb,
+  Lightning,
+  ListChecks,
+  Notebook,
+  Repeat,
+  Sparkle,
+  Target,
+  Timer,
+  Trophy,
+  Warning,
+  X,
+  XCircle,
+} from '@phosphor-icons/react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  PolarAngleAxis,
+  PolarGrid,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  calculateRetrievability,
+  getCriticalMemoryNodes,
+  isNodeDue,
+} from '../../services/fsrs';
+import {
+  type ExamSubTab,
+  type QuizSubmissionInput,
+  useStudyStore,
+} from '../../store/useStudyStore';
+import type {
+  ActiveRoute,
+  ExamReport,
+  MistakeErrorTag,
+  Question,
+  QuestionPassage,
+  QuestionType,
+  QuizMode,
+} from '../../types';
+import { MathText } from '../common/MathText';
+
+export interface ExamCenterViewProps {
+  initialTab?: ExamSubTab;
+  onNavigate?: (route: ActiveRoute) => void;
+}
+
+const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
+  single: '单选题',
+  multi: '多选题',
+  short_answer: '简答 / 计算推导',
+  feynman: '费曼 / 翻译写作',
+};
+
+const QUIZ_MODE_LABELS: Record<QuizMode, string> = {
+  after_class: '随堂练习',
+  weekly: '闭环周测',
+  monthly: '月考模拟',
+  lock_penalty: '锁屏解锁考',
+  mistake_drill: '错题专练',
+};
+
+const KAOYAN_MISTAKE_TAG_FILTERS: Array<{
+  id: 'all' | MistakeErrorTag;
+  label: string;
+}> = [
+  { id: 'all', label: '全部' },
+  { id: '计算失误', label: '计算失误' },
+  { id: '思路卡壳', label: '思路卡壳' },
+  { id: '公式忘背', label: '公式忘背' },
+  { id: '审题漏条件', label: '审题漏条件' },
+  { id: '长难句拆解', label: '长难句拆解' },
+  { id: '词汇辨析', label: '词汇辨析' },
+];
+
+const WEEKDAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function extractOptionLetter(optionText: string, index: number): string {
+  const match = optionText.trim().match(/^([A-F])[.、\s]/i);
+  if (match) return match[1].toUpperCase();
+  return String.fromCharCode(65 + index);
+}
+
+function stripOptionPrefix(optionText: string): string {
+  return optionText.trim().replace(/^[A-F][.、:\s]+/i, '').trim();
+}
+
+function formatDuration(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatAnswerDisplay(ans: string | string[] | undefined): string {
+  if (!ans) return '未作答';
+  if (Array.isArray(ans)) {
+    return ans.length > 0 ? ans.join('、') : '未作答';
+  }
+  return ans.trim() || '未作答';
+}
+
+function renderPassageParagraph(
+  paragraph: string,
+  highlightSentence?: string
+): React.ReactNode {
+  const target = highlightSentence?.trim();
+  if (!target) {
+    return <MathText text={paragraph} />;
+  }
+  let idx = paragraph.indexOf(target);
+  if (idx === -1) {
+    idx = paragraph.toLowerCase().indexOf(target.toLowerCase());
+  }
+  if (idx === -1) {
+    return <MathText text={paragraph} />;
+  }
+  const before = paragraph.slice(0, idx);
+  const matched = paragraph.slice(idx, idx + target.length);
+  const after = paragraph.slice(idx + target.length);
+  return (
+    <>
+      {before && <MathText text={before} />}
+      <mark className="rounded-[4px] bg-[#E7F4EE] px-1 py-0.5 text-[#14241E] ring-1 ring-[#B9DEC9]">
+        <MathText text={matched} />
+      </mark>
+      {after && <MathText text={after} />}
+    </>
+  );
+}
+
+function PassageReaderCard({ passage }: { passage: QuestionPassage }) {
+  return (
+    <div className="qh-card flex flex-col overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE5DF] bg-[#F7F9F7] px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-semibold text-[#1B7F5C]">
+            <BookOpenText size={14} weight="duotone" />
+            <span>考研英语一 · 阅读理解原文</span>
+          </span>
+          <span className="rounded-full border border-[#DCE5DF] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#52665E]">
+            {passage.source}
+          </span>
+        </div>
+        <span className="text-[11px] text-[#7C8F87]">
+          双栏精读 · 绿底句为关键定位线索
+        </span>
+      </div>
+
+      <div className="max-h-[580px] space-y-4 overflow-y-auto px-6 py-5">
+        <h3 className="text-base font-semibold leading-snug text-[#14241E]">
+          {passage.title}
+        </h3>
+        <div className="space-y-3.5">
+          {passage.paragraphs.map((para, pIdx) => (
+            <div key={pIdx} className="flex items-start gap-3">
+              <span className="font-mono-num mt-1 inline-flex shrink-0 rounded-[5px] border border-[#DCE5DF] bg-[#F7F9F7] px-1.5 py-0.5 text-[10px] font-semibold text-[#7C8F87]">
+                P{pIdx + 1}
+              </span>
+              <p className="text-[14.5px] leading-[1.85] text-[#14241E]">
+                {renderPassageParagraph(para, passage.highlightSentence)}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) {
+  const {
+    state,
+    platform,
+    examSubTab,
+    setExamSubTab,
+    isGrading,
+    unresolvedMistakes,
+    startAfterClassQuiz,
+    startExam,
+    startMistakeDrill,
+    saveDraftAnswer,
+    submitQuiz,
+    closeActiveQuiz,
+    markMistakeResolved,
+    applyExamRebalance,
+  } = useStudyStore();
+
+  const isMac = platform === 'darwin';
+  const pasteShortcut = isMac ? '⌘V' : 'Ctrl+V';
+
+  useEffect(() => {
+    if (initialTab) {
+      setExamSubTab(initialTab);
+    }
+  }, [initialTab, setExamSubTab]);
+
+  // Filter states for sub-tabs
+  const [courseFilter, setCourseFilter] = useState<string>('all');
+  const [mistakeTagFilter, setMistakeTagFilter] = useState<
+    'all' | MistakeErrorTag
+  >('all');
+  const [showResolvedMistakes, setShowResolvedMistakes] = useState(false);
+  const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
+  const [rebalancedIds, setRebalancedIds] = useState<Record<string, string[]>>(
+    {}
+  );
+
+  // Interactive quiz local draft state (synced with activeQuiz)
+  const activeQuiz = state.activeQuiz;
+  const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
+  const [draftAnswers, setDraftAnswers] = useState<
+    Record<string, string | string[]>
+  >({});
+  const [draftImages, setDraftImages] = useState<
+    Record<
+      string,
+      { dataUrl: string; fileName: string; source?: 'upload' | 'paste' }
+    >
+  >({});
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [justSubmittedReport, setJustSubmittedReport] =
+    useState<ExamReport | null>(null);
+
+  const imageInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const draftAnswersRef = useRef<Record<string, string | string[]>>({});
+  draftAnswersRef.current = draftAnswers;
+
+  // Reset local runner state whenever a new quiz session starts
+  useEffect(() => {
+    if (!activeQuiz) {
+      setDraftAnswers({});
+      setDraftImages({});
+      setPasteNotice(null);
+      setActiveQuestionIdx(0);
+      setElapsedSec(0);
+      setJustSubmittedReport(null);
+      return;
+    }
+    const initAnswers: Record<string, string | string[]> = {};
+    const initImages: Record<
+      string,
+      { dataUrl: string; fileName: string; source?: 'upload' | 'paste' }
+    > = {};
+    for (const q of activeQuiz.questions) {
+      const existing = activeQuiz.answers[q.id];
+      if (existing) {
+        initAnswers[q.id] = existing.userAnswer;
+        if (existing.imageDataUrl) {
+          initImages[q.id] = {
+            dataUrl: existing.imageDataUrl,
+            fileName: '演草纸 / 手写解答照片',
+            source: 'upload',
+          };
+        }
+      } else {
+        initAnswers[q.id] = q.type === 'multi' ? [] : '';
+      }
+    }
+    setDraftAnswers(initAnswers);
+    setDraftImages(initImages);
+    setPasteNotice(null);
+    setActiveQuestionIdx(0);
+    setElapsedSec(
+      Math.max(
+        0,
+        Math.round(
+          (Date.now() - new Date(activeQuiz.startedAt).getTime()) / 1000
+        )
+      )
+    );
+    if (activeQuiz.status === 'in_progress') {
+      setJustSubmittedReport(null);
+    }
+    // Only reset when activeQuiz id changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeQuiz?.id]);
+
+  // Live timer while quiz is in progress
+  useEffect(() => {
+    if (!activeQuiz || activeQuiz.status !== 'in_progress') return;
+    const timer = setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeQuiz]);
+
+  const activeCurrentQuestion: Question | undefined = activeQuiz
+    ? activeQuiz.questions[activeQuestionIdx] ?? activeQuiz.questions[0]
+    : undefined;
+
+  const isSubjectiveActive = Boolean(
+    activeQuiz &&
+      activeQuiz.status === 'in_progress' &&
+      activeCurrentQuestion &&
+      (activeCurrentQuestion.type === 'short_answer' ||
+        activeCurrentQuestion.type === 'feynman')
+  );
+
+  const attachImageFile = useCallback(
+    (questionId: string, file: File, source: 'upload' | 'paste') => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        const now = new Date();
+        const stamp = `${String(now.getHours()).padStart(2, '0')}${String(
+          now.getMinutes()
+        ).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+        const displayName =
+          source === 'paste'
+            ? `剪贴板演草纸截图_${stamp}.png`
+            : file.name || `演草纸照片_${stamp}.png`;
+
+        setDraftImages((prev) => ({
+          ...prev,
+          [questionId]: { dataUrl, fileName: displayName, source },
+        }));
+        saveDraftAnswer(
+          questionId,
+          draftAnswersRef.current[questionId] ?? '',
+          dataUrl,
+          false
+        );
+        if (source === 'paste') {
+          setPasteNotice(
+            `已通过 ${pasteShortcut} 粘贴演草纸截图，交卷后自动按步骤分批改`
+          );
+          setTimeout(() => {
+            setPasteNotice((cur) =>
+              cur?.includes(pasteShortcut) ? null : cur
+            );
+          }, 4000);
+        }
+      };
+      reader.readAsDataURL(file);
+    },
+    [saveDraftAnswer, pasteShortcut]
+  );
+
+  // Real window-level Ctrl+V clipboard image paste listener for subjective questions
+  useEffect(() => {
+    if (!isSubjectiveActive || !activeCurrentQuestion) return;
+    const qId = activeCurrentQuestion.id;
+
+    const handleWindowPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items || items.length === 0) return;
+
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item.type && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            attachImageFile(qId, blob, 'paste');
+            return;
+          }
+        }
+      }
+    };
+
+    window.addEventListener('paste', handleWindowPaste);
+    return () => window.removeEventListener('paste', handleWindowPaste);
+  }, [isSubjectiveActive, activeCurrentQuestion, attachImageFile]);
+
+  const handleContainerPaste = (
+    questionId: string,
+    e: React.ClipboardEvent<HTMLDivElement>
+  ) => {
+    const items = e.clipboardData?.items;
+    if (!items || items.length === 0) return;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.type && item.type.startsWith('image/')) {
+        const blob = item.getAsFile();
+        if (blob) {
+          e.preventDefault();
+          e.stopPropagation();
+          attachImageFile(questionId, blob, 'paste');
+          return;
+        }
+      }
+    }
+  };
+
+  const courseMap = useMemo(
+    () => new Map(state.courses.map((c) => [c.id, c])),
+    [state.courses]
+  );
+  const nodeMap = useMemo(
+    () => new Map(state.nodes.map((n) => [n.id, n])),
+    [state.nodes]
+  );
+  const questionMap = useMemo(
+    () => new Map(state.questions.map((q) => [q.id, q])),
+    [state.questions]
+  );
+
+  // Weekly exam transparent preview (60% recent + 30% mistakes + 10% critical memory)
+  const weeklyPreview = useMemo(() => {
+    const recentNodes = [...state.nodes]
+      .sort((a, b) => {
+        const tA = a.fsrs.lastReviewedAt
+          ? new Date(a.fsrs.lastReviewedAt).getTime()
+          : 0;
+        const tB = b.fsrs.lastReviewedAt
+          ? new Date(b.fsrs.lastReviewedAt).getTime()
+          : 0;
+        return tB - tA;
+      })
+      .slice(0, 4);
+    const criticalNodes = getCriticalMemoryNodes(state.nodes).slice(0, 3);
+    return {
+      recentNodes,
+      criticalNodes,
+      mistakeCount: unresolvedMistakes.length,
+    };
+  }, [state.nodes, unresolvedMistakes.length]);
+
+  const latestComprehensiveReport = useMemo(() => {
+    const monthly = state.examReports.find((r) => r.mode === 'monthly');
+    return monthly || state.examReports[0] || null;
+  }, [state.examReports]);
+
+  const filteredNodes = useMemo(() => {
+    if (courseFilter === 'all') return state.nodes;
+    return state.nodes.filter((n) => n.courseId === courseFilter);
+  }, [state.nodes, courseFilter]);
+
+  const mistakeTagCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: 0 };
+    for (const m of state.mistakes) {
+      if (!showResolvedMistakes && m.resolved) continue;
+      if (courseFilter !== 'all' && m.courseId !== courseFilter) continue;
+      counts.all += 1;
+      counts[m.errorTag] = (counts[m.errorTag] || 0) + 1;
+    }
+    return counts;
+  }, [state.mistakes, showResolvedMistakes, courseFilter]);
+
+  const filteredMistakes = useMemo(() => {
+    return state.mistakes.filter((m) => {
+      if (!showResolvedMistakes && m.resolved) return false;
+      if (courseFilter !== 'all' && m.courseId !== courseFilter) return false;
+      if (mistakeTagFilter !== 'all' && m.errorTag !== mistakeTagFilter)
+        return false;
+      return true;
+    });
+  }, [state.mistakes, showResolvedMistakes, courseFilter, mistakeTagFilter]);
+
+  const avgExamScore = useMemo(() => {
+    if (state.examReports.length === 0) return null;
+    const sum = state.examReports.reduce((s, r) => s + r.score, 0);
+    return Math.round(sum / state.examReports.length);
+  }, [state.examReports]);
+
+  const handleSelectSingle = (questionId: string, letter: string) => {
+    setDraftAnswers((prev) => ({ ...prev, [questionId]: letter }));
+    saveDraftAnswer(questionId, letter, draftImages[questionId]?.dataUrl, false);
+  };
+
+  const handleToggleMulti = (questionId: string, letter: string) => {
+    const current = Array.isArray(draftAnswers[questionId])
+      ? (draftAnswers[questionId] as string[])
+      : [];
+    const next = current.includes(letter)
+      ? current.filter((x) => x !== letter)
+      : [...current, letter].sort();
+    setDraftAnswers((prev) => ({ ...prev, [questionId]: next }));
+    saveDraftAnswer(questionId, next, draftImages[questionId]?.dataUrl, false);
+  };
+
+  const handleTextChange = (questionId: string, text: string) => {
+    setDraftAnswers((prev) => ({ ...prev, [questionId]: text }));
+    saveDraftAnswer(questionId, text, draftImages[questionId]?.dataUrl, false);
+  };
+
+  const handleUploadImage = (
+    questionId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    attachImageFile(questionId, file, 'upload');
+    e.target.value = '';
+  };
+
+  const handleRemoveImage = (questionId: string) => {
+    setDraftImages((prev) => {
+      const next = { ...prev };
+      delete next[questionId];
+      return next;
+    });
+    const currentAns = draftAnswers[questionId] ?? '';
+    saveDraftAnswer(questionId, currentAns, '', false);
+  };
+
+  const handleSubmitActiveQuiz = async () => {
+    if (!activeQuiz) return;
+    const payload: QuizSubmissionInput = {};
+    for (const q of activeQuiz.questions) {
+      payload[q.id] = {
+        userAnswer: draftAnswers[q.id] ?? (q.type === 'multi' ? [] : ''),
+        imageDataUrl: draftImages[q.id]?.dataUrl || undefined,
+      };
+    }
+    const { report } = await submitQuiz(payload, false);
+    if (report) {
+      setJustSubmittedReport(report);
+    }
+  };
+
+  const handleRebalance = (reportId: string) => {
+    const adjustments = applyExamRebalance(reportId);
+    setRebalancedIds((prev) => ({ ...prev, [reportId]: adjustments }));
+  };
+
+  const renderReportAnalytics = (report: ExamReport, compact = false) => {
+    const chartData = report.courseBreakdown.map((item) => ({
+      courseName: item.courseName,
+      score: item.score,
+      passLine: report.passThreshold,
+      detail: `${item.correct}/${item.total}`,
+    }));
+    const appliedAdjustments =
+      rebalancedIds[report.id] ||
+      (report.planAdjustments.length > 0 ? report.planAdjustments : null);
+
+    return (
+      <div className="space-y-5">
+        {/* Top Score Summary Strip */}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-4 rounded-[14px] border p-5 ${
+            report.passed
+              ? 'border-[#B9DEC9] bg-[#E7F4EE]/70'
+              : 'border-[#F2D6A2] bg-[#FEF6E7]/75'
+          }`}
+        >
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-[#DCE5DF] bg-white px-2.5 py-0.5 text-xs font-medium text-[#52665E]">
+                {QUIZ_MODE_LABELS[report.mode]}
+              </span>
+              <span className="font-mono-num text-xs text-[#52665E]">
+                {report.date} · 用时 {formatDuration(report.durationSeconds)}
+              </span>
+            </div>
+            <h3 className="text-lg font-semibold text-[#14241E]">
+              {report.title}
+            </h3>
+            <div className="max-w-2xl text-xs leading-relaxed text-[#52665E]">
+              <MathText text={report.aiSummary} />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <div className="text-right">
+              <div className="font-mono-num text-3xl font-bold text-[#14241E]">
+                {report.score}
+                <span className="ml-1 text-sm font-normal text-[#52665E]">
+                  分
+                </span>
+              </div>
+              <div className="font-mono-num text-xs text-[#52665E]">
+                答对 {report.correctCount}/{report.totalQuestions} 题 · 及格线{' '}
+                {report.passThreshold}
+              </div>
+            </div>
+            <span
+              className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                report.passed
+                  ? 'bg-[#1B7F5C] text-white'
+                  : 'bg-[#B4690E] text-white'
+              }`}
+            >
+              {report.passed ? '测评达标' : '待强化复测'}
+            </span>
+          </div>
+        </div>
+
+        {/* Charts: Subject Mastery Radar + Score Bar */}
+        {!compact && chartData.length > 0 && (
+          <div
+            className={`grid grid-cols-1 gap-4 ${
+              chartData.length >= 3 ? 'lg:grid-cols-2' : ''
+            }`}
+          >
+            {chartData.length >= 3 && (
+              <div className="rounded-[14px] border border-[#DCE5DF] bg-white p-4">
+                <h4 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-[#14241E]">
+                  <Target
+                    size={16}
+                    weight="duotone"
+                    className="text-[#1B7F5C]"
+                  />
+                  <span>考研四科掌握度雷达图</span>
+                </h4>
+                <div className="h-60 w-full min-w-0">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                    <RadarChart data={chartData} outerRadius="72%">
+                      <PolarGrid stroke="#DCE5DF" />
+                      <PolarAngleAxis
+                        dataKey="courseName"
+                        tick={{ fill: '#14241E', fontSize: 12 }}
+                      />
+                      <PolarRadiusAxis
+                        angle={30}
+                        domain={[0, 100]}
+                        tick={{ fill: '#7C8F87', fontSize: 10 }}
+                      />
+                      <Radar
+                        name="掌握得分"
+                        dataKey="score"
+                        stroke="#1B7F5C"
+                        fill="#1B7F5C"
+                        fillOpacity={0.22}
+                        strokeWidth={2}
+                      />
+                      <Tooltip
+                        formatter={(value) => [`${value ?? 0} 分`, '本场得分']}
+                        contentStyle={{
+                          borderRadius: '10px',
+                          border: '1px solid #DCE5DF',
+                          fontSize: '12px',
+                        }}
+                      />
+                    </RadarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-[14px] border border-[#DCE5DF] bg-white p-4">
+              <h4 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-[#14241E]">
+                <ChartBar
+                  size={16}
+                  weight="duotone"
+                  className="text-[#1B7F5C]"
+                />
+                <span>各科得分对比（达标线 {report.passThreshold} 分）</span>
+              </h4>
+              <div className="h-60 w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <BarChart
+                    data={chartData}
+                    margin={{ top: 12, right: 68, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke="#DCE5DF"
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="courseName"
+                      tick={{ fill: '#14241E', fontSize: 12 }}
+                      axisLine={{ stroke: '#DCE5DF' }}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      domain={[0, 100]}
+                      tick={{ fill: '#7C8F87', fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      formatter={(value) => [`${value ?? 0} 分`, '学科得分']}
+                      contentStyle={{
+                        borderRadius: '10px',
+                        border: '1px solid #DCE5DF',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <ReferenceLine
+                      y={report.passThreshold}
+                      stroke="#1B7F5C"
+                      strokeDasharray="4 4"
+                      strokeOpacity={0.8}
+                      label={{
+                        value: `达标线 ${report.passThreshold}`,
+                        position: 'right',
+                        fill: '#1B7F5C',
+                        fontSize: 11,
+                      }}
+                    />
+                    <Bar dataKey="score" radius={[6, 6, 0, 0]} maxBarSize={44}>
+                      {chartData.map((entry, idx) => (
+                        <Cell
+                          key={idx}
+                          fill={
+                            entry.score >= report.passThreshold
+                              ? '#1B7F5C'
+                              : '#B4690E'
+                          }
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Weak Nodes & One-Click Rebalance CTA */}
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-[#DCE5DF] bg-[#F7F9F7] p-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#14241E]">
+              <Warning size={15} weight="duotone" className="text-[#B4690E]" />
+              <span>
+                识别薄弱知识点（{report.weakNodeIds.length} 项）与下阶段调权建议
+              </span>
+            </div>
+            {report.weakNodeIds.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {report.weakNodeIds.map((nId) => {
+                  const n = nodeMap.get(nId);
+                  return (
+                    <span
+                      key={nId}
+                      className="rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2.5 py-0.5 text-xs font-medium text-[#B4690E]"
+                    >
+                      <MathText text={n ? n.title : nId} />
+                    </span>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-[#52665E]">
+                本场未出现明显薄弱节点，重排将保持当前稳定复习节奏。
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleRebalance(report.id)}
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#15694B] active:scale-[0.98]"
+          >
+            <ArrowsClockwise size={15} weight="bold" />
+            <span>一键根据薄弱点重排下阶段计划</span>
+          </button>
+        </div>
+
+        {/* Applied Plan Adjustments Feedback */}
+        {appliedAdjustments && appliedAdjustments.length > 0 && (
+          <div className="rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE]/60 p-3.5">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-[#1B7F5C]">
+                <CheckCircle size={15} weight="fill" />
+                下阶段动态调权与排期结果
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('curriculum')}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[#1B7F5C] hover:underline"
+              >
+                <span>前往排期视图查看</span>
+                <ArrowRight size={12} />
+              </button>
+            </div>
+            <ul className="space-y-1">
+              {appliedAdjustments.map((adj, idx) => (
+                <li
+                  key={idx}
+                  className="flex items-start gap-2 text-xs text-[#14241E]"
+                >
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#1B7F5C]" />
+                  <span>
+                    <MathText text={adj} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // Interactive Quiz Runner & Completed Grading Review Mode
+  // ============================================================================
+  if (activeQuiz) {
+    const currentQuestion: Question | undefined = activeCurrentQuestion;
+    const hasSplitPassage = Boolean(currentQuestion?.passage);
+
+    const answeredCount = activeQuiz.questions.filter((q) => {
+      const a = draftAnswers[q.id];
+      const hasImg = Boolean(draftImages[q.id]?.dataUrl);
+      if (hasImg) return true;
+      if (Array.isArray(a)) return a.length > 0;
+      return typeof a === 'string' && a.trim().length > 0;
+    }).length;
+
+    const isCompleted = activeQuiz.status === 'completed';
+    const displayReport =
+      justSubmittedReport ||
+      state.examReports.find(
+        (r) =>
+          (activeQuiz.submittedAt && r.createdAt === activeQuiz.submittedAt) ||
+          r.title === activeQuiz.title
+      ) ||
+      null;
+
+    const renderAnswerSheetCard = (compactHorizontal = false) => (
+      <div className="qh-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-[#14241E]">答题卡导航</h3>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#7C8F87]">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-[3px] border border-[#1B7F5C] bg-white ring-1 ring-[#1B7F5C]" />
+              当前题
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-[3px] border border-[#B9DEC9] bg-[#E7F4EE]" />
+              已作答
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-[3px] border border-[#DCE5DF] bg-[#F7F9F7]" />
+              未作答
+            </span>
+          </div>
+        </div>
+
+        <div
+          className={`mt-3.5 grid gap-2 ${
+            compactHorizontal ? 'grid-cols-6 sm:grid-cols-8' : 'grid-cols-5'
+          }`}
+        >
+          {activeQuiz.questions.map((q, idx) => {
+            const a = draftAnswers[q.id];
+            const hasAns =
+              Boolean(draftImages[q.id]?.dataUrl) ||
+              (Array.isArray(a)
+                ? a.length > 0
+                : typeof a === 'string' && a.trim().length > 0);
+            const isCurrent = idx === activeQuestionIdx;
+
+            return (
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => setActiveQuestionIdx(idx)}
+                className={`font-mono-num flex h-9 items-center justify-center rounded-[10px] border text-xs font-semibold transition ${
+                  isCurrent
+                    ? hasAns
+                      ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#15694B] ring-2 ring-[#1B7F5C] ring-offset-1'
+                      : 'border-[#1B7F5C] bg-white text-[#14241E] ring-2 ring-[#1B7F5C] ring-offset-1'
+                    : hasAns
+                      ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]'
+                      : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:bg-white'
+                }`}
+              >
+                {idx + 1}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-4 space-y-2 border-t border-[#DCE5DF] pt-4">
+          <div className="flex items-center justify-between text-xs text-[#52665E]">
+            <span>作答进度</span>
+            <span className="font-mono-num font-semibold text-[#14241E]">
+              {answeredCount} / {activeQuiz.questions.length}
+            </span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[#EFF4F0]">
+            <div
+              className="h-full rounded-full bg-[#1B7F5C] transition-all"
+              style={{
+                width: `${Math.round(
+                  (answeredCount / Math.max(1, activeQuiz.questions.length)) *
+                    100
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={isGrading}
+          onClick={() => void handleSubmitActiveQuiz()}
+          className="mt-4 flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#15694B] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-65"
+        >
+          {isGrading ? (
+            <>
+              <ArrowsClockwise size={16} className="animate-spin" />
+              <span>AI 导师逐题批改中...</span>
+            </>
+          ) : (
+            <>
+              <Sparkle size={16} weight="fill" />
+              <span>提交交卷 · 立即评分</span>
+            </>
+          )}
+        </button>
+      </div>
+    );
+
+    const renderActiveQuestionCard = (q: Question) => (
+      <div className="qh-card p-6">
+        {/* Question Metadata */}
+        <div className="space-y-2 border-b border-[#DCE5DF] pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-num rounded-full bg-[#1B7F5C] px-2.5 py-0.5 text-xs font-semibold text-white">
+                第 {activeQuestionIdx + 1} / {activeQuiz.questions.length} 题
+              </span>
+              <span className="rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5 text-xs font-medium text-[#14241E]">
+                {QUESTION_TYPE_LABELS[q.type]}
+              </span>
+              {courseMap.get(q.courseId) && (
+                <span className="rounded-full border border-[#DCE5DF] bg-white px-2.5 py-0.5 text-xs font-medium text-[#52665E]">
+                  {courseMap.get(q.courseId)?.shortName}
+                </span>
+              )}
+            </div>
+
+            <span className="font-mono-num text-xs text-[#7C8F87]">
+              难度 {q.difficulty}/5
+            </span>
+          </div>
+
+          {nodeMap.get(q.nodeId) && (
+            <div className="text-xs font-medium text-[#52665E]">
+              <span className="text-[#7C8F87]">考点：</span>
+              <MathText text={nodeMap.get(q.nodeId)?.title ?? ''} />
+            </div>
+          )}
+        </div>
+
+        {/* Feynman / Translation / Writing Guidance Banner */}
+        {q.type === 'feynman' && (
+          <div className="mt-4 flex items-start gap-2.5 rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE]/65 p-3.5 text-xs text-[#14241E]">
+            <Brain
+              size={18}
+              weight="duotone"
+              className="mt-0.5 shrink-0 text-[#1B7F5C]"
+            />
+            <div>
+              <p className="font-semibold text-[#1B7F5C]">
+                {q.subjectKind === 'english1'
+                  ? '考研英语一 · 翻译 / 写作五档评阅模式'
+                  : '费曼复述模式 · 以教促学'}
+              </p>
+              <p className="mt-0.5 text-[#52665E]">
+                {q.subjectKind === 'english1'
+                  ? '请完整写出英文句意译文或提纲段落；Gemini 将按考研英语一 1~5 档评分标准给出采分点与润色建议。'
+                  : '请用“因为…所以…关键公式/条件…”的完整逻辑讲清推导过程；AI 将按考研步骤采分点逐项评分。'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Question Prompt (KaTeX) */}
+        <h2 className="mt-5 text-base font-semibold leading-relaxed text-[#14241E]">
+          <MathText text={q.prompt} />
+        </h2>
+
+        {/* Answer Controls */}
+        <div className="mt-5">
+          {(q.type === 'single' || q.type === 'multi') && q.options ? (
+            <div className="space-y-2.5">
+              {q.options.map((opt, optIdx) => {
+                const letter = extractOptionLetter(opt, optIdx);
+                const body = stripOptionPrefix(opt);
+                const val = draftAnswers[q.id];
+                const isSelected =
+                  q.type === 'single'
+                    ? val === letter
+                    : Array.isArray(val) && val.includes(letter);
+
+                return (
+                  <button
+                    key={letter}
+                    type="button"
+                    onClick={() =>
+                      q.type === 'single'
+                        ? handleSelectSingle(q.id, letter)
+                        : handleToggleMulti(q.id, letter)
+                    }
+                    className={`flex w-full items-start gap-3 rounded-[12px] border p-3.5 text-left transition active:scale-[0.995] ${
+                      isSelected
+                        ? 'border-[#1B7F5C] bg-[#E7F4EE]/70 ring-1 ring-[#1B7F5C]/20'
+                        : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9] hover:bg-[#F7F9F7]'
+                    }`}
+                  >
+                    <span
+                      className={`font-mono-num mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border text-xs font-semibold transition ${
+                        isSelected
+                          ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                          : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E]'
+                      }`}
+                    >
+                      {isSelected && q.type === 'multi' ? (
+                        <Check size={13} weight="bold" />
+                      ) : (
+                        letter
+                      )}
+                    </span>
+                    <span className="text-sm leading-relaxed text-[#14241E]">
+                      <MathText text={body} />
+                    </span>
+                  </button>
+                );
+              })}
+              {q.type === 'multi' && (
+                <p className="text-xs text-[#7C8F87]">
+                  本题为多选题，可勾选多个正确选项。
+                </p>
+              )}
+            </div>
+          ) : (
+            /* Short Answer & Feynman Subjective Area + Math II Scratch-Paper Photo + Ctrl+V Paste */
+            <div
+              className="space-y-4"
+              onPaste={(e) => handleContainerPaste(q.id, e)}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor={`ans-${q.id}`}
+                    className="text-xs font-semibold text-[#14241E]"
+                  >
+                    {q.type === 'feynman'
+                      ? q.subjectKind === 'english1'
+                        ? '你的译文 / 写作作答'
+                        : '你的费曼讲解 / 推导稿'
+                      : '推导步骤与最终答案'}
+                  </label>
+                  <span className="font-mono-num text-[11px] text-[#7C8F87]">
+                    {typeof draftAnswers[q.id] === 'string'
+                      ? (draftAnswers[q.id] as string).length
+                      : 0}{' '}
+                    字
+                  </span>
+                </div>
+                <textarea
+                  id={`ans-${q.id}`}
+                  rows={6}
+                  value={
+                    typeof draftAnswers[q.id] === 'string'
+                      ? (draftAnswers[q.id] as string)
+                      : ''
+                  }
+                  onChange={(e) => handleTextChange(q.id, e.target.value)}
+                  placeholder={
+                    q.subjectKind === 'english1'
+                      ? `输入译文或英文段落，也可以手写拍照后 ${pasteShortcut} 直接粘贴...`
+                      : `写出关键推导步骤、公式（支持 LaTeX），或直接拍摄演草纸 ${pasteShortcut} 粘贴截图...`
+                  }
+                  className="qh-focus-ring w-full resize-y rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7]/50 p-3.5 text-sm leading-relaxed text-[#14241E] placeholder:text-[#7C8F87] focus:bg-white"
+                />
+              </div>
+
+              {/* Math II Scratch-Paper Photo + Ctrl+V Clipboard Paste Zone */}
+              <div
+                tabIndex={0}
+                onPaste={(e) => handleContainerPaste(q.id, e)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const file = e.dataTransfer.files?.[0];
+                  if (file && file.type.startsWith('image/')) {
+                    attachImageFile(q.id, file, 'upload');
+                  }
+                }}
+                className="qh-focus-ring rounded-[12px] border border-dashed border-[#B9DEC9] bg-[#F7F9F7] p-4 transition hover:border-[#1B7F5C] hover:bg-[#E7F4EE]/30"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Camera
+                      size={18}
+                      weight="duotone"
+                      className="mt-0.5 shrink-0 text-[#1B7F5C]"
+                    />
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-[#14241E]">
+                        支持上传演草纸照片，或微信/QQ 截图后直接{' '}
+                        <kbd className="font-mono-num rounded border border-[#B9DEC9] bg-white px-1.5 py-0.5 text-[11px] font-semibold text-[#1B7F5C]">
+                          {pasteShortcut}
+                        </kbd>{' '}
+                        粘贴 → Gemini 按考研步骤分逐行批改
+                      </p>
+                      <p className="text-[11px] text-[#52665E]">
+                        {state.aiConfig.provider === 'gemini_api'
+                          ? `已接入 ${state.aiConfig.geminiModel} 多模态视觉批改，自动定位推导错步并给出考研步骤分。`
+                          : `支持任意位置直接按 ${pasteShortcut} 粘贴剪贴板截图；内置引擎可离线评阅，配置 Gemini API Key 解锁逐行识图。`}
+                        {q.gradingRubric && q.gradingRubric.length > 0
+                          ? `（本题含 ${q.gradingRubric.length} 项考研采分步骤）`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <input
+                      ref={(el) => {
+                        imageInputRefs.current[q.id] = el;
+                      }}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleUploadImage(q.id, e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => imageInputRefs.current[q.id]?.click()}
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#1B7F5C] bg-white px-3 py-1.5 text-xs font-medium text-[#1B7F5C] transition hover:bg-[#E7F4EE] active:scale-[0.98]"
+                    >
+                      <Image size={14} weight="duotone" />
+                      <span>
+                        {draftImages[q.id] ? '更换演草纸照片' : '上传演草纸照片'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {pasteNotice && (
+                  <div className="mt-2.5 flex items-center gap-1.5 rounded-[8px] border border-[#B9DEC9] bg-[#E7F4EE] px-3 py-1.5 text-[11px] font-medium text-[#1B7F5C]">
+                    <CheckCircle size={13} weight="fill" />
+                    <span>{pasteNotice}</span>
+                  </div>
+                )}
+
+                {draftImages[q.id] && (
+                  <div className="mt-3 flex items-center gap-3 rounded-[10px] border border-[#DCE5DF] bg-white p-2.5">
+                    <img
+                      src={draftImages[q.id].dataUrl}
+                      alt="演草纸照片预览"
+                      className="h-16 w-24 rounded-[8px] border border-[#DCE5DF] object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate text-xs font-medium text-[#14241E]">
+                          {draftImages[q.id].fileName}
+                        </p>
+                        <span className="rounded-full bg-[#E7F4EE] px-2 py-0.5 text-[10px] font-semibold text-[#1B7F5C]">
+                          {draftImages[q.id].source === 'paste'
+                            ? `${pasteShortcut} 剪贴板粘贴`
+                            : '本地上传'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[#52665E]">
+                        已附加到本题答卷，交卷时自动送审按考研步骤分批改
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveImage(q.id)}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-[#F3BEBE] bg-[#FCECEC] px-2.5 py-1 text-xs font-medium text-[#C43131] transition hover:bg-[#F9DADA]"
+                    >
+                      <X size={12} />
+                      <span>移除</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Prev / Next Navigation inside Card */}
+        <div className="mt-6 flex items-center justify-between border-t border-[#DCE5DF] pt-4">
+          <button
+            type="button"
+            disabled={activeQuestionIdx === 0}
+            onClick={() => setActiveQuestionIdx((i) => Math.max(0, i - 1))}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-white px-3.5 py-2 text-xs font-medium text-[#14241E] transition hover:bg-[#EFF4F0] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <ArrowLeft size={14} />
+            <span>上一题</span>
+          </button>
+
+          {activeQuestionIdx < activeQuiz.questions.length - 1 ? (
+            <button
+              type="button"
+              onClick={() =>
+                setActiveQuestionIdx((i) =>
+                  Math.min(activeQuiz.questions.length - 1, i + 1)
+                )
+              }
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#15694B]"
+            >
+              <span>下一题</span>
+              <ArrowRight size={14} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isGrading}
+              onClick={() => void handleSubmitActiveQuiz()}
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-5 py-2 text-xs font-medium text-white transition hover:bg-[#15694B] disabled:opacity-60"
+            >
+              {isGrading ? (
+                <>
+                  <ArrowsClockwise size={14} className="animate-spin" />
+                  <span>AI 正在批改...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle size={15} weight="fill" />
+                  <span>提交交卷 · AI 智能批改</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+
+    return (
+      <div className="space-y-5 pb-8">
+        {/* Quiz Top Bar */}
+        <div className="qh-card flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={closeActiveQuiz}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs font-medium text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E]"
+            >
+              <ArrowLeft size={14} />
+              <span>返回测评中心</span>
+            </button>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-medium text-[#1B7F5C]">
+                  {QUIZ_MODE_LABELS[activeQuiz.mode]}
+                </span>
+                {activeQuiz.composition && (
+                  <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5 text-[11px] text-[#52665E]">
+                    60% 新学({activeQuiz.composition.recentCount}题) · 30% 错题(
+                    {activeQuiz.composition.mistakeCount}题) · 10% 临界(
+                    {activeQuiz.composition.criticalCount}题)
+                  </span>
+                )}
+              </div>
+              <h1 className="mt-1 text-lg font-semibold text-[#14241E]">
+                <MathText text={activeQuiz.title} />
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="font-mono-num flex items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs font-semibold text-[#14241E]">
+              <Timer size={15} className="text-[#1B7F5C]" />
+              <span>{formatDuration(elapsedSec)}</span>
+            </div>
+            <div className="font-mono-num rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs text-[#52665E]">
+              及格线{' '}
+              <strong className="text-[#14241E]">
+                {activeQuiz.passThreshold} 分
+              </strong>
+            </div>
+            {!isCompleted && (
+              <div className="font-mono-num rounded-[10px] bg-[#E7F4EE] px-3 py-1.5 text-xs font-semibold text-[#1B7F5C]">
+                已答 {answeredCount} / {activeQuiz.questions.length}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Completed Exam Summary & Structured Grading Review */}
+        {isCompleted ? (
+          <div className="space-y-6">
+            {displayReport ? (
+              renderReportAnalytics(displayReport, false)
+            ) : (
+              <div className="qh-card flex flex-wrap items-center justify-between gap-4 p-5">
+                <div>
+                  <h2 className="text-lg font-semibold text-[#14241E]">
+                    本次测评已完成批改
+                  </h2>
+                  <p className="text-xs text-[#52665E]">
+                    FSRS 间隔参数与考研错题本已同步更新。
+                  </p>
+                </div>
+                <div className="font-mono-num text-3xl font-bold text-[#1B7F5C]">
+                  {activeQuiz.totalScore ?? 0} 分
+                </div>
+              </div>
+            )}
+
+            {/* Question-by-Question AI Graded Review */}
+            <div className="space-y-3">
+              <h3 className="flex items-center gap-2 text-base font-semibold text-[#14241E]">
+                <ClipboardText
+                  size={18}
+                  weight="duotone"
+                  className="text-[#1B7F5C]"
+                />
+                <span>逐题 AI 考研步骤分批改与解析</span>
+              </h3>
+
+              {activeQuiz.questions.map((q, idx) => {
+                const record = activeQuiz.answers[q.id];
+                const course = courseMap.get(q.courseId);
+                const node = nodeMap.get(q.nodeId);
+                const isCorrect = record?.isCorrect ?? false;
+
+                return (
+                  <div key={q.id} className="qh-card p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`font-mono-num inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold text-white ${
+                            isCorrect ? 'bg-[#1B7F5C]' : 'bg-[#C43131]'
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <span className="rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5 text-[11px] font-medium text-[#52665E]">
+                          {QUESTION_TYPE_LABELS[q.type]}
+                        </span>
+                        {course && (
+                          <span className="text-xs font-medium text-[#52665E]">
+                            {course.shortName}
+                          </span>
+                        )}
+                        {node && (
+                          <span className="text-xs text-[#7C8F87]">
+                            · <MathText text={node.title} />
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {record?.bandEstimate && (
+                          <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#1B7F5C]">
+                            {record.bandEstimate}
+                          </span>
+                        )}
+                        {!isCorrect && record?.errorTag && (
+                          <span className="rounded-full border border-[#F3BEBE] bg-[#FCECEC] px-2.5 py-0.5 text-[11px] font-semibold text-[#C43131]">
+                            错因：{record.errorTag}
+                          </span>
+                        )}
+                        <span
+                          className={`font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            isCorrect
+                              ? 'bg-[#E7F4EE] text-[#1B7F5C]'
+                              : 'bg-[#FCECEC] text-[#C43131]'
+                          }`}
+                        >
+                          {isCorrect ? (
+                            <CheckCircle size={14} weight="fill" />
+                          ) : (
+                            <XCircle size={14} weight="fill" />
+                          )}
+                          <span>{record?.score ?? 0} 分</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    {q.passage && (
+                      <details className="mt-3 rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3.5 py-2.5 text-xs">
+                        <summary className="cursor-pointer font-medium text-[#1B7F5C]">
+                          展开阅读原文：{q.passage.title}（{q.passage.source}）
+                        </summary>
+                        <div className="mt-2.5 space-y-2 leading-relaxed text-[#14241E]">
+                          {q.passage.paragraphs.map((p, pIdx) => (
+                            <p key={pIdx}>
+                              {renderPassageParagraph(
+                                p,
+                                q.passage?.highlightSentence
+                              )}
+                            </p>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+
+                    <div className="mt-3 text-sm font-medium leading-relaxed text-[#14241E]">
+                      <MathText text={q.prompt} />
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div className="rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] p-3 text-xs">
+                        <span className="font-semibold text-[#52665E]">
+                          你的作答：
+                        </span>
+                        <div className="mt-1 whitespace-pre-wrap leading-relaxed text-[#14241E]">
+                          <MathText
+                            text={formatAnswerDisplay(record?.userAnswer)}
+                          />
+                        </div>
+                        {record?.imageDataUrl && (
+                          <div className="mt-2">
+                            <img
+                              src={record.imageDataUrl}
+                              alt="已提交的演草纸照片"
+                              className="max-h-36 rounded-[8px] border border-[#DCE5DF] object-contain"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE]/45 p-3 text-xs">
+                        <span className="font-semibold text-[#1B7F5C]">
+                          参考答案：
+                        </span>
+                        <div className="mt-1 whitespace-pre-wrap leading-relaxed text-[#14241E]">
+                          <MathText
+                            text={formatAnswerDisplay(q.correctAnswer)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Structured Step-by-Step Feedback & AI Diagnosis */}
+                    <div className="mt-3 space-y-2.5 rounded-[10px] border border-[#DCE5DF] bg-white p-3.5 text-xs leading-relaxed text-[#14241E]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#1B7F5C]">
+                          <Sparkle size={13} weight="fill" />
+                          AI 考研导师批改评语与解析：
+                        </span>
+                        {record?.bandEstimate && (
+                          <span className="font-mono-num text-[11px] font-medium text-[#52665E]">
+                            评定档位：{record.bandEstimate}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[#52665E]">
+                        <MathText text={record?.aiFeedback || q.explanation} />
+                      </div>
+
+                      {record?.stepBreakdown &&
+                        record.stepBreakdown.length > 0 && (
+                          <div className="mt-2 rounded-[8px] border border-[#DCE5DF] bg-[#F7F9F7] p-2.5">
+                            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#14241E]">
+                              <ListChecks
+                                size={13}
+                                weight="duotone"
+                                className="text-[#1B7F5C]"
+                              />
+                              <span>步骤分 / 采分点逐行核查</span>
+                            </div>
+                            <ul className="space-y-1">
+                              {record.stepBreakdown.map((step, sIdx) => (
+                                <li
+                                  key={sIdx}
+                                  className="flex items-start gap-2 text-[11.5px] text-[#14241E]"
+                                >
+                                  <span className="font-mono-num mt-0.5 text-[10px] font-semibold text-[#1B7F5C]">
+                                    {sIdx + 1}.
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <MathText text={step} />
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Bottom Actions */}
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {unresolvedMistakes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => startMistakeDrill()}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#F3BEBE] bg-[#FCECEC] px-4 py-2 text-sm font-medium text-[#C43131] transition hover:bg-[#F9DADA]"
+                >
+                  <Repeat size={15} />
+                  <span>一键刷错题</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={closeActiveQuiz}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-5 py-2 text-sm font-medium text-white transition hover:bg-[#15694B]"
+              >
+                <span>完成复盘，返回测评中心</span>
+              </button>
+            </div>
+          </div>
+        ) : hasSplitPassage && currentQuestion?.passage ? (
+          /* English I Split-View Reading Comprehension Layout (lg:grid-cols-12, 7 + 5) */
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Left 7 Cols: Scrollable English Passage Card */}
+            <div className="lg:col-span-7">
+              <PassageReaderCard passage={currentQuestion.passage} />
+            </div>
+
+            {/* Right 5 Cols: Question & Choices + Compact Answer Sheet */}
+            <div className="space-y-4 lg:col-span-5">
+              {renderActiveQuestionCard(currentQuestion)}
+              {renderAnswerSheetCard(true)}
+            </div>
+          </div>
+        ) : (
+          /* Standard Active Quiz Layout (8 + 4) */
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="space-y-4 lg:col-span-8">
+              {currentQuestion && renderActiveQuestionCard(currentQuestion)}
+            </div>
+
+            <div className="space-y-4 lg:col-span-4">
+              {renderAnswerSheetCard(false)}
+
+              <div className="rounded-[14px] border border-[#DCE5DF] bg-[#F7F9F7] p-4 text-xs text-[#52665E]">
+                <div className="flex items-center gap-1.5 font-semibold text-[#14241E]">
+                  <Lightbulb
+                    size={15}
+                    weight="duotone"
+                    className="text-[#1B7F5C]"
+                  />
+                  <span>考研闭环验收机制</span>
+                </div>
+                <p className="mt-1.5 leading-relaxed">
+                  交卷后自动更新每个知识点的 FSRS 稳定度与掌握度；答错题自动归入考研错题本并标注错因标签，纳入周测 30% 回测池。
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // 4-Tab Exam Center Hub View
+  // ============================================================================
+  const SUB_TABS: Array<{
+    id: ExamSubTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }> = [
+    {
+      id: 'after_class',
+      label: '随堂练习',
+      icon: <Lightning size={16} weight="duotone" />,
+    },
+    {
+      id: 'weekly',
+      label: '周测中心',
+      icon: <Exam size={16} weight="duotone" />,
+    },
+    {
+      id: 'monthly',
+      label: '月考模拟',
+      icon: <Trophy size={16} weight="duotone" />,
+    },
+    {
+      id: 'mistakes',
+      label: '错题本 & 历史成绩',
+      icon: <Notebook size={16} weight="duotone" />,
+      badge: unresolvedMistakes.length,
+    },
+  ];
+
+  return (
+    <div className="space-y-6 pb-8">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-medium text-[#1B7F5C]">
+              <Exam size={14} weight="duotone" />
+              28 考研高强度测评闭环
+            </span>
+            <span className="font-mono-num text-xs text-[#7C8F87]">
+              达标及格线 {state.supervision.passThreshold}% · 题库共{' '}
+              {state.questions.length} 题
+            </span>
+          </div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[#14241E]">
+            考研测评中心与智能错题本
+          </h1>
+          <p className="text-sm text-[#52665E]">
+            数学二演草纸拍照 / {pasteShortcut} 粘贴按步骤分批改 · 英语一双栏阅读与五档写作评阅 · 周测 60/30/10 黄金配比。
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => startMistakeDrill()}
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[#F3BEBE] bg-[#FCECEC] px-3.5 py-2 text-sm font-medium text-[#C43131] transition hover:bg-[#F9DADA] active:scale-[0.98]"
+          >
+            <Repeat size={16} weight="bold" />
+            <span>一键刷错题</span>
+            {unresolvedMistakes.length > 0 && (
+              <span className="font-mono-num rounded-full bg-[#C43131] px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                {unresolvedMistakes.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => startExam('weekly')}
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#15694B] active:scale-[0.98]"
+          >
+            <Exam size={16} weight="fill" />
+            <span>立即开启周测</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 4 Sub-Tabs Navigation Bar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#DCE5DF] pb-3">
+        {SUB_TABS.map((tab) => {
+          const active = examSubTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setExamSubTab(tab.id)}
+              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border px-4 py-2 text-sm font-medium transition active:scale-[0.98] ${
+                active
+                  ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white shadow-xs'
+                  : 'border-[#DCE5DF] bg-white text-[#52665E] hover:border-[#B9DEC9] hover:text-[#14241E]'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+              {typeof tab.badge === 'number' && tab.badge > 0 && (
+                <span
+                  className={`font-mono-num rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#FCECEC] text-[#C43131]'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ==================================================================== */}
+      {/* TAB 1: 随堂练习 (after_class)                                        */}
+      {/* ==================================================================== */}
+      {examSubTab === 'after_class' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[#52665E]">
+                <Funnel size={14} />
+                按考研科目筛选：
+              </span>
+              <button
+                type="button"
+                onClick={() => setCourseFilter('all')}
+                className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition ${
+                  courseFilter === 'all'
+                    ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                    : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                }`}
+              >
+                全部课程
+              </button>
+              {state.courses.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setCourseFilter(c.id)}
+                  className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition ${
+                    courseFilter === c.id
+                      ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                      : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                  }`}
+                >
+                  {c.shortName}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-[#7C8F87]">
+              每节随堂练含单选 / 多选 / 演草纸计算推导或英语阅读写作
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            {filteredNodes.map((node) => {
+              const course = courseMap.get(node.courseId);
+              const due = isNodeDue(node);
+              const retPct = Math.round(
+                calculateRetrievability(node.fsrs) * 100
+              );
+              const nodeQs = state.questions.filter(
+                (q) => q.nodeId === node.id
+              );
+              const hasReadingPassage = nodeQs.some((q) => Boolean(q.passage));
+              const hasSubjective = nodeQs.some(
+                (q) => q.type === 'short_answer' || q.type === 'feynman'
+              );
+
+              return (
+                <div
+                  key={node.id}
+                  className="qh-card flex flex-col justify-between p-4 transition hover:border-[#B9DEC9]"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5 text-[11px] font-medium text-[#52665E]">
+                          {course?.shortName || '课程'}
+                        </span>
+                        <span className="text-[11px] text-[#7C8F87]">
+                          {node.chapter}
+                        </span>
+                        {hasReadingPassage && (
+                          <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-0.5 text-[10px] font-medium text-[#1B7F5C]">
+                            双栏阅读
+                          </span>
+                        )}
+                        {hasSubjective && (
+                          <span className="rounded-full border border-[#DCE5DF] bg-white px-2 py-0.5 text-[10px] font-medium text-[#52665E]">
+                            支持演草纸批改
+                          </span>
+                        )}
+                      </div>
+                      {due ? (
+                        <span className="rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2 py-0.5 text-[11px] font-medium text-[#B4690E]">
+                          FSRS 到期复测
+                        </span>
+                      ) : (
+                        <span className="font-mono-num text-[11px] text-[#7C8F87]">
+                          留存率 {retPct}%
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-sm font-semibold text-[#14241E]">
+                      <MathText text={node.title} />
+                    </h3>
+                    <div className="line-clamp-2 text-xs text-[#52665E]">
+                      <MathText text={node.summary} />
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between gap-3 border-t border-[#DCE5DF] pt-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#EFF4F0]">
+                        <div
+                          className={`h-full rounded-full ${
+                            node.mastery >= 60 ? 'bg-[#1B7F5C]' : 'bg-[#B4690E]'
+                          }`}
+                          style={{ width: `${node.mastery}%` }}
+                        />
+                      </div>
+                      <span className="font-mono-num text-xs font-semibold text-[#14241E]">
+                        掌握 {node.mastery}%
+                      </span>
+                      <span className="font-mono-num text-[11px] text-[#7C8F87]">
+                        · {nodeQs.length} 题
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => startAfterClassQuiz(node.id)}
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#15694B] active:scale-[0.98]"
+                    >
+                      <Lightning size={13} weight="fill" />
+                      <span>开始随堂练习</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 2: 周测中心 (weekly — Explicit 60% / 30% / 10% Composition)      */}
+      {/* ==================================================================== */}
+      {examSubTab === 'weekly' && (
+        <div className="space-y-5">
+          <div className="qh-card p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-semibold text-[#1B7F5C]">
+                    透明组卷公式 · 60% / 30% / 10%
+                  </span>
+                  <span className="text-xs text-[#7C8F87]">
+                    固定周测日：每
+                    {WEEKDAY_NAMES[state.supervision.weeklyExamDay] || '周日'}
+                  </span>
+                </div>
+                <h2 className="text-xl font-semibold text-[#14241E]">
+                  28 考研本周闭环综合周测（共 10 题）
+                </h2>
+                <p className="text-xs text-[#52665E]">
+                  严格依照遗忘规律与薄弱点比例自动抽取数二、英语一与专业课核心题，支持演草纸 {pasteShortcut} 粘贴步骤分批改。
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => startExam('weekly')}
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-5 py-2.5 text-sm font-medium text-white shadow-xs transition hover:bg-[#15694B] active:scale-[0.98]"
+              >
+                <Exam size={17} weight="fill" />
+                <span>开始本周周测（10 题）</span>
+              </button>
+            </div>
+
+            {/* Visual 60 / 30 / 10 Stacked Bar */}
+            <div className="mt-6 space-y-2">
+              <div className="flex items-center justify-between text-xs font-medium text-[#52665E]">
+                <span>本次周测抽题结构占比</span>
+                <span className="font-mono-num text-[#14241E]">
+                  6 题新学 + 3 题错题 + 1 题遗忘临界 = 10 题
+                </span>
+              </div>
+              <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-[#EFF4F0]">
+                <div
+                  className="bg-[#1B7F5C] transition-all"
+                  style={{ width: '60%' }}
+                  title="60% 本周新学与近期节点"
+                />
+                <div
+                  className="bg-[#C43131] transition-all"
+                  style={{ width: '30%' }}
+                  title="30% 历史错题回归"
+                />
+                <div
+                  className="bg-[#B4690E] transition-all"
+                  style={{ width: '10%' }}
+                  title="10% 遗忘临界点抢救"
+                />
+              </div>
+            </div>
+
+            {/* 3 Transparent Breakdown Cards */}
+            <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+              {/* 60% */}
+              <div className="rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE]/45 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#1B7F5C]">
+                    本周新学与近期节点
+                  </span>
+                  <span className="font-mono-num rounded-full bg-[#1B7F5C] px-2.5 py-0.5 text-xs font-bold text-white">
+                    60% · 6 题
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-[#52665E]">
+                  优先覆盖近 7 天主攻的数学二、英语一及核心节点：
+                </p>
+                <ul className="mt-2.5 space-y-1.5">
+                  {weeklyPreview.recentNodes.slice(0, 3).map((n) => (
+                    <li
+                      key={n.id}
+                      className="flex items-center justify-between gap-2 text-xs text-[#14241E]"
+                    >
+                      <span className="truncate">
+                        • <MathText text={n.title} />
+                      </span>
+                      <span className="font-mono-num shrink-0 text-[11px] text-[#1B7F5C]">
+                        {n.mastery}%
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* 30% */}
+              <div className="rounded-[12px] border border-[#F3BEBE] bg-[#FCECEC]/50 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#C43131]">
+                    历史错题回归检验
+                  </span>
+                  <span className="font-mono-num rounded-full bg-[#C43131] px-2.5 py-0.5 text-xs font-bold text-white">
+                    30% · 3 题
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-[#52665E]">
+                  从当前{' '}
+                  <strong className="font-mono-num text-[#C43131]">
+                    {weeklyPreview.mistakeCount} 道
+                  </strong>{' '}
+                  未攻克考研错题中按错次优先抽取回测：
+                </p>
+                <ul className="mt-2.5 space-y-1.5">
+                  {unresolvedMistakes.slice(0, 3).map((m) => {
+                    const n = nodeMap.get(m.nodeId);
+                    return (
+                      <li
+                        key={m.id}
+                        className="flex items-center justify-between gap-2 text-xs text-[#14241E]"
+                      >
+                        <span className="truncate">
+                          • <MathText text={n?.title || '高频错题'} />
+                        </span>
+                        <span className="font-mono-num shrink-0 text-[11px] text-[#C43131]">
+                          错 {m.wrongCount} 次
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              {/* 10% */}
+              <div className="rounded-[12px] border border-[#F2D6A2] bg-[#FEF6E7]/65 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#B4690E]">
+                    FSRS 遗忘临界点抢救
+                  </span>
+                  <span className="font-mono-num rounded-full bg-[#B4690E] px-2.5 py-0.5 text-xs font-bold text-white">
+                    10% · 1 题
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-[#52665E]">
+                  精准定位记忆留存概率最低的临界节点进行抢救提取：
+                </p>
+                <ul className="mt-2.5 space-y-1.5">
+                  {weeklyPreview.criticalNodes.slice(0, 3).map((n) => (
+                    <li
+                      key={n.id}
+                      className="flex items-center justify-between gap-2 text-xs text-[#14241E]"
+                    >
+                      <span className="truncate">
+                        • <MathText text={n.title} />
+                      </span>
+                      <span className="font-mono-num shrink-0 text-[11px] text-[#B4690E]">
+                        R={Math.round(calculateRetrievability(n.fsrs) * 100)}%
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          {/* Weekly Exam History */}
+          {state.examReports.filter((r) => r.mode === 'weekly').length > 0 && (
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-[#14241E]">
+                近期周测成绩分析
+              </h3>
+              {state.examReports
+                .filter((r) => r.mode === 'weekly')
+                .slice(0, 2)
+                .map((report) => (
+                  <div key={report.id} className="qh-card p-5">
+                    {renderReportAnalytics(report, true)}
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 3: 月考模拟 (monthly — Cross-Course + Radar/Bar + Rebalance)     */}
+      {/* ==================================================================== */}
+      {examSubTab === 'monthly' && (
+        <div className="space-y-5">
+          {/* Monthly Mock Launch Card */}
+          <div className="qh-card p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-semibold text-[#1B7F5C]">
+                    28 考研全科综合模考
+                  </span>
+                  <span className="font-mono-num text-xs text-[#7C8F87]">
+                    每月 {state.supervision.monthlyExamDay} 日定期综合模考
+                  </span>
+                </div>
+                <h2 className="text-xl font-semibold text-[#14241E]">
+                  月度考研全科综合模拟考（12 题 · 计时验收）
+                </h2>
+                <p className="max-w-2xl text-xs leading-relaxed text-[#52665E]">
+                  按当前阶段权重覆盖全部 {state.courses.length}{' '}
+                  门科目（数二、英语一、南大生物学专业课与政治），考后生成雷达/得分柱图并支持一键重排下阶段权重。
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => startExam('monthly')}
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-5 py-2.5 text-sm font-medium text-white shadow-xs transition hover:bg-[#15694B] active:scale-[0.98]"
+              >
+                <Trophy size={17} weight="fill" />
+                <span>开启跨学科月考模拟</span>
+              </button>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] p-3">
+                <span className="text-[11px] text-[#7C8F87]">覆盖考研科目</span>
+                <p className="font-mono-num mt-1 text-lg font-semibold text-[#14241E]">
+                  {state.courses.length} 门
+                </p>
+              </div>
+              <div className="rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] p-3">
+                <span className="text-[11px] text-[#7C8F87]">标准题量</span>
+                <p className="font-mono-num mt-1 text-lg font-semibold text-[#14241E]">
+                  12 题
+                </p>
+              </div>
+              <div className="rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] p-3">
+                <span className="text-[11px] text-[#7C8F87]">达标线</span>
+                <p className="font-mono-num mt-1 text-lg font-semibold text-[#1B7F5C]">
+                  ≥ {state.supervision.passThreshold} 分
+                </p>
+              </div>
+              <div className="rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] p-3">
+                <span className="text-[11px] text-[#7C8F87]">多模态批改</span>
+                <p className="mt-1 text-sm font-semibold text-[#14241E]">
+                  演草纸 {pasteShortcut} 识图
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Latest Monthly / Comprehensive Transcript & Subject Mastery Charts */}
+          {latestComprehensiveReport && (
+            <div className="qh-card p-6">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-base font-semibold text-[#14241E]">
+                  <ChartBar
+                    size={18}
+                    weight="duotone"
+                    className="text-[#1B7F5C]"
+                  />
+                  <span>最近一次综合考成绩单与学科掌握度分析</span>
+                </h3>
+                <span className="font-mono-num text-xs text-[#7C8F87]">
+                  记录编号 {latestComprehensiveReport.id}
+                </span>
+              </div>
+              {renderReportAnalytics(latestComprehensiveReport, false)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 4: 考研错题本 & 历史成绩 (mistakes)                               */}
+      {/* ==================================================================== */}
+      {examSubTab === 'mistakes' && (
+        <div className="space-y-6">
+          {/* KPI Summary Strip */}
+          <div className="grid grid-cols-2 gap-3.5 md:grid-cols-4">
+            <div className="qh-card p-4">
+              <span className="text-xs text-[#52665E]">待攻克错题</span>
+              <p className="font-mono-num mt-1 text-2xl font-bold text-[#C43131]">
+                {unresolvedMistakes.length}
+              </p>
+              <span className="text-[11px] text-[#7C8F87]">
+                自动纳入周测 30% 题池
+              </span>
+            </div>
+            <div className="qh-card p-4">
+              <span className="text-xs text-[#52665E]">已攻克归档</span>
+              <p className="font-mono-num mt-1 text-2xl font-bold text-[#1B7F5C]">
+                {state.mistakes.filter((m) => m.resolved).length}
+              </p>
+              <span className="text-[11px] text-[#7C8F87]">
+                重测达 85 分以上自动销账
+              </span>
+            </div>
+            <div className="qh-card p-4">
+              <span className="text-xs text-[#52665E]">历史测评均分</span>
+              <p className="font-mono-num mt-1 text-2xl font-bold text-[#14241E]">
+                {avgExamScore !== null ? `${avgExamScore} 分` : '--'}
+              </p>
+              <span className="text-[11px] text-[#7C8F87]">
+                累计 {state.examReports.length} 份成绩单
+              </span>
+            </div>
+            <div className="qh-card p-4">
+              <span className="text-xs text-[#52665E]">快速提分行动</span>
+              <button
+                type="button"
+                onClick={() =>
+                  startMistakeDrill(
+                    courseFilter === 'all' ? undefined : courseFilter
+                  )
+                }
+                className="mt-2 inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-3 py-2 text-xs font-medium text-white transition hover:bg-[#15694B]"
+              >
+                <Repeat size={14} weight="bold" />
+                <span>一键刷错题</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Mistake Notebook Controls: Course Filter + Kaoyan Error Tag Pills */}
+          <div className="space-y-3 rounded-[14px] border border-[#DCE5DF] bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-[#52665E]">
+                  科目：
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCourseFilter('all')}
+                  className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition ${
+                    courseFilter === 'all'
+                      ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                      : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                  }`}
+                >
+                  全部课程
+                </button>
+                {state.courses.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCourseFilter(c.id)}
+                    className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition ${
+                      courseFilter === c.id
+                        ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#1B7F5C]'
+                        : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                    }`}
+                  >
+                    {c.shortName}
+                  </button>
+                ))}
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-[#52665E]">
+                <input
+                  type="checkbox"
+                  checked={showResolvedMistakes}
+                  onChange={(e) => setShowResolvedMistakes(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#1B7F5C]"
+                />
+                <span>显示已攻克错题</span>
+              </label>
+            </div>
+
+            {/* Kaoyan Error Tag Filter Pills */}
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#DCE5DF] pt-3">
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[#52665E]">
+                <Funnel size={13} />
+                考研错因标签：
+              </span>
+              {KAOYAN_MISTAKE_TAG_FILTERS.map((tag) => {
+                const active = mistakeTagFilter === tag.id;
+                const count = mistakeTagCounts[tag.id] ?? 0;
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    onClick={() => setMistakeTagFilter(tag.id)}
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition ${
+                      active
+                        ? tag.id === 'all'
+                          ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                          : 'border-[#C43131] bg-[#FCECEC] text-[#C43131]'
+                        : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:border-[#B9DEC9] hover:bg-white'
+                    }`}
+                  >
+                    <span>{tag.label}</span>
+                    {count > 0 && (
+                      <span
+                        className={`font-mono-num rounded-full px-1.5 py-0 text-[10px] font-semibold ${
+                          active && tag.id === 'all'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-white text-[#52665E]'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Mistakes List */}
+          <div className="space-y-3">
+            {filteredMistakes.length === 0 ? (
+              <div className="qh-card p-8 text-center">
+                <CheckCircle
+                  size={32}
+                  weight="duotone"
+                  className="mx-auto text-[#1B7F5C]"
+                />
+                <p className="mt-2 text-sm font-medium text-[#14241E]">
+                  当前筛选条件下暂无待攻克错题
+                </p>
+                <p className="mt-1 text-xs text-[#7C8F87]">
+                  可切换上方错因标签或保持随堂练与周测节奏巩固掌握度。
+                </p>
+              </div>
+            ) : (
+              filteredMistakes.map((mistake) => {
+                const question = questionMap.get(mistake.questionId);
+                const course = courseMap.get(mistake.courseId);
+                const node = nodeMap.get(mistake.nodeId);
+                const reviewDue =
+                  new Date(mistake.nextReviewAt).getTime() <= Date.now();
+
+                return (
+                  <div
+                    key={mistake.id}
+                    className={`qh-card p-5 ${
+                      mistake.resolved ? 'opacity-75' : ''
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full border border-[#F3BEBE] bg-[#FCECEC] px-2.5 py-0.5 text-[11px] font-semibold text-[#C43131]">
+                          {mistake.errorTag}
+                        </span>
+                        <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2 py-0.5 text-[11px] text-[#52665E]">
+                          错 {mistake.wrongCount} 次
+                        </span>
+                        {course && (
+                          <span className="text-xs font-medium text-[#14241E]">
+                            {course.shortName}
+                          </span>
+                        )}
+                        {node && (
+                          <span className="text-xs text-[#7C8F87]">
+                            · <MathText text={node.title} />
+                          </span>
+                        )}
+                        {!mistake.resolved && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              reviewDue
+                                ? 'bg-[#FEF6E7] text-[#B4690E]'
+                                : 'bg-[#EFF4F0] text-[#52665E]'
+                            }`}
+                          >
+                            {reviewDue ? 'FSRS 待重刷' : '已排重刷'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => startAfterClassQuiz(mistake.nodeId)}
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-white px-3 py-1.5 text-xs font-medium text-[#14241E] transition hover:border-[#1B7F5C] hover:text-[#1B7F5C]"
+                        >
+                          <Lightning size={13} weight="fill" />
+                          <span>重测本节点</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            markMistakeResolved(mistake.id, !mistake.resolved)
+                          }
+                          className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[10px] border px-3 py-1.5 text-xs font-medium transition ${
+                            mistake.resolved
+                              ? 'border-[#DCE5DF] bg-[#EFF4F0] text-[#52665E]'
+                              : 'border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C] hover:bg-[#1B7F5C] hover:text-white'
+                          }`}
+                        >
+                          <CheckCircle size={13} />
+                          <span>
+                            {mistake.resolved ? '移回待刷' : '标记已掌握'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {question && (
+                      <div className="mt-3 text-sm font-medium leading-relaxed text-[#14241E]">
+                        <MathText text={question.prompt} />
+                      </div>
+                    )}
+
+                    <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div className="rounded-[10px] border border-[#F3BEBE]/70 bg-[#FCECEC]/40 p-3 text-xs">
+                        <span className="font-semibold text-[#C43131]">
+                          上次错误作答：
+                        </span>
+                        <div className="mt-1 text-[#14241E]">
+                          <MathText
+                            text={formatAnswerDisplay(mistake.wrongAnswer)}
+                          />
+                        </div>
+                      </div>
+                      {question && (
+                        <div className="rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE]/45 p-3 text-xs">
+                          <span className="font-semibold text-[#1B7F5C]">
+                            正确参考答案：
+                          </span>
+                          <div className="mt-1 text-[#14241E]">
+                            <MathText
+                              text={formatAnswerDisplay(question.correctAnswer)}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-3 rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] p-3 text-xs leading-relaxed text-[#52665E]">
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#14241E]">
+                        <Sparkle
+                          size={13}
+                          weight="fill"
+                          className="text-[#1B7F5C]"
+                        />
+                        AI 错因诊断：
+                      </span>
+                      <span className="ml-1">
+                        <MathText text={mistake.aiDiagnosis} />
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Historical Exam Reports */}
+          <div className="space-y-3 pt-2">
+            <h3 className="flex items-center gap-2 text-base font-semibold text-[#14241E]">
+              <Clock size={18} weight="duotone" className="text-[#1B7F5C]" />
+              <span>历史测评成绩单（{state.examReports.length}）</span>
+            </h3>
+
+            <div className="space-y-2.5">
+              {state.examReports.map((report) => {
+                const isOpen = expandedReportId === report.id;
+                return (
+                  <div key={report.id} className="qh-card overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedReportId(isOpen ? null : report.id)
+                      }
+                      className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-left transition hover:bg-[#F7F9F7]"
+                    >
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5 text-[11px] font-medium text-[#52665E]">
+                          {QUIZ_MODE_LABELS[report.mode]}
+                        </span>
+                        <span className="text-sm font-semibold text-[#14241E]">
+                          {report.title}
+                        </span>
+                        <span className="font-mono-num text-xs text-[#7C8F87]">
+                          {report.date}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono-num text-xs text-[#52665E]">
+                          {report.correctCount}/{report.totalQuestions} 题
+                        </span>
+                        <span
+                          className={`font-mono-num rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            report.passed
+                              ? 'bg-[#E7F4EE] text-[#1B7F5C]'
+                              : 'bg-[#FEF6E7] text-[#B4690E]'
+                          }`}
+                        >
+                          {report.score} 分
+                        </span>
+                        <span className="text-xs font-medium text-[#1B7F5C]">
+                          {isOpen ? '收起' : '查看诊断'}
+                        </span>
+                      </div>
+                    </button>
+
+                    {isOpen && (
+                      <div className="border-t border-[#DCE5DF] bg-white p-5">
+                        {renderReportAnalytics(report, false)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
