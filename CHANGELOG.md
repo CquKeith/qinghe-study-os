@@ -4,6 +4,23 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.0.0] - 2026-12-26
+
+Official Tri-Platform Release (**macOS Apple Silicon + Windows 11 x64 + Web Propagation Edition**) with full deployment documentation and CI/hosting configs.
+
+### Added
+- **三端正式发布构建与验收（`release/`）**：
+  - **macOS Apple Silicon (`arm64`)**：`QingHe-StudyOS-2.0.0-mac-arm64.dmg`（`hdiutil verify` 通过）、`QingHe-StudyOS-2.0.0-mac-arm64.zip` 及内置原生 `.icns` 图标与 `app.asar` 的 `.app`（实机冷启动与持久化写入验证通过）。
+  - **Windows 11 (`x64`)**：`QingHe-StudyOS-2.0.0-win-x64-portable.exe`、`QingHe-StudyOS-2.0.0-win-x64-nsis.exe`、`QingHe-StudyOS-2.0.0-win-x64.zip` 与 `PE32+ x86-64` 解包产物。
+  - **Web 网页传播版（PWA / 静态包）**：`QingHe-StudyOS-2.0.0-web-static.zip`（由 `dist-web/` 打包，完整包含离线 KaTeX 字体、`manifest.webmanifest` 与本地 `pdf.worker.min.mjs`，Playwright 零报错验收通过）。
+- **macOS 与 Web 部署文档**：
+  - 新增 `MAC_GUIDE.md`：涵盖 `.dmg`/`.zip` 安装、未签名应用首次打开指引（右键打开 / `xattr -cr`）、浏览器标签页监测所需辅助功能与自动化权限、快捷键速查及本机数据目录说明。
+  - 新增 `WEB_DEPLOY_GUIDE.md`：覆盖 10 秒拖拽部署（Netlify Drop / Cloudflare Pages）及自动化托管流程。
+- **开箱即用 Web 托管配置**：新增 `.github/workflows/deploy-web.yml`（GitHub Pages 自动部署）、`vercel.json` 与 `netlify.toml`。
+
+### Changed
+- **文档与版本同步**：将 `package.json` 版本号升级至 `2.0.0`，全面更新 `README.md`（全功能矩阵、38 节点 / 156 题 / 269 闪卡 / 56 公式 / 32 长难句 / 8 作文模板 / 6 阅读真题文章清单与 `v1.0.0 -> v2.0.0` 演进路线）及 `WINDOWS_GUIDE.md`（同步 `2.0.0` 产物体积与安装说明）。
+
 ## [1.3.0] - 2026-12-26
 
 Full 10/10 Playwright E2E and 18-Screen Light + Deep Forest Dark Dual-Theme Visual Audit Polish Release.
