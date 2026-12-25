@@ -1556,6 +1556,81 @@ function extractPointTokens(text: string): string[] {
   return Array.from(tokens).slice(0, 14);
 }
 
+function truncateLatexSafe(text: string, maxLen: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxLen) return trimmed;
+
+  const isEscapedAt = (src: string, idx: number): boolean => {
+    let slashes = 0;
+    let pos = idx - 1;
+    while (pos >= 0 && src[pos] === '\\') {
+      slashes += 1;
+      pos -= 1;
+    }
+    return slashes % 2 === 1;
+  };
+
+  let out = '';
+  let i = 0;
+  const len = trimmed.length;
+  let truncated = false;
+
+  while (i < len) {
+    if (trimmed[i] === '$' && !isEscapedAt(trimmed, i)) {
+      const isBlock = i + 1 < len && trimmed[i + 1] === '$';
+      const delim = isBlock ? '$$' : '$';
+      let closeIdx = -1;
+      let search = i + delim.length;
+      while (search < len) {
+        if (isBlock) {
+          if (
+            search + 1 < len &&
+            trimmed[search] === '$' &&
+            trimmed[search + 1] === '$' &&
+            !isEscapedAt(trimmed, search)
+          ) {
+            closeIdx = search + 2;
+            break;
+          }
+        } else if (trimmed[search] === '$' && !isEscapedAt(trimmed, search)) {
+          closeIdx = search + 1;
+          break;
+        }
+        search += 1;
+      }
+
+      if (closeIdx > i + delim.length) {
+        const span = trimmed.slice(i, closeIdx);
+        // Keep a complete math span intact if it fits reasonably or is near the start
+        if (
+          out.length + span.length <= maxLen + 24 ||
+          out.length < Math.floor(maxLen * 0.45)
+        ) {
+          out += span;
+          i = closeIdx;
+          if (out.length >= maxLen && i < len) {
+            truncated = true;
+            break;
+          }
+          continue;
+        }
+        truncated = true;
+        break;
+      }
+    }
+
+    if (out.length >= maxLen) {
+      truncated = true;
+      break;
+    }
+    out += trimmed[i];
+    i += 1;
+  }
+
+  const cleaned = out.replace(/[，、：:；;（(\s]+$/, '').trim();
+  return truncated ? `${cleaned}…` : cleaned;
+}
+
 function evaluateFeynmanBuiltin(
   node: KnowledgeNode,
   history: FeynmanTurn[],
@@ -1693,12 +1768,12 @@ function evaluateFeynmanBuiltin(
     }
 
     const praisePart = primaryMatched
-      ? `抓住了「${primaryMatched.slice(0, 32)}」这个关键支点，`
+      ? `抓住了「${truncateLatexSafe(primaryMatched, 36)}」这个关键支点，`
       : `已经尝试用自己的语言梳理「${node.title}」的整体框架，`;
 
     const gapPart =
       missingPoints.length > 0
-        ? `不过在「${nextGap.slice(0, 34)}」这一环还缺少展开，容易在考研真题变式里被抠分。`
+        ? `不过在「${truncateLatexSafe(nextGap, 38)}」这一环还缺少展开，容易在考研真题变式里被扣分。`
         : `整体主干很清晰，我们再做一次边界压力测试就能彻底闭环！`;
 
     return {
@@ -1742,9 +1817,9 @@ function evaluateFeynmanBuiltin(
   const verdict =
     finalScore >= 85
       ? `恭喜完成三轮费曼苏格拉底对话！你对「${node.title}」的综合理解度达到 ${finalScore} 分，因果链条完整、边界意识清晰，系统将自动同步提升你的掌握度与 FSRS 记忆稳定度。`
-      : `三轮费曼对练完成（综合理解度 ${finalScore} 分）。你已经打通了「${node.title}」的主体框架，建议把仍略生疏的「${nextGap.slice(
-          0,
-          34
+      : `三轮费曼对练完成（综合理解度 ${finalScore} 分）。你已经打通了「${node.title}」的主体框架，建议把仍略生疏的「${truncateLatexSafe(
+          nextGap,
+          38
         )}」补记到右侧笔记区，48 小时后再做 1 次快速口述复盘。`;
 
   return {

@@ -868,7 +868,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                         key={preset}
                         type="button"
                         onClick={() => setDailyVocabGoal(preset)}
-                        className={`font-mono-num rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition ${
+                        className={`font-mono-num rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50 ${
                           active
                             ? 'bg-[var(--qh-accent)] text-white shadow-xs'
                             : 'border border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-ink)]'
@@ -886,7 +886,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99]"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
             >
               <Plus size={15} weight="bold" />
               新建自定义闪卡
@@ -913,7 +913,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveDeck(deck.id)}
-                className={`group flex items-center justify-between gap-3 rounded-[12px] border px-3.5 py-3 text-left transition ${
+                className={`group flex items-center justify-between gap-3 rounded-[12px] border px-3.5 py-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50 ${
                   isActive
                     ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] shadow-xs'
                     : 'border-[var(--qh-border)] bg-[var(--qh-surface)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-surface-elevated)]'
@@ -1024,7 +1024,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                         e.stopPropagation();
                         setShowFormulaOnFront((prev) => !prev);
                       }}
-                      className={`inline-flex items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                      className={`inline-flex items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50 ${
                         showFormulaOnFront
                           ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
                           : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
@@ -1044,7 +1044,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                       <button
                         type="button"
                         onClick={() => setAccent('en-GB')}
-                        className={`rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition ${
+                        className={`rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50 ${
                           accent === 'en-GB'
                             ? 'bg-[var(--qh-accent)] text-white'
                             : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
@@ -1055,7 +1055,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                       <button
                         type="button"
                         onClick={() => setAccent('en-US')}
-                        className={`rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition ${
+                        className={`rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50 ${
                           accent === 'en-US'
                             ? 'bg-[var(--qh-accent)] text-white'
                             : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
@@ -1072,7 +1072,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                             ? `朗读发音 (${accent}) · 快捷键 R`
                             : '当前浏览器不支持 Web Speech API'
                         }
-                        className={`inline-flex items-center gap-1 rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                        className={`inline-flex items-center gap-1 rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50 ${
                           !speechSupported
                             ? 'cursor-not-allowed text-[var(--qh-ink-muted)] opacity-50'
                             : isSpeaking
@@ -1103,7 +1103,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                           setPinnedCardId(null);
                           setIsFlipped(false);
                         }}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)] hover:opacity-90"
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)] hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                       >
                         <ArrowCounterClockwise size={11} weight="bold" />
                         返回队列
@@ -1115,7 +1115,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                           onClick={() => handleStepQueue('prev')}
                           disabled={validQueueIds.length <= 1}
                           aria-label="上一张卡片"
-                          className="rounded-[6px] p-1 text-[var(--qh-ink-muted)] transition hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)] disabled:opacity-35"
+                          className="rounded-[6px] p-1 text-[var(--qh-ink-muted)] transition hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)] disabled:opacity-35 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                         >
                           <CaretLeft size={13} weight="bold" />
                         </button>
@@ -1127,7 +1127,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                           onClick={() => handleStepQueue('next')}
                           disabled={validQueueIds.length <= 1}
                           aria-label="跳过到下一张卡片"
-                          className="rounded-[6px] p-1 text-[var(--qh-ink-muted)] transition hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)] disabled:opacity-35"
+                          className="rounded-[6px] p-1 text-[var(--qh-ink-muted)] transition hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)] disabled:opacity-35 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                         >
                           <CaretRight size={13} weight="bold" />
                         </button>
@@ -1157,7 +1157,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                       {currentCard.deck === 'english_vocab' && (
                         <>
                           <div className="select-text text-[40px] font-bold leading-tight tracking-tight text-[var(--qh-ink)] sm:text-[48px]">
-                            {currentCard.front}
+                            <MathText text={currentCard.front} />
                           </div>
 
                           <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2.5">
@@ -1498,7 +1498,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                     <button
                       type="button"
                       onClick={() => setIsFlipped(true)}
-                      className="inline-flex items-center justify-center gap-2 rounded-[10px] bg-[var(--qh-accent)] px-6 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99]"
+                      className="inline-flex items-center justify-center gap-2 rounded-[10px] bg-[var(--qh-accent)] px-6 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                     >
                       翻面查看解析
                       <kbd className="font-mono-num rounded-[5px] bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold text-white">
@@ -1519,7 +1519,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                       <button
                         type="button"
                         onClick={() => handleRate(1)}
-                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-danger)] active:scale-[0.98]"
+                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-danger)] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                       >
                         <div className="flex w-full items-center justify-between">
                           <span className="text-[13px] font-bold text-[var(--qh-danger)]">
@@ -1538,7 +1538,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                       <button
                         type="button"
                         onClick={() => handleRate(2)}
-                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-warn)] active:scale-[0.98]"
+                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-warn)] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                       >
                         <div className="flex w-full items-center justify-between">
                           <span className="text-[13px] font-bold text-[var(--qh-warn)]">
@@ -1557,7 +1557,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                       <button
                         type="button"
                         onClick={() => handleRate(3)}
-                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-accent)] active:scale-[0.98]"
+                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-accent)] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                       >
                         <div className="flex w-full items-center justify-between">
                           <span className="text-[13px] font-bold text-[var(--qh-accent-ink)]">
@@ -1576,7 +1576,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                       <button
                         type="button"
                         onClick={() => handleRate(4)}
-                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-accent)] active:scale-[0.98]"
+                        className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-accent)] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                       >
                         <div className="flex w-full items-center justify-between">
                           <span className="text-[13px] font-bold text-[var(--qh-ink)]">
@@ -1799,7 +1799,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                     key={item.id}
                     type="button"
                     onClick={() => setExplorerFilter(item.id)}
-                    className={`inline-flex items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`inline-flex items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50 ${
                       active
                         ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] font-semibold text-[var(--qh-accent-ink)]'
                         : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
@@ -1849,7 +1849,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                       key={card.id}
                       type="button"
                       onClick={() => handleSelectCard(card)}
-                      className={`group relative flex w-full flex-col gap-1 px-4 py-3 text-left transition ${
+                      className={`group relative flex w-full flex-col gap-1 px-4 py-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1B7F5C]/50 ${
                         isCurrent
                           ? 'bg-[var(--qh-accent-tint)]'
                           : 'hover:bg-[var(--qh-surface-subtle)]'
@@ -1897,7 +1897,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                             {card.phonetic}
                           </span>
                         ) : null}
-                        <span>{compactBack.replace(/\$/g, '')}</span>
+                        <MathText text={compactBack.replace(/\s*\n+\s*/g, ' ')} />
                       </div>
                     </button>
                   );
@@ -1908,7 +1908,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                     <button
                       type="button"
                       onClick={() => setVisibleLimit((prev) => prev + INITIAL_VISIBLE_LIMIT)}
-                      className="w-full rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] py-2 text-xs font-semibold text-[var(--qh-accent-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)]"
+                      className="w-full rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] py-2 text-xs font-semibold text-[var(--qh-accent-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                     >
                       加载更多（还剩 {filteredExplorerCards.length - visibleLimit} 张）
                     </button>

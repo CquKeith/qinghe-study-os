@@ -220,9 +220,24 @@ export function assembleAfterClassQuiz(
     (q) => q.courseId === node.courseId && q.nodeId !== node.id
   );
 
+  const objectiveQs = nodeQuestions.filter(
+    (q) => q.type === 'single' || q.type === 'multi'
+  );
+  const subjectiveQs = nodeQuestions.filter(
+    (q) => q.type === 'short_answer' || q.type === 'feynman'
+  );
+
   const selected: Question[] = [];
   const seen = new Set<string>();
-  uniquePush(selected, seen, nodeQuestions, 3);
+  if (subjectiveQs.length > 0) {
+    uniquePush(selected, seen, objectiveQs, 2);
+    uniquePush(selected, seen, subjectiveQs, 1);
+    if (selected.length < 3) {
+      uniquePush(selected, seen, nodeQuestions, 3 - selected.length);
+    }
+  } else {
+    uniquePush(selected, seen, nodeQuestions, 3);
+  }
   if (selected.length < 3) {
     uniquePush(selected, seen, courseFallback, 3 - selected.length);
   }

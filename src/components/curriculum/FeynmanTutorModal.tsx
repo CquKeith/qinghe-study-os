@@ -151,6 +151,7 @@ export function FeynmanTutorModal({
     setHistoryTurns([]);
     setStudentInput('');
     setLatestResult(null);
+    setShowReferencePoints(true);
     setInitialMastery(liveNode.mastery);
     setTimeout(() => textareaRef.current?.focus(), 60);
   };
@@ -161,6 +162,10 @@ export function FeynmanTutorModal({
     if (!trimmed || isSending || isComplete) return;
 
     const nextTurnNum = studentTurnCount + 1;
+    // Auto-collapse reference key points once Round 1 is submitted so the Socratic thread has generous vertical space
+    if (nextTurnNum === 1) {
+      setShowReferencePoints(false);
+    }
     const nowIso = new Date().toISOString();
     const studentTurn: FeynmanTurn = {
       id: `ft-s-${Date.now().toString(36)}`,
@@ -361,42 +366,44 @@ export function FeynmanTutorModal({
           </div>
 
           {showReferencePoints && (
-            <div className="mt-2.5 max-h-36 space-y-2 overflow-y-auto rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] p-3">
-              <div className="text-xs leading-relaxed text-[#52665E]">
-                <MathText text={liveNode.summary} />
-              </div>
-              <ul className="space-y-1">
-                {liveNode.keyPoints.map((kp, idx) => (
-                  <li
-                    key={idx}
-                    className="flex items-start gap-2 text-xs leading-relaxed text-[#14241E]"
-                  >
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#1B7F5C]" />
-                    <span className="min-w-0 flex-1">
-                      <MathText text={kp} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {liveNode.formulasOrTerms &&
-                liveNode.formulasOrTerms.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {liveNode.formulasOrTerms.map((term, idx) => (
-                      <span
-                        key={idx}
-                        className="rounded-[6px] border border-[#DCE5DF] bg-white px-2 py-0.5 text-[11px] text-[#14241E]"
-                      >
-                        <MathText text={term} />
+            <div className="mt-2.5 overflow-hidden rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7]">
+              <div className="max-h-36 space-y-2.5 overflow-y-auto px-3.5 pt-3 pb-4 pr-2.5">
+                <div className="text-xs leading-[1.75] text-[#52665E]">
+                  <MathText text={liveNode.summary} />
+                </div>
+                <ul className="space-y-1.5">
+                  {liveNode.keyPoints.map((kp, idx) => (
+                    <li
+                      key={idx}
+                      className="flex items-start gap-2 text-xs leading-[1.75] text-[#14241E]"
+                    >
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#1B7F5C]" />
+                      <span className="min-w-0 flex-1">
+                        <MathText text={kp} />
                       </span>
-                    ))}
-                  </div>
-                )}
+                    </li>
+                  ))}
+                </ul>
+                {liveNode.formulasOrTerms &&
+                  liveNode.formulasOrTerms.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {liveNode.formulasOrTerms.map((term, idx) => (
+                        <span
+                          key={idx}
+                          className="rounded-[6px] border border-[#DCE5DF] bg-white px-2.5 py-1 text-[11px] text-[#14241E]"
+                        >
+                          <MathText text={term} />
+                        </span>
+                      ))}
+                    </div>
+                  )}
+              </div>
             </div>
           )}
         </div>
 
         {/* Scrollable Socratic Dialogue Stream */}
-        <div className="flex-1 space-y-4 overflow-y-auto bg-[#F7F9F7] px-5 py-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#F7F9F7] px-5 pt-4 pb-5">
           {/* Initial Socratic Tutor Welcome Card */}
           <div className="flex items-start gap-3">
             <div className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]">

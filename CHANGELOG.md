@@ -4,6 +4,21 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [1.3.0] - 2026-12-26
+
+Full 10/10 Playwright E2E and 18-Screen Light + Deep Forest Dark Dual-Theme Visual Audit Polish Release.
+
+### Fixed
+- **`⌘K` 全局速查面板公式渲染 (`src/components/common/CommandPalette.tsx`)**：将搜索结果标题、副标题与次级标签统一接入 `<MathText />`，彻底消除搜索数学二公式与考点时的原始 `$...$` 泄漏。
+- **Vite 开发态依赖扫描隔离 (`vite.config.ts`)**：新增 `optimizeDeps: { entries: ['index.html'] }`，避免执行 `npm run build:web` 生成 `dist-web/` 后 `npm run dev` 误扫构建产物报错。
+- **闪卡侧栏速览公式渲染与焦点环样式 (`src/components/flashcards/FlashcardView.tsx`)**：右侧 Deck Explorer 预览区由去 `$` 文本改为 `<MathText />` 实时渲染 KaTeX，并将卡组切换按钮与列表行的默认浏览器蓝色焦点框统一替换为青禾绿 `focus-visible:ring-[#1B7F5C]/50`。
+- **费曼 AI 内置评估器公式截断与交互排版 (`src/services/aiAgent.ts`, `src/components/curriculum/FeynmanTutorModal.tsx`)**：
+  - 新增 `truncateLatexSafe` 截断工具防止在 `$...$`/`$$...$$` 内部腰斩公式，并修正错别字 `被抠分` → `被扣分`。
+  - 提交第 1 轮作答后自动折叠「核心考点与公式参考」区域（保留按需展开开关），展开态采用独立边框内滚动容器并优化对话区顶部留白，消除公式字形与气泡边框裁切。
+- **随堂练习主观题与演草纸批改覆盖 (`src/services/fsrs.ts`)**：优化 `assembleAfterClassQuiz` 组卷策略，在包含主观题的知识点下固定搭配至多 2 道客观题 + 1 道主观题，确保数学二「支持演草纸批改」节点稳定展示 `Ctrl+V` / `⌘V` 粘贴演草纸入口。
+- **数学二公式与闪卡标题规范化 (`src/data/math2Bank.ts`)**：将全部 12 处含原始 ASCII 幂次/根号（如 `1^∞`、`e^x`、`sqrt(...)`）的公式标题及派生闪卡正面统一升级为行内 KaTeX 语法（`$1^\infty$`、`$e^x$` 等），通过 100% 严格 KaTeX 编译校验。
+- **28 考研倒计时副标题日期感知 (`src/components/dashboard/DashboardView.tsx`)**：根据当日日期动态切换启程文案（`2026-12-26` 起展示「备考正式启程 · 每日稳步推进」，此前展示「明日正式起跑」）。
+
 ## [1.2.0] - 2026-12-26
 
 Complete 6-Route Study Workspace, FSRS Flashcard Studio, 60-Day Analytics Heatmap, Fullscreen Focus Studio + Procedural Ambient Audio, 4-Tab Resource Vault + Local PDF Import, Multi-Turn Feynman Tutor, Global `⌘K` Command Palette, Light + Deep Forest Dark Theme System, and Web PWA Edition.

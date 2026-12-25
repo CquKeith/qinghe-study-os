@@ -617,11 +617,7 @@ export const CommandPalette: React.FC = () => {
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center justify-between gap-2">
                         <div className="text-[13.5px] font-semibold text-[var(--qh-ink)] leading-snug line-clamp-1">
-                          {item.isMathTitle ? (
-                            <MathText text={item.title} />
-                          ) : (
-                            item.title
-                          )}
+                          <MathText text={item.title} />
                         </div>
                         {item.badge && (
                           <span className="shrink-0 font-mono-num text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--qh-surface)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)]">
@@ -638,13 +634,13 @@ export const CommandPalette: React.FC = () => {
 
                       {item.subtitle && (
                         <div className="text-[12px] text-[var(--qh-ink-secondary)] line-clamp-1">
-                          {item.subtitle}
+                          <MathText text={item.subtitle} />
                         </div>
                       )}
 
                       {item.secondaryTag && (
-                        <div className="inline-flex items-center text-[11px] font-medium px-2 py-0.5 rounded-[6px] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)] border border-[var(--qh-warning-border)] max-w-full truncate">
-                          {item.secondaryTag}
+                        <div className="block w-fit max-w-full truncate text-[11px] font-medium px-2 py-0.5 rounded-[6px] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)] border border-[var(--qh-warning-border)]">
+                          <MathText text={item.secondaryTag} />
                         </div>
                       )}
                     </div>

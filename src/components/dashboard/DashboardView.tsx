@@ -630,7 +630,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="text-[15px] font-medium text-[#14241E]">天</span>
               </div>
               <div className="mt-1.5 text-[12px] text-[#52665E]">
-                目标：{targetUniv} · {targetMajor} | 明日正式起跑
+                目标：{targetUniv} · {targetMajor} |{' '}
+                {todayKey >= '2026-12-26'
+                  ? '备考正式启程 · 每日稳步推进'
+                  : '明日正式起跑'}
               </div>
             </div>
 
