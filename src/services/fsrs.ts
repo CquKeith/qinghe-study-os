@@ -1,5 +1,6 @@
 import type {
   Course,
+  FlashcardItem,
   FSRSRating,
   FSRSState,
   KnowledgeNode,
@@ -123,6 +124,57 @@ export function updateNodeMastery(
 
 export function isNodeDue(node: KnowledgeNode, now: Date = new Date()): boolean {
   return new Date(node.fsrs.nextReviewAt).getTime() <= now.getTime();
+}
+
+/**
+ * Review a FlashcardItem using the FSRS v4.5 algorithm and return the updated card.
+ */
+export function reviewFlashcard(
+  card: FlashcardItem,
+  rating: FSRSRating,
+  now: Date = new Date()
+): FlashcardItem {
+  const nextFsrs = updateFSRSState(card.fsrs, rating, now);
+  return {
+    ...card,
+    fsrs: nextFsrs,
+  };
+}
+
+/**
+ * Returns true if a flashcard is new or due for FSRS review at `now`.
+ */
+export function isFlashcardDue(card: FlashcardItem, now: Date = new Date()): boolean {
+  if (card.fsrs.state === 'new' || card.fsrs.reps === 0) return true;
+  const dueTs = new Date(card.fsrs.nextReviewAt).getTime();
+  if (Number.isNaN(dueTs)) return true;
+  return dueTs <= now.getTime();
+}
+
+/**
+ * Preview human-readable next review intervals for FSRS rating buttons (1..4).
+ */
+export function previewFlashcardIntervals(
+  fsrs: FSRSState,
+  now: Date = new Date()
+): Record<FSRSRating, string> {
+  const formatInterval = (nextIso: string): string => {
+    const diffHours = Math.max(
+      1,
+      Math.round((new Date(nextIso).getTime() - now.getTime()) / (60 * 60 * 1000))
+    );
+    if (diffHours < 24) return `${diffHours} 小时`;
+    const days = Math.round((diffHours / 24) * 10) / 10;
+    if (days >= 30) return `${Math.round(days / 30)} 个月`;
+    return `${Number.isInteger(days) ? days : days.toFixed(1)} 天`;
+  };
+
+  return {
+    1: formatInterval(updateFSRSState(fsrs, 1, now).nextReviewAt),
+    2: formatInterval(updateFSRSState(fsrs, 2, now).nextReviewAt),
+    3: formatInterval(updateFSRSState(fsrs, 3, now).nextReviewAt),
+    4: formatInterval(updateFSRSState(fsrs, 4, now).nextReviewAt),
+  };
 }
 
 export function getCriticalMemoryNodes(

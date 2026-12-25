@@ -11,18 +11,28 @@ import { createInitialFocusState, createSeedData } from '../data/seedData';
 import {
   decomposeCourseSyllabus,
   generateExamSummary,
+  generateFeynmanFollowUp,
   generateVariantQuestions,
   gradeAnswer,
   testAiConnection,
 } from '../services/aiAgent';
+import { ambientAudioEngine } from '../services/ambientAudio';
 import { desktopBridge } from '../services/desktopBridge';
+import {
+  exportMistakePaperHtml,
+  exportNotesMarkdown,
+  type MistakePaperExportResult,
+  type NotesMarkdownExportResult,
+} from '../services/exportService';
 import {
   assembleAfterClassQuiz,
   assembleExamLockQuiz,
   assembleMistakeDrillQuiz,
   assembleMonthlyExam,
   assembleWeeklyExam,
+  isFlashcardDue,
   isNodeDue,
+  reviewFlashcard,
   scoreToFSRSRating,
   updateFSRSState,
   updateNodeMastery,
@@ -51,6 +61,7 @@ import type {
   ActiveRoute,
   AiConfig,
   AiConnectionTestResult,
+  AmbientSoundType,
   AnswerRecord,
   BreakageLog,
   Course,
@@ -60,6 +71,13 @@ import type {
   DistractionLog,
   ErrorReason,
   ExamReport,
+  FeynmanFollowUpResult,
+  FeynmanTurn,
+  FlashcardDeckKind,
+  FlashcardItem,
+  FSRSRating,
+  FSRSState,
+  HeatmapDayEntry,
   HudStatePayload,
   KnowledgeNode,
   MistakeErrorTag,
@@ -75,6 +93,7 @@ import type {
   StudyTask,
   SupervisionConfig,
   SupervisionLevel,
+  ThemeMode,
   ToastMessage,
   WorkloadMetrics,
 } from '../types';
@@ -120,9 +139,41 @@ export interface StudyContextValue {
   setSelectedCourseId: (courseId: string | null) => void;
   floatingHudOpen: boolean;
   toggleFloatingHud: (open?: boolean) => Promise<void>;
+  focusStudioOpen: boolean;
+  setFocusStudioOpen: (open: boolean) => void;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+  downloadModalOpen: boolean;
+  setDownloadModalOpen: (open: boolean) => void;
   toasts: ToastMessage[];
   pushToast: (toast: Omit<ToastMessage, 'id' | 'createdAt'>) => void;
   dismissToast: (id: string) => void;
+
+  // Theme & Procedural Ambient Audio
+  theme: ThemeMode;
+  toggleTheme: () => void;
+  setTheme: (mode: ThemeMode) => void;
+  ambientSound: AmbientSoundType;
+  ambientVolume: number;
+  setAmbientSound: (type: AmbientSoundType) => void;
+  setAmbientVolume: (volume: number) => void;
+
+  // Flashcards (FSRS)
+  dueFlashcardsByDeck: Record<FlashcardDeckKind, FlashcardItem[]>;
+  reviewFlashcardCard: (cardId: string, rating: FSRSRating) => FlashcardItem | null;
+  addCustomFlashcard: (
+    card: Omit<FlashcardItem, 'id' | 'fsrs'> & { id?: string; fsrs?: FSRSState }
+  ) => FlashcardItem;
+  setDailyVocabGoal: (goal: number) => void;
+
+  // Feynman Socratic Tutor & Exports
+  feynmanChat: (
+    nodeId: string,
+    history: FeynmanTurn[],
+    studentInput: string
+  ) => Promise<FeynmanFollowUpResult>;
+  exportMistakePaper: (includeAnswers?: boolean) => MistakePaperExportResult;
+  exportMarkdownNotes: () => NotesMarkdownExportResult;
 
   // Derived selectors
   todayKey: string;
@@ -225,6 +276,42 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function patchHeatmapDay(
+  history: Record<string, HeatmapDayEntry>,
+  dateKey: string,
+  delta: {
+    focusMinutes?: number;
+    tasksDoneDelta?: number;
+    setTasksDone?: number;
+    quizzesDone?: number;
+    vocabDone?: number;
+    breakages?: number;
+  }
+): Record<string, HeatmapDayEntry> {
+  const existing: HeatmapDayEntry = history[dateKey] || {
+    focusMinutes: 0,
+    tasksDone: 0,
+    quizzesDone: 0,
+    vocabDone: 0,
+    breakages: 0,
+  };
+  const nextTasksDone =
+    typeof delta.setTasksDone === 'number'
+      ? Math.max(0, delta.setTasksDone)
+      : Math.max(0, existing.tasksDone + (delta.tasksDoneDelta ?? 0));
+
+  return {
+    ...history,
+    [dateKey]: {
+      focusMinutes: Math.max(0, existing.focusMinutes + (delta.focusMinutes ?? 0)),
+      tasksDone: nextTasksDone,
+      quizzesDone: Math.max(0, existing.quizzesDone + (delta.quizzesDone ?? 0)),
+      vocabDone: Math.max(0, existing.vocabDone + (delta.vocabDone ?? 0)),
+      breakages: Math.max(0, existing.breakages + (delta.breakages ?? 0)),
+    },
+  };
+}
+
 function errorReasonToTag(
   reason?: ErrorReason,
   subjectKind?: QuestionSubjectKind
@@ -288,6 +375,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [examSubTab, setExamSubTab] = useState<ExamSubTab>('after_class');
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [floatingHudOpen, setFloatingHudOpen] = useState(false);
+  const [focusStudioOpen, setFocusStudioOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const setActiveRoute = useCallback((route: ActiveRoute) => {
@@ -336,11 +426,24 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         if (!alive) return;
         setPlatform(plat);
         if (loaded) {
-          setState(loaded);
-          if (loaded.courses.length > 0) {
-            setSelectedCourseId(loaded.courses[0].id);
+          const tKey = formatDateKey();
+          const lastSyncDate = loaded.lastSyncedAt
+            ? formatDateKey(new Date(loaded.lastSyncedAt))
+            : tKey;
+          const normalizedLoaded =
+            lastSyncDate !== tKey
+              ? {
+                  ...loaded,
+                  vocabReviewedToday: loaded.heatmapHistory?.[tKey]?.vocabDone ?? 0,
+                }
+              : loaded;
+          setState(normalizedLoaded);
+          ambientAudioEngine.setVolume(normalizedLoaded.ambientVolume);
+          if (normalizedLoaded.courses.length > 0) {
+            setSelectedCourseId(normalizedLoaded.courses[0].id);
           }
         } else {
+          ambientAudioEngine.setVolume(stateRef.current.ambientVolume);
           setSelectedCourseId((prev) => prev ?? stateRef.current.courses[0]?.id ?? null);
         }
       } finally {
@@ -360,6 +463,20 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     }, 350);
     return () => clearTimeout(timer);
   }, [state, isHydrated]);
+
+  // Sync theme attribute to document root for CSS custom properties
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.theme = state.theme;
+    document.documentElement.style.colorScheme = state.theme;
+  }, [state.theme]);
+
+  // Ensure procedural ambient audio cleanly stops when provider unmounts
+  useEffect(() => {
+    return () => {
+      ambientAudioEngine.stop();
+    };
+  }, []);
 
   const todayKey = formatDateKey();
 
@@ -638,6 +755,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         resolved: true,
       };
 
+      const tKey = formatDateKey();
       setState((prev) => ({
         ...prev,
         examLockQuiz: null,
@@ -647,6 +765,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         },
         breakageLogs: [breakageEntry, ...prev.breakageLogs].slice(0, 50),
         distractionLogs: [logEntry, ...prev.distractionLogs].slice(0, 50),
+        heatmapHistory: patchHeatmapDay(prev.heatmapHistory, tKey, { breakages: 1 }),
         focus: {
           ...prev.focus,
           examLockActive: false,
@@ -785,6 +904,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
 
         let nextTasks = prev.tasks;
         let nextStats = prev.dailyStats;
+        let nextHeatmap = prev.heatmapHistory;
 
         if (minuteCompleted) {
           if (prev.focus.taskId) {
@@ -813,12 +933,16 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
                   masteryDelta: 0,
                 },
               ];
+          nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
+            focusMinutes: 1,
+          });
         }
 
         return {
           ...prev,
           tasks: nextTasks,
           dailyStats: nextStats,
+          heatmapHistory: nextHeatmap,
           focus: {
             ...prev.focus,
             elapsedSeconds: nextElapsed,
@@ -867,6 +991,42 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     () => state.nodes.filter((n) => isNodeDue(n)),
     [state.nodes]
   );
+
+  const dueFlashcardsByDeck = useMemo<Record<FlashcardDeckKind, FlashcardItem[]>>(() => {
+    const now = new Date();
+    const grouped: Record<FlashcardDeckKind, FlashcardItem[]> = {
+      english_vocab: [],
+      math_formula: [],
+      bio_term: [],
+      custom: [],
+    };
+    for (const card of state.flashcards) {
+      if (!isFlashcardDue(card, now)) continue;
+      if (grouped[card.deck]) {
+        grouped[card.deck].push(card);
+      } else {
+        grouped.custom.push(card);
+      }
+    }
+    const stateRank = (s: FSRSState['state']): number => {
+      if (s === 'relearning') return 0;
+      if (s === 'learning') return 1;
+      if (s === 'review') return 2;
+      return 3;
+    };
+    (Object.keys(grouped) as FlashcardDeckKind[]).forEach((deck) => {
+      grouped[deck].sort((a, b) => {
+        const rankDiff = stateRank(a.fsrs.state) - stateRank(b.fsrs.state);
+        if (rankDiff !== 0) return rankDiff;
+        const freqDiff = (b.frequency ?? 3) - (a.frequency ?? 3);
+        if (freqDiff !== 0) return freqDiff;
+        return (
+          new Date(a.fsrs.nextReviewAt).getTime() - new Date(b.fsrs.nextReviewAt).getTime()
+        );
+      });
+    });
+    return grouped;
+  }, [state.flashcards]);
 
   const todayWorkload = useMemo(
     () =>
@@ -1209,7 +1369,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       const nextStats = prev.dailyStats.map((d) =>
         d.date === tKey ? { ...d, tasksCompleted: completedToday } : d
       );
-      return { ...prev, tasks: nextTasks, dailyStats: nextStats };
+      const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
+        setTasksDone: completedToday,
+      });
+      return {
+        ...prev,
+        tasks: nextTasks,
+        dailyStats: nextStats,
+        heatmapHistory: nextHeatmap,
+      };
     });
   }, []);
 
@@ -1985,12 +2153,18 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
               : d
           );
 
+          const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
+            quizzesDone: 1,
+            setTasksDone: completedTodayCount,
+          });
+
           return {
             ...prev,
             nodes: updatedNodes,
             mistakes: nextMistakes,
             tasks: nextTasks,
             dailyStats: nextStats,
+            heatmapHistory: nextHeatmap,
             examReports: generatedReport
               ? [generatedReport, ...prev.examReports].slice(0, 30)
               : prev.examReports,
@@ -2244,7 +2418,211 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     [pushToast]
   );
 
+  // ============================================================================
+  // Theme, Ambient Audio, Flashcards, Feynman Tutor & Export Actions
+  // ============================================================================
+
+  const setTheme = useCallback((mode: ThemeMode) => {
+    setState((prev) => (prev.theme === mode ? prev : { ...prev, theme: mode }));
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      theme: prev.theme === 'dark' ? 'light' : 'dark',
+    }));
+  }, []);
+
+  const setAmbientSound = useCallback((type: AmbientSoundType) => {
+    const vol = stateRef.current.ambientVolume;
+    if (type === 'off') {
+      ambientAudioEngine.stop();
+    } else {
+      ambientAudioEngine.play(type, vol);
+    }
+    setState((prev) => ({
+      ...prev,
+      ambientSound: type,
+    }));
+  }, []);
+
+  const setAmbientVolume = useCallback((volume: number) => {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.45));
+    ambientAudioEngine.setVolume(clamped);
+    setState((prev) => ({
+      ...prev,
+      ambientVolume: clamped,
+    }));
+  }, []);
+
+  const reviewFlashcardCard = useCallback(
+    (cardId: string, rating: FSRSRating): FlashcardItem | null => {
+      const target = stateRef.current.flashcards.find((c) => c.id === cardId);
+      if (!target) return null;
+      const updatedCard = reviewFlashcard(target, rating);
+      const tKey = formatDateKey();
+
+      setState((prev) => ({
+        ...prev,
+        flashcards: prev.flashcards.map((c) => (c.id === cardId ? updatedCard : c)),
+        vocabReviewedToday: prev.vocabReviewedToday + 1,
+        heatmapHistory: patchHeatmapDay(prev.heatmapHistory, tKey, { vocabDone: 1 }),
+      }));
+
+      return updatedCard;
+    },
+    []
+  );
+
+  const addCustomFlashcard = useCallback(
+    (
+      cardInput: Omit<FlashcardItem, 'id' | 'fsrs'> & { id?: string; fsrs?: FSRSState }
+    ): FlashcardItem => {
+      const nowIso = new Date().toISOString();
+      const created: FlashcardItem = {
+        ...cardInput,
+        id: cardInput.id || makeId('fc-custom'),
+        deck: cardInput.deck || 'custom',
+        courseId: cardInput.courseId || 'course-math2',
+        tags: cardInput.tags && cardInput.tags.length > 0 ? cardInput.tags : ['自建闪卡'],
+        fsrs: cardInput.fsrs || {
+          stability: 1.0,
+          difficultyScore: 5.5,
+          nextReviewAt: nowIso,
+          reps: 0,
+          lapses: 0,
+          state: 'new',
+        },
+      };
+
+      setState((prev) => ({
+        ...prev,
+        flashcards: [created, ...prev.flashcards],
+      }));
+
+      pushToast({
+        kind: 'success',
+        title: '已添加自定义闪卡',
+        detail: `「${created.front.slice(0, 28)}」已加入 FSRS 记忆队列。`,
+      });
+      return created;
+    },
+    [pushToast]
+  );
+
+  const setDailyVocabGoal = useCallback(
+    (goal: number) => {
+      const normalized = Math.max(5, Math.min(200, Math.round(goal || 30)));
+      setState((prev) => ({
+        ...prev,
+        dailyVocabGoal: normalized,
+      }));
+      pushToast({
+        kind: 'info',
+        title: `每日闪卡目标已更新为 ${normalized} 张`,
+      });
+    },
+    [pushToast]
+  );
+
+  const feynmanChat = useCallback(
+    async (
+      nodeId: string,
+      history: FeynmanTurn[],
+      studentInput: string
+    ): Promise<FeynmanFollowUpResult> => {
+      const current = stateRef.current;
+      const node = current.nodes.find((n) => n.id === nodeId);
+      if (!node) {
+        return {
+          teacherReply: '未找到对应知识点节点，请先在课程树中选择一个 28 考研专题。',
+          probingQuestion: '',
+          understandingScore: 0,
+          masterTip: '请在课程目录中点选目标知识点后再启动费曼对练。',
+          isComplete: true,
+        };
+      }
+
+      const result = await generateFeynmanFollowUp(
+        node,
+        history,
+        studentInput,
+        current.aiConfig
+      );
+
+      if (result.isComplete) {
+        const rating = scoreToFSRSRating(result.understandingScore);
+        const tKey = formatDateKey();
+        setState((prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) =>
+            n.id === nodeId
+              ? {
+                  ...n,
+                  mastery: updateNodeMastery(n.mastery, result.understandingScore, rating),
+                  fsrs: updateFSRSState(n.fsrs, rating),
+                }
+              : n
+          ),
+          heatmapHistory: patchHeatmapDay(prev.heatmapHistory, tKey, { quizzesDone: 1 }),
+        }));
+
+        pushToast({
+          kind: result.understandingScore >= 80 ? 'success' : 'info',
+          title: `费曼验真完成 · ${result.understandingScore} 分`,
+          detail: `「${node.title}」的掌握度与 FSRS 间隔复习周期已自动更新。`,
+        });
+      }
+
+      return result;
+    },
+    [pushToast]
+  );
+
+  const exportMistakePaper = useCallback(
+    (includeAnswers = true): MistakePaperExportResult => {
+      const current = stateRef.current;
+      const result = exportMistakePaperHtml(
+        current.mistakes,
+        current.questions,
+        current.courses,
+        current.studentProfile.name,
+        { includeAnswers, triggerDownload: true }
+      );
+      pushToast({
+        kind: 'success',
+        title: `已导出 A4 错题重测卷（${result.questionCount} 题）`,
+        detail: `${result.fileName}（打开即可直接打印或另存为 PDF）`,
+      });
+      return result;
+    },
+    [pushToast]
+  );
+
+  const exportMarkdownNotes = useCallback((): NotesMarkdownExportResult => {
+    const current = stateRef.current;
+    const result = exportNotesMarkdown(
+      current.courses,
+      current.nodes,
+      current.formulas,
+      {
+        studentName: current.studentProfile.name,
+        targetLabel: `${current.studentProfile.examCohort} · ${current.studentProfile.targetUniversity}${current.studentProfile.targetMajor}`,
+        longSentences: current.longSentences,
+        essayTemplates: current.essayTemplates,
+        triggerDownload: true,
+      }
+    );
+    pushToast({
+      kind: 'success',
+      title: 'Obsidian 笔记归档已导出',
+      detail: `${result.fileName}（含 ${result.nodeCount} 节点 · ${result.formulaCount} 条公式）`,
+    });
+    return result;
+  }, [pushToast]);
+
   const resetDemoData = useCallback(() => {
+    ambientAudioEngine.stop();
     clearPersistedState();
     const fresh = createSeedData();
     setState(fresh);
@@ -2252,7 +2630,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({
       kind: 'info',
       title: '已重置 28 考研（南京大学生物学）演示档案',
-      detail: '数二 + 英一核心题库、南大生物学框架与 Lv.3 高强度防摸鱼配置已恢复初始状态。',
+      detail: '数二 + 英一全量题库、闪卡公式库与 60 天热力档案已恢复初始状态。',
     });
   }, [pushToast]);
 
@@ -2275,9 +2653,29 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       setSelectedCourseId,
       floatingHudOpen,
       toggleFloatingHud,
+      focusStudioOpen,
+      setFocusStudioOpen,
+      commandPaletteOpen,
+      setCommandPaletteOpen,
+      downloadModalOpen,
+      setDownloadModalOpen,
       toasts,
       pushToast,
       dismissToast,
+      theme: state.theme,
+      toggleTheme,
+      setTheme,
+      ambientSound: state.ambientSound,
+      ambientVolume: state.ambientVolume,
+      setAmbientSound,
+      setAmbientVolume,
+      dueFlashcardsByDeck,
+      reviewFlashcardCard,
+      addCustomFlashcard,
+      setDailyVocabGoal,
+      feynmanChat,
+      exportMistakePaper,
+      exportMarkdownNotes,
       todayKey,
       daysUntilExam,
       todayTasks,
@@ -2350,9 +2748,23 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       selectedCourseId,
       floatingHudOpen,
       toggleFloatingHud,
+      focusStudioOpen,
+      commandPaletteOpen,
+      downloadModalOpen,
       toasts,
       pushToast,
       dismissToast,
+      toggleTheme,
+      setTheme,
+      setAmbientSound,
+      setAmbientVolume,
+      dueFlashcardsByDeck,
+      reviewFlashcardCard,
+      addCustomFlashcard,
+      setDailyVocabGoal,
+      feynmanChat,
+      exportMistakePaper,
+      exportMarkdownNotes,
       todayKey,
       daysUntilExam,
       todayTasks,

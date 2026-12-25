@@ -20,9 +20,25 @@ export type CourseCategory =
   | 'ai_tech'
   | 'custom';
 
-export type ActiveRoute = 'dashboard' | 'curriculum' | 'exam' | 'settings';
+export type ActiveRoute =
+  | 'dashboard'
+  | 'curriculum'
+  | 'flashcards'
+  | 'exam'
+  | 'analytics'
+  | 'settings';
 
 export type NavTab = ActiveRoute;
+
+export type ThemeMode = 'light' | 'dark';
+
+export type AmbientSoundType = 'off' | 'rain' | 'library' | 'forest' | 'alpha';
+
+export type FlashcardDeckKind =
+  | 'english_vocab'
+  | 'math_formula'
+  | 'bio_term'
+  | 'custom';
 
 export interface Course {
   id: string;
@@ -361,10 +377,98 @@ export interface OnboardingPatch {
   aiConfig?: Partial<AiConfig>;
 }
 
+// ============================================================================
+// v1.1 / v1.2 Study Resource Banks, Flashcards, Feynman & Document Contracts
+// ============================================================================
+
+export interface FlashcardItem {
+  id: string;
+  deck: FlashcardDeckKind;
+  courseId: string;
+  front: string;
+  phonetic?: string;
+  pos?: string;
+  back: string;
+  secondaryMeaning?: string;
+  mnemonic?: string;
+  example?: string;
+  exampleZh?: string;
+  latex?: string;
+  frequency?: 1 | 2 | 3 | 4 | 5;
+  tags: string[];
+  fsrs: FSRSState;
+}
+
+export interface FormulaItem {
+  id: string;
+  courseId: string;
+  chapter: string;
+  name: string;
+  latex: string;
+  usageTip: string;
+  pitfall?: string;
+  importance: 1 | 2 | 3 | 4 | 5;
+}
+
+export interface LongSentenceItem {
+  id: string;
+  source: string;
+  sentence: string;
+  mainClause: string;
+  clauseBreakdown: string[];
+  translation: string;
+  scoringPoints: string[];
+  difficulty: 1 | 2 | 3 | 4 | 5;
+}
+
+export interface EssayTemplateItem {
+  id: string;
+  kind: 'part_a' | 'part_b';
+  title: string;
+  scenario: string;
+  structure: string[];
+  highScoreSentences: string[];
+  sampleEssay: string;
+}
+
+export interface FeynmanTurn {
+  id: string;
+  role: 'student' | 'teacher';
+  content: string;
+  timestamp: string;
+  scoreHint?: number;
+}
+
+export interface FeynmanFollowUpResult {
+  teacherReply: string;
+  probingQuestion: string;
+  understandingScore: number;
+  masterTip: string;
+  isComplete: boolean;
+}
+
+export interface ParsedDocumentResult {
+  fileName: string;
+  fileType: 'pdf' | 'md' | 'txt';
+  pageCount: number;
+  charCount: number;
+  detectedChapters: string[];
+  extractedText: string;
+}
+
+export interface HeatmapDayEntry {
+  focusMinutes: number;
+  tasksDone: number;
+  quizzesDone: number;
+  vocabDone: number;
+  breakages: number;
+}
+
 export interface StudyAppState {
   version: number;
   onboardingCompleted: boolean;
   hostsBlockActive?: boolean;
+  theme: ThemeMode;
   studentProfile: StudentProfile;
   courses: Course[];
   nodes: KnowledgeNode[];
@@ -375,6 +479,15 @@ export interface StudyAppState {
   distractionLogs: DistractionLog[];
   breakageLogs: BreakageLog[];
   dailyStats: DailyStat[];
+  flashcards: FlashcardItem[];
+  formulas: FormulaItem[];
+  longSentences: LongSentenceItem[];
+  essayTemplates: EssayTemplateItem[];
+  dailyVocabGoal: number;
+  vocabReviewedToday: number;
+  heatmapHistory: Record<string, HeatmapDayEntry>;
+  ambientSound: AmbientSoundType;
+  ambientVolume: number;
   supervision: SupervisionConfig;
   aiConfig: AiConfig;
   focus: FocusSessionState;
@@ -497,6 +610,7 @@ export interface CourseImportInput {
   dailyMinutes?: number;
   syllabusText: string;
   color?: string;
+  parsedDocument?: ParsedDocumentResult;
 }
 
 export interface CourseImportResult {

@@ -9,8 +9,11 @@ import type {
   CourseImportResult,
   ErrorReason,
   ExamReport,
+  FeynmanFollowUpResult,
+  FeynmanTurn,
   KnowledgeNode,
   MistakeErrorTag,
+  ParsedDocumentResult,
   Question,
   QuestionSubjectKind,
 } from '../types';
@@ -504,25 +507,119 @@ function deriveCourseShortName(
   return candidate.replace(/[\s/·—\-：:|]+$/, '').trim();
 }
 
-function parseSyllabusBuiltin(input: CourseImportInput): CourseImportResult {
+function buildSegmentsFromParsedDocument(
+  courseName: string,
+  doc: ParsedDocumentResult,
+  extraSyllabusText: string
+): Array<{ chapter: string; title: string; details: string[] }> {
+  const combinedText = [extraSyllabusText.trim(), doc.extractedText.trim()]
+    .filter(Boolean)
+    .join('\n');
+
+  if (doc.detectedChapters && doc.detectedChapters.length >= 2) {
+    const rawLines = combinedText
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 1);
+
+    return doc.detectedChapters.slice(0, 8).map((chapterRaw, idx) => {
+      const cleanTitle = chapterRaw
+        .replace(
+          /^(?:#+\s*|第[一二三四五六七八九十百\d]+[章讲节模块单元篇专题]\s*[:：\-—]?\s*|\d+(?:\.\d+)*[.、)）]?\s*|[一二三四五六七八九十]+[、.．]\s*)/,
+          ''
+        )
+        .trim();
+      const title =
+        (cleanTitle || chapterRaw).length > 36
+          ? `${(cleanTitle || chapterRaw).slice(0, 34)}…`
+          : cleanTitle || chapterRaw;
+
+      // Locate nearby lines following this chapter heading in extractedText to enrich keyPoints
+      const matchIdx = rawLines.findIndex(
+        (line) => line.includes(chapterRaw) || (cleanTitle.length >= 3 && line.includes(cleanTitle))
+      );
+      const details: string[] = [];
+      if (matchIdx !== -1) {
+        for (let i = matchIdx + 1; i < Math.min(rawLines.length, matchIdx + 12); i += 1) {
+          const cand = rawLines[i];
+          if (
+            doc.detectedChapters.some(
+              (other, oIdx) => oIdx !== idx && other.length >= 3 && cand.includes(other)
+            )
+          ) {
+            break;
+          }
+          const cleanedCand = cand.replace(/^[-*•\d.、)）\s]+/, '').trim();
+          if (cleanedCand.length >= 4 && cleanedCand.length <= 72) {
+            details.push(cleanedCand);
+          }
+          if (details.length >= 4) break;
+        }
+      }
+
+      return {
+        chapter: `第${idx + 1}专题`,
+        title,
+        details:
+          details.length >= 2
+            ? details
+            : [
+                `精读《${doc.fileName}》中「${title}」的核心定义与前置条件`,
+                `整理「${title}」在《${courseName}》考研真题中的高频考法与步骤分要点`,
+                `完成独立演草推导或费曼口述复盘`,
+              ],
+      };
+    });
+  }
+
+  return extractSegmentsFromSyllabus(courseName, combinedText);
+}
+
+function parseSyllabusBuiltin(
+  input: CourseImportInput,
+  parsedDoc?: ParsedDocumentResult
+): CourseImportResult {
   const now = new Date();
+  const doc = parsedDoc ?? input.parsedDocument;
+  const effectiveSyllabusText = [
+    input.syllabusText?.trim() || '',
+    doc?.extractedText?.trim() || '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const mergedInput: CourseImportInput = {
+    ...input,
+    syllabusText: effectiveSyllabusText,
+    parsedDocument: doc,
+  };
+
   const courseId = makeId('course-custom');
-  const subjectKind = inferCourseSubjectKind(input);
+  const subjectKind = inferCourseSubjectKind(mergedInput);
   const shortName = deriveCourseShortName(input.courseName, input.shortName);
+
+  const docSummaryTag = doc
+    ? `来自文档《${doc.fileName}》（${doc.pageCount} 页 · ${doc.charCount} 字）`
+    : '';
 
   const course: Course = {
     id: courseId,
     name: input.courseName.trim(),
     shortName,
     category: input.category || 'custom',
-    instructor: '28 考研自选大纲 · 智能拆解',
+    instructor: doc
+      ? `28 考研文档解析 · ${doc.fileType.toUpperCase()}`
+      : '28 考研自选大纲 · 智能拆解',
     semester: '2026.12 - 2027.12 · 28 考研',
     color:
       input.color ||
       COURSE_COLORS[Math.floor(Math.random() * COURSE_COLORS.length)],
     description:
       input.syllabusText.trim().slice(0, 120) ||
-      `围绕《${input.courseName.trim()}》构建 28 考研知识树、FSRS 间隔复习节奏与随堂验真闭环。`,
+      (doc
+        ? `${docSummaryTag}，自动提取 ${doc.detectedChapters.length || '多'} 个核心专题并生成 FSRS 复习树。`
+        : `围绕《${input.courseName.trim()}》构建 28 考研知识树、FSRS 间隔复习节奏与随堂验真闭环。`),
     examDate: input.examDate || '2027-12-18',
     targetMastery: 85,
     weight: 1.0,
@@ -530,7 +627,9 @@ function parseSyllabusBuiltin(input: CourseImportInput): CourseImportResult {
     createdAt: now.toISOString(),
   };
 
-  const segments = extractSegmentsFromSyllabus(course.name, input.syllabusText);
+  const segments = doc
+    ? buildSegmentsFromParsedDocument(course.name, doc, input.syllabusText || '')
+    : extractSegmentsFromSyllabus(course.name, input.syllabusText);
   const nodes: KnowledgeNode[] = [];
   const questions: Question[] = [];
 
@@ -554,14 +653,18 @@ function parseSyllabusBuiltin(input: CourseImportInput): CourseImportResult {
               `完成独立真题演练与费曼复述验证`,
             ],
       formulasOrTerms: keywords.slice(0, 4),
-      notes: `由青禾 28 考研智能解析引擎拆解生成，支持直接写入 LaTeX 公式（如 $E=mc^2$）与个人错题反思。`,
+      notes: doc
+        ? `由青禾本地文档解析引擎从《${doc.fileName}》拆解生成，支持补充 LaTeX 公式（如 $E=mc^2$）与费曼复盘笔记。`
+        : `由青禾 28 考研智能解析引擎拆解生成，支持直接写入 LaTeX 公式（如 $E=mc^2$）与个人错题反思。`,
       mastery: 25,
       difficulty: (Math.min(5, Math.max(2, 2 + (idx % 3))) as 2 | 3 | 4),
       estimatedMinutes: Math.max(
         20,
         Math.min(45, Math.round((input.dailyMinutes || 45) * 0.85))
       ),
-      tags: [shortName, seg.chapter, '自选考研大纲'],
+      tags: doc
+        ? [shortName, seg.chapter, `${doc.fileType.toUpperCase()} 导入`]
+        : [shortName, seg.chapter, '自选考研大纲'],
       fsrs: {
         stability: 1.0,
         difficultyScore: 5.5,
@@ -604,7 +707,7 @@ function parseSyllabusBuiltin(input: CourseImportInput): CourseImportResult {
       subjectKind,
       prompt:
         subjectKind === 'math2'
-          ? `【演草推导 · ${shortName}】请完整写出「${seg.title}」的核心定理/解题通法与关键步骤（支持拍照或 Ctrl+V 粘贴演草纸），并覆盖：${seg.details.slice(0, 3).join('、')}。`
+          ? `【演草推导 · ${shortName}】请完整写出「${seg.title}」的核心定理/解题通法与关键步骤（支持拍照或粘贴演草纸），并覆盖：${seg.details.slice(0, 3).join('、')}。`
           : `【费曼输出 · ${shortName}】请合上教材，用清晰因果逻辑讲明白「${seg.title}」的核心机理与考点，至少涵盖：${seg.details.slice(0, 3).join('、')}。`,
       correctAnswer: `关于「${seg.title}」，核心在于掌握：1）${primaryFocus}；2）${secondaryFocus}；3）结合《${shortName}》典型真题说明边界条件与高频易错点。`,
       rubricKeywords:
@@ -626,20 +729,42 @@ function parseSyllabusBuiltin(input: CourseImportInput): CourseImportResult {
     nodes,
     questions,
     providerUsed: 'builtin',
-    notes: `内置 28 考研大纲引擎已拆解出 ${nodes.length} 个核心专题与 ${questions.length} 道配套测评题。`,
+    notes: doc
+      ? `本地文档解析引擎已解析《${doc.fileName}》（${doc.pageCount} 页 / ${doc.charCount} 字），拆解出 ${nodes.length} 个核心专题与 ${questions.length} 道配套测评题。`
+      : `内置 28 考研大纲引擎已拆解出 ${nodes.length} 个核心专题与 ${questions.length} 道配套测评题。`,
   };
 }
 
 export async function decomposeCourseSyllabus(
   input: CourseImportInput,
-  aiConfig: AiConfig
+  aiConfig: AiConfig,
+  parsedDoc?: ParsedDocumentResult
 ): Promise<CourseImportResult> {
+  const doc = parsedDoc ?? input.parsedDocument;
+  const effectiveInput: CourseImportInput = doc
+    ? { ...input, parsedDocument: doc }
+    : input;
+
   if (aiConfig.provider === 'builtin') {
-    return parseSyllabusBuiltin(input);
+    return parseSyllabusBuiltin(effectiveInput, doc);
   }
 
-  const subjectKind = inferCourseSubjectKind(input);
-  const prompt = `你是 28 考研（目标南京大学生物学）课程规划专家。请根据学生提供的自选课程与学习大纲，输出严格 JSON（不要包含任何额外解释文字），数学公式请规范使用 LaTeX（行内 $...$）：
+  const combinedText = [
+    input.syllabusText?.trim() || '',
+    doc
+      ? `【导入文档元数据】文件名：${doc.fileName}（${doc.fileType.toUpperCase()}，共 ${doc.pageCount} 页，${doc.charCount} 字）\n【检测章节目录】${
+          doc.detectedChapters.slice(0, 12).join(' | ') || '未显式分章'
+        }\n【提取正文摘录】\n${doc.extractedText.slice(0, 8000)}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const subjectKind = inferCourseSubjectKind({
+    ...effectiveInput,
+    syllabusText: combinedText,
+  });
+  const prompt = `你是 28 考研（目标南京大学生物学）课程规划专家。请根据学生提供的自选课程与学习大纲/上传文档，输出严格 JSON（不要包含任何额外解释文字），数学公式请规范使用 LaTeX（行内 $...$）：
 {
   "shortName": "不超过14字简称（保留完整科目代码如 852/634）",
   "description": "60字以内课程简介",
@@ -669,12 +794,12 @@ export async function decomposeCourseSyllabus(
     }
   ]
 }
-要求：拆解 3~5 个知识点，每个知识点配套 2 道题（1道 single/multi 选择题 + 1道 short_answer/feynman 主观题）。
+要求：拆解 ${doc && doc.detectedChapters.length >= 4 ? '4~8' : '3~5'} 个知识点，每个知识点配套 2 道题（1道 single/multi 选择题 + 1道 short_answer/feynman 主观题）。
 课程名称：${input.courseName}
 考试/目标截止日期：${input.examDate || '2027-12-18'}
 每日可用时间：${input.dailyMinutes || 45} 分钟
 学习内容/大纲：
-${input.syllabusText}`;
+${combinedText}`;
 
   try {
     const { text, provider } = await invokeConfiguredProvider(aiConfig, prompt);
@@ -731,7 +856,7 @@ ${input.syllabusText}`;
       createdAt: now.toISOString(),
     };
 
-    const nodes: KnowledgeNode[] = parsed.nodes.slice(0, 6).map((n, idx) => ({
+    const nodes: KnowledgeNode[] = parsed.nodes.slice(0, 8).map((n, idx) => ({
       id: makeId(`node-ai${idx + 1}`),
       courseId,
       chapter: n.chapter || `第${idx + 1}专题`,
@@ -780,7 +905,7 @@ ${input.syllabusText}`;
       });
 
     if (questions.length < nodes.length) {
-      const fallback = parseSyllabusBuiltin(input);
+      const fallback = parseSyllabusBuiltin(effectiveInput, doc);
       nodes.forEach((n, idx) => {
         if (!questions.some((q) => q.nodeId === n.id)) {
           const fbQ = fallback.questions[idx * 2];
@@ -796,13 +921,15 @@ ${input.syllabusText}`;
       nodes,
       questions,
       providerUsed: provider,
-      notes: `已通过 ${provider} 智能拆解生成 ${nodes.length} 个知识点与 ${questions.length} 道配套题。`,
+      notes: doc
+        ? `已通过 ${provider} 解析《${doc.fileName}》并生成 ${nodes.length} 个知识点与 ${questions.length} 道配套题。`
+        : `已通过 ${provider} 智能拆解生成 ${nodes.length} 个知识点与 ${questions.length} 道配套题。`,
     };
   } catch (err) {
     if (!aiConfig.fallbackToBuiltin) {
       throw err;
     }
-    const fallback = parseSyllabusBuiltin(input);
+    const fallback = parseSyllabusBuiltin(effectiveInput, doc);
     return {
       ...fallback,
       notes: `外部 AI 暂不可用（${
@@ -1374,5 +1501,335 @@ export async function generateExamSummary(
     return text.replace(/\n+/g, ' ').slice(0, 220) || builtinSummary;
   } catch {
     return builtinSummary;
+  }
+}
+
+// ============================================================================
+// Multi-turn Feynman Socratic Tutor (2-3 Turns, Domain-Aware + Real LLM)
+// ============================================================================
+
+function inferNodeDomain(node: KnowledgeNode): QuestionSubjectKind {
+  if (node.courseId === 'course-math2') return 'math2';
+  if (node.courseId === 'course-eng1') return 'english1';
+  if (node.courseId === 'course-nju-bio') return 'biology';
+  if (node.courseId === 'course-politics') return 'politics';
+  const text = `${node.title} ${node.summary} ${node.tags.join(' ')}`;
+  if (/(极限|导数|积分|微分|中值|矩阵|行列式|向量|特征值|二次型|\$)/.test(text)) {
+    return 'math2';
+  }
+  if (/(词|长难句|阅读|新题型|翻译|作文|English|clause)/i.test(text)) {
+    return 'english1';
+  }
+  if (/(蛋白|酶|代谢|糖酵解|氧化磷酸化|DNA|RNA|转录|翻译|细胞|CRISPR|PCR|生化)/i.test(text)) {
+    return 'biology';
+  }
+  if (/(马原|唯物|辩证|史纲|思修|毛中特|新思想|政治)/.test(text)) {
+    return 'politics';
+  }
+  return 'general';
+}
+
+function extractPointTokens(text: string): string[] {
+  const cleaned = text.replace(/\$[^$]*\$/g, ' ');
+  const eng = (cleaned.match(/[A-Za-z][A-Za-z0-9_-]{2,16}/g) || []).map((s) =>
+    s.toLowerCase()
+  );
+  const zhChunks = cleaned
+    .split(/[\s，。、；：！？（）()【】\[\]“”"'—\-·→↔+/=<>与和及的在是了把对从为通过以及]+/g)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2 && /[\u4e00-\u9fa5]/.test(s));
+
+  const tokens = new Set<string>(eng);
+  for (const chunk of zhChunks) {
+    if (chunk.length <= 4) {
+      tokens.add(chunk);
+    } else {
+      // Extract 2-char Chinese stems from long phrases so natural paraphrases match accurately
+      for (let i = 0; i <= chunk.length - 2; i += 2) {
+        const sub = chunk.slice(i, i + 2);
+        if (/^[\u4e00-\u9fa5]{2}$/.test(sub)) {
+          tokens.add(sub);
+        }
+      }
+    }
+  }
+  return Array.from(tokens).slice(0, 14);
+}
+
+function evaluateFeynmanBuiltin(
+  node: KnowledgeNode,
+  history: FeynmanTurn[],
+  studentInput: string
+): FeynmanFollowUpResult {
+  const domain = inferNodeDomain(node);
+  const prevStudentTexts = history
+    .filter((t) => t.role === 'student')
+    .map((t) => t.content.trim())
+    .filter(Boolean);
+  const turnNumber = prevStudentTexts.length + 1;
+  const trimmedInput = studentInput.trim();
+  const cumulativeText = [...prevStudentTexts, trimmedInput].join(' ');
+  const lowerCumulative = cumulativeText.toLowerCase();
+
+  // Score keyPoint coverage across cumulative student utterances
+  const matchedPoints: string[] = [];
+  const missingPoints: string[] = [];
+
+  for (const kp of node.keyPoints) {
+    const tokens = extractPointTokens(kp);
+    const hits = tokens.filter((tok) => lowerCumulative.includes(tok));
+    if (tokens.length === 0 || hits.length >= Math.max(1, Math.ceil(tokens.length * 0.16))) {
+      matchedPoints.push(kp);
+    } else {
+      missingPoints.push(kp);
+    }
+  }
+
+  const coverageRatio =
+    node.keyPoints.length > 0 ? matchedPoints.length / node.keyPoints.length : 0.6;
+
+  // Domain-specific depth & causal rigor markers
+  const causalMarkers =
+    /(因为|所以|因此|条件|前提|当且仅当|导致|机制|本质|原因|步骤|换句话说|也就是说|例如|比如|反例|区分|对比|从而|进而|避免|必须|检验)/g;
+  const causalHits = (cumulativeText.match(causalMarkers) || []).length;
+
+  const domainRegexMap: Record<QuestionSubjectKind, RegExp> = {
+    math2: /(连续|可导|闭区间|极限|阶|泰勒|等价|无穷小|余项|边界|收敛|满秩|特征值|正交|对称|通解|特解|展开|加减|=|x|dx|lim|sin|tan)/gi,
+    english1: /(主干|主谓宾|从句|定语|状语|同位语|非谓语|倒装|转折|逻辑|同义替换|作者态度|熟词僻义|段落|语境)/gi,
+    biology: /(底物|限速酶|别构|共价|ATP|NADH|梯度|启动子|操纵子|表观|甲基化|剪接|信号|磷酸化|退火|对照|催化|结构)/gi,
+    politics: /(唯物|辩证|矛盾|实践|认识|规律|生产力|生产关系|方法论|历史|本质|根本|统一|转化)/gi,
+    general: /(定义|原理|条件|步骤|应用|案例|边界|区别)/gi,
+  };
+  const domainHits = (cumulativeText.match(domainRegexMap[domain]) || []).length;
+
+  // Compute calibrated understandingScore (0-100)
+  const lengthScore = Math.min(22, Math.round(Math.min(cumulativeText.length, 160) / 7));
+  const coverageScore = Math.round(coverageRatio * 38);
+  const rigorScore = Math.min(18, causalHits * 4.5) + Math.min(18, domainHits * 3);
+  let understandingScore = Math.round(
+    Math.min(97, Math.max(30, 18 + lengthScore + coverageScore + rigorScore))
+  );
+
+  if (trimmedInput.length < 12) {
+    understandingScore = Math.min(understandingScore, 48);
+  } else if (turnNumber >= 2) {
+    // Reward iterative refinement across Socratic rounds
+    understandingScore = Math.min(97, understandingScore + (turnNumber === 2 ? 5 : 8));
+  }
+
+  const primaryMatched = matchedPoints[0];
+  const nextGap = missingPoints[0] || node.keyPoints[node.keyPoints.length - 1] || node.title;
+  const secondGap = missingPoints[1] || node.formulasOrTerms?.[0] || node.title;
+
+  const domainRoleLabel: Record<QuestionSubjectKind, string> = {
+    math2: '数二严师',
+    english1: '英一精读导师',
+    biology: '南大生物学导师',
+    politics: '考研政治导师',
+    general: '青禾费曼导师',
+  };
+
+  const buildMasterTip = (): string => {
+    if (domain === 'math2') {
+      return `【数二提分诀窍】「${node.title}」在考场最容易丢步骤分的地方在于“先验条件再套公式”：写清连续/可导/定义域或矩阵可逆性后再展开演算${
+        node.formulasOrTerms?.[0] ? `，核心式 ${node.formulasOrTerms[0]} 务必默写零误差` : ''
+      }。`;
+    }
+    if (domain === 'english1') {
+      return `【英一实战诀窍】面对「${node.title}」，坚持“先找谓语定主干、再标转折抓态度、最后核对同义替换”，切忌望文生义或主观过度推断。`;
+    }
+    if (domain === 'biology') {
+      return `【南大专业课诀窍】作答「${node.title}」简答/论述题时，按“定位 → 关键分子/酶 → 调控因果链 → 生理意义或实验验证”四段式组织，最易拿满专业课高分。`;
+    }
+    if (domain === 'politics') {
+      return `【政治踩分诀窍】围绕「${node.title}」记住“原理精准表述 + 对应方法论 + 结合材料关键词”三步模板，选择题则重点防偷换主语与绝对化干扰项。`;
+    }
+    return `【费曼闭环诀窍】能用 3 句话向零基础听众讲清「${node.title}」的“为什么成立”与“何时失效”，就真正跨过了死记硬背门槛。`;
+  };
+
+  const buildProbingQuestion = (round: number): string => {
+    if (round === 1) {
+      if (domain === 'math2') {
+        return `追问 1（条件与边界）：围绕「${nextGap}」，如果题目稍微改动前置条件（如破坏连续/可导性、出现高阶无穷小相消或重根退化），原有做法为什么会失效？你第一步应该先检查什么？`;
+      }
+      if (domain === 'english1') {
+        return `追问 1（考场拆解）：针对「${nextGap}」，如果真题里出现多层修饰或熟词僻义干扰，你会怎么一步定位句子的核心主干与真实逻辑方向？`;
+      }
+      if (domain === 'biology') {
+        return `追问 1（机制深挖）：顺着你的思路，能否把「${nextGap}」背后的关键调控因子（如限速酶、信号分子或能量/底物变化）串成一条完整的因果链？`;
+      }
+      if (domain === 'politics') {
+        return `追问 1（辨析追问）：关于「${nextGap}」，考研选择题最常把哪两个相近概念偷换混淆？请用一句大白话划清它们的边界。`;
+      }
+      return `追问 1（核心补全）：如果给完全没学过「${node.title}」的同学讲解「${nextGap}」，你会怎么用最直白的因果逻辑把它讲透？`;
+    }
+
+    // Round 2 probing question: stress-test with counterexample / exam transfer
+    if (domain === 'math2') {
+      return `追问 2（反例与实战迁移）：假设在考研大题里「${node.title}」与「${secondGap}」联考，为了不丢关键步骤分，你会按哪 2~3 个关键步骤落笔，并如何验算结果是否合理？`;
+    }
+    if (domain === 'english1') {
+      return `追问 2（错项排雷）：在「${node.title}」中，命题人最常用的干扰项套路（如偷换范围、因果倒置或以偏概全）是什么？结合「${secondGap}」举一个避坑判据。`;
+    }
+    if (domain === 'biology') {
+      return `追问 2（实验与扰动思维）：南大真题很爱考“扰动推结果”——如果通过基因敲除或特异性抑制剂阻断「${nextGap}」的关键环节，下游指标和细胞表型会怎样变化？`;
+    }
+    if (domain === 'politics') {
+      return `追问 2（材料落地）：如果把「${node.title}」放进新质生产力或科技创新的材料分析题中，你会先亮出哪条核心原理，再给出怎样的方法论落脚点？`;
+    }
+    return `追问 2（反例检验）：你能举出一个容易误用「${node.title}」的典型边界场景或易错点，并说明正确处理方式吗？`;
+  };
+
+  // Turn 1
+  if (turnNumber === 1) {
+    if (trimmedInput.length < 15) {
+      return {
+        teacherReply: `[${domainRoleLabel[domain]}] 你的起手表达还比较简略，目前还看不出你是否真正吃透了「${node.title}」的内在逻辑。费曼学习法的核心是“用自己的话把来龙去脉讲给外行听”，别怕长，试着把核心机制与前置条件展开说说。`,
+        probingQuestion: buildProbingQuestion(1),
+        understandingScore,
+        masterTip: buildMasterTip(),
+        isComplete: false,
+      };
+    }
+
+    const praisePart = primaryMatched
+      ? `抓住了「${primaryMatched.slice(0, 32)}」这个关键支点，`
+      : `已经尝试用自己的语言梳理「${node.title}」的整体框架，`;
+
+    const gapPart =
+      missingPoints.length > 0
+        ? `不过在「${nextGap.slice(0, 34)}」这一环还缺少展开，容易在考研真题变式里被抠分。`
+        : `整体主干很清晰，我们再做一次边界压力测试就能彻底闭环！`;
+
+    return {
+      teacherReply: `[${domainRoleLabel[domain]}] 第一轮复述不错！你${praisePart}${gapPart}`,
+      probingQuestion: buildProbingQuestion(1),
+      understandingScore,
+      masterTip: buildMasterTip(),
+      isComplete: false,
+    };
+  }
+
+  // Turn 2
+  if (turnNumber === 2) {
+    const masteredEarly = understandingScore >= 86 && missingPoints.length === 0;
+    if (masteredEarly) {
+      return {
+        teacherReply: `[${domainRoleLabel[domain]}] 这一轮补充非常到位！你不仅把「${node.title}」的核心要点全部串联起来，还主动讲清了边界条件与因果推演，已经达到 28 考研高分稳态理解水准，本轮费曼验真顺利通关！`,
+        probingQuestion: '',
+        understandingScore: Math.max(88, understandingScore),
+        masterTip: buildMasterTip(),
+        isComplete: true,
+      };
+    }
+
+    const progressMsg =
+      matchedPoints.length > 0
+        ? `比上一轮扎实很多，已经覆盖 ${matchedPoints.length}/${Math.max(1, node.keyPoints.length)} 个核心考点。`
+        : `思路方向是对的，再把关键术语和前置条件落实到位就更稳了。`;
+
+    return {
+      teacherReply: `[${domainRoleLabel[domain]}] ${progressMsg} 最后一步，我们做个考场实战压力测试来锁定长期记忆：`,
+      probingQuestion: buildProbingQuestion(2),
+      understandingScore,
+      masterTip: buildMasterTip(),
+      isComplete: false,
+    };
+  }
+
+  // Turn 3+ : Final synthesis & completion
+  const finalScore = Math.max(60, Math.min(98, understandingScore));
+  const verdict =
+    finalScore >= 85
+      ? `恭喜完成三轮费曼苏格拉底对话！你对「${node.title}」的综合理解度达到 ${finalScore} 分，因果链条完整、边界意识清晰，系统将自动同步提升你的掌握度与 FSRS 记忆稳定度。`
+      : `三轮费曼对练完成（综合理解度 ${finalScore} 分）。你已经打通了「${node.title}」的主体框架，建议把仍略生疏的「${nextGap.slice(
+          0,
+          34
+        )}」补记到右侧笔记区，48 小时后再做 1 次快速口述复盘。`;
+
+  return {
+    teacherReply: `[${domainRoleLabel[domain]}] ${verdict}`,
+    probingQuestion: '',
+    understandingScore: finalScore,
+    masterTip: buildMasterTip(),
+    isComplete: true,
+  };
+}
+
+/**
+ * Multi-turn (2-3 turn) Socratic Feynman tutor conversation for a KnowledgeNode.
+ * Uses real configured Gemini / OpenAI / Gemini CLI when available, with rich
+ * domain-aware Socratic fallback for Math II / English I / NJU Biology / Politics.
+ */
+export async function generateFeynmanFollowUp(
+  node: KnowledgeNode,
+  history: FeynmanTurn[],
+  studentInput: string,
+  aiConfig: AiConfig
+): Promise<FeynmanFollowUpResult> {
+  const builtinResult = evaluateFeynmanBuiltin(node, history, studentInput);
+  if (aiConfig.provider === 'builtin') {
+    return builtinResult;
+  }
+
+  const domain = inferNodeDomain(node);
+  const turnNumber = history.filter((t) => t.role === 'student').length + 1;
+  const domainHint: Record<QuestionSubjectKind, string> = {
+    math2: '考研数学二（注重定理前提条件、泰勒阶数、积分换元边界、矩阵秩与步骤分严谨性）',
+    english1: '考研英语一（注重长难句主干剥离、熟词僻义、同义替换与作者态度逻辑）',
+    biology: '南京大学生物学专业课（注重生化/分子生物学因果链条、关键酶调控与实验扰动分析）',
+    politics: '考研政治（注重核心原理、方法论映射与高频干扰项辨析）',
+    general: '28 考研通用高效费曼复述',
+  };
+
+  const transcript = [
+    ...history.map((t) => `${t.role === 'student' ? '学生' : '导师'}：${t.content}`),
+    `学生（第 ${turnNumber} 轮）：${studentInput}`,
+  ].join('\n');
+
+  const prompt = `你是青禾学律（QingHe StudyOS）的苏格拉底费曼导师，当前辅导学科：${domainHint[domain]}。
+知识点：${node.chapter} · ${node.title}
+摘要：${node.summary}
+核心要点：${node.keyPoints.join('；')}
+核心公式/术语：${(node.formulasOrTerms || []).join('；') || '无'}
+当前是学生的第 ${turnNumber} 轮回答（共 2~3 轮对话闭环）。
+
+对话历史：
+${transcript}
+
+请严格按如下 JSON 格式输出（不要输出多余文字，数学公式使用行内 $...$ LaTeX）：
+{
+  "teacherReply": "60~140字中文点评：先具体肯定学生说对的点，再精准指出遗漏或模糊之处",
+  "probingQuestion": "若 isComplete 为 false，提出 1 个直击本质/边界条件/反例的苏格拉底追问；若 isComplete 为 true，填空字符串",
+  "understandingScore": 0到100的整数,
+  "masterTip": "1条可立即在考场落地的避坑/踩分锦囊（35~80字）",
+  "isComplete": ${turnNumber >= 3 ? 'true' : 'false（仅当第2轮已极完整>=88分时可为true）'}
+}`;
+
+  try {
+    const { text } = await invokeConfiguredProvider(aiConfig, prompt);
+    const parsed = JSON.parse(stripJsonFence(text)) as Partial<FeynmanFollowUpResult>;
+    const score = Math.max(
+      10,
+      Math.min(100, Math.round(Number(parsed.understandingScore) || builtinResult.understandingScore))
+    );
+    const isComplete =
+      turnNumber >= 3
+        ? true
+        : typeof parsed.isComplete === 'boolean'
+          ? parsed.isComplete
+          : builtinResult.isComplete;
+
+    return {
+      teacherReply: parsed.teacherReply?.trim() || builtinResult.teacherReply,
+      probingQuestion: isComplete
+        ? ''
+        : parsed.probingQuestion?.trim() || builtinResult.probingQuestion,
+      understandingScore: score,
+      masterTip: parsed.masterTip?.trim() || builtinResult.masterTip,
+      isComplete,
+    };
+  } catch {
+    return builtinResult;
   }
 }

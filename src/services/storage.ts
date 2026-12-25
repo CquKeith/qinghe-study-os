@@ -7,24 +7,40 @@ import {
 import type { StudyAppState } from '../types';
 import { desktopBridge } from './desktopBridge';
 
-export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v2_kaoyan28';
-export const CURRENT_SCHEMA_VERSION = 2;
+export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v3_kaoyan28';
+export const CURRENT_SCHEMA_VERSION = 3;
+
+const LEGACY_STORAGE_KEYS = [
+  'qinghe_study_os_state_v2_kaoyan28',
+  'qinghe_study_os_state_v1',
+];
 
 function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppState | null {
   if (!raw || !Array.isArray(raw.courses) || !Array.isArray(raw.nodes)) {
     return null;
   }
-  // Reject legacy v1 (pre-Kaoyan agronomy) persisted payloads so fresh launch
-  // boots cleanly into the 28 Kaoyan Nanjing University Biology seed archive.
+  // Reject legacy v1/v2 payloads so fresh v3 launch boots cleanly into the expanded
+  // 28 Kaoyan Nanjing University Biology archive (38+ nodes, 250+ flashcards, 50+ formulas, 60-day heatmap).
   if (typeof raw.version !== 'number' || raw.version < CURRENT_SCHEMA_VERSION) {
     return null;
   }
 
   const seed = createSeedData();
+  const validTheme = raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : seed.theme;
+  const validAmbient =
+    raw.ambientSound === 'off' ||
+    raw.ambientSound === 'rain' ||
+    raw.ambientSound === 'library' ||
+    raw.ambientSound === 'forest' ||
+    raw.ambientSound === 'alpha'
+      ? raw.ambientSound
+      : seed.ambientSound;
+
   return {
     ...seed,
     ...raw,
     version: CURRENT_SCHEMA_VERSION,
+    theme: validTheme,
     onboardingCompleted:
       typeof raw.onboardingCompleted === 'boolean'
         ? raw.onboardingCompleted
@@ -67,21 +83,81 @@ function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppS
       ? raw.breakageLogs
       : seed.breakageLogs,
     dailyStats: Array.isArray(raw.dailyStats) ? raw.dailyStats : seed.dailyStats,
+    flashcards:
+      Array.isArray(raw.flashcards) && raw.flashcards.length > 0
+        ? raw.flashcards
+        : seed.flashcards,
+    formulas:
+      Array.isArray(raw.formulas) && raw.formulas.length > 0
+        ? raw.formulas
+        : seed.formulas,
+    longSentences:
+      Array.isArray(raw.longSentences) && raw.longSentences.length > 0
+        ? raw.longSentences
+        : seed.longSentences,
+    essayTemplates:
+      Array.isArray(raw.essayTemplates) && raw.essayTemplates.length > 0
+        ? raw.essayTemplates
+        : seed.essayTemplates,
+    dailyVocabGoal:
+      typeof raw.dailyVocabGoal === 'number' && raw.dailyVocabGoal >= 5
+        ? Math.min(200, Math.round(raw.dailyVocabGoal))
+        : seed.dailyVocabGoal,
+    vocabReviewedToday:
+      typeof raw.vocabReviewedToday === 'number' && raw.vocabReviewedToday >= 0
+        ? Math.round(raw.vocabReviewedToday)
+        : seed.vocabReviewedToday,
+    heatmapHistory:
+      raw.heatmapHistory && typeof raw.heatmapHistory === 'object'
+        ? { ...seed.heatmapHistory, ...raw.heatmapHistory }
+        : seed.heatmapHistory,
+    ambientSound: validAmbient,
+    ambientVolume:
+      typeof raw.ambientVolume === 'number' && Number.isFinite(raw.ambientVolume)
+        ? Math.max(0, Math.min(1, raw.ambientVolume))
+        : seed.ambientVolume,
     lastSyncedAt: raw.lastSyncedAt || new Date().toISOString(),
   };
 }
 
+/**
+ * Strip heavy base64 images from archived answers if browser localStorage hits quota limits.
+ */
+function compactPayloadForQuota(state: StudyAppState): StudyAppState {
+  const stripQuizImages = (quiz: StudyAppState['activeQuiz']) => {
+    if (!quiz) return null;
+    const cleanedAnswers = Object.fromEntries(
+      Object.entries(quiz.answers || {}).map(([k, rec]) => [
+        k,
+        rec.imageDataUrl ? { ...rec, imageDataUrl: undefined } : rec,
+      ])
+    );
+    return { ...quiz, answers: cleanedAnswers };
+  };
+
+  return {
+    ...state,
+    activeQuiz: stripQuizImages(state.activeQuiz),
+    examLockQuiz: null,
+    distractionLogs: state.distractionLogs.slice(0, 30),
+    breakageLogs: state.breakageLogs.slice(0, 30),
+    examReports: state.examReports.slice(0, 20),
+  };
+}
+
 export async function loadPersistedState(): Promise<StudyAppState | null> {
-  // 1) Try desktopBridge (Electron disk or browser fallback) first
-  try {
-    const bridgeState = await desktopBridge.loadState();
-    const hydrated = hydrateState(bridgeState);
-    if (hydrated) return hydrated;
-  } catch {
-    // Fallback to direct localStorage below
+  // 1) In Electron runtime, load directly from disk JSON via IPC
+  if (desktopBridge.isElectron()) {
+    try {
+      const bridgeState = await desktopBridge.loadState();
+      const hydrated = hydrateState(bridgeState);
+      if (hydrated) return hydrated;
+    } catch {
+      // Fallback to localStorage below
+    }
   }
 
-  // 2) Fallback to browser localStorage
+  // 2) In Web/Browser runtime (or Electron fallback), load from v3 localStorage key
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
@@ -103,16 +179,29 @@ export async function savePersistedState(state: StudyAppState): Promise<void> {
     lastSyncedAt: new Date().toISOString(),
   };
 
-  try {
-    await desktopBridge.saveState(payload);
-  } catch {
-    // Fallback direct localStorage write
+  if (desktopBridge.isElectron()) {
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
-      }
+      await desktopBridge.saveState(payload);
+      return;
     } catch {
-      // Ignore quota issues in private browsing
+      // Fall through to localStorage fallback
+    }
+  }
+
+  if (typeof window === 'undefined' || !window.localStorage) return;
+
+  try {
+    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Handle QuotaExceededError cleanly by compacting transient images/logs and clearing legacy keys
+    try {
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        window.localStorage.removeItem(legacyKey);
+      }
+      const compacted = compactPayloadForQuota(payload);
+      window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(compacted));
+    } catch {
+      // Ignore quota issues in restricted private browsing environments
     }
   }
 }
@@ -123,7 +212,7 @@ export function exportStateToJson(state: StudyAppState): string {
       ...state,
       version: CURRENT_SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
-      app: 'QingHe StudyOS (28 Kaoyan NJU Biology)',
+      app: 'QingHe StudyOS v3 (28 Kaoyan NJU Biology)',
     },
     null,
     2
@@ -167,7 +256,9 @@ export function clearPersistedState(): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(LOCAL_STORAGE_KEY);
-      window.localStorage.removeItem('qinghe_study_os_state_v1');
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        window.localStorage.removeItem(legacyKey);
+      }
     }
   } catch {
     // Ignore

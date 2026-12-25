@@ -35,6 +35,38 @@ export const STUDY_STAGE_META: Record<
   },
 };
 
+export const STAGE_SUBJECT_SHARES: Record<
+  StudyStage,
+  {
+    kaoyan_math: number;
+    kaoyan_english: number;
+    kaoyan_major: number;
+    kaoyan_politics: number;
+  }
+> = {
+  // 基础阶段：数二 45% + 英一 35% + 南大生物 15% + 政治 5%
+  foundation: {
+    kaoyan_math: 0.45,
+    kaoyan_english: 0.35,
+    kaoyan_major: 0.15,
+    kaoyan_politics: 0.05,
+  },
+  // 强化阶段：数二 35% + 英一 25% + 南大生物 25% + 政治 15%
+  reinforcement: {
+    kaoyan_math: 0.35,
+    kaoyan_english: 0.25,
+    kaoyan_major: 0.25,
+    kaoyan_politics: 0.15,
+  },
+  // 冲刺阶段：全科均衡套卷与错题重攻
+  sprint: {
+    kaoyan_math: 0.28,
+    kaoyan_english: 0.20,
+    kaoyan_major: 0.28,
+    kaoyan_politics: 0.24,
+  },
+};
+
 const STAGE_CATEGORY_WEIGHTS: Record<
   StudyStage,
   {
@@ -45,22 +77,22 @@ const STAGE_CATEGORY_WEIGHTS: Record<
   }
 > = {
   foundation: {
-    kaoyan_math: { weight: 1.5, dailyMinutes: 120 },
-    kaoyan_english: { weight: 1.4, dailyMinutes: 90 },
-    kaoyan_major: { weight: 0.75, dailyMinutes: 30 },
-    kaoyan_politics: { weight: 0.35, dailyMinutes: 15 },
+    kaoyan_math: { weight: 1.5, dailyMinutes: 110 },
+    kaoyan_english: { weight: 1.35, dailyMinutes: 85 },
+    kaoyan_major: { weight: 0.8, dailyMinutes: 35 },
+    kaoyan_politics: { weight: 0.4, dailyMinutes: 15 },
   },
   reinforcement: {
-    kaoyan_math: { weight: 1.4, dailyMinutes: 110 },
-    kaoyan_english: { weight: 1.2, dailyMinutes: 75 },
-    kaoyan_major: { weight: 1.35, dailyMinutes: 85 },
-    kaoyan_politics: { weight: 0.85, dailyMinutes: 40 },
+    kaoyan_math: { weight: 1.4, dailyMinutes: 105 },
+    kaoyan_english: { weight: 1.15, dailyMinutes: 75 },
+    kaoyan_major: { weight: 1.25, dailyMinutes: 75 },
+    kaoyan_politics: { weight: 0.9, dailyMinutes: 45 },
   },
   sprint: {
-    kaoyan_math: { weight: 1.3, dailyMinutes: 95 },
-    kaoyan_english: { weight: 1.1, dailyMinutes: 60 },
-    kaoyan_major: { weight: 1.45, dailyMinutes: 95 },
-    kaoyan_politics: { weight: 1.3, dailyMinutes: 65 },
+    kaoyan_math: { weight: 1.3, dailyMinutes: 85 },
+    kaoyan_english: { weight: 1.05, dailyMinutes: 60 },
+    kaoyan_major: { weight: 1.35, dailyMinutes: 85 },
+    kaoyan_politics: { weight: 1.25, dailyMinutes: 70 },
   },
 };
 
@@ -275,29 +307,30 @@ export function generateDailySchedule(
     description: string;
   }> = [];
 
-  // Helper: in foundation stage, gently deprioritize placeholder politics nodes so Math II & English I dominate
-  const stageMultiplier = (course?: Course): number => {
-    if (!course) return 1.0;
-    if (studyStage === 'foundation') {
-      if (course.category === 'kaoyan_math' || course.category === 'kaoyan_english') {
-        return 1.35;
-      }
-      if (course.category === 'kaoyan_politics') {
-        return 0.4;
-      }
-      if (course.category === 'kaoyan_major') {
-        return 0.78;
-      }
-    } else if (studyStage === 'reinforcement') {
-      if (course.category === 'kaoyan_major' || course.category === 'kaoyan_math') {
-        return 1.25;
-      }
-    } else if (studyStage === 'sprint') {
-      if (course.category === 'kaoyan_major' || course.category === 'kaoyan_politics') {
-        return 1.3;
-      }
+  // Helper: map course to Kaoyan subject share bucket and compute stage multiplier
+  const getSubjectBucket = (
+    course?: Course
+  ): 'kaoyan_math' | 'kaoyan_english' | 'kaoyan_major' | 'kaoyan_politics' | 'other' => {
+    if (!course) return 'other';
+    if (course.category === 'kaoyan_math' || course.id === 'course-math2') return 'kaoyan_math';
+    if (course.category === 'kaoyan_english' || course.id === 'course-eng1') return 'kaoyan_english';
+    if (course.category === 'kaoyan_major' || course.id === 'course-nju-bio') return 'kaoyan_major';
+    if (course.category === 'kaoyan_politics' || course.id === 'course-politics') return 'kaoyan_politics';
+    return 'other';
+  };
+
+  const shares = STAGE_SUBJECT_SHARES[studyStage];
+  const stageMultiplier = (course?: Course, category?: TaskCategory): number => {
+    const bucket = getSubjectBucket(course);
+    let base = 1.0;
+    if (bucket !== 'other') {
+      // Scale share (0.05..0.45) around balanced 0.25 baseline
+      base = 0.45 + shares[bucket] * 2.4;
     }
-    return 1.0;
+    if (studyStage === 'sprint' && (category === 'mistake' || category === 'practice')) {
+      base *= 1.32;
+    }
+    return base;
   };
 
   // 1) Unresolved mistakes -> mistake category
@@ -313,14 +346,14 @@ export function generateDailySchedule(
     const node = nodes.find((n) => n.id === nodeId);
     if (!node) continue;
     const course = courseMap.get(node.courseId);
-    const mult = stageMultiplier(course);
+    const mult = stageMultiplier(course, 'mistake');
     candidates.push({
       preferredDayOffset: 0,
       category: 'mistake',
       node,
       minutes: Math.min(35, Math.max(15, mList.length * 14)),
       priority: 1,
-      score: (100 + mList.length * 10 + (course?.weight ?? 1) * 20) * mult,
+      score: (105 + mList.length * 12 + (course?.weight ?? 1) * 20) * mult,
       title: `错题攻克：${node.title}`,
       description: `包含 ${mList.length} 道待清零错题，针对「${mList[0].errorTag}」进行变式复测。`,
     });
@@ -330,17 +363,16 @@ export function generateDailySchedule(
   for (const node of nodes) {
     const course = courseMap.get(node.courseId);
     const weight = course?.weight ?? 1.0;
-    const mult = stageMultiplier(course);
-
-    // In foundation stage, skip scheduling politics heavy practice/new_learn automatically unless very few tasks exist
+    const bucket = getSubjectBucket(course);
     const isLowStagePlaceholder =
-      studyStage === 'foundation' && course?.category === 'kaoyan_politics';
+      studyStage === 'foundation' && bucket === 'kaoyan_politics';
 
     const reviewDateKey = formatDateKey(new Date(node.fsrs.nextReviewAt));
     const offset = Math.max(0, daysBetween(startDate, reviewDateKey));
     const retrievability = calculateRetrievability(node.fsrs, now);
 
     if (offset < horizonDays && (!isLowStagePlaceholder || offset >= 3)) {
+      const mult = stageMultiplier(course, 'review');
       candidates.push({
         preferredDayOffset: isLowStagePlaceholder ? Math.max(3, offset) : offset,
         category: 'review',
@@ -356,72 +388,131 @@ export function generateDailySchedule(
     }
 
     // 3) Low-mastery or new nodes -> new_learn & practice
-    if ((node.mastery < 75 || node.fsrs.state === 'new') && !isLowStagePlaceholder) {
+    if (node.mastery < 85 || node.fsrs.state === 'new') {
       const urgencyBoost = course?.examDate
         ? Math.max(2, Math.min(25, Math.round(360 / Math.max(15, daysBetween(startDate, course.examDate)))))
         : 5;
-      candidates.push({
-        preferredDayOffset: node.fsrs.state === 'new' ? 0 : 1,
-        category: 'new_learn',
-        node,
-        minutes: Math.max(25, Math.min(45, node.estimatedMinutes)),
-        priority: node.mastery < 60 && weight >= 1.1 ? 1 : 2,
-        score: ((100 - node.mastery) * 0.8 + weight * 28 + urgencyBoost) * mult,
-        title: `新知精学：${node.title}`,
-        description: `当前掌握度 ${node.mastery}%，完成核心推导/精读后立即触发随堂验真。`,
-      });
+      const learnMult = stageMultiplier(course, 'new_learn');
+      const pracMult = stageMultiplier(course, 'practice');
 
-      candidates.push({
-        preferredDayOffset: 2,
-        category: 'practice',
-        node,
-        minutes: course?.category === 'kaoyan_math' ? 35 : 25,
-        priority: weight >= 1.2 ? 1 : 2,
-        score: ((100 - node.mastery) * 0.65 + weight * 20) * mult,
-        title: `随堂刷题：${node.title}`,
-        description: `通过考研真题风格选择/演算/翻译题检验迁移能力，要求 ≥ ${config.passThreshold}% 达标。`,
-      });
+      if (!isLowStagePlaceholder && (studyStage !== 'sprint' || node.mastery < 65)) {
+        candidates.push({
+          preferredDayOffset: node.fsrs.state === 'new' ? 0 : 1,
+          category: 'new_learn',
+          node,
+          minutes: Math.max(25, Math.min(45, node.estimatedMinutes)),
+          priority: node.mastery < 60 && weight >= 1.1 ? 1 : 2,
+          score: ((100 - node.mastery) * 0.8 + weight * 28 + urgencyBoost) * learnMult,
+          title: `新知精学：${node.title}`,
+          description: `当前掌握度 ${node.mastery}%，完成核心推导/精读后立即触发随堂验真。`,
+        });
+      }
+
+      if (!isLowStagePlaceholder || studyStage !== 'foundation') {
+        candidates.push({
+          preferredDayOffset: studyStage === 'sprint' ? 0 : 2,
+          category: 'practice',
+          node,
+          minutes:
+            bucket === 'kaoyan_math'
+              ? 35
+              : studyStage === 'sprint'
+                ? 35
+                : 25,
+          priority: studyStage === 'sprint' || weight >= 1.2 ? 1 : 2,
+          score:
+            ((100 - node.mastery) * (studyStage === 'sprint' ? 0.95 : 0.65) + weight * 22) *
+            pracMult,
+          title: studyStage === 'sprint' ? `冲刺限时模考：${node.title}` : `随堂刷题：${node.title}`,
+          description: `通过考研真题风格选择/演算/翻译题检验迁移能力，要求 ≥ ${config.passThreshold}% 达标。`,
+        });
+      } else {
+        // Foundation politics lightweight review candidate so Politics hits its ~5% placeholder share
+        candidates.push({
+          preferredDayOffset: 2,
+          category: 'review',
+          node,
+          minutes: 20,
+          priority: 3,
+          score: (60 + (100 - node.mastery) * 0.5) * learnMult,
+          title: `基础轻读：${node.title}`,
+          description: `基础阶段保持 5% 政治轻量占位熟悉，不挤压数二与英一黄金时段。`,
+        });
+      }
     }
   }
 
   candidates.sort((a, b) => b.score - a.score);
 
+  // Track per-subject allocated minutes across the rolling horizon so 38+ nodes honor exact stage shares:
+  // Foundation: Math II 45% + Eng I 35% + NJU Bio 15% + Politics 5%
+  // Reinforcement: Math II 35% + Eng I 25% + NJU Bio 25% + Politics 15%
+  // Sprint: Math II 28% + Eng I 20% + NJU Bio 28% + Politics 24%
+  const totalHorizonMinutes = budget * horizonDays;
+  const subjectHorizonCap: Record<string, number> = {
+    kaoyan_math: Math.round(totalHorizonMinutes * shares.kaoyan_math),
+    kaoyan_english: Math.round(totalHorizonMinutes * shares.kaoyan_english),
+    kaoyan_major: Math.round(totalHorizonMinutes * shares.kaoyan_major),
+    kaoyan_politics: Math.round(totalHorizonMinutes * shares.kaoyan_politics),
+    other: Math.round(totalHorizonMinutes * 0.25),
+  };
+
+  const subjectAllocatedMinutes = new Map<string, number>();
+  const endDate = addDays(startDate, horizonDays - 1);
+  for (const t of tasks) {
+    if (t.status === 'skipped' || t.date < startDate || t.date > endDate) continue;
+    const b = getSubjectBucket(courseMap.get(t.courseId));
+    subjectAllocatedMinutes.set(b, (subjectAllocatedMinutes.get(b) ?? 0) + t.plannedMinutes);
+  }
+
   let addedCount = 0;
 
-  for (const cand of candidates) {
-    let alreadyInHorizon = false;
-    for (let d = 0; d < horizonDays; d += 1) {
-      const checkDate = addDays(startDate, d);
-      if (existingKeys.has(`${checkDate}|${cand.node.id}|${cand.category}`)) {
-        alreadyInHorizon = true;
-        break;
+  // Two-pass placement: Pass 1 strictly honors stage subject shares so all 4 subjects receive target budget;
+  // Pass 2 fills any remaining spare daily capacity with highest-priority candidates.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (const cand of candidates) {
+      let alreadyInHorizon = false;
+      for (let d = 0; d < horizonDays; d += 1) {
+        const checkDate = addDays(startDate, d);
+        if (existingKeys.has(`${checkDate}|${cand.node.id}|${cand.category}`)) {
+          alreadyInHorizon = true;
+          break;
+        }
       }
-    }
-    if (alreadyInHorizon) continue;
+      if (alreadyInHorizon) continue;
 
-    for (let d = cand.preferredDayOffset; d < horizonDays; d += 1) {
-      const targetDate = addDays(startDate, d);
-      const used = dayMinutesMap.get(targetDate) ?? 0;
-      if (used + cand.minutes <= budget) {
-        const newTask: StudyTask = {
-          id: makeTaskId('plan'),
-          date: targetDate,
-          category: cand.category,
-          status: 'pending',
-          plannedMinutes: cand.minutes,
-          actualMinutes: 0,
-          courseId: cand.node.courseId,
-          nodeId: cand.node.id,
-          title: cand.title,
-          description: cand.description,
-          priority: cand.priority,
-          scheduledSlot: assignTimeSlot(used, cand.minutes),
-        };
-        tasks.push(newTask);
-        dayMinutesMap.set(targetDate, used + cand.minutes);
-        existingKeys.add(`${targetDate}|${cand.node.id}|${cand.category}`);
-        addedCount += 1;
-        break;
+      const bucket = getSubjectBucket(courseMap.get(cand.node.courseId));
+      const usedBySubject = subjectAllocatedMinutes.get(bucket) ?? 0;
+      const capForSubject = subjectHorizonCap[bucket] ?? totalHorizonMinutes;
+      if (pass === 0 && usedBySubject + cand.minutes > capForSubject + 15) {
+        continue;
+      }
+
+      for (let d = cand.preferredDayOffset; d < horizonDays; d += 1) {
+        const targetDate = addDays(startDate, d);
+        const used = dayMinutesMap.get(targetDate) ?? 0;
+        if (used + cand.minutes <= budget) {
+          const newTask: StudyTask = {
+            id: makeTaskId('plan'),
+            date: targetDate,
+            category: cand.category,
+            status: 'pending',
+            plannedMinutes: cand.minutes,
+            actualMinutes: 0,
+            courseId: cand.node.courseId,
+            nodeId: cand.node.id,
+            title: cand.title,
+            description: cand.description,
+            priority: cand.priority,
+            scheduledSlot: assignTimeSlot(used, cand.minutes),
+          };
+          tasks.push(newTask);
+          dayMinutesMap.set(targetDate, used + cand.minutes);
+          subjectAllocatedMinutes.set(bucket, usedBySubject + cand.minutes);
+          existingKeys.add(`${targetDate}|${cand.node.id}|${cand.category}`);
+          addedCount += 1;
+          break;
+        }
       }
     }
   }
