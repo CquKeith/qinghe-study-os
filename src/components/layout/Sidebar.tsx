@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Books,
@@ -8,18 +8,27 @@ import {
   Cpu,
   Exam,
   Fire,
+  GitBranch,
   LockKey,
   MagnifyingGlass,
   MoonStars,
   PictureInPicture,
   ShieldWarning,
   SlidersHorizontal,
+  Sparkle,
   SpeakerSlash,
   Sun,
   WarningOctagon,
   Waveform,
 } from '@phosphor-icons/react';
 import { formatDateKey } from '../../services/planner';
+import {
+  CURRENT_APP_VERSION,
+  checkLatestGitHubRelease,
+  getCachedReleaseUpdate,
+  subscribeReleaseUpdate,
+  type ReleaseUpdateInfo,
+} from '../../services/updateChecker';
 import { useStudyStore } from '../../store/useStudyStore';
 import type {
   ActiveRoute,
@@ -225,6 +234,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [state.aiConfig]
   );
 
+  const [releaseInfo, setReleaseInfo] = useState<ReleaseUpdateInfo | null>(() =>
+    getCachedReleaseUpdate()
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = subscribeReleaseUpdate((info) => {
+      if (!cancelled) {
+        setReleaseInfo(info);
+      }
+    });
+
+    void checkLatestGitHubRelease().then((info) => {
+      if (!cancelled) {
+        setReleaseInfo(info);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
   const handleJumpToAiSettings = () => {
     onNavigate('settings');
     window.setTimeout(() => {
@@ -232,6 +265,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
         .getElementById('ai-engine-settings')
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 100);
+  };
+
+  const handleJumpToUpdateSettings = () => {
+    try {
+      sessionStorage.setItem('qh_settings_scroll_target', 'app-update-settings');
+    } catch {
+      // Ignore storage restriction in private mode
+    }
+    onNavigate('settings');
+    window.dispatchEvent(
+      new CustomEvent('qh:scroll-to-settings-section', {
+        detail: { id: 'app-update-settings' },
+      })
+    );
+    window.setTimeout(() => {
+      document
+        .getElementById('app-update-settings')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
   };
 
   const navItems: Array<{
@@ -568,6 +620,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
             weight={floatingHudOpen ? 'duotone' : 'regular'}
           />
           <span>{floatingHudOpen ? '收起悬浮督学条' : '呼出悬浮督学条'}</span>
+        </button>
+
+        {/* Version Label & Silent GitHub Release Update Pill */}
+        <button
+          type="button"
+          onClick={handleJumpToUpdateSettings}
+          title={
+            releaseInfo?.hasUpdate
+              ? `发现 GitHub 新版本 v${releaseInfo.latestVersion}，点击查看更新说明与下载链接`
+              : `当前版本 v${CURRENT_APP_VERSION}，点击前往版本与在线检查更新`
+          }
+          data-app-version={CURRENT_APP_VERSION}
+          data-has-update={releaseInfo?.hasUpdate ? 'true' : 'false'}
+          className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-[8px] text-[11px] text-[var(--qh-ink-muted)] hover:text-[var(--qh-ink)] hover:bg-[var(--qh-surface)] transition qh-focus-ring"
+        >
+          <span className="inline-flex items-center gap-1.5 font-mono-num font-medium">
+            <GitBranch size={12} weight="duotone" className="text-[var(--qh-accent)] shrink-0" />
+            <span>v{CURRENT_APP_VERSION}</span>
+          </span>
+          {releaseInfo?.hasUpdate ? (
+            <span className="inline-flex items-center gap-1 font-mono-num text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] whitespace-nowrap">
+              <Sparkle size={10} weight="fill" className="text-[var(--qh-accent)] shrink-0" />
+              <span>新版 v{releaseInfo.latestVersion}</span>
+            </span>
+          ) : (
+            <span className="text-[10.5px] text-[var(--qh-ink-muted)] whitespace-nowrap">
+              检查更新
+            </span>
+          )}
         </button>
       </div>
     </aside>

@@ -825,7 +825,9 @@ export const FullMockExamModal: React.FC = () => {
                     }`}
                   >
                     <span>
-                      第 {sIdx + 1} 部分 · {sec.label}
+                      {sec.label.trim().startsWith('第')
+                        ? sec.label
+                        : `第 ${sIdx + 1} 部分 · ${sec.label}`}
                     </span>
                     <span
                       className={`font-mono-num rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold ${
@@ -1775,7 +1777,7 @@ export const FullMockExamModal: React.FC = () => {
                   <div className="qh-card-subtle p-4 space-y-2.5 text-xs">
                     <div className="flex items-center gap-1.5 font-semibold text-[var(--qh-accent-ink)]">
                       <GraduationCap size={15} weight="duotone" />
-                      <span>南大生物学 · 本科目标标尺</span>
+                      <span>南大生物学 · 单科目标标尺</span>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2.5">

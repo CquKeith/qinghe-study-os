@@ -1,92 +1,91 @@
-# 青禾学律 · QingHe StudyOS `v2.1.0`（macOS Apple Silicon 版）使用指南
+# 青禾学律 · QingHe StudyOS `v2.5.0`（macOS Apple Silicon 版）使用指南
 
-本指南面向 **Mac（Apple Silicon M1 / M2 / M3 / M4）** 备考同学，覆盖 `v2.1.0` 安装、首次未签名放行、本地学习文件夹资料库、动态最新 Gemini 模型发现与实测验真、可选浏览器标签页防摸鱼权限配置、快捷键速查、本地数据位置与离线构建方法。
+本指南面向 **Mac（Apple Silicon M1 / M2 / M3 / M4）** 备考同学，覆盖 `v2.5.0` 获取安装、首次未签名放行、GitHub Releases 在线检查更新、3 小时全真模拟考场、闪卡磨耳朵连播、跨设备免费云同步、哥哥远程督学 Webhook、B站网课白名单与可选 macOS 权限、快捷键速查及本机打包方法。
+
+- **官方下载页（GitHub Releases）**：[https://github.com/CquKeith/qinghe-study-os/releases](https://github.com/CquKeith/qinghe-study-os/releases)
+- **在线 Web / PWA 版（免安装即开即用）**：[https://cqukeith.github.io/qinghe-study-os/](https://cqukeith.github.io/qinghe-study-os/)
+- **开源仓库 & AI 协作指南**：[https://github.com/CquKeith/qinghe-study-os](https://github.com/CquKeith/qinghe-study-os) · [CONTRIBUTING_WITH_AI.md](./CONTRIBUTING_WITH_AI.md)
 
 ---
 
 ## 1. 获取与安装（ARM64 原生应用）
 
-在 `release/` 目录提供三种 macOS Apple Silicon 成品，任选其一即可：
+前往 [GitHub Releases](https://github.com/CquKeith/qinghe-study-os/releases)（或本地打包 `release/` 目录）获取以下任一 `v2.5.0` 产物：
 
-1. **标准磁盘镜像（推荐）**：`QingHe-StudyOS-2.1.0-mac-arm64.dmg`
+1. **标准磁盘镜像（推荐）**：`QingHe-StudyOS-2.5.0-mac-arm64.dmg`
    - 双击挂载后，将 **「青禾学律 QingHe StudyOS.app」** 拖入右侧 `Applications（应用程序）` 文件夹即可完成安装。
-2. **免挂载压缩包**：`QingHe-StudyOS-2.1.0-mac-arm64.zip`
+2. **免挂载压缩包**：`QingHe-StudyOS-2.5.0-mac-arm64.zip`
    - 双击解压得到 `.app`，直接拖入「应用程序」文件夹。
-3. **免打包直启目录**：`release/mac-arm64/青禾学律 QingHe StudyOS.app`
-   - 本地开发或验证时可直接双击或命令行启动。
+
+> **在线检查更新与无损覆盖升级**
+> 软件每次启动会在后台静默核对一次 GitHub Releases（不阻塞离线使用）；有新版本时侧边栏左下角将亮起 **`新版 vX.Y.Z`** 提示，点击即可前往 **「督学与设置 → 版本与在线检查更新」** 一键下载最新 `.dmg`。新版本直接覆盖「应用程序」中的旧 `.app` 不会丢失任何历史进度。
 
 ---
 
 ## 2. 首次启动未签名应用放行说明
 
-由于个人/开源构建未接入付费 Apple Developer 商业公证，macOS Gatekeeper 在**首次打开**时可能提示「无法验证开发者」或「已损坏，无法打开」。任选以下一种方式放行即可（仅需一次）：
+由于开源个人构建未接入付费 Apple Developer 商业公证，macOS Gatekeeper 在**首次打开**时可能提示「无法验证开发者」或「已损坏，无法打开」。任选以下一种方式放行即可（仅需一次）：
 
 ### 方式 A：图形界面右键打开（推荐）
 1. 在 **访达 → 应用程序** 中找到 **「青禾学律 QingHe StudyOS」**。
 2. **按住 Control 键点击（或双指右键）** → 选择 **「打开」** → 在弹窗中点击 **「仍要打开」**。
-3. 若提示被拦截，也可打开 **系统设置 → 隐私与安全性**，向下滚动在「安全性」栏点击 **「仍要打开」**。
+3. 若提示被拦截，也可前往 **系统设置 → 隐私与安全性**，在「安全性」栏点击 **「仍要打开」**。
 
 ### 方式 B：终端一键移除隔离属性（最快）
 打开「终端（Terminal）」粘贴并运行：
 ```bash
 xattr -cr "/Applications/青禾学律 QingHe StudyOS.app"
 ```
-若你尚未拖入应用程序文件夹，将引号内路径替换为当前 `.app` 路径即可。
 
 ---
 
-## 3. 防摸鱼督学与可选 macOS 隐私权限
+## 3. `v2.2 – v2.5` 核心学习与督学新特性
+
+- **3 小时考研全真模拟考场 + 南大生物学分数线对照**：测评中心新增数学二（150 分 / 180 分钟）与英语一（100 分 / 180 分钟）全屏全真模拟考，交卷即出分题型得分率、南大复试线差距分析与 Top-3 提分考点。
+- **闪卡「磨耳朵自动连播听背模式」**：支持 `0.8x` / `1.0x` / `1.2x` 倍速与循环听背（读词 2 遍 → 自动翻面 → 读中文释义与熟词僻义 → 顺滑切卡），解放双手刷完每日词表。
+- **跨设备免费云同步（坚果云 WebDAV / GitHub 私有 Gist）**：在 Mac、Win11 宿舍机与 Web 在线版间一键上传/恢复学习快照，上传自动剥离本地密码与 API Key。
+- **哥哥远程督学 Webhook & 每日学习契约**：原生支持飞书 / 企业微信 / 钉钉 / 自定义 JSON 推送破戒告警、每日战报与催学提醒；结合早读背词契约、晚间复盘契约与 FSRS 遗忘临界 macOS 原生通知，一键「3 分钟抢救」。
+- **纸质错题 `⌘V` 截图 OCR + 2 道变式题 & 阅读划词即查建卡 & 大 PDF 分章勾选**：支持最大 120 页 PDF 讲义按章勾选拆解；英语阅读划选单词一键加闪卡；纸质错题粘贴截图直接生成变式巩固题。
+- **本地学习文件夹资料库 & 动态最新 Gemini 验真**：直挂 Mac 本地备考目录（如 `~/Documents/28考研资料`），与 **Antigravity / Obsidian** 双向共用原文件，支持访达定位、AI 拆解、随堂考出题与笔记回写；设置页支持一键拉取最新 Gemini 模型、自定义中转 Base URL、实测对话验真及免 Key 复用本机 `@google/gemini-cli`。
+
+---
+
+## 4. 防摸鱼督学、B站网课白名单与可选 macOS 权限
 
 青禾学律在 macOS 上通过原生 **AppleScript** 实现轻量级前台窗口监测、浏览器活动标签页识别与专注期防分心干预：
 
-- **默认即可用（无需额外权限）**：全科 28 考研工作台（38 节点 / 156 题 / 269 闪卡 / 56 数二公式 / 32 长难句 / 8 作文模板 / 6 篇全真阅读）、本地 PDF 讲义解析、离线 Web Audio 白噪音自习室、费曼 AI、A4 错题卷打印、Obsidian 导出、深浅双主题与番茄计时均开箱即用。
-- **开启系统级防摸鱼推荐授予（可选）**：
-  1. **自动化权限（系统设置 → 隐私与安全性 → 自动化）**：首次开启专注计时时，系统会弹窗询问是否允许「青禾学律」控制 `System Events`、`Google Chrome`、`Safari` 或 `Arc`。点选 **「允许」** 后，系统即可精准区分「在 B 站看高数网课（放行）」与「刷娱乐/游戏视频（计数并触发 Lv.3 锁屏）」。
+- **默认开箱即用（无需额外权限）**：全科 28 考研工作台（38 节点 / 156 题 / 269 闪卡 / 56 数二公式 / 32 长难句 / 8 作文模板 / 6 篇全真阅读）、3 小时模考、本地 PDF 解析、离线白噪音自习室、费曼 AI、A4 错题卷打印与双主题均可直接使用。
+- **开启系统级防摸鱼与 B站网课白名单推荐授予（可选）**：
+  1. **自动化权限（系统设置 → 隐私与安全性 → 自动化）**：允许「青禾学律」读取 `System Events` 与 `Google Chrome` / `Safari` / `Arc` 活动标签页后，内置 **21 词考研网课标题白名单** 即可精准区分「在 B 站看高数/英语网课（放行）」与「刷娱乐视频（计数并触发 Lv.3 锁屏）」，同时始终强制拦截 Steam 等独立游戏客户端。
   2. **辅助功能权限（系统设置 → 隐私与安全性 → 辅助功能）**：勾选「青禾学律 QingHe StudyOS」后，可更稳定地执行焦点拉回、隐藏分心窗口与全屏随堂考锁屏护航。
-  > 若暂不授权，软件会自动降级为温和窗口提醒模式，不会影响正常学习与刷题。
-
-- **专注期系统级 `/etc/hosts` 娱乐网站屏蔽（可选）**：
-  - 写入 `/etc/hosts` 需要管理员权限；若以普通权限运行未获取写权限，系统会自动保持窗口级强自律督学而不报错卡死。
-  - 所有屏蔽条目均写入独立的 `# >>> QINGHE_STUDY_OS_BLOCK_START` 标记块，软件**正常退出或下次启动崩溃恢复时会自动清理还原**，绝不残留断网。
+  > 若暂不授权，软件会自动降级为温和窗口提醒模式，不影响正常学习与刷题。
+- **专注期系统级 `/etc/hosts` 娱乐网站屏蔽（可选）**：所有屏蔽条目均写入 `# >>> QINGHE_STUDY_OS_BLOCK_START` 独立标记块，软件**正常退出或下次启动崩溃恢复时会自动清理还原**，绝不残留断网。
 
 ---
 
-## 4. macOS 专属快捷键与核心操作
+## 5. macOS 专属快捷键与核心操作
 
 | 快捷键 | 功能 |
 | :--- | :--- |
-| `⌘ K` | 随时呼出全局跨库速查面板（搜索 38 节点 / 56 数二 KaTeX 公式 / 168 词汇 / 32 长难句 / 快捷命令） |
-| `⌘ V` | 在数学二解答题中直接粘贴截图/演草纸照片（如微信截图、iPhone 隔空接力照片）进行 Gemini 步骤分批改 |
+| `⌘ K` | 随时呼出全局跨库速查面板（38 节点 / 56 数二 KaTeX 公式 / 168 词汇 / 32 长难句 / 快捷命令） |
+| `⌘ V` | 在数学二主观题粘贴演草纸截图批改，或在错题本粘贴纸质题照片一键 OCR + 出变式题 |
 | `⌘ + Shift + Option + E` | **系统级全局紧急逃生解锁**（菜单栏托盘亦可点击）：立即解除全屏随堂考锁屏与焦点看门狗，永不误锁 |
-| `Space` / `1` `2` `3` `4` / `R` | FSRS 闪卡台：翻面 / 四档间隔评分（重来·困难·良好·简单） / 英文英美音真人朗读 |
+| `Space` / `1` `2` `3` `4` / `R` | FSRS 闪卡台：翻面 / 四档评分（重来·困难·良好·简单） / 英文英美音朗读 |
 | `Esc` | 关闭速查面板、沉浸自习室弹窗或费曼导师窗口 |
-
-> **AI 演草纸批改与最新 Gemini 验真小技巧**：在「督学与设置」中支持自由输入任意最新 Gemini 模型 ID、点击 **「一键拉取最新可用模型」**、选填自定义中转 Base URL，并通过 **「发送实测对话」** 直观确认是否真走外部 Gemini（侧边栏实时显示 `待验证` / `已连通` / `异常 · 走内置`）。若本机已登录官方 `@google/gemini-cli`，也可直接选择 **「本机 Gemini CLI」** 免填 API Key。
->
-> **本地学习文件夹联动（Antigravity / Obsidian 友好）**：进入「课程与资料库 → 本地文件夹」即可直接挂载 Mac 本地复习目录（如 `~/Documents/28考研资料`），支持 PDF/MD/TXT 预览、一键 AI 拆解排期、讲义出随堂考、访达定位文件及将复习笔记回写至 `<目录>/青禾同步笔记/`。
 
 ---
 
-## 5. 本地数据路径与跨设备无损同步
+## 6. 本地数据路径、跨端同步与本机打包
 
 - **本机数据文件**：
   ```text
   ~/Library/Application Support/qinghe-study-os/qinghe-study-state.json
   ```
-- **隐私与升级安全**：所有学习进度、FSRS 复习记录、60 天热力图、自建闪卡、错题本与破戒日志均 100% 存于本机；覆盖安装新版本 `.dmg` 不会丢失数据。
-- **与 Windows 11 / 网页版无缝互通**：在「督学与设置」或「学情档案」点击 **「导出 JSON 备份」**，将生成的 `qinghe-study-backup-*.json` 发到另一台设备并导入，即可秒级同步全部复习进度。
-
----
-
-## 6. 在 macOS Apple Silicon 本地重新打包
-
-```bash
-npm install
-ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ \
-ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ \
-npm run dist:mac
-```
-打包完成后，将在 `release/` 下生成：
-- `QingHe-StudyOS-2.1.0-mac-arm64.dmg`
-- `QingHe-StudyOS-2.1.0-mac-arm64.zip`
-- `mac-arm64/青禾学律 QingHe StudyOS.app`
+- **跨设备无损同步**：可在「督学与设置」中配置 **坚果云 WebDAV** 或 **GitHub 私有 Gist** 一键双向同步，或随时导出 `qinghe-study-backup-*.json` 与 Windows 11 / Web 在线版互通。
+- **在 macOS Apple Silicon 本地重新打包**：
+  ```bash
+  ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ \
+  ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ \
+  npm install && npm run dist:mac
+  ```
+  成品将输出至 `release/`（`QingHe-StudyOS-2.5.0-mac-arm64.dmg` 与 `QingHe-StudyOS-2.5.0-mac-arm64.zip`）；推送 `v*.*.*` 标签亦可由 `.github/workflows/release-all.yml` 自动完成双端云端构建与发布。

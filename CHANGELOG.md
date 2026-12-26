@@ -4,6 +4,23 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.5.0] - 2026-12-26
+
+P3 Open-Source & Antigravity AI Collaboration Infrastructure upgrade: **GitHub Releases Online Update Checker**, **Automated Multi-Platform Tag Release CI**, and **AI Collaboration & Tri-Platform Docs (`AGENTS.md`, `CONTRIBUTING_WITH_AI.md`)**.
+
+### Added
+- **GitHub Releases 在线版本检查更新 (`src/services/updateChecker.ts`, `src/components/layout/Sidebar.tsx`, `src/components/settings/SettingsView.tsx`)**：
+  - 新增 `updateChecker.ts`，支持向 `CquKeith/qinghe-study-os` GitHub Releases API 发起 8 秒超时保护与 `sessionStorage` 会话缓存的静默版本检测、语义化版本比对（`compareSemver`）及跨平台安装包资产自动归类（Windows `.exe`/`.zip`、macOS `.dmg`/`.zip`），无网络或限流时静默降级不阻塞启动。
+  - 侧边栏底部展示当前 `v2.5.0` 版本号，发现新版时亮起青禾绿 `新版 vX.Y.Z` 徽标并支持一键平滑定位至设置页更新卡片；设置页新增「版本与在线检查更新（GitHub Releases）」卡片（`#app-update-settings`），支持手动强制检查、展示更新日志、一键直达 Win11 `.exe` / Mac `.dmg` / Releases 下载页及源码/AI 协作文档入口。
+- **多端标签自动构建与 GitHub Release 发布流水线 (`.github/workflows/release-all.yml`)**：
+  - 监听 `v*.*.*` 标签推送与 `workflow_dispatch` 手动触发，并行在 `windows-latest` 与 `macos-latest`（Node 24）执行 `typecheck`、`build`、`build:electron` 及 `dist:win` / `dist:mac`，并通过 `softprops/action-gh-release@v2` 自动汇总发布 `.exe` / `.dmg` / `.zip` 安装包与 `SHA256SUMS.txt` 校验清单。
+- **开源与 Antigravity AI 协同开发文档 (`AGENTS.md`, `CONTRIBUTING_WITH_AI.md`)**：
+  - 新增 `AGENTS.md`，完整记录目录所有权矩阵、`src/types/index.ts` 核心类型契约、KaTeX 公式渲染规范、Botanical Precision 浅色 × 深林护眼双主题令牌规则（仅用 `@phosphor-icons/react`、零原始 Emoji）、Electron IPC 安全边界（白名单路径校验、系统关键进程保护、Hosts 崩溃恢复与紧急逃生快捷键）及新题库/新模块/新 IPC 扩展指南。
+  - 新增 `CONTRIBUTING_WITH_AI.md`，面向使用 Antigravity / Gemini CLI / Codex 的协作者提供从 `git clone` 到实战提示词模板与 PR/发版流程的中文入门手册。
+
+### Changed
+- **全平台文档同步升级至 `v2.5.0` (`README.md`, `WINDOWS_GUIDE.md`, `MAC_GUIDE.md`)**：全面同步在线网页版地址、GitHub Releases 下载入口及 `v2.2.0–v2.5.0` 新增功能清单与使用说明。
+
 ## [2.4.0] - 2026-12-26
 
 P2 Exam-Simulation & Cross-Device Mastery upgrade: **Full 3-Hour Kaoyan Mock Exam Hall + NJU Biology Score Benchmarks**, **Hands-Free Audio Loop Flashcard Mode**, and **Free Cross-Device Cloud Sync (Jianguoyun WebDAV & GitHub Private Gist)**.

@@ -646,6 +646,20 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     setPaperModalOpen(true);
   }, [courseFilter, resetPaperMistakeForm, state.courses]);
 
+  // Shift any floating toast away from bottom-right CTA while Paper OCR modal is open
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('qh:drawer-state', { detail: { open: paperModalOpen } })
+    );
+    return () => {
+      if (paperModalOpen) {
+        window.dispatchEvent(
+          new CustomEvent('qh:drawer-state', { detail: { open: false } })
+        );
+      }
+    };
+  }, [paperModalOpen]);
+
   // Listen to Ctrl+V / Cmd+V clipboard image paste while paper mistake modal is open
   useEffect(() => {
     if (!paperModalOpen || paperResult) return;

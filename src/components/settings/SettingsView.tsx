@@ -4,8 +4,10 @@ import {
   AppleLogo,
   ArrowCounterClockwise,
   ArrowsClockwise,
+  ArrowSquareOut,
   Bell,
   BellRinging,
+  BookOpenText,
   Books,
   Brain,
   Broadcast,
@@ -25,6 +27,8 @@ import {
   EyeSlash,
   FileText,
   FolderSimple,
+  GitBranch,
+  GithubLogo,
   Globe,
   GlobeSimpleX,
   HardDrive,
@@ -35,11 +39,13 @@ import {
   LockKey,
   MonitorPlay,
   MoonStars,
+  Package,
   Palette,
   PaperPlaneTilt,
   Plus,
   Power,
   Printer,
+  RocketLaunch,
   ShieldCheck,
   ShieldWarning,
   SlidersHorizontal,
@@ -63,6 +69,20 @@ import {
   DEFAULT_GEMINI_BASE_URL,
   DEFAULT_GEMINI_MODELS,
 } from '../../services/aiAgent';
+import {
+  CURRENT_APP_VERSION,
+  GITHUB_AGENTS_DOC_URL,
+  GITHUB_CONTRIBUTING_AI_URL,
+  GITHUB_RELEASES_URL,
+  GITHUB_REPO_SLUG,
+  GITHUB_REPO_URL,
+  WEB_APP_URL,
+  checkLatestGitHubRelease,
+  formatReleaseAssetSize,
+  getCachedReleaseUpdate,
+  subscribeReleaseUpdate,
+  type ReleaseUpdateInfo,
+} from '../../services/updateChecker';
 import { useStudyStore } from '../../store/useStudyStore';
 import {
   DEFAULT_STUDY_TITLE_WHITELIST,
@@ -401,6 +421,11 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
   const [sendingRescueNotify, setSendingRescueNotify] = useState(false);
   const [webhookSectionPulse, setWebhookSectionPulse] = useState(false);
   const [cloudSectionPulse, setCloudSectionPulse] = useState(false);
+  const [updateSectionPulse, setUpdateSectionPulse] = useState(false);
+  const [releaseInfo, setReleaseInfo] = useState<ReleaseUpdateInfo | null>(() =>
+    getCachedReleaseUpdate()
+  );
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [diagnosticPrompt, setDiagnosticPrompt] = useState(
     DEFAULT_DIAGNOSTIC_PROMPT
   );
@@ -416,6 +441,30 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    const scrollToSection = (sectionId: string) => {
+      const el = document.getElementById(sectionId);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (sectionId === 'webhook-settings') {
+        setWebhookSectionPulse(true);
+        window.setTimeout(() => setWebhookSectionPulse(false), 1800);
+      } else if (sectionId === 'cloud-sync-settings') {
+        setCloudSectionPulse(true);
+        window.setTimeout(() => setCloudSectionPulse(false), 1800);
+      } else if (sectionId === 'app-update-settings') {
+        setUpdateSectionPulse(true);
+        window.setTimeout(() => setUpdateSectionPulse(false), 1800);
+      }
+    };
+
+    const onScrollEvent = (event: Event) => {
+      const target = (event as CustomEvent<{ id?: string }>).detail?.id;
+      if (target) {
+        window.requestAnimationFrame(() => scrollToSection(target));
+      }
+    };
+    window.addEventListener('qh:scroll-to-settings-section', onScrollEvent);
+
     let targetId: string | null = null;
     try {
       targetId = sessionStorage.getItem('qh_settings_scroll_target');
@@ -430,25 +479,77 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
         targetId = 'webhook-settings';
       } else if (window.location.hash === '#cloud-sync-settings') {
         targetId = 'cloud-sync-settings';
+      } else if (window.location.hash === '#app-update-settings') {
+        targetId = 'app-update-settings';
       }
     }
-    if (!targetId) return;
 
-    const rafId = window.requestAnimationFrame(() => {
-      const el = document.getElementById(targetId!);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        if (targetId === 'webhook-settings') {
-          setWebhookSectionPulse(true);
-          window.setTimeout(() => setWebhookSectionPulse(false), 1800);
-        } else if (targetId === 'cloud-sync-settings') {
-          setCloudSectionPulse(true);
-          window.setTimeout(() => setCloudSectionPulse(false), 1800);
-        }
+    let rafId: number | null = null;
+    if (targetId) {
+      const resolvedId = targetId;
+      rafId = window.requestAnimationFrame(() => scrollToSection(resolvedId));
+    }
+
+    return () => {
+      window.removeEventListener('qh:scroll-to-settings-section', onScrollEvent);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = subscribeReleaseUpdate((info) => {
+      if (!cancelled) {
+        setReleaseInfo(info);
       }
     });
-    return () => window.cancelAnimationFrame(rafId);
+    if (!getCachedReleaseUpdate()) {
+      void checkLatestGitHubRelease().then((info) => {
+        if (!cancelled) {
+          setReleaseInfo(info);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, []);
+
+  const handleCheckForUpdates = async () => {
+    if (isCheckingUpdate) return;
+    setIsCheckingUpdate(true);
+    try {
+      const info = await checkLatestGitHubRelease({ force: true });
+      setReleaseInfo(info);
+      if (info.hasUpdate) {
+        pushToast({
+          kind: 'success',
+          title: `发现新版本 v${info.latestVersion}`,
+          detail: '已在设置页展开更新说明与 Win11 / Mac 一键下载链接。',
+        });
+      } else if (info.ok) {
+        pushToast({
+          kind: 'info',
+          title: `当前已是最新版本 v${CURRENT_APP_VERSION}`,
+          detail:
+            info.status === 'no_release_yet'
+              ? 'GitHub Releases 暂未发布更高版本。'
+              : `已与 GitHub Releases (${info.tagName}) 完成比对。`,
+        });
+      } else {
+        pushToast({
+          kind: 'warning',
+          title: '在线检查更新暂未连通',
+          detail: info.errorMessage || '请稍后重试或直接打开 GitHub Releases。',
+        });
+      }
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  };
 
   const supervisionTiers: Array<{
     level: SupervisionLevel;
@@ -3673,6 +3774,383 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
           </ol>
         </section>
       </div>
+
+      {/* Section 6: App Version, GitHub Releases Online Update & AI Open-Source Hub */}
+      <section
+        id="app-update-settings"
+        className={`qh-card p-6 space-y-5 transition ${
+          updateSectionPulse ? 'border-[#1B7F5C] ring-2 ring-[#1B7F5C]/25' : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <Package
+              size={20}
+              weight="duotone"
+              className="text-[#1B7F5C] shrink-0 mt-0.5"
+            />
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                版本与在线检查更新（GitHub Releases）
+              </h2>
+              <p className="text-[12.5px] text-[#52665E] mt-0.5 leading-relaxed">
+                直接对接开源仓库 <span className="font-mono-num font-medium text-[#14241E]">{GITHUB_REPO_SLUG}</span>，支持一键核对最新 Release、获取 Win11 / Mac 安装包，以及通过 <code className="font-mono-num text-[11.5px] px-1 py-0.5 rounded bg-[#EFF4F0] text-[#15694B]">AGENTS.md</code> 配合 Antigravity / Gemini CLI / Codex 二次定制
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-1 rounded-full border whitespace-nowrap shrink-0 ${
+              isCheckingUpdate
+                ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                : releaseInfo?.hasUpdate
+                  ? 'bg-[#E7F4EE] text-[#15694B] border-[#1B7F5C]'
+                  : releaseInfo?.ok
+                    ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                    : releaseInfo && !releaseInfo.ok
+                      ? 'bg-[#FEF6E7] text-[#9A5507] border-[#F2D6A2]'
+                      : 'bg-[#EFF4F0] text-[#52665E] border-[#DCE5DF]'
+            }`}
+          >
+            {isCheckingUpdate ? (
+              <>
+                <ArrowsClockwise size={12} className="animate-spin" />
+                <span>正在检查 GitHub Releases...</span>
+              </>
+            ) : releaseInfo?.hasUpdate ? (
+              <>
+                <Sparkle size={12} weight="fill" className="text-[#1B7F5C]" />
+                <span className="font-mono-num">发现新版本 v{releaseInfo.latestVersion}</span>
+              </>
+            ) : releaseInfo?.ok ? (
+              <>
+                <CheckCircle size={12} weight="fill" className="text-[#1B7F5C]" />
+                <span className="font-mono-num">已是最新版本 v{CURRENT_APP_VERSION}</span>
+              </>
+            ) : releaseInfo && !releaseInfo.ok ? (
+              <>
+                <WarningCircle size={12} weight="fill" />
+                <span>检查暂未连通</span>
+              </>
+            ) : (
+              <>
+                <GitBranch size={12} weight="duotone" />
+                <span className="font-mono-num">当前 v{CURRENT_APP_VERSION}</span>
+              </>
+            )}
+          </span>
+        </div>
+
+        {/* Version, Runtime & Web URL Summary */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="rounded-[11px] border border-[#DCE5DF] bg-[#FAFDFB] px-4 py-3 space-y-1">
+            <div className="text-[11.5px] font-medium text-[#7C8F87]">当前安装版本</div>
+            <div className="flex items-center gap-2">
+              <span className="font-mono-num text-[18px] font-bold text-[#14241E]">
+                v{CURRENT_APP_VERSION}
+              </span>
+              <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9] whitespace-nowrap">
+                开源协作版
+              </span>
+            </div>
+            <div className="text-[11.5px] text-[#52665E]">
+              本地数据升级无损保留
+            </div>
+          </div>
+
+          <div className="rounded-[11px] border border-[#DCE5DF] bg-[#FAFDFB] px-4 py-3 space-y-1">
+            <div className="text-[11.5px] font-medium text-[#7C8F87]">当前运行环境</div>
+            <div className="text-[14px] font-semibold text-[#14241E] flex items-center gap-1.5 pt-0.5">
+              {isElectron ? (
+                isMac ? (
+                  <>
+                    <AppleLogo size={16} weight="duotone" className="text-[#1B7F5C]" />
+                    <span>macOS 桌面端 (Electron)</span>
+                  </>
+                ) : (
+                  <>
+                    <WindowsLogo size={16} weight="duotone" className="text-[#1B7F5C]" />
+                    <span>Windows 11 桌面端 (Electron)</span>
+                  </>
+                )
+              ) : (
+                <>
+                  <Globe size={16} weight="duotone" className="text-[#1B7F5C]" />
+                  <span>Web / PWA 在线网页版</span>
+                </>
+              )}
+            </div>
+            <div className="text-[11.5px] text-[#52665E]">
+              {isElectron ? '支持系统级防摸鱼与本地目录挂载' : '随 GitHub Pages 自动保持最新'}
+            </div>
+          </div>
+
+          <div className="rounded-[11px] border border-[#DCE5DF] bg-[#FAFDFB] px-4 py-3 space-y-1">
+            <div className="text-[11.5px] font-medium text-[#7C8F87]">官方在线 Web 版</div>
+            <a
+              href={WEB_APP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-[12.5px] font-mono-num font-semibold text-[#15694B] hover:text-[#1B7F5C] hover:underline break-all pt-0.5"
+            >
+              <span>cqukeith.github.io/qinghe-study-os</span>
+              <ArrowSquareOut size={13} className="shrink-0" />
+            </a>
+            <div className="text-[11.5px] text-[#52665E]">
+              免安装即开即用 · 可与桌面版云同步互通
+            </div>
+          </div>
+        </div>
+
+        {/* Primary Action Row + Open-Source & AI Docs Links */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={isCheckingUpdate}
+              onClick={() => void handleCheckForUpdates()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[13px] font-semibold whitespace-nowrap transition active:scale-[0.98] disabled:opacity-55 disabled:cursor-not-allowed qh-focus-ring"
+            >
+              {isCheckingUpdate ? (
+                <ArrowsClockwise size={15} className="animate-spin" />
+              ) : (
+                <RocketLaunch size={15} weight="duotone" />
+              )}
+              <span>{isCheckingUpdate ? '检查中...' : '检查新版本'}</span>
+            </button>
+
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12.5px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98]"
+            >
+              <GithubLogo size={15} weight="duotone" className="text-[#1B7F5C]" />
+              <span>GitHub 仓库</span>
+              <ArrowSquareOut size={12} className="text-[#7C8F87]" />
+            </a>
+
+            <a
+              href={GITHUB_AGENTS_DOC_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12.5px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98]"
+            >
+              <BookOpenText size={15} weight="duotone" className="text-[#1B7F5C]" />
+              <span>AI 协作规范 (AGENTS.md)</span>
+              <ArrowSquareOut size={12} className="text-[#7C8F87]" />
+            </a>
+
+            <a
+              href={GITHUB_CONTRIBUTING_AI_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12.5px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98]"
+            >
+              <Sparkle size={15} weight="duotone" className="text-[#1B7F5C]" />
+              <span>用 Antigravity 一起改代码</span>
+              <ArrowSquareOut size={12} className="text-[#7C8F87]" />
+            </a>
+          </div>
+
+          {releaseInfo?.checkedAt && (
+            <span className="font-mono-num text-[11.5px] text-[#7C8F87]">
+              最近检查：{formatWebhookTime(releaseInfo.checkedAt)}
+            </span>
+          )}
+        </div>
+
+        {/* Live Update Status, Release Notes & 1-Click Binary Download Panel */}
+        {releaseInfo?.hasUpdate ? (
+          <div className="rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE] p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[#15694B]">
+                <RocketLaunch size={17} weight="duotone" className="text-[#1B7F5C]" />
+                <span>
+                  发现新版本{' '}
+                  <span className="font-mono-num">v{releaseInfo.latestVersion}</span>
+                  {(() => {
+                    const rawName = (releaseInfo.releaseName || '').trim();
+                    const ver = releaseInfo.latestVersion.trim();
+                    if (!rawName || rawName === releaseInfo.tagName || rawName === ver) {
+                      return '';
+                    }
+                    const escapedVer = ver.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    const startsWithVer = new RegExp(`^v?${escapedVer}\\b`, 'i').test(
+                      rawName
+                    );
+                    const cleaned = rawName
+                      .replace(new RegExp(`^v?${escapedVer}\\b`, 'i'), '')
+                      .replace(new RegExp(`\\bv?${escapedVer}$`, 'i'), '')
+                      .replace(/^[\s·—–\-:|]+|[\s·—–\-:|]+$/g, '')
+                      .trim();
+                    if (!cleaned) return '';
+                    return startsWithVer ? ` — ${cleaned}` : ` · ${cleaned}`;
+                  })()}
+                </span>
+              </div>
+              {releaseInfo.publishedAt && (
+                <span className="font-mono-num text-[11.5px] text-[#15694B]/80">
+                  发布于 {releaseInfo.publishedAt.slice(0, 10)}
+                </span>
+              )}
+            </div>
+
+            {releaseInfo.body && (
+              <div className="rounded-[10px] border border-[#B9DEC9] bg-white px-3.5 py-3 text-[12px] text-[#14241E] leading-relaxed max-h-44 overflow-y-auto whitespace-pre-wrap">
+                {releaseInfo.body}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={
+                  releaseInfo.winPortableAsset?.browserDownloadUrl ||
+                  releaseInfo.winInstallerAsset?.browserDownloadUrl ||
+                  releaseInfo.htmlUrl
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12.5px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+              >
+                <WindowsLogo size={15} weight="duotone" />
+                <span>
+                  下载 Win11 便携版 (.exe)
+                  {releaseInfo.winPortableAsset?.size
+                    ? ` · ${formatReleaseAssetSize(releaseInfo.winPortableAsset.size)}`
+                    : ''}
+                </span>
+              </a>
+
+              {releaseInfo.winInstallerAsset && (
+                <a
+                  href={releaseInfo.winInstallerAsset.browserDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#B9DEC9] text-[12.5px] font-semibold text-[#15694B] whitespace-nowrap transition active:scale-[0.98]"
+                >
+                  <DownloadSimple size={14} weight="bold" />
+                  <span>
+                    Win11 安装器 (.exe)
+                    {releaseInfo.winInstallerAsset.size
+                      ? ` · ${formatReleaseAssetSize(releaseInfo.winInstallerAsset.size)}`
+                      : ''}
+                  </span>
+                </a>
+              )}
+
+              <a
+                href={releaseInfo.macDmgAsset?.browserDownloadUrl || releaseInfo.htmlUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#B9DEC9] text-[12.5px] font-semibold text-[#15694B] whitespace-nowrap transition active:scale-[0.98]"
+              >
+                <AppleLogo size={15} weight="duotone" />
+                <span>
+                  下载 macOS (.dmg)
+                  {releaseInfo.macDmgAsset?.size
+                    ? ` · ${formatReleaseAssetSize(releaseInfo.macDmgAsset.size)}`
+                    : ''}
+                </span>
+              </a>
+
+              <a
+                href={releaseInfo.htmlUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] bg-white/80 hover:bg-white border border-[#B9DEC9] text-[12px] font-medium text-[#15694B] whitespace-nowrap transition"
+              >
+                <span>前往 Releases 页面</span>
+                <ArrowSquareOut size={12} />
+              </a>
+            </div>
+          </div>
+        ) : releaseInfo && releaseInfo.ok ? (
+          <div className="rounded-[12px] border border-[#B9DEC9] bg-[#F3FBF7] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
+            <div className="flex items-start gap-2 text-[#15694B] min-w-0 flex-1">
+              <CheckCircle size={16} weight="fill" className="text-[#1B7F5C] shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-semibold">
+                  已是最新版本 v{CURRENT_APP_VERSION}
+                  {releaseInfo.status === 'no_release_yet'
+                    ? '（GitHub Releases 暂未检测到更高版本标签）'
+                    : `（GitHub 最新 Release：${releaseInfo.tagName}）`}
+                </div>
+                <div className="text-[12px] text-[#52665E]">
+                  每次推送 <code className="font-mono-num">v*.*.*</code> 标签时，GitHub Actions 会自动编译并发布最新 Windows 11 (.exe/.zip) 与 macOS (.dmg/.zip) 安装包。
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {releaseInfo.winPortableAsset && (
+                <a
+                  href={releaseInfo.winPortableAsset.browserDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[11.5px] font-medium text-[#14241E] whitespace-nowrap transition"
+                >
+                  <WindowsLogo size={13} weight="duotone" className="text-[#1B7F5C]" />
+                  <span>Win11 .exe</span>
+                </a>
+              )}
+              {releaseInfo.macDmgAsset && (
+                <a
+                  href={releaseInfo.macDmgAsset.browserDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[11.5px] font-medium text-[#14241E] whitespace-nowrap transition"
+                >
+                  <AppleLogo size={13} weight="duotone" className="text-[#1B7F5C]" />
+                  <span>Mac .dmg</span>
+                </a>
+              )}
+              <a
+                href={releaseInfo.htmlUrl || GITHUB_RELEASES_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[11.5px] font-medium text-[#15694B] whitespace-nowrap transition"
+              >
+                <span>Releases 发布页</span>
+                <ArrowSquareOut size={12} />
+              </a>
+            </div>
+          </div>
+        ) : releaseInfo && !releaseInfo.ok ? (
+          <div className="rounded-[12px] border border-[#F2D6A2] bg-[#FEF6E7] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#9A5507]">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <WarningCircle size={16} weight="fill" className="shrink-0 mt-0.5" />
+              <span>{releaseInfo.errorMessage}</span>
+            </div>
+            <a
+              href={GITHUB_RELEASES_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-white hover:bg-[#EFF4F0] border border-[#F2D6A2] text-[11.5px] font-semibold text-[#9A5507] whitespace-nowrap transition shrink-0"
+            >
+              <span>手动打开 Releases</span>
+              <ArrowSquareOut size={12} />
+            </a>
+          </div>
+        ) : (
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#52665E]">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <Info size={16} weight="duotone" className="text-[#1B7F5C] shrink-0 mt-0.5" />
+              <span>
+                每次启动仅静默检查一次 GitHub Releases 并缓存在当前会话中，不阻塞离线复习；点击上方「检查新版本」可立即拉取最新发布动态。
+              </span>
+            </div>
+            <a
+              href={GITHUB_RELEASES_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[11.5px] font-medium text-[#15694B] whitespace-nowrap transition shrink-0"
+            >
+              <span>查看全部版本</span>
+              <ArrowSquareOut size={12} />
+            </a>
+          </div>
+        )}
+      </section>
     </div>
   );
 };

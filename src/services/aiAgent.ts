@@ -2908,6 +2908,10 @@ function normalizeChoiceAnswer(raw: unknown, fallback = 'B'): string {
   return match ? match[0] : fallback;
 }
 
+function stripMarkdownBold(text: string): string {
+  return text.replace(/\*\*([^*\n]+)\*\*/g, '$1');
+}
+
 function buildOfflinePaperMistakeBundle(
   input: PaperMistakeIngestInput,
   courseName: string,
@@ -2946,7 +2950,7 @@ function buildOfflinePaperMistakeBundle(
       mainCorrectAnswer =
         '$B$ 的特征值为 $3, 3, 6$，$|B| = 3 \\times 3 \\times 6 = 54$；因 $B$ 仍为实对称矩阵且全部特征值均大于 $0$，故 $B$ 正定。';
       mainExplanation =
-        '① **特征值多项式映射**：若 $A\\alpha = \\lambda\\alpha$，则 $f(A)\\alpha = f(\\lambda)\\alpha$，代入 $f(\\lambda)=\\lambda^2-2\\lambda+3$ 得 $f(2)=3, f(-1)=6$；\n② **行列式计算**：$|B| = \\prod \\mu_i = 3 \\times 3 \\times 6 = 54$；\n③ **正定性判别**：实对称矩阵的多项式仍为实对称矩阵，且特征值全正 $\\iff$ 正定。易错点在于漏验证实对称性或误把特征值线性相加。';
+        '① 特征值多项式映射：若 $A\\alpha = \\lambda\\alpha$，则 $f(A)\\alpha = f(\\lambda)\\alpha$，代入 $f(\\lambda)=\\lambda^2-2\\lambda+3$ 得 $f(2)=3, f(-1)=6$；\n② 行列式计算：$|B| = \\prod \\mu_i = 3 \\times 3 \\times 6 = 54$；\n③ 正定性判别：实对称矩阵的多项式仍为实对称矩阵，且特征值全正 $\\iff$ 正定。易错点在于漏验证实对称性或误把特征值线性相加。';
       gradingRubric = [
         '正确运用矩阵多项式特征值定理 $\\mu_i = f(\\lambda_i)$',
         '准确求得重特征值 $3, 3$ 与单特征值 $6$，不遗漏重数',
@@ -2982,7 +2986,7 @@ function buildOfflinePaperMistakeBundle(
         : `【纸质错题归档 · 定积分与换元】计算定积分 $I = \\int_0^{\\frac{\\pi}{2}} \\frac{\\sin x}{\\sin x + \\cos x}\\,dx$，并说明区间再现公式 $t = a + b - x$ 的适用条件。`;
       mainCorrectAnswer = '$I = \\frac{\\pi}{4}$。';
       mainExplanation =
-        '① **区间再现换元**：令 $t = \\frac{\\pi}{2} - x$，则 $x = \\frac{\\pi}{2} - t, dx = -dt$，上下限由 $0 \\to \\frac{\\pi}{2}$ 变为 $\\frac{\\pi}{2} \\to 0$；\n② **化简相加**：$I = \\int_0^{\\frac{\\pi}{2}} \\frac{\\cos t}{\\cos t + \\sin t}\\,dt$，两式相加得 $2I = \\int_0^{\\frac{\\pi}{2}} 1\\,dx = \\frac{\\pi}{2}$；\n③ **得出结果**：$I = \\frac{\\pi}{4}$。易错点在于换元忘记同步改变积分上下限或负号抵消出错。';
+        '① 区间再现换元：令 $t = \\frac{\\pi}{2} - x$，则 $x = \\frac{\\pi}{2} - t, dx = -dt$，上下限由 $0 \\to \\frac{\\pi}{2}$ 变为 $\\frac{\\pi}{2} \\to 0$；\n② 化简相加：$I = \\int_0^{\\frac{\\pi}{2}} \\frac{\\cos t}{\\cos t + \\sin t}\\,dt$，两式相加得 $2I = \\int_0^{\\frac{\\pi}{2}} 1\\,dx = \\frac{\\pi}{2}$；\n③ 得出结果：$I = \\frac{\\pi}{4}$。易错点在于换元忘记同步改变积分上下限或负号抵消出错。';
       gradingRubric = [
         '正确设出区间再现换元 $t = \\frac{\\pi}{2} - x$ 并同步变换上下限',
         '写出对称积分并完成 $2I$ 合并消去被积函数',
@@ -3023,7 +3027,7 @@ function buildOfflinePaperMistakeBundle(
         : `【纸质错题归档 · 二阶常系数线性微分方程】求微分方程 $y'' - 3y' + 2y = 2e^x$ 的通解。`;
       mainCorrectAnswer = '$y = C_1 e^x + C_2 e^{2x} - 2x e^x$（$C_1, C_2$ 为任意常数）。';
       mainExplanation =
-        '① **齐次通解**：特征方程 $r^2 - 3r + 2 = 0 \\implies r_1 = 1, r_2 = 2$，故 $Y = C_1 e^x + C_2 e^{2x}$；\n② **特解形式（关键陷阱！）**：右端 $\\lambda = 1$ 是单特征根（$k=1$），必须设特解 $y^* = A x e^x$，切忌漏乘 $x$；\n③ **待定系数**：代入原方程得 $-A e^x = 2e^x \\implies A = -2$，故通解为 $y = C_1 e^x + C_2 e^{2x} - 2x e^x$。';
+        '① 齐次通解：特征方程 $r^2 - 3r + 2 = 0 \\implies r_1 = 1, r_2 = 2$，故 $Y = C_1 e^x + C_2 e^{2x}$；\n② 特解形式（关键陷阱）：右端 $\\lambda = 1$ 是单特征根（$k=1$），必须设特解 $y^* = A x e^x$，切忌漏乘 $x$；\n③ 待定系数：代入原方程得 $-A e^x = 2e^x \\implies A = -2$，故通解为 $y = C_1 e^x + C_2 e^{2x} - 2x e^x$。';
       gradingRubric = [
         '正确解出特征根 $r_1=1, r_2=2$ 及齐次通解',
         '识别 $\\lambda=1$ 为单特征根，特解乘以 $x$ 设为 $Axe^x$',
@@ -3059,20 +3063,94 @@ function buildOfflinePaperMistakeBundle(
       ];
     } else {
       errorTag = '公式忘背';
-      mainPrompt = hint
-        ? `【纸质错题归档 · 极限与泰勒】${hint}\n（请按考研数学二步骤分规范写出泰勒展开阶数与计算过程）`
-        : `【纸质错题归档 · 极限与泰勒展开】计算极限 $\\lim_{x \\to 0} \\frac{\\ln(1+x) - x + \\frac{1}{2}x^2}{x - \\sin x}$，说明为何不能在加减法中随意替换等价无穷小。`;
-      mainCorrectAnswer = '$2$。';
-      mainExplanation =
-        '① **确定展开阶数（上下同阶原则）**：分母 $x - \\sin x \\sim \\frac{1}{6}x^3$，故分子需展开到 $x^3$ 阶；\n② **分子泰勒展开**：$\\ln(1+x) = x - \\frac{1}{2}x^2 + \\frac{1}{3}x^3 + o(x^3)$，因此分子 $= \\frac{1}{3}x^3 + o(x^3)$；\n③ **比值求解**：原式 $= \\lim_{x \\to 0} \\frac{\\frac{1}{3}x^3 + o(x^3)}{\\frac{1}{6}x^3 + o(x^3)} = 2$。若误将 $\\ln(1+x)$ 直接换成 $x$ 会导致低阶抵消出错。';
-      gradingRubric = [
-        '准确判断分母主部为 $\\frac{1}{6}x^3$，锁定展开至 $3$ 阶',
-        '正确默写 $\\ln(1+x)$ 含 $x^3$ 项且符号无误（$+\\frac{1}{3}x^3$）',
-        '严格保留 $o(x^3)$ 余项并得出最终极限 $2$',
-      ];
-      aiDiagnosis = note
-        ? `结合自注「${note}」：加减法中过早使用一阶等价无穷小替换，或 $\\ln(1+x)$ 泰勒展开正负号记错。`
-        : '数学二极限头号丢分陷阱：在加减法中草率做等价替换，未按「上下同阶原则」展开到 $x^3$ 阶。';
+      const hasSinMinusXOverX3 =
+        /(?:\\?sin\s*\(?\s*x\s*\)?\s*-\s*x)/i.test(queryCombined) &&
+        /x\s*\^\s*\{?\s*3\s*\}?/i.test(queryCombined);
+      const hasXMinusSinOverX3 =
+        !hasSinMinusXOverX3 &&
+        !/ln\s*\(/i.test(queryCombined) &&
+        /(?:x\s*-\s*\\?sin\s*\(?\s*x\s*\)?)/i.test(queryCombined) &&
+        /x\s*\^\s*\{?\s*3\s*\}?/i.test(queryCombined);
+      const hasTanMinusSinOverX3 =
+        /(?:\\?tan\s*\(?\s*x\s*\)?\s*-\s*\\?sin\s*\(?\s*x\s*\)?)/i.test(queryCombined) &&
+        /x\s*\^\s*\{?\s*3\s*\}?/i.test(queryCombined);
+      const hasTanMinusXOverX3 =
+        !hasTanMinusSinOverX3 &&
+        /(?:\\?tan\s*\(?\s*x\s*\)?\s*-\s*x)/i.test(queryCombined) &&
+        /x\s*\^\s*\{?\s*3\s*\}?/i.test(queryCombined);
+
+      if (hasSinMinusXOverX3) {
+        mainPrompt =
+          '【纸质错题归档 · 极限与泰勒】计算极限 $\\lim_{x \\to 0} \\frac{\\sin x - x}{x^3}$，说明为何不能在加减法中直接用 $\\sin x \\sim x$ 替换。';
+        mainCorrectAnswer = '$-\\frac{1}{6}$。';
+        mainExplanation =
+          '① 确定展开阶数（上下同阶原则）：分母为 $x^3$，故分子必须展开到 $x^3$ 阶；\n② 分子泰勒展开：$\\sin x = x - \\frac{x^3}{6} + o(x^3)$，代入得 $\\sin x - x = -\\frac{x^3}{6} + o(x^3)$；\n③ 比值求解：$\\lim_{x \\to 0} \\frac{\\sin x - x}{x^3} = \\lim_{x \\to 0} \\frac{-\\frac{1}{6}x^3 + o(x^3)}{x^3} = -\\frac{1}{6}$。若在加减法中草率将 $\\sin x$ 替换为 $x$，会导致主部相消算成 $0$。';
+        gradingRubric = [
+          '锁定分母为 $x^3$，按上下同阶原则将 $\\sin x$ 展开至 $3$ 阶',
+          '准确写出 $\\sin x = x - \\frac{x^3}{6} + o(x^3)$，不漏负号',
+          '消去一次项并求得最终极限 $-\\frac{1}{6}$',
+        ];
+        aiDiagnosis = note
+          ? `结合自注「${note}」：计算 $\\lim_{x \\to 0}\\frac{\\sin x - x}{x^3}$ 时易在加减法中误用 $\\sin x \\sim x$ 或漏掉 $-\\frac{1}{6}$ 的负号。`
+          : '数学二极限头号丢分陷阱：在加减法中误用 $\\sin x \\sim x$ 导致主部抵消，或记反 $x - \\sin x \\sim \\frac{1}{6}x^3$ 的正负号。';
+      } else if (hasXMinusSinOverX3) {
+        mainPrompt =
+          '【纸质错题归档 · 极限与泰勒】计算极限 $\\lim_{x \\to 0} \\frac{x - \\sin x}{x^3}$，说明为何不能在加减法中直接用 $\\sin x \\sim x$ 替换。';
+        mainCorrectAnswer = '$\\frac{1}{6}$。';
+        mainExplanation =
+          '① 确定展开阶数（上下同阶原则）：分母为 $x^3$，故分子必须展开到 $x^3$ 阶；\n② 分子泰勒展开：$\\sin x = x - \\frac{x^3}{6} + o(x^3)$，因此 $x - \\sin x = \\frac{x^3}{6} + o(x^3)$；\n③ 比值求解：$\\lim_{x \\to 0} \\frac{x - \\sin x}{x^3} = \\lim_{x \\to 0} \\frac{\\frac{1}{6}x^3 + o(x^3)}{x^3} = \\frac{1}{6}$。';
+        gradingRubric = [
+          '锁定分母为 $x^3$，按上下同阶原则将 $\\sin x$ 展开至 $3$ 阶',
+          '准确写出 $x - \\sin x = \\frac{x^3}{6} + o(x^3)$',
+          '保留余项并求得最终极限 $\\frac{1}{6}$',
+        ];
+        aiDiagnosis = note
+          ? `结合自注「${note}」：加减法中过早使用 $\\sin x \\sim x$ 替换导致低阶主部抵消。`
+          : '数学二极限高频陷阱：牢记三阶差等价无穷小 $x - \\sin x \\sim \\frac{1}{6}x^3$，切忌加减法一阶替换。';
+      } else if (hasTanMinusSinOverX3) {
+        mainPrompt =
+          '【纸质错题归档 · 极限与泰勒】计算极限 $\\lim_{x \\to 0} \\frac{\\tan x - \\sin x}{x^3}$。';
+        mainCorrectAnswer = '$\\frac{1}{2}$。';
+        mainExplanation =
+          '① 化积或同阶泰勒展开：$\\tan x - \\sin x = \\tan x(1 - \\cos x)$；\n② 乘除因子等价替换：$\\tan x \\sim x$ 且 $1 - \\cos x \\sim \\frac{1}{2}x^2$，故 $\\tan x - \\sin x \\sim \\frac{1}{2}x^3$；\n③ 比值求解：$\\lim_{x \\to 0} \\frac{\\tan x - \\sin x}{x^3} = \\frac{1}{2}$。';
+        gradingRubric = [
+          '提取公因子转化为乘积 $\\tan x(1 - \\cos x)$ 或双项展开至 $x^3$',
+          '准确得到 $\\tan x - \\sin x \\sim \\frac{1}{2}x^3$',
+          '得出最终极限 $\\frac{1}{2}$',
+        ];
+        aiDiagnosis = note
+          ? `结合自注「${note}」：$\\tan x - \\sin x$ 须先化积或展开至三阶，不可直接用 $\\tan x \\sim x, \\sin x \\sim x$ 相减。`
+          : '数学二三阶差高频易错点：区分 $\\tan x - \\sin x \\sim \\frac{1}{2}x^3$ 与 $\\tan x - x \\sim \\frac{1}{3}x^3$。';
+      } else if (hasTanMinusXOverX3) {
+        mainPrompt =
+          '【纸质错题归档 · 极限与泰勒】计算极限 $\\lim_{x \\to 0} \\frac{\\tan x - x}{x^3}$。';
+        mainCorrectAnswer = '$\\frac{1}{3}$。';
+        mainExplanation =
+          '① 确定展开阶数（上下同阶原则）：分母为 $x^3$，故分子 $\\tan x$ 展开至 $x^3$ 阶；\n② 分子泰勒展开：$\\tan x = x + \\frac{1}{3}x^3 + o(x^3)$，代入得 $\\tan x - x = \\frac{1}{3}x^3 + o(x^3)$；\n③ 比值求解：$\\lim_{x \\to 0} \\frac{\\tan x - x}{x^3} = \\frac{1}{3}$。';
+        gradingRubric = [
+          '准确默写 $\\tan x = x + \\frac{1}{3}x^3 + o(x^3)$',
+          '消去一次项并保留 $o(x^3)$ 余项',
+          '求得最终极限 $\\frac{1}{3}$',
+        ];
+        aiDiagnosis = note
+          ? `结合自注「${note}」：$\\tan x$ 的 $x^3$ 项系数为 $+\\frac{1}{3}$，容易与 $\\sin x$ 的 $-\\frac{1}{6}$ 记混。`
+          : '数学二高频陷阱：切勿混淆 $\\tan x - x \\sim \\frac{1}{3}x^3$ 与 $x - \\sin x \\sim \\frac{1}{6}x^3$ 的系数。';
+      } else {
+        mainPrompt = hint
+          ? `【纸质错题归档 · 极限与泰勒展开】结合错题线索「${hint}」，请按考研数学二步骤分规范完成同型核心极限题：计算 $\\lim_{x \\to 0} \\frac{\\ln(1+x) - x + \\frac{1}{2}x^2}{x - \\sin x}$，并说明为何不能在加减法中随意替换等价无穷小。`
+          : `【纸质错题归档 · 极限与泰勒展开】计算极限 $\\lim_{x \\to 0} \\frac{\\ln(1+x) - x + \\frac{1}{2}x^2}{x - \\sin x}$，说明为何不能在加减法中随意替换等价无穷小。`;
+        mainCorrectAnswer = '$2$。';
+        mainExplanation =
+          '① 确定展开阶数（上下同阶原则）：分母 $x - \\sin x \\sim \\frac{1}{6}x^3$，故分子需展开到 $x^3$ 阶；\n② 分子泰勒展开：$\\ln(1+x) = x - \\frac{1}{2}x^2 + \\frac{1}{3}x^3 + o(x^3)$，因此分子 $= \\frac{1}{3}x^3 + o(x^3)$；\n③ 比值求解：原式 $= \\lim_{x \\to 0} \\frac{\\frac{1}{3}x^3 + o(x^3)}{\\frac{1}{6}x^3 + o(x^3)} = 2$。若误将 $\\ln(1+x)$ 直接换成 $x$ 会导致低阶抵消出错。';
+        gradingRubric = [
+          '准确判断分母主部为 $\\frac{1}{6}x^3$，锁定展开至 $3$ 阶',
+          '正确默写 $\\ln(1+x)$ 含 $x^3$ 项且符号无误（$+\\frac{1}{3}x^3$）',
+          '严格保留 $o(x^3)$ 余项并得出最终极限 $2$',
+        ];
+        aiDiagnosis = note
+          ? `结合自注「${note}」：加减法中过早使用一阶等价无穷小替换，或 $\\ln(1+x)$ 泰勒展开正负号记错。`
+          : '数学二极限头号丢分陷阱：在加减法中草率做等价替换，未按「上下同阶原则」展开到 $x^3$ 阶。';
+      }
       variantSpecs = [
         {
           prompt:
@@ -3107,7 +3185,7 @@ function buildOfflinePaperMistakeBundle(
     mainCorrectAnswer =
       '主干：post-deployment audits reveal that their accuracy falters sharply。作者态度为「审慎质疑 / 警惕泛化风险（cautiously skeptical）」，而非全盘否定或盲目乐观。';
     mainExplanation =
-      '① **让步转折信号**：While 引导让步状语从句，真正重心在主句 `post-deployment audits reveal...`；\n② **核心词汇**：`triage`（分诊排序）、`outpace`（超过）、`falter`（衰退/动摇）；\n③ **阅读命题规律**：考研英语一干扰项常将 While 从句的局部肯定偷换为全文主旨（以偏概全）。';
+      '① 让步转折信号：While 引导让步状语从句，真正重心在主句「post-deployment audits reveal...」；\n② 核心词汇：triage（分诊排序）、outpace（超过）、falter（衰退/动摇）；\n③ 阅读命题规律：考研英语一干扰项常将 While 从句的局部肯定偷换为全文主旨（以偏概全）。';
     gradingRubric = [
       '准确识别 While 让步结构，将重心定位到主句 reveal 后的宾语从句',
       '准确译出 outpace、post-deployment audits 与 falter 的学术含义',
@@ -3154,7 +3232,7 @@ function buildOfflinePaperMistakeBundle(
     mainCorrectAnswer =
       '竞争性抑制：$K_m^{\\text{app}} \\uparrow$，$V_{\\max}$ 不变，双倒数直线交于纵轴（$1/V_{\\max}$）；非竞争性抑制：$K_m$ 不变，$V_{\\max}^{\\text{app}} \\downarrow$，双倒数直线交于横轴（$-1/K_m$）。';
     mainExplanation =
-      '① **竞争性抑制**：抑制剂与底物结构相似，竞争活性中心，提高底物浓度 $[S]$ 可完全逆转抑制，故 $V_{\\max}$ 不变，但达到半最大速率所需底物浓度增大（$K_m \\uparrow$）；\n② **非竞争性抑制**：抑制剂结合活性中心外的别构位点，降低有效酶浓度，故 $V_{\\max} \\downarrow$，但不影响底物亲和力（$K_m$ 不变）；\n③ **南大真题高频对比**：反竞争性抑制（仅结合 $ES$ 复合物）使 $K_m$ 与 $V_{\\max}$ 等比例下降，双倒数图呈平行线！';
+      '① 竞争性抑制：抑制剂与底物结构相似，竞争活性中心，提高底物浓度 $[S]$ 可完全逆转抑制，故 $V_{\\max}$ 不变，但达到半最大速率所需底物浓度增大（$K_m \\uparrow$）；\n② 非竞争性抑制：抑制剂结合活性中心外的别构位点，降低有效酶浓度，故 $V_{\\max} \\downarrow$，但不影响底物亲和力（$K_m$ 不变）；\n③ 南大真题高频对比：反竞争性抑制（仅结合 $ES$ 复合物）使 $K_m$ 与 $V_{\\max}$ 等比例下降，双倒数图呈平行线。';
     gradingRubric = [
       '准确区分两种抑制剂的作用位点及提高 $[S]$ 是否可逆转',
       '正确给出 $K_m$ 与 $V_{\\max}$ 的升降方向',
@@ -3201,7 +3279,7 @@ function buildOfflinePaperMistakeBundle(
     mainCorrectAnswer =
       '实践标准的确定性（绝对性）指实践是检验真理的唯一标准且最终能检验一切认识；不确定性（相对性）指一定历史阶段的实践具有局限性。逻辑证明只能起重要补充作用，但不是检验真理的标准。';
     mainExplanation =
-      '① **唯一性原则**：真理是主观符合客观，只有把主观与客观联系起来的桥梁——实践，才能作为检验真理的唯一标准；\n② **高频干扰项避坑**：肖四/肖八多选题中常把「逻辑证明」偷换为「标准之一」或把「实践不确定性」偷换为「怀疑主义」，必须严格排除。';
+      '① 唯一性原则：真理是主观符合客观，只有把主观与客观联系起来的桥梁——实践，才能作为检验真理的唯一标准；\n② 高频干扰项避坑：肖四/肖八多选题中常把「逻辑证明」偷换为「标准之一」或把「实践不确定性」偷换为「怀疑主义」，必须严格排除。';
     gradingRubric = [
       '准确阐明实践作为唯一标准的确定性与不确定性含义',
       '明确区分逻辑证明的“重要作用”与“检验标准”的本质差异',
@@ -3248,7 +3326,7 @@ function buildOfflinePaperMistakeBundle(
       ? `【纸质错题归档 · ${courseName}】${hint}`
       : `【纸质错题归档 · ${nodeTitle}】请结合核心要点「${kp1}」${formula ? `及关键表达式 ${formula}` : ''}，写出完整解题思路与易错条件检查清单。`;
     mainCorrectAnswer = `核心结论：${kp1}；同时必须验证前提条件：${kp2}。`;
-    mainExplanation = `① **核心要点**：${kp1}；\n② **易错核查**：${kp2}；\n③ **复盘建议**：重做纸质错题时务必独立写完推导闭环，再对照变式题检验是否真正迁移。`;
+    mainExplanation = `① 核心要点：${kp1}；\n② 易错核查：${kp2}；\n③ 复盘建议：重做纸质错题时务必独立写完推导闭环，再对照变式题检验是否真正迁移。`;
     gradingRubric = [
       `准确切中核心概念：${kp1.slice(0, 32)}`,
       `完整检验边界条件：${kp2.slice(0, 32)}`,
@@ -3480,8 +3558,9 @@ ${courseNodes || `- ${targetNode?.id || 'node-general'}: ${targetNode?.title || 
         parsed.mainQuestion.gradingRubric.length > 0
           ? parsed.mainQuestion.gradingRubric.map((s) => String(s).trim()).filter(Boolean)
           : offlineBundle.mainQuestion.gradingRubric,
-      explanation:
-        parsed.mainQuestion?.explanation?.trim() || offlineBundle.mainQuestion.explanation,
+      explanation: stripMarkdownBold(
+        parsed.mainQuestion?.explanation?.trim() || offlineBundle.mainQuestion.explanation
+      ),
       difficulty: clampDiff(parsed.mainQuestion?.difficulty, 4),
       source: 'ai_generated',
       createdAt: nowIso,

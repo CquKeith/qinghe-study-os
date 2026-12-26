@@ -744,7 +744,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const webVaultFilesRef = useRef<Map<string, File>>(new Map());
 
   const [activeRoute, setActiveRouteState] = useState<ActiveRoute>('dashboard');
-  const [examSubTab, setExamSubTab] = useState<ExamSubTab>('after_class');
+  const [examSubTab, setExamSubTabState] = useState<ExamSubTab>('after_class');
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [floatingHudOpen, setFloatingHudOpen] = useState(false);
   const [focusStudioOpen, setFocusStudioOpen] = useState(false);
@@ -754,6 +754,11 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const setActiveRoute = useCallback((route: ActiveRoute) => {
     setActiveRouteState(route);
+    setToasts([]);
+  }, []);
+
+  const setExamSubTab = useCallback((tab: ExamSubTab) => {
+    setExamSubTabState(tab);
     setToasts([]);
   }, []);
 
@@ -2686,22 +2691,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
           };
         });
 
-        pushToast({
-          kind: result.attribution.fallbackReason ? 'warning' : 'success',
-          title: `纸质错题已入库 + 生成 ${result.variantQuestions.length} 道变式题`,
-          detail: result.attribution.isLiveExternal
-            ? `由真实 ${result.attribution.model} 识别解析（错因：${result.mistake.errorTag}），可立即开始变式巩固。`
-            : result.attribution.fallbackReason
-              ? `外部 AI 暂不可用，已切换内置引擎入库：${result.attribution.fallbackReason}`
-              : `已归档至「${course?.shortName || courseName}」（错因：${result.mistake.errorTag}），可立即做 2 道变式题巩固。`,
-        });
+        // Clear any stale transient toasts so the Paper OCR modal result & CTA stay unobstructed
+        setToasts([]);
 
         return result;
       } finally {
         setIsIngestingPaperMistake(false);
       }
     },
-    [pushToast]
+    []
   );
 
   const startVariantQuestionsQuiz = useCallback(
