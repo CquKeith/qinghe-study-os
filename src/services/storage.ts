@@ -1,6 +1,8 @@
 import {
   createDefaultAiConfig,
+  createDefaultDailyContractConfig,
   createDefaultSupervisionConfig,
+  createDefaultWebhookConfig,
   createInitialFocusState,
   createSeedData,
 } from '../data/seedData';
@@ -8,7 +10,12 @@ import {
   DEFAULT_STUDY_TITLE_WHITELIST,
   type AiConfig,
   type AiConnectionStatus,
+  type DailyContractConfig,
   type StudyAppState,
+  type WebhookConfig,
+  type WebhookDeliveryLog,
+  type WebhookEventType,
+  type WebhookProvider,
 } from '../types';
 import { DEFAULT_GEMINI_BASE_URL, normalizeGeminiBaseUrl } from './aiAgent';
 import { desktopBridge } from './desktopBridge';
@@ -76,6 +83,146 @@ function normalizeHydratedAiConfig(rawAiConfig?: Partial<AiConfig>): AiConfig {
   };
 }
 
+const VALID_WEBHOOK_PROVIDERS = new Set<WebhookProvider>([
+  'feishu',
+  'wecom',
+  'dingtalk',
+  'custom',
+]);
+
+const VALID_WEBHOOK_EVENTS = new Set<WebhookEventType>([
+  'test',
+  'daily_report',
+  'breakage_alert',
+  'idle_reminder',
+]);
+
+function normalizeTimeHHMM(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim())) {
+    return value.trim();
+  }
+  return fallback;
+}
+
+function normalizeHydratedWebhookConfig(
+  raw?: Partial<WebhookConfig>
+): WebhookConfig {
+  const defaults = createDefaultWebhookConfig();
+  const merged = { ...defaults, ...(raw || {}) };
+  const provider: WebhookProvider = VALID_WEBHOOK_PROVIDERS.has(
+    merged.provider as WebhookProvider
+  )
+    ? (merged.provider as WebhookProvider)
+    : defaults.provider;
+
+  return {
+    enabled: typeof merged.enabled === 'boolean' ? merged.enabled : defaults.enabled,
+    provider,
+    webhookUrl: typeof merged.webhookUrl === 'string' ? merged.webhookUrl : '',
+    guardianName:
+      typeof merged.guardianName === 'string' && merged.guardianName.trim().length > 0
+        ? merged.guardianName.trim()
+        : defaults.guardianName,
+    notifyOnBreakage:
+      typeof merged.notifyOnBreakage === 'boolean'
+        ? merged.notifyOnBreakage
+        : defaults.notifyOnBreakage,
+    notifyDailyReport:
+      typeof merged.notifyDailyReport === 'boolean'
+        ? merged.notifyDailyReport
+        : defaults.notifyDailyReport,
+    dailyReportTime: normalizeTimeHHMM(
+      merged.dailyReportTime,
+      defaults.dailyReportTime
+    ),
+    notifyIdleReminder:
+      typeof merged.notifyIdleReminder === 'boolean'
+        ? merged.notifyIdleReminder
+        : defaults.notifyIdleReminder,
+    idleReminderTime: normalizeTimeHHMM(
+      merged.idleReminderTime,
+      defaults.idleReminderTime
+    ),
+  };
+}
+
+function normalizeHydratedWebhookLogs(raw: unknown): WebhookDeliveryLog[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is WebhookDeliveryLog => {
+      if (!entry || typeof entry !== 'object') return false;
+      const e = entry as Partial<WebhookDeliveryLog>;
+      return (
+        typeof e.id === 'string' &&
+        typeof e.timestamp === 'string' &&
+        VALID_WEBHOOK_EVENTS.has(e.eventType as WebhookEventType) &&
+        VALID_WEBHOOK_PROVIDERS.has(e.provider as WebhookProvider) &&
+        typeof e.ok === 'boolean' &&
+        typeof e.summary === 'string'
+      );
+    })
+    .slice(0, 50);
+}
+
+function normalizeHydratedDailyContract(
+  raw?: Partial<DailyContractConfig>
+): DailyContractConfig {
+  const defaults = createDefaultDailyContractConfig();
+  const merged = { ...defaults, ...(raw || {}) };
+  return {
+    enableMorningVocab:
+      typeof merged.enableMorningVocab === 'boolean'
+        ? merged.enableMorningVocab
+        : defaults.enableMorningVocab,
+    morningVocabTarget:
+      typeof merged.morningVocabTarget === 'number' &&
+      Number.isFinite(merged.morningVocabTarget)
+        ? Math.max(5, Math.min(200, Math.round(merged.morningVocabTarget)))
+        : defaults.morningVocabTarget,
+    enableEveningQuiz:
+      typeof merged.enableEveningQuiz === 'boolean'
+        ? merged.enableEveningQuiz
+        : defaults.enableEveningQuiz,
+    eveningQuizTime: normalizeTimeHHMM(
+      merged.eveningQuizTime,
+      defaults.eveningQuizTime
+    ),
+    enableMemoryRescueAlerts:
+      typeof merged.enableMemoryRescueAlerts === 'boolean'
+        ? merged.enableMemoryRescueAlerts
+        : defaults.enableMemoryRescueAlerts,
+    memoryRescueThreshold:
+      typeof merged.memoryRescueThreshold === 'number' &&
+      Number.isFinite(merged.memoryRescueThreshold)
+        ? Math.max(40, Math.min(95, Math.round(merged.memoryRescueThreshold)))
+        : defaults.memoryRescueThreshold,
+    lastMorningCompletedDate:
+      typeof merged.lastMorningCompletedDate === 'string'
+        ? merged.lastMorningCompletedDate
+        : undefined,
+    lastEveningCompletedDate:
+      typeof merged.lastEveningCompletedDate === 'string'
+        ? merged.lastEveningCompletedDate
+        : undefined,
+    lastDailyReportSentDate:
+      typeof merged.lastDailyReportSentDate === 'string'
+        ? merged.lastDailyReportSentDate
+        : undefined,
+    lastIdleReminderSentDate:
+      typeof merged.lastIdleReminderSentDate === 'string'
+        ? merged.lastIdleReminderSentDate
+        : undefined,
+    lastEveningNotifiedDate:
+      typeof merged.lastEveningNotifiedDate === 'string'
+        ? merged.lastEveningNotifiedDate
+        : undefined,
+    lastMemoryRescueNotifiedAt:
+      typeof merged.lastMemoryRescueNotifiedAt === 'string'
+        ? merged.lastMemoryRescueNotifiedAt
+        : undefined,
+  };
+}
+
 export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v3_kaoyan28';
 export const CURRENT_SCHEMA_VERSION = 3;
 
@@ -130,6 +277,9 @@ function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppS
         : [...DEFAULT_STUDY_TITLE_WHITELIST],
     },
     aiConfig: normalizeHydratedAiConfig(raw.aiConfig),
+    webhookConfig: normalizeHydratedWebhookConfig(raw.webhookConfig),
+    webhookLogs: normalizeHydratedWebhookLogs(raw.webhookLogs),
+    dailyContract: normalizeHydratedDailyContract(raw.dailyContract),
     localVaultPath:
       typeof raw.localVaultPath === 'string' && raw.localVaultPath.trim().length > 0
         ? raw.localVaultPath.trim()
@@ -227,6 +377,7 @@ function compactPayloadForQuota(state: StudyAppState): StudyAppState {
     examLockQuiz: null,
     distractionLogs: state.distractionLogs.slice(0, 30),
     breakageLogs: state.breakageLogs.slice(0, 30),
+    webhookLogs: state.webhookLogs.slice(0, 20),
     examReports: state.examReports.slice(0, 20),
     localVaultFiles: Array.isArray(state.localVaultFiles)
       ? state.localVaultFiles.slice(0, 200)

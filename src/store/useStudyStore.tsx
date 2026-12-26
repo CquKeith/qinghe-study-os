@@ -41,6 +41,7 @@ import {
   assembleMistakeDrillQuiz,
   assembleMonthlyExam,
   assembleWeeklyExam,
+  calculateRetrievability,
   isFlashcardDue,
   isNodeDue,
   reviewFlashcard,
@@ -48,6 +49,13 @@ import {
   updateFSRSState,
   updateNodeMastery,
 } from '../services/fsrs';
+import {
+  buildBreakageAlertPayload,
+  buildDailyStudyReportPayload,
+  buildIdleReminderPayload,
+  buildTestWebhookPayload,
+  deliverWebhook,
+} from '../services/webhookNotifier';
 import {
   STUDY_STAGE_META,
   applyStageCourseWeights,
@@ -83,6 +91,7 @@ import {
   type CourseCategory,
   type CourseImportInput,
   type CourseImportResult,
+  type DailyContractConfig,
   type DiscoveredModelOption,
   type DistractionLog,
   type ErrorReason,
@@ -99,6 +108,7 @@ import {
   type LocalVaultFile,
   type LocalVaultFileExt,
   type LocalVaultScanResult,
+  type MemoryRescueSummary,
   type MistakeErrorTag,
   type MistakeItem,
   type MonitorEventPayload,
@@ -118,6 +128,8 @@ import {
   type SupervisionLevel,
   type ThemeMode,
   type ToastMessage,
+  type WebhookConfig,
+  type WebhookDeliveryLog,
   type WordLookupResult,
   type WorkloadMetrics,
 } from '../types';
@@ -157,6 +169,7 @@ export interface StudyContextValue {
   isFetchingModels: boolean;
   isRunningDiagnostic: boolean;
   isIngestingPaperMistake: boolean;
+  isSendingWebhook: boolean;
   lastDiagnosticResult: AiDiagnosticResult | null;
 
   // Navigation & UI chrome state
@@ -216,6 +229,9 @@ export interface StudyContextValue {
   nextExamCourse: Course | null;
   examLock: ExamLockViewModel;
   hudPayload: HudStatePayload;
+  morningContractDone: boolean;
+  eveningContractDone: boolean;
+  memoryRescueItems: MemoryRescueSummary;
 
   // Kaoyan Profile, Stage & Onboarding actions
   setStudyStage: (stage: StudyStage) => void;
@@ -300,6 +316,19 @@ export interface StudyContextValue {
   // Settings, AI, Local Folder Vault & Persistence actions
   updateSettings: (patch: Partial<SupervisionConfig>) => void;
   updateAiConfig: (patch: Partial<AiConfig>) => void;
+  updateWebhookConfig: (patch: Partial<WebhookConfig>) => void;
+  sendTestWebhook: () => Promise<WebhookDeliveryLog>;
+  sendDailyWebhookReport: () => Promise<WebhookDeliveryLog>;
+  updateDailyContract: (patch: Partial<DailyContractConfig>) => void;
+  startMemoryRescueDrill: () => {
+    launched: 'quiz' | 'flashcards' | 'none';
+    count: number;
+  };
+  sendMemoryRescueNotificationNow: () => Promise<{
+    ok: boolean;
+    count: number;
+    message: string;
+  }>;
   testAiEngine: () => Promise<AiConnectionTestResult>;
   fetchAvailableAiModels: () => Promise<{
     ok: boolean;
@@ -357,6 +386,60 @@ const SUPERVISION_RANK: Record<SupervisionLevel, number> = {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function computeMemoryRescueSummary(
+  nodes: KnowledgeNode[],
+  flashcards: FlashcardItem[],
+  thresholdPct: number,
+  now: Date = new Date()
+): MemoryRescueSummary {
+  const clampedPct = Math.max(40, Math.min(95, Math.round(thresholdPct || 70)));
+  const threshold = clampedPct / 100;
+  let minR = 1;
+
+  const criticalNodes = nodes
+    .filter(
+      (n) =>
+        n.fsrs.reps > 0 &&
+        n.fsrs.state !== 'new' &&
+        Boolean(n.fsrs.lastReviewedAt)
+    )
+    .map((node) => ({
+      node,
+      r: calculateRetrievability(node.fsrs, now),
+    }))
+    .filter((entry) => entry.r < threshold)
+    .sort((a, b) => a.r - b.r);
+
+  const criticalCards = flashcards
+    .filter(
+      (c) =>
+        c.fsrs.reps > 0 &&
+        c.fsrs.state !== 'new' &&
+        Boolean(c.fsrs.lastReviewedAt)
+    )
+    .map((card) => ({
+      card,
+      r: calculateRetrievability(card.fsrs, now),
+    }))
+    .filter((entry) => entry.r < threshold)
+    .sort((a, b) => a.r - b.r);
+
+  for (const item of criticalNodes) {
+    if (item.r < minR) minR = item.r;
+  }
+  for (const item of criticalCards) {
+    if (item.r < minR) minR = item.r;
+  }
+
+  const totalCount = criticalNodes.length + criticalCards.length;
+  return {
+    nodes: criticalNodes.map((entry) => entry.node),
+    flashcards: criticalCards.map((entry) => entry.card),
+    totalCount,
+    lowestRetention: totalCount > 0 ? Math.round(minR * 100) : 100,
+  };
 }
 
 function patchHeatmapDay(
@@ -629,6 +712,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const [isRunningDiagnostic, setIsRunningDiagnostic] = useState(false);
   const [isIngestingPaperMistake, setIsIngestingPaperMistake] = useState(false);
+  const [isSendingWebhook, setIsSendingWebhook] = useState(false);
   const [lastDiagnosticResult, setLastDiagnosticResult] =
     useState<AiDiagnosticResult | null>(null);
   const webVaultFilesRef = useRef<Map<string, File>>(new Map());
@@ -654,6 +738,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   platformRef.current = platform;
 
   const lastDailyQuizDateRef = useRef<string | null>(null);
+  const lastEveningNotifiedDateRef = useRef<string | null>(null);
+  const lastDailyReportDateRef = useRef<string | null>(null);
+  const lastIdleReminderDateRef = useRef<string | null>(null);
+  const lastMemoryRescueNotifiedMsRef = useRef<number>(0);
   const simTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const simAppRef = useRef<{ appName: string; windowTitle: string }>({
     appName: 'Steam / Bilibili',
@@ -1036,6 +1124,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       };
 
       const tKey = formatDateKey();
+      const preEscape = stateRef.current;
+      const nextDisciplineScore = Math.max(
+        0,
+        preEscape.studentProfile.disciplineScore - penaltyPoints
+      );
+      const nextHeatmapForAlert = patchHeatmapDay(preEscape.heatmapHistory, tKey, {
+        breakages: 1,
+      });
+
       setState((prev) => ({
         ...prev,
         examLockQuiz: null,
@@ -1065,6 +1162,60 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         title: `已通过破戒应急通道解锁（自律分 -${penaltyPoints}）`,
         detail: '本次破戒已永久记入督学日志，处理完紧急事务后请立即补测！',
       });
+
+      // v2.3.0 Real-time Guardian Webhook breakage alert
+      const wh = preEscape.webhookConfig;
+      if (wh.enabled && wh.notifyOnBreakage && wh.webhookUrl.trim()) {
+        const snapshotAfterBreakage: StudyAppState = {
+          ...preEscape,
+          studentProfile: {
+            ...preEscape.studentProfile,
+            disciplineScore: nextDisciplineScore,
+          },
+          breakageLogs: [breakageEntry, ...preEscape.breakageLogs].slice(0, 50),
+          heatmapHistory: nextHeatmapForAlert,
+        };
+        const daysLeft = Math.max(
+          0,
+          daysBetween(
+            tKey,
+            snapshotAfterBreakage.studentProfile.examTargetDate || '2027-12-18'
+          )
+        );
+        const todayBreakagesCount = Math.max(
+          nextHeatmapForAlert[tKey]?.breakages ?? 1,
+          snapshotAfterBreakage.breakageLogs.filter(
+            (b) => b.timestamp.slice(0, 10) === tKey
+          ).length
+        );
+        const draft = buildBreakageAlertPayload(
+          snapshotAfterBreakage,
+          breakageEntry,
+          {
+            daysUntilExam: daysLeft,
+            todayBreakages: todayBreakagesCount,
+          }
+        );
+        void deliverWebhook(wh, 'breakage_alert', draft).then((deliveryLog) => {
+          setState((prev) => ({
+            ...prev,
+            webhookLogs: [deliveryLog, ...prev.webhookLogs].slice(0, 50),
+          }));
+          if (deliveryLog.ok) {
+            pushToast({
+              kind: 'warning',
+              title: `已向监护人「${wh.guardianName || '哥哥'}」发送破戒实时告警`,
+              detail: deliveryLog.summary,
+            });
+          } else {
+            pushToast({
+              kind: 'warning',
+              title: '破戒 Webhook 告警发送失败',
+              detail: deliveryLog.errorMessage || '请前往设置页检查 Webhook 链接与网络状态。',
+            });
+          }
+        });
+      }
     },
     [pushToast]
   );
@@ -1167,6 +1318,201 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     const timer = setInterval(checkDailyQuiz, 30000);
     return () => clearInterval(timer);
   }, [isHydrated, isMonitoring, state.supervision.enableDailyAutoQuiz, triggerExamLock]);
+
+  // Periodic scheduler for Daily Contracts, FSRS Memory Rescue alerts, Daily Webhook Report & Idle Reminder
+  useEffect(() => {
+    if (!isHydrated) return;
+
+    const MEMORY_RESCUE_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+
+    const runScheduledChecks = () => {
+      const current = stateRef.current;
+      if (!current.onboardingCompleted) return;
+
+      const now = new Date();
+      const tKey = formatDateKey(now);
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const hhmm = `${hh}:${mm}`;
+      const contract = current.dailyContract;
+      const wh = current.webhookConfig;
+      const daysLeft = Math.max(
+        0,
+        daysBetween(tKey, current.studentProfile.examTargetDate || '2027-12-18')
+      );
+
+      const morningDone =
+        contract.lastMorningCompletedDate === tKey ||
+        current.vocabReviewedToday >= Math.max(1, contract.morningVocabTarget || 15);
+      const eveningDone =
+        contract.lastEveningCompletedDate === tKey ||
+        (current.heatmapHistory[tKey]?.quizzesDone ?? 0) > 0 ||
+        current.examReports.some((r) => r.date === tKey);
+
+      // 1) Evening Quiz Contract desktop notification (at most once per day)
+      if (
+        contract.enableEveningQuiz &&
+        !eveningDone &&
+        contract.lastEveningNotifiedDate !== tKey &&
+        lastEveningNotifiedDateRef.current !== tKey &&
+        hhmm >= (contract.eveningQuizTime || '21:00')
+      ) {
+        lastEveningNotifiedDateRef.current = tKey;
+        setState((prev) => ({
+          ...prev,
+          dailyContract: {
+            ...prev.dailyContract,
+            lastEveningNotifiedDate: tKey,
+          },
+        }));
+        void desktopBridge
+          .showDesktopNotification({
+            title: '青禾学律 · 晚间复盘随堂考契约',
+            body: `已到 ${contract.eveningQuizTime || '21:00'} 晚测时段，完成 1 轮随堂检验即可点亮今日晚测契约！`,
+            tag: 'qinghe-evening-contract',
+          })
+          .catch(() => undefined);
+        pushToast({
+          kind: 'info',
+          title: '晚间复盘随堂考时间到',
+          detail: '完成今日随堂测验即可点亮晚测契约并刷新 FSRS 记忆稳定度。',
+        });
+      }
+
+      // 2) FSRS Memory Rescue periodic desktop alert (at most once per 4 hours)
+      if (contract.enableMemoryRescueAlerts) {
+        const lastNotifiedMs = Math.max(
+          lastMemoryRescueNotifiedMsRef.current,
+          contract.lastMemoryRescueNotifiedAt
+            ? new Date(contract.lastMemoryRescueNotifiedAt).getTime() || 0
+            : 0
+        );
+        if (now.getTime() - lastNotifiedMs >= MEMORY_RESCUE_COOLDOWN_MS) {
+          const rescue = computeMemoryRescueSummary(
+            current.nodes,
+            current.flashcards,
+            contract.memoryRescueThreshold,
+            now
+          );
+          if (rescue.totalCount > 0) {
+            const notifiedIso = now.toISOString();
+            lastMemoryRescueNotifiedMsRef.current = now.getTime();
+            setState((prev) => ({
+              ...prev,
+              dailyContract: {
+                ...prev.dailyContract,
+                lastMemoryRescueNotifiedAt: notifiedIso,
+              },
+            }));
+            void desktopBridge
+              .showDesktopNotification({
+                title: '青禾学律 · FSRS 记忆临界抢救提醒',
+                body: `当前有 ${rescue.totalCount} 项已学内容保持率低于 ${contract.memoryRescueThreshold}%（最低 ${rescue.lowestRetention}%），建议立即进行 3 分钟抢救！`,
+                tag: 'qinghe-memory-rescue',
+              })
+              .catch(() => undefined);
+          }
+        }
+      }
+
+      // 3) Daily Guardian Webhook study report (at most once per day)
+      if (
+        wh.enabled &&
+        wh.notifyDailyReport &&
+        wh.webhookUrl.trim() &&
+        contract.lastDailyReportSentDate !== tKey &&
+        lastDailyReportDateRef.current !== tKey &&
+        hhmm >= (wh.dailyReportTime || '22:30')
+      ) {
+        lastDailyReportDateRef.current = tKey;
+        setState((prev) => ({
+          ...prev,
+          dailyContract: {
+            ...prev.dailyContract,
+            lastDailyReportSentDate: tKey,
+          },
+        }));
+        const rescue = computeMemoryRescueSummary(
+          current.nodes,
+          current.flashcards,
+          contract.memoryRescueThreshold,
+          now
+        );
+        const draft = buildDailyStudyReportPayload(current, {
+          todayKey: tKey,
+          daysUntilExam: daysLeft,
+          morningContractDone: morningDone,
+          eveningContractDone: eveningDone,
+          memoryRescueCount: rescue.totalCount,
+          lowestRetentionPct: rescue.lowestRetention,
+        });
+        void deliverWebhook(wh, 'daily_report', draft).then((deliveryLog) => {
+          setState((prev) => ({
+            ...prev,
+            webhookLogs: [deliveryLog, ...prev.webhookLogs].slice(0, 50),
+          }));
+          if (deliveryLog.ok) {
+            pushToast({
+              kind: 'success',
+              title: `每晚学习战报已自动推送给「${wh.guardianName || '哥哥'}」`,
+              detail: deliveryLog.summary,
+            });
+          }
+        });
+      }
+
+      // 4) Evening idle reminder Webhook when student hasn't checked in (at most once per day)
+      if (
+        wh.enabled &&
+        wh.notifyIdleReminder &&
+        wh.webhookUrl.trim() &&
+        contract.lastIdleReminderSentDate !== tKey &&
+        lastIdleReminderDateRef.current !== tKey &&
+        hhmm >= (wh.idleReminderTime || '22:00')
+      ) {
+        const todayStat = current.dailyStats.find((d) => d.date === tKey);
+        const todayHeat = current.heatmapHistory[tKey];
+        const focusMinutes = Math.max(
+          todayStat?.focusMinutes ?? 0,
+          todayHeat?.focusMinutes ?? 0
+        );
+        const tasksCompletedToday = current.tasks.filter(
+          (t) => t.date === tKey && t.status === 'completed'
+        ).length;
+        const isIdleToday =
+          focusMinutes < 15 &&
+          tasksCompletedToday === 0 &&
+          !morningDone &&
+          !eveningDone;
+
+        if (isIdleToday) {
+          lastIdleReminderDateRef.current = tKey;
+          setState((prev) => ({
+            ...prev,
+            dailyContract: {
+              ...prev.dailyContract,
+              lastIdleReminderSentDate: tKey,
+            },
+          }));
+          const draft = buildIdleReminderPayload(current, {
+            todayKey: tKey,
+            daysUntilExam: daysLeft,
+            morningContractDone: morningDone,
+            eveningContractDone: eveningDone,
+          });
+          void deliverWebhook(wh, 'idle_reminder', draft).then((deliveryLog) => {
+            setState((prev) => ({
+              ...prev,
+              webhookLogs: [deliveryLog, ...prev.webhookLogs].slice(0, 50),
+            }));
+          });
+        }
+      }
+    };
+
+    const timer = setInterval(runScheduledChecks, 30000);
+    return () => clearInterval(timer);
+  }, [isHydrated, pushToast]);
 
   // 1-second focus timer tick
   useEffect(() => {
@@ -1355,6 +1701,42 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       session: state.examLockQuiz,
     }),
     [state.focus, state.supervision.passThreshold, state.examLockQuiz]
+  );
+
+  const morningContractDone = useMemo(() => {
+    const target = Math.max(1, state.dailyContract.morningVocabTarget || 15);
+    return (
+      state.dailyContract.lastMorningCompletedDate === todayKey ||
+      state.vocabReviewedToday >= target
+    );
+  }, [
+    state.dailyContract.lastMorningCompletedDate,
+    state.dailyContract.morningVocabTarget,
+    state.vocabReviewedToday,
+    todayKey,
+  ]);
+
+  const eveningContractDone = useMemo(() => {
+    return (
+      state.dailyContract.lastEveningCompletedDate === todayKey ||
+      (state.heatmapHistory[todayKey]?.quizzesDone ?? 0) > 0 ||
+      state.examReports.some((r) => r.date === todayKey)
+    );
+  }, [
+    state.dailyContract.lastEveningCompletedDate,
+    state.heatmapHistory,
+    state.examReports,
+    todayKey,
+  ]);
+
+  const memoryRescueItems = useMemo<MemoryRescueSummary>(
+    () =>
+      computeMemoryRescueSummary(
+        state.nodes,
+        state.flashcards,
+        state.dailyContract.memoryRescueThreshold
+      ),
+    [state.nodes, state.flashcards, state.dailyContract.memoryRescueThreshold]
   );
 
   const hudPayload: HudStatePayload = useMemo(() => {
@@ -2720,6 +3102,13 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
             tasks: nextTasks,
             dailyStats: nextStats,
             heatmapHistory: nextHeatmap,
+            dailyContract:
+              prev.dailyContract.lastEveningCompletedDate === tKey
+                ? prev.dailyContract
+                : {
+                    ...prev.dailyContract,
+                    lastEveningCompletedDate: tKey,
+                  },
             examReports: generatedReport
               ? [generatedReport, ...prev.examReports].slice(0, 30)
               : prev.examReports,
@@ -2942,6 +3331,299 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       setLastDiagnosticResult(null);
     }
   }, []);
+
+  // ============================================================================
+  // v2.3.0 Guardian Webhook, Daily Contracts & FSRS Memory Rescue Actions
+  // ============================================================================
+
+  const updateWebhookConfig = useCallback((patch: Partial<WebhookConfig>) => {
+    setState((prev) => ({
+      ...prev,
+      webhookConfig: {
+        ...prev.webhookConfig,
+        ...patch,
+      },
+    }));
+  }, []);
+
+  const sendTestWebhook = useCallback(async (): Promise<WebhookDeliveryLog> => {
+    const current = stateRef.current;
+    const tKey = formatDateKey();
+    const daysLeft = Math.max(
+      0,
+      daysBetween(tKey, current.studentProfile.examTargetDate || '2027-12-18')
+    );
+    const rescue = computeMemoryRescueSummary(
+      current.nodes,
+      current.flashcards,
+      current.dailyContract.memoryRescueThreshold
+    );
+
+    setIsSendingWebhook(true);
+    try {
+      const draft = buildTestWebhookPayload(current, {
+        daysUntilExam: daysLeft,
+        memoryRescueCount: rescue.totalCount,
+        lowestRetentionPct: rescue.lowestRetention,
+      });
+      const log = await deliverWebhook(current.webhookConfig, 'test', draft);
+      setState((prev) => ({
+        ...prev,
+        webhookLogs: [log, ...prev.webhookLogs].slice(0, 50),
+      }));
+      pushToast({
+        kind: log.ok ? 'success' : 'warning',
+        title: log.ok ? '远程督学测试战报发送成功' : '测试战报发送未通过',
+        detail: log.ok
+          ? log.summary
+          : log.errorMessage || '请检查 Webhook 链接、机器人关键词/签名配置或网络连接。',
+      });
+      return log;
+    } finally {
+      setIsSendingWebhook(false);
+    }
+  }, [pushToast]);
+
+  const sendDailyWebhookReport = useCallback(async (): Promise<WebhookDeliveryLog> => {
+    const current = stateRef.current;
+    const tKey = formatDateKey();
+    const daysLeft = Math.max(
+      0,
+      daysBetween(tKey, current.studentProfile.examTargetDate || '2027-12-18')
+    );
+    const morningTarget = Math.max(1, current.dailyContract.morningVocabTarget || 15);
+    const morningDone =
+      current.dailyContract.lastMorningCompletedDate === tKey ||
+      current.vocabReviewedToday >= morningTarget;
+    const eveningDone =
+      current.dailyContract.lastEveningCompletedDate === tKey ||
+      (current.heatmapHistory[tKey]?.quizzesDone ?? 0) > 0 ||
+      current.examReports.some((r) => r.date === tKey);
+    const rescue = computeMemoryRescueSummary(
+      current.nodes,
+      current.flashcards,
+      current.dailyContract.memoryRescueThreshold
+    );
+
+    setIsSendingWebhook(true);
+    try {
+      const draft = buildDailyStudyReportPayload(current, {
+        todayKey: tKey,
+        daysUntilExam: daysLeft,
+        morningContractDone: morningDone,
+        eveningContractDone: eveningDone,
+        memoryRescueCount: rescue.totalCount,
+        lowestRetentionPct: rescue.lowestRetention,
+      });
+      const log = await deliverWebhook(current.webhookConfig, 'daily_report', draft);
+      if (log.ok) {
+        lastDailyReportDateRef.current = tKey;
+      }
+      setState((prev) => ({
+        ...prev,
+        webhookLogs: [log, ...prev.webhookLogs].slice(0, 50),
+        dailyContract: log.ok
+          ? {
+              ...prev.dailyContract,
+              lastDailyReportSentDate: tKey,
+            }
+          : prev.dailyContract,
+      }));
+      pushToast({
+        kind: log.ok ? 'success' : 'warning',
+        title: log.ok
+          ? `今日学习战报已推送给「${current.webhookConfig.guardianName || '哥哥'}」`
+          : '今日学习战报推送失败',
+        detail: log.ok
+          ? log.summary
+          : log.errorMessage || '请检查 Webhook 地址和网络状态后重试。',
+      });
+      return log;
+    } finally {
+      setIsSendingWebhook(false);
+    }
+  }, [pushToast]);
+
+  const updateDailyContract = useCallback((patch: Partial<DailyContractConfig>) => {
+    setState((prev) => {
+      const nextTarget =
+        typeof patch.morningVocabTarget === 'number' &&
+        Number.isFinite(patch.morningVocabTarget)
+          ? Math.max(5, Math.min(200, Math.round(patch.morningVocabTarget)))
+          : prev.dailyContract.morningVocabTarget;
+      const nextThreshold =
+        typeof patch.memoryRescueThreshold === 'number' &&
+        Number.isFinite(patch.memoryRescueThreshold)
+          ? Math.max(40, Math.min(95, Math.round(patch.memoryRescueThreshold)))
+          : prev.dailyContract.memoryRescueThreshold;
+
+      return {
+        ...prev,
+        dailyContract: {
+          ...prev.dailyContract,
+          ...patch,
+          morningVocabTarget: nextTarget,
+          memoryRescueThreshold: nextThreshold,
+        },
+      };
+    });
+  }, []);
+
+  const startMemoryRescueDrill = useCallback((): {
+    launched: 'quiz' | 'flashcards' | 'none';
+    count: number;
+  } => {
+    const current = stateRef.current;
+    const thresholdPct = current.dailyContract.memoryRescueThreshold || 70;
+    const rescue = computeMemoryRescueSummary(
+      current.nodes,
+      current.flashcards,
+      thresholdPct
+    );
+
+    if (rescue.nodes.length > 0) {
+      const nodeOrder = new Map(rescue.nodes.map((n, idx) => [n.id, idx]));
+      const rescueCourseIds = new Set(rescue.nodes.map((n) => n.courseId));
+
+      const directQuestions = current.questions
+        .filter((q) => nodeOrder.has(q.nodeId))
+        .sort((a, b) => {
+          const idxDiff = (nodeOrder.get(a.nodeId) ?? 99) - (nodeOrder.get(b.nodeId) ?? 99);
+          if (idxDiff !== 0) return idxDiff;
+          const aObj = a.type === 'single' || a.type === 'multi' ? 0 : 1;
+          const bObj = b.type === 'single' || b.type === 'multi' ? 0 : 1;
+          return aObj - bObj;
+        });
+
+      const selected: Question[] = [];
+      const seen = new Set<string>();
+      for (const q of directQuestions) {
+        if (seen.has(q.id)) continue;
+        seen.add(q.id);
+        selected.push(q);
+        if (selected.length >= 4) break;
+      }
+
+      if (selected.length < 3) {
+        const courseFallback = current.questions.filter(
+          (q) => rescueCourseIds.has(q.courseId) && !seen.has(q.id)
+        );
+        for (const q of courseFallback) {
+          seen.add(q.id);
+          selected.push(q);
+          if (selected.length >= 3) break;
+        }
+      }
+
+      if (selected.length > 0) {
+        const session: QuizSession = {
+          id: makeId('quiz-rescue'),
+          mode: 'mistake_drill',
+          title: `FSRS 遗忘临界 3 分钟抢救测（${selected.length} 题）`,
+          courseId: selected[0]?.courseId,
+          nodeIds: Array.from(new Set(selected.map((q) => q.nodeId))),
+          questions: selected,
+          answers: {},
+          passThreshold: current.supervision.passThreshold,
+          startedAt: new Date().toISOString(),
+          status: 'in_progress',
+          triggerReason: `抢救 ${rescue.nodes.length} 个保持率低于 ${thresholdPct}% 的临界遗忘知识点（最低 ${rescue.lowestRetention}%）`,
+        };
+        setState((prev) => ({
+          ...prev,
+          activeQuiz: session,
+        }));
+        setExamSubTab('after_class');
+        setActiveRoute('exam');
+        pushToast({
+          kind: 'warning',
+          title: `已启动 FSRS 3 分钟记忆抢救测（${selected.length} 题）`,
+          detail:
+            rescue.flashcards.length > 0
+              ? `锁定 ${rescue.nodes.length} 个临界遗忘知识点（最低 ${rescue.lowestRetention}%），另有 ${rescue.flashcards.length} 张闪卡待抢救。`
+              : `锁定 ${rescue.nodes.length} 个保持率低于 ${thresholdPct}% 的核心知识点，完成即可拉回记忆曲线。`,
+        });
+        return { launched: 'quiz', count: rescue.totalCount };
+      }
+    }
+
+    if (rescue.flashcards.length > 0) {
+      setActiveRoute('flashcards');
+      pushToast({
+        kind: 'warning',
+        title: `已直达 FSRS 闪卡抢救队列（${rescue.flashcards.length} 张）`,
+        detail: `最低保持率 ${rescue.lowestRetention}%，立即过一遍这些临界遗忘词卡即可重建稳定度！`,
+      });
+      return { launched: 'flashcards', count: rescue.flashcards.length };
+    }
+
+    pushToast({
+      kind: 'success',
+      title: 'FSRS 记忆曲线状态健康',
+      detail: `当前所有已学知识点与闪卡保持率均 ≥ ${thresholdPct}%，无需紧急抢救。`,
+    });
+    return { launched: 'none', count: 0 };
+  }, [pushToast, setActiveRoute]);
+
+  const sendMemoryRescueNotificationNow = useCallback(async (): Promise<{
+    ok: boolean;
+    count: number;
+    message: string;
+  }> => {
+    const current = stateRef.current;
+    const thresholdPct = current.dailyContract.memoryRescueThreshold || 70;
+    const rescue = computeMemoryRescueSummary(
+      current.nodes,
+      current.flashcards,
+      thresholdPct
+    );
+    const now = new Date();
+    const notifiedIso = now.toISOString();
+
+    const payload =
+      rescue.totalCount > 0
+        ? {
+            title: '青禾学律 · FSRS 记忆临界抢救提醒',
+            body: `当前有 ${rescue.totalCount} 项已学内容保持率低于 ${thresholdPct}%（${rescue.nodes.length} 个知识点、${rescue.flashcards.length} 张闪卡，最低 ${rescue.lowestRetention}%），建议立即进行 3 分钟抢救！`,
+            tag: 'qinghe-memory-rescue',
+          }
+        : {
+            title: '青禾学律 · FSRS 记忆曲线巡检',
+            body: `所有已学知识点与闪卡保持率均维持在 ${thresholdPct}% 以上，记忆状态健康，继续保持 28 考研节奏！`,
+            tag: 'qinghe-memory-rescue',
+          };
+
+    let ok = false;
+    try {
+      const res = await desktopBridge.showDesktopNotification(payload);
+      ok = Boolean(res?.ok);
+    } catch {
+      ok = false;
+    }
+
+    lastMemoryRescueNotifiedMsRef.current = now.getTime();
+    setState((prev) => ({
+      ...prev,
+      dailyContract: {
+        ...prev.dailyContract,
+        lastMemoryRescueNotifiedAt: notifiedIso,
+      },
+    }));
+
+    const message = ok
+      ? rescue.totalCount > 0
+        ? `已推送原生系统提醒：${rescue.totalCount} 项待抢救（最低保持率 ${rescue.lowestRetention}%）。`
+        : '已推送原生系统记忆巡检通知：当前记忆曲线健康。'
+      : '系统通知通道未授权或当前环境不支持原生弹窗，已在应用内同步提示。';
+
+    pushToast({
+      kind: ok ? 'success' : 'info',
+      title: ok ? '遗忘抢救桌面提醒已发送' : '遗忘抢救提醒（应用内回退）',
+      detail: ok ? payload.body : message,
+    });
+
+    return { ok, count: rescue.totalCount, message };
+  }, [pushToast]);
 
   const testAiEngine = useCallback(async (): Promise<AiConnectionTestResult> => {
     const res = await testAiConnection(stateRef.current.aiConfig);
@@ -3782,21 +4464,47 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const reviewFlashcardCard = useCallback(
     (cardId: string, rating: FSRSRating): FlashcardItem | null => {
-      const target = stateRef.current.flashcards.find((c) => c.id === cardId);
+      const current = stateRef.current;
+      const target = current.flashcards.find((c) => c.id === cardId);
       if (!target) return null;
       const updatedCard = reviewFlashcard(target, rating);
       const tKey = formatDateKey();
+      const morningTarget = Math.max(1, current.dailyContract.morningVocabTarget || 15);
+      const nextVocabCount = current.vocabReviewedToday + 1;
+      const justCompletedMorning =
+        current.dailyContract.lastMorningCompletedDate !== tKey &&
+        nextVocabCount >= morningTarget;
 
-      setState((prev) => ({
-        ...prev,
-        flashcards: prev.flashcards.map((c) => (c.id === cardId ? updatedCard : c)),
-        vocabReviewedToday: prev.vocabReviewedToday + 1,
-        heatmapHistory: patchHeatmapDay(prev.heatmapHistory, tKey, { vocabDone: 1 }),
-      }));
+      setState((prev) => {
+        const updatedCount = prev.vocabReviewedToday + 1;
+        const reachedMorning =
+          updatedCount >= Math.max(1, prev.dailyContract.morningVocabTarget || 15);
+        return {
+          ...prev,
+          flashcards: prev.flashcards.map((c) => (c.id === cardId ? updatedCard : c)),
+          vocabReviewedToday: updatedCount,
+          heatmapHistory: patchHeatmapDay(prev.heatmapHistory, tKey, { vocabDone: 1 }),
+          dailyContract:
+            reachedMorning && prev.dailyContract.lastMorningCompletedDate !== tKey
+              ? {
+                  ...prev.dailyContract,
+                  lastMorningCompletedDate: tKey,
+                }
+              : prev.dailyContract,
+        };
+      });
+
+      if (justCompletedMorning && current.dailyContract.enableMorningVocab) {
+        pushToast({
+          kind: 'success',
+          title: '早读背词契约已达成！',
+          detail: `今日已完成 ${nextVocabCount} 张 FSRS 闪卡复习（目标 ${morningTarget} 词），状态已点亮。`,
+        });
+      }
 
       return updatedCard;
     },
-    []
+    [pushToast]
   );
 
   const addCustomFlashcard = useCallback(
@@ -3890,6 +4598,13 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
               : n
           ),
           heatmapHistory: patchHeatmapDay(prev.heatmapHistory, tKey, { quizzesDone: 1 }),
+          dailyContract:
+            prev.dailyContract.lastEveningCompletedDate === tKey
+              ? prev.dailyContract
+              : {
+                  ...prev.dailyContract,
+                  lastEveningCompletedDate: tKey,
+                },
           aiConfig: applyAiAttributionToConfig(prev.aiConfig, result.attribution),
           lastAiAttribution: result.attribution ?? prev.lastAiAttribution,
         }));
@@ -3984,6 +4699,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isFetchingModels,
       isRunningDiagnostic,
       isIngestingPaperMistake,
+      isSendingWebhook,
       lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
@@ -4027,6 +4743,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       nextExamCourse,
       examLock,
       hudPayload,
+      morningContractDone,
+      eveningContractDone,
+      memoryRescueItems,
       setStudyStage,
       updateStudentProfile,
       completeOnboarding,
@@ -4072,6 +4791,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       saveWordLookupToFlashcards,
       updateSettings,
       updateAiConfig,
+      updateWebhookConfig,
+      sendTestWebhook,
+      sendDailyWebhookReport,
+      updateDailyContract,
+      startMemoryRescueDrill,
+      sendMemoryRescueNotificationNow,
       testAiEngine,
       fetchAvailableAiModels,
       runAiDiagnostic,
@@ -4102,6 +4827,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isFetchingModels,
       isRunningDiagnostic,
       isIngestingPaperMistake,
+      isSendingWebhook,
       lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
@@ -4137,6 +4863,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       nextExamCourse,
       examLock,
       hudPayload,
+      morningContractDone,
+      eveningContractDone,
+      memoryRescueItems,
       setStudyStage,
       updateStudentProfile,
       completeOnboarding,
@@ -4181,6 +4910,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       saveWordLookupToFlashcards,
       updateSettings,
       updateAiConfig,
+      updateWebhookConfig,
+      sendTestWebhook,
+      sendDailyWebhookReport,
+      updateDailyContract,
+      startMemoryRescueDrill,
+      sendMemoryRescueNotificationNow,
       testAiEngine,
       fetchAvailableAiModels,
       runAiDiagnostic,

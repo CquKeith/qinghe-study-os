@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import type {
   DesktopBridgeAPI,
+  DesktopNotificationPayload,
   EnforceFocusAction,
   ExamLockPayload,
   HudStatePayload,
@@ -103,6 +104,15 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   openPathInExplorer: (targetPath: string) =>
     ipcRenderer.invoke('vault:open-explorer', targetPath),
+
+  sendWebhookRequest: (
+    url: string,
+    body: unknown,
+    headers?: Record<string, string>
+  ) => ipcRenderer.invoke('webhook:send', url, body, headers),
+
+  showDesktopNotification: (payload: DesktopNotificationPayload) =>
+    ipcRenderer.invoke('notify:show', payload),
 };
 
 contextBridge.exposeInMainWorld('qingheDesktop', desktopBridgeApi);

@@ -1,6 +1,7 @@
 import type {
   ActiveWindowInfo,
   DesktopBridgeAPI,
+  DesktopNotificationPayload,
   EnforceFocusAction,
   ExamLockPayload,
   GeminiCliResult,
@@ -447,6 +448,261 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
       message:
         '浏览器模式不支持直接唤起本地文件管理器，请在桌面版客户端中使用此功能。',
     }),
+
+    sendWebhookRequest: async (
+      url: string,
+      body: unknown,
+      headers?: Record<string, string>
+    ): Promise<{ ok: boolean; status?: number; message: string }> => {
+      const cleanUrl = String(url ?? '').trim();
+      if (!/^https?:\/\//i.test(cleanUrl)) {
+        return {
+          ok: false,
+          message: 'Webhook URL 必须以 https:// 或 http:// 开头。',
+        };
+      }
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(cleanUrl);
+        if (
+          (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') ||
+          !parsedUrl.hostname
+        ) {
+          return {
+            ok: false,
+            message: 'Webhook URL 格式不合法，请检查完整地址。',
+          };
+        }
+      } catch {
+        return {
+          ok: false,
+          message: 'Webhook URL 格式不合法，请检查完整地址。',
+        };
+      }
+
+      const fetchFn =
+        typeof window !== 'undefined' && typeof window.fetch === 'function'
+          ? window.fetch.bind(window)
+          : typeof fetch === 'function'
+            ? fetch
+            : null;
+      if (!fetchFn) {
+        return {
+          ok: false,
+          message:
+            '当前浏览器环境不支持 fetch，请使用青禾学律桌面端（.exe / macOS）发送 Webhook。',
+        };
+      }
+
+      let serializedBody: string;
+      try {
+        serializedBody =
+          typeof body === 'string' ? body : JSON.stringify(body ?? {});
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        return {
+          ok: false,
+          message: `Webhook 请求体序列化失败：${detail}`,
+        };
+      }
+
+      const requestHeaders: Record<string, string> = {
+        'Content-Type': 'application/json; charset=utf-8',
+      };
+      if (headers && typeof headers === 'object') {
+        for (const [rawKey, rawVal] of Object.entries(headers)) {
+          const key = String(rawKey ?? '').trim();
+          if (!key || /[\r\n\0]/.test(key) || typeof rawVal !== 'string') {
+            continue;
+          }
+          if (key.toLowerCase() === 'content-type') {
+            delete requestHeaders['Content-Type'];
+          }
+          requestHeaders[key] = rawVal.replace(/[\r\n\0]/g, '').trim();
+        }
+      }
+
+      const controller =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutTimer = controller
+        ? setTimeout(() => controller.abort(), 10_000)
+        : null;
+
+      try {
+        const response = await fetchFn(parsedUrl.toString(), {
+          method: 'POST',
+          headers: requestHeaders,
+          body: serializedBody,
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+
+        const rawText = await response.text().catch(() => '');
+        let parsed: Record<string, unknown> | null = null;
+        try {
+          const trimmed = rawText.trim();
+          if (trimmed.startsWith('{')) {
+            const candidate: unknown = JSON.parse(trimmed);
+            if (
+              candidate &&
+              typeof candidate === 'object' &&
+              !Array.isArray(candidate)
+            ) {
+              parsed = candidate as Record<string, unknown>;
+            }
+          }
+        } catch {
+          parsed = null;
+        }
+
+        const extractDetail = (): string => {
+          if (parsed) {
+            for (const item of [
+              parsed.msg,
+              parsed.errmsg,
+              parsed.StatusMessage,
+              parsed.message,
+              parsed.error,
+            ]) {
+              if (typeof item === 'string' && item.trim()) {
+                return item.trim();
+              }
+            }
+          }
+          return rawText.trim().replace(/\s+/g, ' ').slice(0, 180) || '未知响应错误';
+        };
+
+        if (!response.ok) {
+          return {
+            ok: false,
+            status: response.status,
+            message: `HTTP ${response.status} ${response.statusText || ''}：${extractDetail()}`.trim(),
+          };
+        }
+
+        if (parsed) {
+          const getNonZero = (val: unknown): number | null => {
+            if (typeof val === 'number' && Number.isFinite(val) && val !== 0) {
+              return val;
+            }
+            if (typeof val === 'string' && /^-?\d+$/.test(val.trim())) {
+              const num = Number(val.trim());
+              if (Number.isFinite(num) && num !== 0) return num;
+            }
+            return null;
+          };
+
+          const feishuCode = getNonZero(parsed.code);
+          if (feishuCode !== null) {
+            return {
+              ok: false,
+              status: response.status,
+              message: `飞书/Webhook 返回错误（code=${feishuCode}）：${extractDetail()}`,
+            };
+          }
+
+          const feishuLegacyCode = getNonZero(parsed.StatusCode);
+          if (feishuLegacyCode !== null) {
+            return {
+              ok: false,
+              status: response.status,
+              message: `飞书 Webhook 返回错误（StatusCode=${feishuLegacyCode}）：${extractDetail()}`,
+            };
+          }
+
+          const botErrCode = getNonZero(parsed.errcode);
+          if (botErrCode !== null) {
+            return {
+              ok: false,
+              status: response.status,
+              message: `企业微信/钉钉 Webhook 返回错误（errcode=${botErrCode}）：${extractDetail()}`,
+            };
+          }
+
+          if (parsed.ok === false) {
+            return {
+              ok: false,
+              status: response.status,
+              message: `Webhook 接收端拒绝请求：${extractDetail()}`,
+            };
+          }
+        }
+
+        return {
+          ok: true,
+          status: response.status,
+          message: `推送成功（HTTP ${response.status}）`,
+        };
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          return {
+            ok: false,
+            message:
+              'Webhook 请求超时（超过 10 秒），请检查网络连接或 Webhook 地址。',
+          };
+        }
+        const detail = error instanceof Error ? error.message : String(error);
+        const likelyCors =
+          error instanceof TypeError ||
+          /failed to fetch|load failed|networkerror|cors/i.test(detail);
+        return {
+          ok: false,
+          message: likelyCors
+            ? `浏览器预览模式可能被跨域策略（CORS）拦截，无法直连飞书 / 企业微信 / 钉钉 Webhook。请改用青禾学律桌面端（.exe / macOS）通过原生无跨域通道发送，或配置支持 CORS 的中转地址。（${detail}）`
+            : `Webhook 发送失败（浏览器模式）：${detail}。建议在桌面端使用原生无跨域通道重试。`,
+        };
+      } finally {
+        if (timeoutTimer) {
+          clearTimeout(timeoutTimer);
+        }
+      }
+    },
+
+    showDesktopNotification: async (
+      payload: DesktopNotificationPayload
+    ): Promise<{ ok: boolean }> => {
+      if (
+        typeof window === 'undefined' ||
+        typeof Notification === 'undefined'
+      ) {
+        return { ok: false };
+      }
+      try {
+        const title =
+          String(payload?.title ?? '').trim() || '青禾学律 · 督学提醒';
+        const body = String(payload?.body ?? '').trim();
+        const tag =
+          typeof payload?.tag === 'string' && payload.tag.trim()
+            ? payload.tag.trim()
+            : undefined;
+
+        let permission = Notification.permission;
+        if (
+          permission === 'default' &&
+          typeof Notification.requestPermission === 'function'
+        ) {
+          permission = await Notification.requestPermission();
+        }
+        if (permission !== 'granted') {
+          return { ok: false };
+        }
+
+        const notification = new Notification(title, {
+          body,
+          ...(tag ? { tag } : {}),
+        });
+        notification.onclick = () => {
+          try {
+            window.focus();
+          } catch {
+            // Ignore focus error in browser
+          }
+        };
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    },
   };
 }
 
@@ -582,6 +838,18 @@ export const desktopBridge: DesktopBridgeAPI = {
     typeof window.qingheDesktop!.openPathInExplorer === 'function'
       ? window.qingheDesktop!.openPathInExplorer(targetPath)
       : fallbackBridge.openPathInExplorer(targetPath),
+
+  sendWebhookRequest: (url, body, headers) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.sendWebhookRequest === 'function'
+      ? window.qingheDesktop!.sendWebhookRequest(url, body, headers)
+      : fallbackBridge.sendWebhookRequest(url, body, headers),
+
+  showDesktopNotification: (payload) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.showDesktopNotification === 'function'
+      ? window.qingheDesktop!.showDesktopNotification(payload)
+      : fallbackBridge.showDesktopNotification(payload),
 };
 
 export default desktopBridge;

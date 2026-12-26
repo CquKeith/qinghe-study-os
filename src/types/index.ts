@@ -606,6 +606,69 @@ export interface HeatmapDayEntry {
   breakages: number;
 }
 
+// ============================================================================
+// v2.3.0 Social Supervision Webhook, Daily Contracts & FSRS Memory Rescue
+// ============================================================================
+
+export type WebhookProvider = 'feishu' | 'wecom' | 'dingtalk' | 'custom';
+
+export type WebhookEventType =
+  | 'test'
+  | 'daily_report'
+  | 'breakage_alert'
+  | 'idle_reminder';
+
+export interface WebhookConfig {
+  enabled: boolean;
+  provider: WebhookProvider;
+  webhookUrl: string;
+  guardianName: string;
+  notifyOnBreakage: boolean;
+  notifyDailyReport: boolean;
+  dailyReportTime: string;
+  notifyIdleReminder: boolean;
+  idleReminderTime: string;
+}
+
+export interface WebhookDeliveryLog {
+  id: string;
+  timestamp: string;
+  eventType: WebhookEventType;
+  provider: WebhookProvider;
+  ok: boolean;
+  status?: number;
+  summary: string;
+  errorMessage?: string;
+}
+
+export interface DailyContractConfig {
+  enableMorningVocab: boolean;
+  morningVocabTarget: number;
+  enableEveningQuiz: boolean;
+  eveningQuizTime: string;
+  enableMemoryRescueAlerts: boolean;
+  memoryRescueThreshold: number;
+  lastMorningCompletedDate?: string;
+  lastEveningCompletedDate?: string;
+  lastDailyReportSentDate?: string;
+  lastIdleReminderSentDate?: string;
+  lastEveningNotifiedDate?: string;
+  lastMemoryRescueNotifiedAt?: string;
+}
+
+export interface MemoryRescueSummary {
+  nodes: KnowledgeNode[];
+  flashcards: FlashcardItem[];
+  totalCount: number;
+  lowestRetention: number;
+}
+
+export interface DesktopNotificationPayload {
+  title: string;
+  body: string;
+  tag?: string;
+}
+
 export interface StudyAppState {
   version: number;
   onboardingCompleted: boolean;
@@ -632,6 +695,9 @@ export interface StudyAppState {
   ambientVolume: number;
   supervision: SupervisionConfig;
   aiConfig: AiConfig;
+  webhookConfig: WebhookConfig;
+  webhookLogs: WebhookDeliveryLog[];
+  dailyContract: DailyContractConfig;
   focus: FocusSessionState;
   activeQuiz: QuizSession | null;
   examLockQuiz: QuizSession | null;
@@ -758,6 +824,14 @@ export interface DesktopBridgeAPI {
   openPathInExplorer: (
     targetPath: string
   ) => Promise<{ ok: boolean; message?: string }>;
+  sendWebhookRequest: (
+    url: string,
+    body: unknown,
+    headers?: Record<string, string>
+  ) => Promise<{ ok: boolean; status?: number; message: string }>;
+  showDesktopNotification: (
+    payload: DesktopNotificationPayload
+  ) => Promise<{ ok: boolean }>;
 }
 
 // ============================================================================

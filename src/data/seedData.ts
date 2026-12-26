@@ -26,6 +26,7 @@ import {
   DEFAULT_STUDY_TITLE_WHITELIST,
   type AiConfig,
   type Course,
+  type DailyContractConfig,
   type DailyStat,
   type DistractionLog,
   type ExamReport,
@@ -39,6 +40,7 @@ import {
   type StudyAppState,
   type StudyTask,
   type SupervisionConfig,
+  type WebhookConfig,
 } from '../types';
 
 function formatLocalDate(date: Date): string {
@@ -150,6 +152,31 @@ export function createDefaultAiConfig(): AiConfig {
     geminiCliCommand: 'gemini',
     enableMultimodalGrading: true,
     fallbackToBuiltin: true,
+  };
+}
+
+export function createDefaultWebhookConfig(): WebhookConfig {
+  return {
+    enabled: false,
+    provider: 'feishu',
+    webhookUrl: '',
+    guardianName: '哥哥',
+    notifyOnBreakage: true,
+    notifyDailyReport: true,
+    dailyReportTime: '22:30',
+    notifyIdleReminder: true,
+    idleReminderTime: '22:00',
+  };
+}
+
+export function createDefaultDailyContractConfig(): DailyContractConfig {
+  return {
+    enableMorningVocab: true,
+    morningVocabTarget: 15,
+    enableEveningQuiz: true,
+    eveningQuizTime: '21:00',
+    enableMemoryRescueAlerts: true,
+    memoryRescueThreshold: 70,
   };
 }
 
@@ -292,6 +319,32 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     ...POLITICS_NODES.map((n) => ({ ...n, fsrs: { ...n.fsrs } })),
   ];
 
+  // Calibrate 2 overdue/relearning core nodes so live FSRS retrievability starts below 70%
+  // and immediately demonstrates the FSRS Memory Rescue alert bar on fresh launch.
+  for (const node of nodes) {
+    if (node.id === 'node-m2-6') {
+      node.fsrs = {
+        ...node.fsrs,
+        stability: 0.9,
+        lastReviewedAt: offsetIso(-6, 0, now),
+        nextReviewAt: offsetIso(-1, -4, now),
+        reps: Math.max(2, node.fsrs.reps),
+        lapses: Math.max(1, node.fsrs.lapses),
+        state: 'relearning',
+      };
+    } else if (node.id === 'node-bio-2') {
+      node.fsrs = {
+        ...node.fsrs,
+        stability: 1.0,
+        lastReviewedAt: offsetIso(-5, -6, now),
+        nextReviewAt: offsetIso(-1, 0, now),
+        reps: Math.max(2, node.fsrs.reps),
+        lapses: Math.max(1, node.fsrs.lapses),
+        state: 'relearning',
+      };
+    }
+  }
+
   const questions: Question[] = [
     ...MATH2_QUESTIONS,
     ...ENG1_QUESTIONS,
@@ -304,6 +357,22 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     ...MATH2_FORMULA_FLASHCARDS.map((c) => ({ ...c, fsrs: { ...c.fsrs } })),
     ...BIO_TERM_FLASHCARDS.map((c) => ({ ...c, fsrs: { ...c.fsrs } })),
   ];
+
+  // Calibrate 4 lapsed relearning vocab cards below 70% retrievability for realistic FSRS rescue
+  let calibratedRescueCards = 0;
+  for (const card of flashcards) {
+    if (card.deck === 'english_vocab' && card.fsrs.state === 'relearning' && calibratedRescueCards < 4) {
+      card.fsrs = {
+        ...card.fsrs,
+        stability: 0.85 + calibratedRescueCards * 0.08,
+        lastReviewedAt: offsetIso(-6, -calibratedRescueCards * 2, now),
+        nextReviewAt: offsetIso(-1, -(calibratedRescueCards + 1), now),
+        reps: Math.max(2, card.fsrs.reps),
+        lapses: Math.max(1, card.fsrs.lapses),
+      };
+      calibratedRescueCards += 1;
+    }
+  }
 
   const formulas = MATH2_FORMULAS.map((f) => ({ ...f }));
   const longSentences = ENG1_LONG_SENTENCES.map((s) => ({ ...s }));
@@ -759,6 +828,9 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     ambientVolume: 0.45,
     supervision: createDefaultSupervisionConfig(),
     aiConfig: createDefaultAiConfig(),
+    webhookConfig: createDefaultWebhookConfig(),
+    webhookLogs: [],
+    dailyContract: createDefaultDailyContractConfig(),
     focus: createInitialFocusState(),
     activeQuiz: null,
     examLockQuiz: null,

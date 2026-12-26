@@ -6,6 +6,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  Notification,
   screen,
   shell,
   Tray,
@@ -25,6 +26,7 @@ import {
   restoreHostsFileSync,
 } from './monitor';
 import type {
+  DesktopNotificationPayload,
   EnforceFocusAction,
   ExamLockPayload,
   GeminiCliResult,
@@ -43,10 +45,13 @@ const STATE_FILENAME = 'qinghe-study-state.json';
 const EMERGENCY_SHORTCUT_PRIMARY = 'Control+Shift+Alt+E';
 const EMERGENCY_SHORTCUT_MAC = 'Command+Shift+Alt+E';
 const EXAM_LOCK_WATCHDOG_MS = 800;
+const WEBHOOK_TIMEOUT_MS = 10_000;
 
 let mainWindow: BrowserWindow | null = null;
 let hudWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+const activeNotifications = new Set<Notification>();
+const activeTaggedNotifications = new Map<string, Notification>();
 
 let isExamLocked = false;
 let isForceQuitting = false;
@@ -1749,6 +1754,302 @@ async function handleOpenPathInExplorer(
 }
 
 // ============================================================================
+// v2.3.0 CORS-Free Node Webhook Delivery & Native Desktop Notifications
+// ============================================================================
+
+function parseJsonObjectSafe(rawText: string): Record<string, unknown> | null {
+  const trimmed = rawText.trim();
+  if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getNonZeroNumericCode(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value !== 0) {
+    return value;
+  }
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) {
+    const num = Number(value.trim());
+    if (Number.isFinite(num) && num !== 0) {
+      return num;
+    }
+  }
+  return null;
+}
+
+function extractWebhookErrorDetail(
+  parsed: Record<string, unknown> | null,
+  rawText: string
+): string {
+  if (parsed) {
+    const candidates = [
+      parsed.msg,
+      parsed.errmsg,
+      parsed.StatusMessage,
+      parsed.message,
+      parsed.error,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim();
+      }
+    }
+  }
+  const snippet = rawText.trim().replace(/\s+/g, ' ').slice(0, 180);
+  return snippet || '未知响应错误';
+}
+
+function sanitizeWebhookHeaders(
+  headers?: Record<string, string>
+): Record<string, string> {
+  const result: Record<string, string> = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'User-Agent': 'QingHe-StudyOS/2.3.0',
+  };
+  if (!headers || typeof headers !== 'object') {
+    return result;
+  }
+  for (const [rawKey, rawVal] of Object.entries(headers)) {
+    const key = String(rawKey ?? '').trim();
+    if (!key || /[\r\n\0]/.test(key) || typeof rawVal !== 'string') {
+      continue;
+    }
+    const val = rawVal.replace(/[\r\n\0]/g, '').trim();
+    if (key.toLowerCase() === 'content-type') {
+      delete result['Content-Type'];
+    }
+    result[key] = val;
+  }
+  return result;
+}
+
+async function handleSendWebhookRequest(
+  url: string,
+  body: unknown,
+  headers?: Record<string, string>
+): Promise<{ ok: boolean; status?: number; message: string }> {
+  const cleanUrl = String(url ?? '').trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    return {
+      ok: false,
+      message: 'Webhook URL 必须以 https:// 或 http:// 开头。',
+    };
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(cleanUrl);
+    if (
+      (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') ||
+      !parsedUrl.hostname
+    ) {
+      return {
+        ok: false,
+        message: 'Webhook URL 格式不合法，请检查完整地址。',
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      message: 'Webhook URL 格式不合法，请检查完整地址。',
+    };
+  }
+
+  let serializedBody: string;
+  try {
+    serializedBody =
+      typeof body === 'string' ? body : JSON.stringify(body ?? {});
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      message: `Webhook 请求体序列化失败：${detail}`,
+    };
+  }
+
+  const controller = new AbortController();
+  const timeoutTimer = setTimeout(() => {
+    controller.abort();
+  }, WEBHOOK_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(parsedUrl.toString(), {
+      method: 'POST',
+      headers: sanitizeWebhookHeaders(headers),
+      body: serializedBody,
+      signal: controller.signal,
+    });
+
+    const rawText = await response.text().catch(() => '');
+    const parsed = parseJsonObjectSafe(rawText);
+
+    if (!response.ok) {
+      const detail = extractWebhookErrorDetail(parsed, rawText);
+      return {
+        ok: false,
+        status: response.status,
+        message: `HTTP ${response.status} ${response.statusText || ''}：${detail}`.trim(),
+      };
+    }
+
+    if (parsed) {
+      // Feishu v2 (`code !== 0`), Feishu legacy (`StatusCode !== 0`), WeCom/DingTalk (`errcode !== 0`)
+      const feishuCode = getNonZeroNumericCode(parsed.code);
+      if (feishuCode !== null) {
+        const detail = extractWebhookErrorDetail(parsed, rawText);
+        return {
+          ok: false,
+          status: response.status,
+          message: `飞书/Webhook 返回错误（code=${feishuCode}）：${detail}`,
+        };
+      }
+
+      const feishuLegacyCode = getNonZeroNumericCode(parsed.StatusCode);
+      if (feishuLegacyCode !== null) {
+        const detail = extractWebhookErrorDetail(parsed, rawText);
+        return {
+          ok: false,
+          status: response.status,
+          message: `飞书 Webhook 返回错误（StatusCode=${feishuLegacyCode}）：${detail}`,
+        };
+      }
+
+      const botErrCode = getNonZeroNumericCode(parsed.errcode);
+      if (botErrCode !== null) {
+        const detail = extractWebhookErrorDetail(parsed, rawText);
+        return {
+          ok: false,
+          status: response.status,
+          message: `企业微信/钉钉 Webhook 返回错误（errcode=${botErrCode}）：${detail}`,
+        };
+      }
+
+      if (parsed.ok === false) {
+        const detail = extractWebhookErrorDetail(parsed, rawText);
+        return {
+          ok: false,
+          status: response.status,
+          message: `Webhook 接收端拒绝请求：${detail}`,
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      status: response.status,
+      message: `推送成功（HTTP ${response.status}）`,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return {
+        ok: false,
+        message: 'Webhook 请求超时（超过 10 秒），请检查网络连接或 Webhook 地址。',
+      };
+    }
+    const baseMessage = error instanceof Error ? error.message : String(error);
+    const causeObj =
+      error instanceof Error && 'cause' in error
+        ? (error as Error & { cause?: unknown }).cause
+        : undefined;
+    const causeMessage =
+      causeObj instanceof Error
+        ? causeObj.message
+        : typeof causeObj === 'string'
+          ? causeObj
+          : '';
+    const detail =
+      causeMessage && !baseMessage.includes(causeMessage)
+        ? `${baseMessage} (${causeMessage})`
+        : baseMessage;
+    return {
+      ok: false,
+      message: `Webhook 发送失败：${detail}`,
+    };
+  } finally {
+    clearTimeout(timeoutTimer);
+  }
+}
+
+function handleShowDesktopNotification(
+  payload: DesktopNotificationPayload
+): { ok: boolean } {
+  if (!Notification.isSupported()) {
+    return { ok: false };
+  }
+
+  try {
+    const title = String(payload?.title ?? '').trim() || '青禾学律 · 督学提醒';
+    const body = String(payload?.body ?? '').trim();
+    const tag =
+      typeof payload?.tag === 'string' && payload.tag.trim()
+        ? payload.tag.trim()
+        : undefined;
+
+    if (tag) {
+      const existing = activeTaggedNotifications.get(tag);
+      if (existing) {
+        try {
+          existing.close();
+        } catch {
+          // Ignore close error on already dismissed notification
+        }
+        activeNotifications.delete(existing);
+        activeTaggedNotifications.delete(tag);
+      }
+    }
+
+    const notification = new Notification({
+      title,
+      body,
+      silent: false,
+    });
+
+    const cleanup = (): void => {
+      activeNotifications.delete(notification);
+      if (tag && activeTaggedNotifications.get(tag) === notification) {
+        activeTaggedNotifications.delete(tag);
+      }
+    };
+
+    const cleanupTimer = setTimeout(cleanup, 5 * 60 * 1000);
+    cleanupTimer.unref();
+
+    activeNotifications.add(notification);
+    if (tag) {
+      activeTaggedNotifications.set(tag, notification);
+    }
+
+    notification.on('click', () => {
+      showAndFocusMainWindow();
+      clearTimeout(cleanupTimer);
+      cleanup();
+    });
+    notification.on('close', () => {
+      clearTimeout(cleanupTimer);
+      cleanup();
+    });
+    notification.on('failed', () => {
+      clearTimeout(cleanupTimer);
+      cleanup();
+    });
+
+    notification.show();
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+// ============================================================================
 // IPC Registration
 // ============================================================================
 
@@ -1845,6 +2146,25 @@ function registerIpcHandlers(): void {
   ipcMain.handle('vault:open-explorer', async (_event, targetPath: string) => {
     return handleOpenPathInExplorer(targetPath);
   });
+
+  ipcMain.handle(
+    'webhook:send',
+    async (
+      _event,
+      url: string,
+      body: unknown,
+      headers?: Record<string, string>
+    ) => {
+      return handleSendWebhookRequest(url, body, headers);
+    }
+  );
+
+  ipcMain.handle(
+    'notify:show',
+    (_event, payload: DesktopNotificationPayload) => {
+      return handleShowDesktopNotification(payload);
+    }
+  );
 }
 
 // ============================================================================

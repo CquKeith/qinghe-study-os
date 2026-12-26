@@ -4,6 +4,21 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.3.0] - 2026-12-26
+
+P1 Strong Social Supervision & Daily Contracts upgrade: **Guardian Remote Supervision Webhook (Feishu / WeCom / DingTalk / Custom JSON)**, **Morning Vocab & Evening Review Daily Study Contracts**, and **FSRS Memory Rescue Alerts + Native OS Desktop Notifications**.
+
+### Added
+- **哥哥远程督学 Webhook 推送引擎 (`electron/main.ts`, `electron/preload.ts`, `src/services/desktopBridge.ts`, `src/services/webhookNotifier.ts`, `SettingsView.tsx`, `useStudyStore.tsx`)**：
+  - 支持 **飞书机器人**（原生 `msg_type: 'post'` 富文本）、**企业微信**（`markdown`）、**钉钉机器人**（`markdown`）与 **自定义 JSON Webhook** 4 种推送通道；Electron 主进程新增无 CORS 限制的 `webhook:send` IPC（校验 `http(s)://` 协议、10 秒 `AbortController` 超时、精确解析飞书 `code`/`StatusCode` 与企微/钉钉 `errcode`），Web 端提供 `fetch` 降级与 CORS 提示。
+  - 支持三大自动化督学事件：**触发紧急破戒立即实时告警**（自动接入 `emergencyEscapeLock`）、**每晚定时推送学习战报**（默认 `22:30`，每日防重复）与 **晚间未打卡催学提醒**（默认 `22:00`）。
+  - 督学设置页新增独立「哥哥远程督学 Webhook」配置卡片：支持掩码式 Webhook URL 输入与显隐切换、督学人称呼、一键「发送测试战报」与「立即推送今日战报」，并保留最近 5 条投递日志（时间戳、事件类型、成功/失败状态徽标与错误摘要）。
+- **早读背词 / 晚间复盘每日学习契约 (`DashboardView.tsx`, `SettingsView.tsx`, `useStudyStore.tsx`)**：
+  - 首页新增「今日学习契约 & 遗忘抢救」实时状态卡片，展示 **早读背词契约**（实时进度 `今日背词 / 目标词数` + `已履约` 徽标或一键「去早读背词」）与 **晚间复盘随堂考**（默认 `21:00` 到点桌面提醒 + `已履约` 徽标或一键「立即复盘测」），背词、交卷与费曼学习完成后自动盖章打卡；卡片附带可点击跳转设置的 Webhook 布防状态芯片。
+- **FSRS 记忆临界预警、原生桌面通知与 3 分钟抢救 (`electron/main.ts`, `DashboardView.tsx`, `SettingsView.tsx`, `useStudyStore.tsx`)**：
+  - 基于实时 FSRS 记忆保持率自动监测跌破阈值（默认 `< 70%`）的知识点与闪卡，Electron 主进程新增 `notify:show` 原生操作系统通知（点击自动拉起并聚焦主窗口），后台周期调度内置 4 小时冷却防打扰机制，设置页支持「立即推送遗忘抢救桌面提醒」实测。
+  - 首页实时展示待抢救条目数量与最低保持率，提供一键「3 分钟立即抢救」（`startMemoryRescueDrill`），针对临近遗忘的知识点快速发起定向小测或跳转待抢救闪卡。
+
 ## [2.2.0] - 2026-12-26
 
 P0 Real-World Study Workflow upgrade: **Bilibili / Video Lecture Study-Title Whitelist**, **Paper-Book Mistake Photo / Clipboard OCR + Isomorphic Variant Questions**, **English I Reading Word Lookup + 1-Click Flashcard**, and **Large PDF / Lecture Selective Chapter Decomposition**.
