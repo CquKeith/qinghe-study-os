@@ -2,29 +2,45 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowsClockwise,
   CalendarBlank,
+  ChatCircleDots,
   Check,
   CheckCircle,
   Clock,
+  CloudArrowDown,
   Cpu,
   Eye,
   EyeSlash,
+  Globe,
   GraduationCap,
   Key,
   LockKey,
+  PaperPlaneTilt,
   ShieldCheck,
   Sparkle,
   TerminalWindow,
+  WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import {
+  DEFAULT_GEMINI_BASE_URL,
+  DEFAULT_GEMINI_MODELS,
+  fetchAvailableModels,
+  runLiveAiDiagnostic,
+} from '../../services/aiAgent';
 import { daysBetween } from '../../services/planner';
 import { useStudyStore } from '../../store/useStudyStore';
 import type {
+  AiConfig,
+  AiDiagnosticResult,
   AiProvider,
+  DiscoveredModelOption,
   OnboardingPatch,
   StudyStage,
   SupervisionLevel,
 } from '../../types';
+import { MathText } from '../common/MathText';
 
 export interface OnboardingWizardProps {
   open: boolean;
@@ -132,11 +148,28 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     state.aiConfig.geminiApiKey || ''
   );
   const [geminiModel, setGeminiModel] = useState<string>(
-    state.aiConfig.geminiModel || 'gemini-2.5-flash'
+    state.aiConfig.geminiModel || 'gemini-flash-latest'
+  );
+  const [geminiBaseUrl, setGeminiBaseUrl] = useState<string>(
+    state.aiConfig.geminiBaseUrl || ''
   );
   const [geminiCliCommand, setGeminiCliCommand] = useState<string>(
     state.aiConfig.geminiCliCommand || 'gemini'
   );
+  const [discoveredModels, setDiscoveredModels] = useState<
+    DiscoveredModelOption[]
+  >(state.aiConfig.discoveredModels || []);
+  const [isFetchingModels, setIsFetchingModels] = useState(false);
+  const [fetchHint, setFetchHint] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [diagnosticPrompt, setDiagnosticPrompt] = useState(
+    '请用一句话说明你是哪个模型，并给出 $\\lim_{x \\to 0}\\frac{\\sin x}{x}$ 的结果。'
+  );
+  const [isRunningDiagnostic, setIsRunningDiagnostic] = useState(false);
+  const [diagnosticResult, setDiagnosticResult] =
+    useState<AiDiagnosticResult | null>(null);
   const [showKey, setShowKey] = useState(false);
 
   // Sync defaults when modal opens
@@ -160,8 +193,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           : 'gemini_api'
     );
     setGeminiApiKey(state.aiConfig.geminiApiKey || '');
-    setGeminiModel(state.aiConfig.geminiModel || 'gemini-2.5-flash');
+    setGeminiModel(state.aiConfig.geminiModel || 'gemini-flash-latest');
+    setGeminiBaseUrl(state.aiConfig.geminiBaseUrl || '');
     setGeminiCliCommand(state.aiConfig.geminiCliCommand || 'gemini');
+    setDiscoveredModels(state.aiConfig.discoveredModels || []);
+    setFetchHint(null);
+    setDiagnosticResult(null);
     setShowKey(false);
   }, [open]);
 
@@ -200,12 +237,52 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     }
   };
 
+  const buildDraftAiConfig = (): AiConfig => ({
+    ...state.aiConfig,
+    provider: aiProvider,
+    geminiApiKey: geminiApiKey.trim(),
+    geminiModel: geminiModel.trim() || 'gemini-flash-latest',
+    geminiBaseUrl: geminiBaseUrl.trim() || undefined,
+    geminiCliCommand: geminiCliCommand.trim() || 'gemini',
+  });
+
+  const handleOnboardingFetchModels = async () => {
+    setIsFetchingModels(true);
+    setFetchHint(null);
+    try {
+      const res = await fetchAvailableModels(buildDraftAiConfig());
+      if (res.ok && res.models.length > 0) {
+        setDiscoveredModels(res.models);
+      }
+      setFetchHint({ ok: res.ok, message: res.message });
+    } finally {
+      setIsFetchingModels(false);
+    }
+  };
+
+  const handleOnboardingRunDiagnostic = async () => {
+    setIsRunningDiagnostic(true);
+    try {
+      const res = await runLiveAiDiagnostic(
+        buildDraftAiConfig(),
+        diagnosticPrompt.trim() || undefined
+      );
+      setDiagnosticResult(res);
+    } finally {
+      setIsRunningDiagnostic(false);
+    }
+  };
+
+  const quickPickModels =
+    discoveredModels.length > 0 ? discoveredModels : DEFAULT_GEMINI_MODELS;
+
   const buildPatch = (overrideProvider?: AiProvider): OnboardingPatch => {
     const resolvedProvider: AiProvider =
       overrideProvider ??
       (aiProvider === 'gemini_api' && !geminiApiKey.trim()
         ? 'builtin'
         : aiProvider);
+    const resolvedModel = geminiModel.trim() || 'gemini-flash-latest';
 
     return {
       targetUniversity: targetUniversity.trim() || '南京大学',
@@ -224,8 +301,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       aiConfig: {
         provider: resolvedProvider,
         geminiApiKey: geminiApiKey.trim(),
-        geminiModel,
+        geminiModel: resolvedModel,
+        geminiBaseUrl: geminiBaseUrl.trim() || undefined,
         geminiCliCommand: geminiCliCommand.trim() || 'gemini',
+        discoveredModels:
+          discoveredModels.length > 0 ? discoveredModels : undefined,
         enableMultimodalGrading: true,
         fallbackToBuiltin: true,
       },
@@ -731,51 +811,220 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
               {aiProvider === 'gemini_api' ? (
                 <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3.5">
-                  <div>
-                    <label
-                      htmlFor="ob-gemini-key"
-                      className="block text-[12.5px] font-semibold text-[#14241E] mb-1.5"
-                    >
-                      粘贴你的 Gemini API Key（仅存于本机）
-                    </label>
-                    <div className="relative">
-                      <input
-                        id="ob-gemini-key"
-                        type={showKey ? 'text' : 'password'}
-                        value={geminiApiKey}
-                        onChange={(e) => setGeminiApiKey(e.target.value)}
-                        placeholder="AIzaSy...（可稍后在「督学与 AI 设置」随时补充）"
-                        className="w-full pr-10 pl-3 py-2.5 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[13px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowKey((v) => !v)}
-                        aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="ob-gemini-key"
+                        className="block text-[12.5px] font-semibold text-[#14241E] mb-1.5"
                       >
-                        {showKey ? <EyeSlash size={16} /> : <Eye size={16} />}
-                      </button>
+                        粘贴你的 Gemini API Key（仅存于本机）
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="ob-gemini-key"
+                          type={showKey ? 'text' : 'password'}
+                          value={geminiApiKey}
+                          onChange={(e) => {
+                            setGeminiApiKey(e.target.value);
+                            setDiagnosticResult(null);
+                          }}
+                          placeholder="AIzaSy...（可稍后在设置页随时补充）"
+                          className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowKey((v) => !v)}
+                          aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+                        >
+                          {showKey ? <EyeSlash size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="ob-gemini-base-url"
+                        className="flex items-center gap-1 text-[12.5px] font-semibold text-[#14241E] mb-1.5"
+                      >
+                        <Globe size={13} className="text-[#1B7F5C]" />
+                        <span>自定义 Gemini API Base URL（可选，中转/代理）</span>
+                      </label>
+                      <input
+                        id="ob-gemini-base-url"
+                        type="url"
+                        value={geminiBaseUrl}
+                        onChange={(e) => {
+                          setGeminiBaseUrl(e.target.value);
+                          setDiagnosticResult(null);
+                        }}
+                        placeholder={DEFAULT_GEMINI_BASE_URL}
+                        className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                      />
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-[12px] text-[#52665E]">
-                      <Cpu size={14} weight="duotone" className="text-[#1B7F5C]" />
-                      <span>默认模型：</span>
-                      <select
-                        value={geminiModel}
-                        onChange={(e) => setGeminiModel(e.target.value)}
-                        aria-label="选择 Gemini 模型"
-                        className="px-2.5 py-1 rounded-[8px] bg-white border border-[#DCE5DF] font-mono-num text-[12px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                  {/* Free-text Model Input + Live Discovery + Quick-Pick Chips */}
+                  <div className="space-y-2 rounded-[10px] border border-[#DCE5DF] bg-white p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="ob-gemini-model"
+                        className="flex items-center gap-1.5 text-[12px] font-semibold text-[#14241E]"
                       >
-                        <option value="gemini-2.5-flash">gemini-2.5-flash（推荐）</option>
-                        <option value="gemini-2.5-pro">gemini-2.5-pro（深度推导）</option>
-                        <option value="gemini-2.0-flash">gemini-2.0-flash（轻量高速）</option>
-                      </select>
+                        <Cpu size={14} weight="duotone" className="text-[#1B7F5C]" />
+                        <span>Gemini 模型 ID（支持自由输入最新模型）</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void handleOnboardingFetchModels()}
+                        disabled={isFetchingModels}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#E7F4EE] hover:bg-[#D9EFE4] disabled:opacity-60 border border-[#B9DEC9] text-[11.5px] font-semibold text-[#15694B] whitespace-nowrap transition"
+                      >
+                        {isFetchingModels ? (
+                          <ArrowsClockwise size={13} className="animate-spin" />
+                        ) : (
+                          <CloudArrowDown size={13} weight="duotone" />
+                        )}
+                        <span>
+                          {isFetchingModels ? '拉取中...' : '一键拉取最新可用模型'}
+                        </span>
+                      </button>
                     </div>
-                    <span className="text-[11.5px] text-[#15694B]">
-                      网络受限时自动无缝回退内置引擎
-                    </span>
+
+                    <input
+                      id="ob-gemini-model"
+                      type="text"
+                      value={geminiModel}
+                      onChange={(e) => {
+                        setGeminiModel(e.target.value);
+                        setDiagnosticResult(null);
+                      }}
+                      placeholder="可手填任意最新模型，如 gemini-flash-latest / gemini-2.5-flash"
+                      className="w-full px-3 py-1.5 rounded-[8px] bg-[#FAFDFB] border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C] focus:bg-white"
+                    />
+
+                    {fetchHint && (
+                      <div
+                        className={`text-[11.5px] px-2.5 py-1 rounded-[7px] border ${
+                          fetchHint.ok
+                            ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                            : 'border-[#F2D6A2] bg-[#FEF6E7] text-[#B4690E]'
+                        }`}
+                      >
+                        {fetchHint.message}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {quickPickModels.slice(0, 8).map((m) => {
+                        const selected = geminiModel.trim() === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setGeminiModel(m.id);
+                              setDiagnosticResult(null);
+                            }}
+                            title={m.description || m.displayName}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-mono-num text-[11px] whitespace-nowrap transition ${
+                              selected
+                                ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white font-semibold'
+                                : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#14241E] hover:border-[#B9DEC9] hover:bg-[#E7F4EE]'
+                            }`}
+                          >
+                            {selected && <Check size={10} weight="bold" />}
+                            <span>{m.id}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Quick Live Diagnostic Verification in Onboarding */}
+                  <div className="space-y-2 pt-1 border-t border-[#E4EDE7]">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[#14241E]">
+                        <ChatCircleDots size={14} weight="duotone" className="text-[#1B7F5C]" />
+                        <span>实测对话验证（可选）</span>
+                      </span>
+                      <span className="text-[11px] text-[#52665E]">
+                        一眼确认当前 Key 与模型可实时连通
+                      </span>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={diagnosticPrompt}
+                        onChange={(e) => setDiagnosticPrompt(e.target.value)}
+                        className="flex-1 min-w-0 px-3 py-1.5 rounded-[8px] bg-white border border-[#DCE5DF] text-[12px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleOnboardingRunDiagnostic()}
+                        disabled={isRunningDiagnostic}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] disabled:opacity-60 text-white text-[12px] font-semibold whitespace-nowrap transition shrink-0"
+                      >
+                        {isRunningDiagnostic ? (
+                          <ArrowsClockwise size={13} className="animate-spin" />
+                        ) : (
+                          <PaperPlaneTilt size={13} weight="fill" />
+                        )}
+                        <span>{isRunningDiagnostic ? '实测中...' : '发送实测对话'}</span>
+                      </button>
+                    </div>
+                    {diagnosticResult && (
+                      <div
+                        className={`rounded-[9px] border p-2.5 space-y-1.5 text-[12px] ${
+                          diagnosticResult.ok
+                            ? diagnosticResult.attribution.isLiveExternal
+                              ? 'border-[#B9DEC9] bg-[#E7F4EE]'
+                              : 'border-[#DCE5DF] bg-[#EFF4F0]'
+                            : 'border-[#F3BEBE] bg-[#FCECEC]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 font-semibold ${
+                              diagnosticResult.ok
+                                ? diagnosticResult.attribution.isLiveExternal
+                                  ? 'text-[#15694B]'
+                                  : 'text-[#52665E]'
+                                : 'text-[#C43131]'
+                            }`}
+                          >
+                            {diagnosticResult.ok ? (
+                              <CheckCircle size={13} weight="fill" />
+                            ) : (
+                              <WarningCircle size={13} weight="fill" />
+                            )}
+                            <span>
+                              {diagnosticResult.ok
+                                ? diagnosticResult.attribution.isLiveExternal
+                                  ? `真实 Gemini API 实时响应 (${diagnosticResult.attribution.model})`
+                                  : '内置离线引擎响应'
+                                : '调用失败（当前未走真实 Gemini）'}
+                            </span>
+                          </span>
+                          <span className="font-mono-num text-[11px] text-[#52665E]">
+                            {diagnosticResult.httpStatus
+                              ? `HTTP ${diagnosticResult.httpStatus} · `
+                              : ''}
+                            {diagnosticResult.attribution.latencyMs ?? 0}ms
+                          </span>
+                        </div>
+                        {diagnosticResult.errorMessage && (
+                          <div className="text-[11.5px] text-[#C43131]">
+                            {diagnosticResult.errorMessage}
+                          </div>
+                        )}
+                        {diagnosticResult.replyText && (
+                          <div className="rounded-[7px] border border-[#DCE5DF] bg-white px-2.5 py-1.5 text-[12px] text-[#14241E]">
+                            <MathText text={diagnosticResult.replyText} />
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (

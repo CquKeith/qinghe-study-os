@@ -23,7 +23,7 @@ import { formatDateKey } from '../../services/planner';
 import { useStudyStore } from '../../store/useStudyStore';
 import type {
   ActiveRoute,
-  AiProvider,
+  AiConfig,
   AmbientSoundType,
   StudyStage,
   SupervisionLevel,
@@ -77,18 +77,91 @@ const AMBIENT_SHORT_LABEL: Record<AmbientSoundType, string> = {
   alpha: 'Alpha 专注',
 };
 
-function getAiEngineLabel(provider: AiProvider, geminiModel: string): string {
-  switch (provider) {
-    case 'gemini_api':
-      return `Gemini · ${geminiModel.replace('gemini-', '')}`;
-    case 'gemini_cli':
-      return '本机 Gemini CLI';
-    case 'openai_compatible':
-      return 'OpenAI 兼容引擎';
-    case 'builtin':
-    default:
-      return '内置智能引擎';
+interface SidebarAiStatusMeta {
+  prefix: string;
+  suffix: string;
+  dotClass: string;
+  containerClass: string;
+  iconClass: string;
+  tooltip: string;
+  statusKey: 'builtin' | 'connected' | 'untested' | 'error';
+}
+
+function getShortModelName(model?: string): string {
+  const raw = (model || '').trim();
+  if (!raw) return 'flash-latest';
+  return raw.replace(/^models\//i, '').replace(/^gemini-/i, '');
+}
+
+function getSidebarAiStatusMeta(aiConfig: AiConfig): SidebarAiStatusMeta {
+  const { provider, connectionStatus, lastVerifiedModel, geminiModel, openaiModel, lastErrorMessage } =
+    aiConfig;
+
+  if (provider === 'builtin') {
+    return {
+      prefix: '内置离线引擎',
+      suffix: '',
+      dotClass: 'bg-[var(--qh-ink-muted)]',
+      containerClass:
+        'bg-[var(--qh-surface)] border-[var(--qh-border)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-border-strong)] hover:text-[var(--qh-ink)]',
+      iconClass: 'text-[var(--qh-ink-muted)]',
+      tooltip: '当前使用内置离线引擎，点击前往配置外部 Gemini / OpenAI 大模型',
+      statusKey: 'builtin',
+    };
   }
+
+  const effectiveStatus = connectionStatus ?? 'untested';
+  const providerPrefix =
+    provider === 'gemini_api'
+      ? 'Gemini'
+      : provider === 'gemini_cli'
+        ? 'CLI'
+        : 'OpenAI';
+
+  if (effectiveStatus === 'connected') {
+    const modelLabel =
+      provider === 'gemini_api'
+        ? `Gemini · ${getShortModelName(lastVerifiedModel || geminiModel)}`
+        : provider === 'gemini_cli'
+          ? 'CLI'
+          : `OpenAI · ${getShortModelName(lastVerifiedModel || openaiModel || 'gpt-4o-mini')}`;
+    return {
+      prefix: modelLabel,
+      suffix: '已连通',
+      dotClass: 'bg-[var(--qh-accent)] qh-pulse-dot',
+      containerClass:
+        'bg-[var(--qh-accent-tint)] border-[var(--qh-accent-border)] text-[var(--qh-accent-ink)] hover:brightness-[0.98]',
+      iconClass: 'text-[var(--qh-accent)]',
+      tooltip: `已验证连通：${lastVerifiedModel || (provider === 'openai_compatible' ? openaiModel : geminiModel)}，点击管理 AI 设置`,
+      statusKey: 'connected',
+    };
+  }
+
+  if (effectiveStatus === 'error') {
+    return {
+      prefix: `${providerPrefix} 异常 · 走内置`,
+      suffix: '',
+      dotClass: 'bg-[var(--qh-danger)]',
+      containerClass:
+        'bg-[var(--qh-danger-bg)] border-[var(--qh-danger-border)] text-[var(--qh-danger)] hover:brightness-[0.98]',
+      iconClass: 'text-[var(--qh-danger)]',
+      tooltip: lastErrorMessage
+        ? `外部 AI 调用异常（已回退内置）：${lastErrorMessage} — 点击前往排查`
+        : '外部 AI 调用异常，当前已回退内置引擎，点击前往设置页排查',
+      statusKey: 'error',
+    };
+  }
+
+  return {
+    prefix: `${providerPrefix} · 待验证`,
+    suffix: '',
+    dotClass: 'bg-[var(--qh-warn)]',
+    containerClass:
+      'bg-[var(--qh-warn-bg)] border-[var(--qh-warning-border)] text-[var(--qh-warn)] hover:brightness-[0.98]',
+    iconClass: 'text-[var(--qh-warn)]',
+    tooltip: '配置已变更但尚未通过实测对话验证，点击立即前往设置页验证连通性',
+    statusKey: 'untested',
+  };
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -147,6 +220,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const targetUniv = state.studentProfile.targetUniversity || '南京大学';
   const targetMajor = state.studentProfile.targetMajor || '生物学';
   const isAmbientPlaying = ambientSound !== 'off';
+  const aiStatusMeta = useMemo(
+    () => getSidebarAiStatusMeta(state.aiConfig),
+    [state.aiConfig]
+  );
+
+  const handleJumpToAiSettings = () => {
+    onNavigate('settings');
+    window.setTimeout(() => {
+      document
+        .getElementById('ai-engine-settings')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+  };
 
   const navItems: Array<{
     route: ActiveRoute;
@@ -444,21 +530,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </span>
         </button>
 
-        {/* Active AI Engine Status */}
+        {/* Honest Verified AI Engine Status */}
         <button
           type="button"
-          onClick={() => onNavigate('settings')}
-          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] bg-[var(--qh-surface)] border border-[var(--qh-border)] text-[11.5px] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-border-strong)] hover:text-[var(--qh-ink)] transition qh-focus-ring"
+          onClick={handleJumpToAiSettings}
+          title={aiStatusMeta.tooltip}
+          data-ai-status={aiStatusMeta.statusKey}
+          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] border text-[11.5px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring ${aiStatusMeta.containerClass}`}
         >
           <span className="flex items-center gap-1.5 min-w-0">
-            <Cpu size={14} weight="duotone" className="text-[var(--qh-accent)] shrink-0" />
-            <span className="truncate">
-              {getAiEngineLabel(state.aiConfig.provider, state.aiConfig.geminiModel)}
-            </span>
+            <Cpu size={14} weight="duotone" className={`${aiStatusMeta.iconClass} shrink-0`} />
+            <span className="truncate">{aiStatusMeta.prefix}</span>
+            {aiStatusMeta.suffix && (
+              <span className="shrink-0 font-semibold">
+                {aiStatusMeta.suffix}
+              </span>
+            )}
           </span>
-          <span className="text-[10.5px] font-medium text-[var(--qh-accent-ink)] shrink-0">
-            就绪
-          </span>
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${aiStatusMeta.dotClass}`}
+            aria-hidden="true"
+          />
         </button>
 
         {/* Pop-out Floating HUD Button */}

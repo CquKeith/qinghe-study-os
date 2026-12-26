@@ -4,6 +4,26 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.1.0] - 2026-12-26
+
+Direct response to Windows 11 user feedback: **Dynamic Latest Gemini Model Discovery & Custom Base URL**, **Honest AI Connection Status + Live Diagnostic Chat + Full-Surface Engine Attribution**, and **Local PC Study Folder Vault** (Antigravity & Obsidian friendly) across macOS ARM64, Windows 11 x64, and Web PWA.
+
+### Added
+- **动态最新 Gemini 模型发现、自由模型输入与自定义中转 Base URL (`src/services/aiAgent.ts`, `SettingsView.tsx`, `OnboardingWizard.tsx`)**：
+  - 彻底移除已退役的 `gemini-1.5-pro` / `gemini-2.0-flash` 预设，默认升级为 `gemini-flash-latest`、`gemini-pro-latest`、`gemini-2.5-flash`、`gemini-2.5-pro`、`gemini-2.5-flash-lite`（旧配置自动无损迁移至 `gemini-flash-latest`）。
+  - 将固定下拉框升级为**自由文本模型 ID 输入框** + **快捷芯片**，并新增 **`一键拉取最新可用模型`**（实时请求 `GET /v1beta/models` 或 OpenAI `/models`，自动过滤非文本生成模型并按 `4 -> 3 -> 2.5 -> latest` 最新代际优先排序）以及可选 **`自定义 Gemini API Base URL`**（适配中转/代理站点）。
+- **诚实 AI 连通状态、实测对话验证盒与全链路引擎归因徽标 (`Sidebar.tsx`, `SettingsView.tsx`, `CurriculumView.tsx`, `FeynmanTutorModal.tsx`, `ExamCenterView.tsx`, `useStudyStore.tsx`)**：
+  - 侧边栏底部 AI 状态胶囊不再“配置即假绿”：严格区分 `内置离线引擎`（灰）、`Gemini · 待验证`（琥珀黄，修改 Key/模型/端点后立即重置）、`Gemini 异常 · 走内置`（警示红，点击直达排查）与 `Gemini · <model> 已连通`（青禾绿）。
+  - 新增 **「实测对话验证（一眼确认是不是真 Gemini）」** 面板：发送自定义或默认 LaTeX 诊断题，绝不静默回退，清晰展示 **`真实 Gemini API 实时响应`**（含模型名、HTTP 状态码、实测延迟 `ms` 与 KaTeX 渲染正文）或 **`调用失败（当前未走真实 Gemini）`**（附 404 退役模型一键拉取/切回 `gemini-flash-latest` 恢复按钮）。
+  - 在 **课程/本地讲义 AI 拆解结果**、**费曼 AI 导师弹窗（顶栏 + 每轮回复 + 底栏）** 与 **随堂考/测评阅卷结果** 全面展示显式引擎归因徽标（`真实 Gemini (<model>) · <耗时>` vs `内置离线引擎（原因：...）`）。
+- **本地电脑学习文件夹资料库 (`electron/main.ts`, `electron/preload.ts`, `src/services/desktopBridge.ts`, `CurriculumView.tsx`, `useStudyStore.tsx`)**：
+  - 课程与资料库新增第 5 个标签页 **`本地文件夹`**，可直接挂载电脑硬盘中的备考目录（如 `D:\28考研资料\`），原文件留存本地硬盘，与 **Antigravity / Obsidian** 无缝双向共用。
+  - Electron 主进程新增 5 项带白名单路径校验的安全 IPC（`vault:select-folder` / `vault:scan-folder` / `vault:read-file` / `vault:write-markdown` / `vault:open-explorer`），递归扫描 5 层目录（支持 `.pdf` / `.md` / `.markdown` / `.txt` / `.png` / `.jpg` / `.jpeg` / `.webp`），按一级子目录自动分组；Web 浏览器模式亦完整支持 `<input webkitdirectory>` 挂载与内存文件读取。
+  - 右侧新增 **本地文件预览与 AI 联动面板**：支持 PDF/MD/TXT 正文分章提取与演草纸图片预览，提供 **`AI 拆解加入课程与排期`**、**`基于此讲义立即出随堂考`**（直通测评中心交卷阅卷）以及 **`同步笔记到此文件夹`**（原子回写 `<目录>/青禾同步笔记/28考研笔记归档.md`）。
+
+### Changed
+- **三端发布包同步升级至 `v2.1.0`**：重建并验证 `QingHe-StudyOS-2.1.0-mac-arm64.dmg/.zip/.app`、`QingHe-StudyOS-2.1.0-win-x64-portable.exe/nsis.exe/.zip` 与 `QingHe-StudyOS-2.1.0-web-static.zip`，同步更新 `README.md`、`WINDOWS_GUIDE.md`、`MAC_GUIDE.md`。
+
 ## [2.0.0] - 2026-12-26
 
 Official Tri-Platform Release (**macOS Apple Silicon + Windows 11 x64 + Web Propagation Edition**) with full deployment documentation and CI/hosting configs.

@@ -7,6 +7,7 @@ import {
   CaretUp,
   ChatCircleDots,
   CheckCircle,
+  Cpu,
   Eye,
   EyeSlash,
   GraduationCap,
@@ -14,10 +15,12 @@ import {
   PaperPlaneTilt,
   Sparkle,
   Trophy,
+  WarningCircle,
   X,
 } from '@phosphor-icons/react';
 import { useStudyStore } from '../../store/useStudyStore';
 import type {
+  AiRuntimeAttribution,
   FeynmanFollowUpResult,
   FeynmanTurn,
   KnowledgeNode,
@@ -37,6 +40,71 @@ interface RichFeynmanMessage {
   content: string;
   timestamp: string;
   result?: FeynmanFollowUpResult;
+}
+
+function formatAttributionLatency(latencyMs?: number): string {
+  if (typeof latencyMs !== 'number' || !Number.isFinite(latencyMs) || latencyMs <= 0) {
+    return '';
+  }
+  if (latencyMs >= 1000) {
+    return ` · ${(latencyMs / 1000).toFixed(1)}s`;
+  }
+  return ` · ${Math.round(latencyMs)}ms`;
+}
+
+function getAttributionEngineName(attr: AiRuntimeAttribution): string {
+  if (attr.engine === 'gemini_api') return `真实 Gemini (${attr.model})`;
+  if (attr.engine === 'gemini_cli') return `真实 Gemini CLI (${attr.model})`;
+  if (attr.engine === 'openai_compatible') return `真实 OpenAI (${attr.model})`;
+  return '内置离线引擎';
+}
+
+function renderFeynmanAttributionPill(attr?: AiRuntimeAttribution) {
+  if (!attr) return null;
+  const latency = formatAttributionLatency(attr.latencyMs);
+  if (attr.isLiveExternal) {
+    return (
+      <span
+        data-ai-attribution="live"
+        className="inline-flex items-center gap-1 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#15694B] whitespace-nowrap"
+        title={`实时调用外部 AI：${attr.model}${latency}`}
+      >
+        <Sparkle size={11} weight="fill" className="shrink-0" />
+        <span className="truncate max-w-[240px]">
+          {getAttributionEngineName(attr)}
+          {latency}
+        </span>
+      </span>
+    );
+  }
+
+  const reason = attr.fallbackReason?.trim();
+  if (reason) {
+    const shortReason = reason.length > 26 ? `${reason.slice(0, 26)}…` : reason;
+    return (
+      <span
+        data-ai-attribution="fallback"
+        className="inline-flex items-center gap-1 rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2.5 py-0.5 text-[11px] font-semibold text-[#B4690E] whitespace-nowrap"
+        title={`已回退内置离线引擎（原因：${reason}）`}
+      >
+        <WarningCircle size={11} weight="fill" className="shrink-0" />
+        <span className="truncate max-w-[280px]">
+          内置离线引擎（原因：{shortReason}）
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      data-ai-attribution="builtin"
+      className="inline-flex items-center gap-1 rounded-full border border-[#DCE5DF] bg-[#EFF4F0] px-2.5 py-0.5 text-[11px] font-medium text-[#52665E] whitespace-nowrap"
+      title="当前由青禾内置离线苏格拉底导师驱动"
+    >
+      <Cpu size={11} weight="duotone" className="shrink-0" />
+      <span>内置离线引擎{latency}</span>
+    </span>
+  );
 }
 
 function getScoreBadgeMeta(score: number): {
@@ -137,14 +205,25 @@ export function FeynmanTutorModal({
     currentScore !== null ? getScoreBadgeMeta(currentScore) : null;
   const masteryDelta = liveNode.mastery - initialMastery;
 
-  const providerLabel =
-    state.aiConfig.provider === 'gemini_api'
-      ? `Gemini API (${state.aiConfig.geminiModel || 'gemini-2.5-flash'})`
+  const latestAttribution = latestResult?.attribution;
+
+  const providerLabel = latestAttribution
+    ? latestAttribution.isLiveExternal
+      ? `${getAttributionEngineName(latestAttribution)}${formatAttributionLatency(latestAttribution.latencyMs)}`
+      : latestAttribution.fallbackReason
+        ? `内置离线引擎（原因：${latestAttribution.fallbackReason}）`
+        : '内置离线引擎'
+    : state.aiConfig.provider === 'gemini_api'
+      ? state.aiConfig.connectionStatus === 'connected'
+        ? `真实 Gemini (${state.aiConfig.lastVerifiedModel || state.aiConfig.geminiModel || 'gemini-flash-latest'}) · 已连通`
+        : state.aiConfig.connectionStatus === 'error'
+          ? `Gemini 异常（将自动回退内置离线引擎）`
+          : `Gemini (${state.aiConfig.geminiModel || 'gemini-flash-latest'}) · 待验证`
       : state.aiConfig.provider === 'gemini_cli'
-        ? '本机 Gemini CLI'
+        ? `本机 Gemini CLI (${state.aiConfig.connectionStatus === 'connected' ? '已连通' : '待验证'})`
         : state.aiConfig.provider === 'openai_compatible'
-          ? `OpenAI 兼容 (${state.aiConfig.openaiModel})`
-          : '青禾内置苏格拉底导师（离线秒级响应）';
+          ? `OpenAI 兼容 (${state.aiConfig.openaiModel}) · ${state.aiConfig.connectionStatus === 'connected' ? '已连通' : '待验证'}`
+          : '内置离线引擎';
 
   const handleRestartSession = () => {
     setMessages([]);
@@ -268,6 +347,52 @@ export function FeynmanTutorModal({
                 <span className="rounded-full border border-[#DCE5DF] bg-white px-2.5 py-0.5 text-[11px] text-[#7C8F87]">
                   {liveNode.chapter}
                 </span>
+                {latestAttribution ? (
+                  renderFeynmanAttributionPill(latestAttribution)
+                ) : state.aiConfig.provider === 'builtin' ? (
+                  <span
+                    data-ai-attribution="builtin"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#DCE5DF] bg-[#EFF4F0] px-2.5 py-0.5 text-[11px] font-medium text-[#52665E] whitespace-nowrap"
+                  >
+                    <Cpu size={11} weight="duotone" className="shrink-0" />
+                    <span>内置离线引擎</span>
+                  </span>
+                ) : state.aiConfig.connectionStatus === 'connected' ? (
+                  <span
+                    data-ai-attribution="live"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#15694B] whitespace-nowrap"
+                  >
+                    <Sparkle size={11} weight="fill" className="shrink-0" />
+                    <span>
+                      真实{' '}
+                      {state.aiConfig.provider === 'gemini_api'
+                        ? `Gemini (${state.aiConfig.lastVerifiedModel || state.aiConfig.geminiModel})`
+                        : state.aiConfig.provider === 'gemini_cli'
+                          ? 'Gemini CLI'
+                          : `OpenAI (${state.aiConfig.openaiModel})`}
+                    </span>
+                  </span>
+                ) : state.aiConfig.connectionStatus === 'error' ? (
+                  <span
+                    data-ai-attribution="fallback"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2.5 py-0.5 text-[11px] font-semibold text-[#B4690E] whitespace-nowrap"
+                  >
+                    <WarningCircle size={11} weight="fill" className="shrink-0" />
+                    <span>外部引擎异常 · 回退内置</span>
+                  </span>
+                ) : (
+                  <span
+                    data-ai-attribution="untested"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2.5 py-0.5 text-[11px] font-medium text-[#B4690E] whitespace-nowrap"
+                  >
+                    <Cpu size={11} weight="duotone" className="shrink-0" />
+                    <span>
+                      {state.aiConfig.provider === 'gemini_api'
+                        ? `Gemini (${state.aiConfig.geminiModel}) · 待验证`
+                        : '外部引擎 · 待验证'}
+                    </span>
+                  </span>
+                )}
               </div>
 
               <h2
@@ -484,19 +609,22 @@ export function FeynmanTutorModal({
                 </div>
                 <div className="min-w-0 flex-1 space-y-3 rounded-[14px] border border-[#DCE5DF] bg-white p-4 shadow-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14241E]">
-                      <ChatCircleDots
-                        size={14}
-                        weight="duotone"
-                        className="text-[#1B7F5C]"
-                      />
-                      <span>
-                        导师点评 · 第 {msg.turnNumber} 轮反馈
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14241E]">
+                        <ChatCircleDots
+                          size={14}
+                          weight="duotone"
+                          className="text-[#1B7F5C]"
+                        />
+                        <span>
+                          导师点评 · 第 {msg.turnNumber} 轮反馈
+                        </span>
                       </span>
-                    </span>
+                      {renderFeynmanAttributionPill(res?.attribution)}
+                    </div>
                     {res && turnBadge && (
                       <span
-                        className={`font-mono-num rounded-full border px-2 py-0.5 text-[11px] font-semibold ${turnBadge.classes}`}
+                        className={`font-mono-num rounded-full border px-2 py-0.5 text-[11px] font-semibold shrink-0 ${turnBadge.classes}`}
                       >
                         理解度 {res.understandingScore} 分 · {turnBadge.label}
                       </span>

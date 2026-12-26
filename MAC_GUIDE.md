@@ -1,6 +1,6 @@
-# 青禾学律 · QingHe StudyOS `v2.0.0`（macOS Apple Silicon 版）使用指南
+# 青禾学律 · QingHe StudyOS `v2.1.0`（macOS Apple Silicon 版）使用指南
 
-本指南面向 **Mac（Apple Silicon M1 / M2 / M3 / M4）** 备考同学，覆盖 `v2.0.0` 安装、首次未签名放行、可选浏览器标签页防摸鱼权限配置、快捷键速查、本地数据位置与离线构建方法。
+本指南面向 **Mac（Apple Silicon M1 / M2 / M3 / M4）** 备考同学，覆盖 `v2.1.0` 安装、首次未签名放行、本地学习文件夹资料库、动态最新 Gemini 模型发现与实测验真、可选浏览器标签页防摸鱼权限配置、快捷键速查、本地数据位置与离线构建方法。
 
 ---
 
@@ -8,9 +8,9 @@
 
 在 `release/` 目录提供三种 macOS Apple Silicon 成品，任选其一即可：
 
-1. **标准磁盘镜像（推荐）**：`QingHe-StudyOS-2.0.0-mac-arm64.dmg`
+1. **标准磁盘镜像（推荐）**：`QingHe-StudyOS-2.1.0-mac-arm64.dmg`
    - 双击挂载后，将 **「青禾学律 QingHe StudyOS.app」** 拖入右侧 `Applications（应用程序）` 文件夹即可完成安装。
-2. **免挂载压缩包**：`QingHe-StudyOS-2.0.0-mac-arm64.zip`
+2. **免挂载压缩包**：`QingHe-StudyOS-2.1.0-mac-arm64.zip`
    - 双击解压得到 `.app`，直接拖入「应用程序」文件夹。
 3. **免打包直启目录**：`release/mac-arm64/青禾学律 QingHe StudyOS.app`
    - 本地开发或验证时可直接双击或命令行启动。
@@ -61,7 +61,9 @@ xattr -cr "/Applications/青禾学律 QingHe StudyOS.app"
 | `Space` / `1` `2` `3` `4` / `R` | FSRS 闪卡台：翻面 / 四档间隔评分（重来·困难·良好·简单） / 英文英美音真人朗读 |
 | `Esc` | 关闭速查面板、沉浸自习室弹窗或费曼导师窗口 |
 
-> **AI 演草纸批改小技巧**：若本机已登录官方 `@google/gemini-cli`，可在「督学与设置」中直接选择 **「本机 Gemini CLI」**，无需单独填写 API Key；也可填入 Gemini API Key 或直接用内置离线引擎 100% 断网备考。
+> **AI 演草纸批改与最新 Gemini 验真小技巧**：在「督学与设置」中支持自由输入任意最新 Gemini 模型 ID、点击 **「一键拉取最新可用模型」**、选填自定义中转 Base URL，并通过 **「发送实测对话」** 直观确认是否真走外部 Gemini（侧边栏实时显示 `待验证` / `已连通` / `异常 · 走内置`）。若本机已登录官方 `@google/gemini-cli`，也可直接选择 **「本机 Gemini CLI」** 免填 API Key。
+>
+> **本地学习文件夹联动（Antigravity / Obsidian 友好）**：进入「课程与资料库 → 本地文件夹」即可直接挂载 Mac 本地复习目录（如 `~/Documents/28考研资料`），支持 PDF/MD/TXT 预览、一键 AI 拆解排期、讲义出随堂考、访达定位文件及将复习笔记回写至 `<目录>/青禾同步笔记/`。
 
 ---
 
@@ -85,6 +87,6 @@ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-
 npm run dist:mac
 ```
 打包完成后，将在 `release/` 下生成：
-- `QingHe-StudyOS-2.0.0-mac-arm64.dmg`
-- `QingHe-StudyOS-2.0.0-mac-arm64.zip`
+- `QingHe-StudyOS-2.1.0-mac-arm64.dmg`
+- `QingHe-StudyOS-2.1.0-mac-arm64.zip`
 - `mac-arm64/青禾学律 QingHe StudyOS.app`

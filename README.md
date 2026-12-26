@@ -1,24 +1,26 @@
-# 青禾学律 · QingHe StudyOS `v2.0.0`
+# 青禾学律 · QingHe StudyOS `v2.1.0`
 
-> 面向 **2028 考研（南京大学生物学 · 数学二 + 英语一 + 南大生物专业课 + 政治）** 打造的 **三端融合（macOS Apple Silicon + Windows 11 x64 + Web / PWA 网页版）** 高自律防摸鱼督学、FSRS 记忆调度、KaTeX 全科精练与 AI 费曼学习系统。
+> 面向 **2028 考研（南京大学生物学 · 数学二 + 英语一 + 南大生物专业课 + 政治）** 打造的 **三端融合（macOS Apple Silicon + Windows 11 x64 + Web / PWA 网页版）** 高自律防摸鱼督学、FSRS 记忆调度、本地学习文件夹资料库、动态最新 Gemini 实测验真与 AI 费曼学习系统。
 
-[![Version](https://img.shields.io/badge/version-2.0.0-1B7F5C?style=flat-square)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.1.0-1B7F5C?style=flat-square)](./CHANGELOG.md)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%7C%20Win11%20x64%20%7C%20Web%20PWA-1F4E5F?style=flat-square)](#三端交付与快速上手)
 [![License](https://img.shields.io/badge/privacy-100%25%20Local--First-2E7D32?style=flat-square)](#本地隐私与跨端迁移)
 
 ---
 
-## v2.0.0 核心功能矩阵
+## v2.1.0 核心功能矩阵
 
 | 模块 | 核心能力 | 网页版 (Web/PWA) | macOS (arm64) | Windows 11 (x64) |
 | :--- | :--- | :---: | :---: | :---: |
+| **动态 Gemini 模型 + 诚实验真** | 一键拉取账号最新可用模型、自由输入模型 ID、自定义中转 Base URL、实测对话验证与全链路引擎归因徽标 | ✅ (API Key) | ✅ (API / CLI) | ✅ (API / CLI) |
+| **本地学习文件夹资料库** | 直挂硬盘复习目录（兼容 Antigravity / Obsidian），子目录归类预览、一键 AI 拆解排期、讲义出随堂考与笔记回写 | ✅ (目录选择) | ✅ (原生 IPC) | ✅ (原生 IPC) |
 | **28 考研全周期排期** | 基础 / 强化 / 冲刺三阶段动态权重、四类任务自动排期、逾期顺延与考后重排 | ✅ | ✅ | ✅ |
 | **全科深度资料宝库** | 38 节点 / 156 题 / 269 FSRS 闪卡 / 56 数二公式 / 32 长难句 / 8 作文模板 / 6 篇全真阅读 | ✅ | ✅ | ✅ |
 | **KaTeX 学术公式排版** | 全站（题库 / 闪卡 / 公式宝典 / 费曼对话 / `⌘K` 速查 / A4 打印）行内与块级公式渲染 | ✅ | ✅ | ✅ |
 | **本地 PDF / MD / TXT 解析** | 内置 `pdfjs-dist` 纯本地离线解析讲义与考纲，自动分章并接入 AI 知识拆解 | ✅ | ✅ | ✅ |
 | **FSRS 闪卡背词台** | 4 大卡组、每日目标进度、英/美式 Web Speech 朗读、数学默写/看式双模式、自定义建卡 | ✅ | ✅ | ✅ |
 | **费曼 AI 苏格拉底导师** | 2–3 轮追问式教学、公式安全截断、评分联动节点掌握度与 FSRS 稳定性（支持离线兜底） | ✅ | ✅ | ✅ |
-| **演草纸拍照 / 截图批改** | 数学二主观题 `Ctrl+V` / `⌘V` 粘贴演草纸，Gemini 2.5 Flash 按考研步骤分逐行纠错 | ✅ (API Key) | ✅ (API / CLI) | ✅ (API / CLI) |
+| **演草纸拍照 / 截图批改** | 数学二主观题 `Ctrl+V` / `⌘V` 粘贴演草纸，最新 Gemini（默认 `gemini-flash-latest`）按考研步骤分逐行纠错 | ✅ (API Key) | ✅ (API / CLI) | ✅ (API / CLI) |
 | **全屏沉浸自习室 + 白噪音** | SVG 环形计时 + 纯离线 Web Audio 合成 4 种环境音（雨声 / 图书馆 / 森林 / Alpha 波） | ✅ | ✅ | ✅ |
 | **60 天热力图与学情档案** | GitHub 风格 60 天青禾绿打卡热力图、Recharts 成长曲线、错因分布与 FSRS 健康度 | ✅ | ✅ | ✅ |
 | **A4 错题卷 & Obsidian 导出** | 一键导出带 KaTeX MathML 的可打印 A4 错题卷（含独立答案页）与 `.md` 知识归档 | ✅ | ✅ | ✅ |
@@ -49,20 +51,20 @@
 
 ### 1. macOS（Apple Silicon M1/M2/M3/M4）
 - 成品交付（`release/`）：
-  - `QingHe-StudyOS-2.0.0-mac-arm64.dmg`（推荐：双击拖入「应用程序」）
-  - `QingHe-StudyOS-2.0.0-mac-arm64.zip`（免挂载解压即用）
+  - `QingHe-StudyOS-2.1.0-mac-arm64.dmg`（推荐：双击拖入「应用程序」）
+  - `QingHe-StudyOS-2.1.0-mac-arm64.zip`（免挂载解压即用）
   - `mac-arm64/青禾学律 QingHe StudyOS.app`（原生 ARM64 应用包）
 - 首次启动未签名提示（`右键打开` / `xattr -cr`）、Chrome/Safari/Arc 标签页防摸鱼权限与快捷键详见：**[MAC_GUIDE.md](./MAC_GUIDE.md)**。
 
 ### 2. Windows 11（64 位）
 - 成品交付（`release/`）：
-  - `QingHe-StudyOS-2.0.0-win-x64-portable.exe`（绿色便携单文件，拷入 U 盘双击即用）
-  - `QingHe-StudyOS-2.0.0-win-x64-nsis.exe`（标准安装器，自动创建桌面与开始菜单快捷方式）
-  - `QingHe-StudyOS-2.0.0-win-x64.zip`（免安装解压运行 `QingHe-StudyOS.exe`）
-- SmartScreen 放行、Win11 强自律四重防线、管理员 Hosts 屏蔽与本地打包详见：**[WINDOWS_GUIDE.md](./WINDOWS_GUIDE.md)**。
+  - `QingHe-StudyOS-2.1.0-win-x64-portable.exe`（绿色便携单文件，拷入 U 盘双击即用）
+  - `QingHe-StudyOS-2.1.0-win-x64-nsis.exe`（标准安装器，自动创建桌面与开始菜单快捷方式）
+  - `QingHe-StudyOS-2.1.0-win-x64.zip`（免安装解压运行 `QingHe-StudyOS.exe`）
+- SmartScreen 放行、Win11 强自律四重防线、本地学习文件夹挂载、管理员 Hosts 屏蔽与本地打包详见：**[WINDOWS_GUIDE.md](./WINDOWS_GUIDE.md)**。
 
 ### 3. Web / PWA 在线传播版（零安装即开即用）
-- 成品交付：`release/QingHe-StudyOS-2.0.0-web-static.zip`（与 `dist-web/` 完全等价）
+- 成品交付：`release/QingHe-StudyOS-2.1.0-web-static.zip`（与 `dist-web/` 完全等价）
 - 支持 **Netlify Drop 10 秒拖拽上线**、Cloudflare Pages、Vercel（已内置 `vercel.json`）及 GitHub Pages（已内置 `.github/workflows/deploy-web.yml`），完整零门槛部署与分享指南详见：**[WEB_DEPLOY_GUIDE.md](./WEB_DEPLOY_GUIDE.md)**。
 
 ---
@@ -133,7 +135,7 @@ qinghe-study-os/
 │   ├── services/
 │   │   ├── fsrs.ts             # FSRS 记忆遗忘曲线、闪卡调度、60/30/10 周测、月考与 Lv.3 锁屏组卷
 │   │   ├── planner.ts          # 基础/强化/冲刺动态调权、四类任务自动排期与考后重排
-│   │   ├── aiAgent.ts          # Gemini 2.5 Flash / Gemini CLI / OpenAI 兼容 / 多轮费曼 AI + 离线引擎
+│   │   ├── aiAgent.ts          # 动态最新 Gemini 模型发现 / 实测诊断 / 全链路归因 / 讲义出题 / 多轮费曼 AI + 离线引擎
 │   │   ├── documentParser.ts   # pdfjs-dist 纯本地 PDF / Markdown / TXT 讲义解析与章节识别
 │   │   ├── ambientAudio.ts     # 离线 Web Audio 专注环境音合成引擎（雨声 / 图书馆 / 森林 / Alpha）
 │   │   ├── exportService.ts    # A4 可打印错题卷 HTML（KaTeX MathML）与 Obsidian Markdown 归档导出
@@ -160,3 +162,4 @@ qinghe-study-os/
 - **`v1.2.0`（2026-12-26）**：完整 6 路由工作台、FSRS 闪卡工作室、全屏沉浸自习室、4 标签资料宝库、学情档案中心、`⌘K` 全局速查面板、浅色/护眼深林双主题与 Web PWA 传播版。
 - **`v1.3.0`（2026-12-26）**：10/10 Playwright E2E + 18 屏双主题视觉走查精修，彻底修复 `⌘K` 与闪卡公式渲染、费曼公式安全截断、数学二演草纸稳定覆写、焦点环视觉与日期感知文案。
 - **`v2.0.0`（2026-12-26）**：三端正式大版本发布——macOS Apple Silicon (`.dmg`/`.zip`/`.app`) + Windows 11 x64 (`portable.exe`/`nsis.exe`/`.zip`) + Web 静态包 (`web-static.zip`) 全量构建与自动化烟测验证，补齐三端用户手册与零门槛公网部署配置。
+- **`v2.1.0`（2026-12-26）**：直面 Windows 11 真实备考反馈——新增动态最新 Gemini 模型一键拉取、自由模型 ID 与自定义中转 Base URL、诚实侧边栏连通态 + 实测对话验真盒 + 全链路引擎归因徽标，以及兼容 Antigravity/Obsidian 的本地学习文件夹资料库（目录扫描、正文预览、AI 拆解排期、讲义一键出随堂考与笔记回写）。

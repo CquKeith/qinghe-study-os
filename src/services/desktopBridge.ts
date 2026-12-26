@@ -5,6 +5,8 @@ import type {
   ExamLockPayload,
   GeminiCliResult,
   HudStatePayload,
+  LocalVaultReadResult,
+  LocalVaultScanResult,
   MonitorEventPayload,
   StudyAppState,
   SupervisionConfig,
@@ -394,6 +396,57 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
           : '已关闭浏览器预览模式下的域名屏蔽模拟。',
       };
     },
+
+    selectLocalFolder: async () => ({
+      ok: false,
+      canceled: false,
+      message:
+        '当前为浏览器模式，请通过页面中的本地目录选择器挂载学习资料文件夹；在桌面端可唤起原生系统目录选择窗。',
+    }),
+
+    scanLocalFolder: async (
+      folderPath: string
+    ): Promise<LocalVaultScanResult> => ({
+      ok: false,
+      rootPath: folderPath || '',
+      files: [],
+      scannedAt: new Date().toISOString(),
+      message:
+        '浏览器模式不支持按磁盘路径重扫，请使用页面文件夹选择器重新载入目录。',
+    }),
+
+    readLocalFile: async (
+      absolutePath: string
+    ): Promise<LocalVaultReadResult> => {
+      const cleanPath = String(absolutePath ?? '');
+      const fileName = cleanPath.split(/[\\/]/).pop() || '';
+      const dotIndex = fileName.lastIndexOf('.');
+      const ext =
+        dotIndex >= 0 ? fileName.slice(dotIndex + 1).toLowerCase() : '';
+      return {
+        ok: false,
+        fileName,
+        ext,
+        sizeBytes: 0,
+        message:
+          '浏览器模式无法通过本地磁盘路径直接读取文件，请通过页面挂载的文件句柄读取。',
+      };
+    },
+
+    writeLocalMarkdown: async (
+      _folderPath: string,
+      relativeFileName: string,
+      _content: string
+    ) => ({
+      ok: false,
+      message: `浏览器模式无法直接写入磁盘文件（${relativeFileName || 'note.md'}），将自动改为浏览器导出下载。`,
+    }),
+
+    openPathInExplorer: async (_targetPath: string) => ({
+      ok: false,
+      message:
+        '浏览器模式不支持直接唤起本地文件管理器，请在桌面版客户端中使用此功能。',
+    }),
   };
 }
 
@@ -491,6 +544,44 @@ export const desktopBridge: DesktopBridgeAPI = {
     hasElectronBridge()
       ? window.qingheDesktop!.toggleHostsBlock(enabled, domains)
       : fallbackBridge.toggleHostsBlock(enabled, domains),
+
+  selectLocalFolder: () =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.selectLocalFolder === 'function'
+      ? window.qingheDesktop!.selectLocalFolder()
+      : fallbackBridge.selectLocalFolder(),
+
+  scanLocalFolder: (folderPath) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.scanLocalFolder === 'function'
+      ? window.qingheDesktop!.scanLocalFolder(folderPath)
+      : fallbackBridge.scanLocalFolder(folderPath),
+
+  readLocalFile: (absolutePath) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.readLocalFile === 'function'
+      ? window.qingheDesktop!.readLocalFile(absolutePath)
+      : fallbackBridge.readLocalFile(absolutePath),
+
+  writeLocalMarkdown: (folderPath, relativeFileName, content) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.writeLocalMarkdown === 'function'
+      ? window.qingheDesktop!.writeLocalMarkdown(
+          folderPath,
+          relativeFileName,
+          content
+        )
+      : fallbackBridge.writeLocalMarkdown(
+          folderPath,
+          relativeFileName,
+          content
+        ),
+
+  openPathInExplorer: (targetPath) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.openPathInExplorer === 'function'
+      ? window.qingheDesktop!.openPathInExplorer(targetPath)
+      : fallbackBridge.openPathInExplorer(targetPath),
 };
 
 export default desktopBridge;

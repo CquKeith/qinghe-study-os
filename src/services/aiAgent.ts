@@ -2,11 +2,14 @@ import { desktopBridge } from './desktopBridge';
 import type {
   AiConfig,
   AiConnectionTestResult,
+  AiDiagnosticResult,
   AiProvider,
+  AiRuntimeAttribution,
   AnswerRecord,
   Course,
   CourseImportInput,
   CourseImportResult,
+  DiscoveredModelOption,
   ErrorReason,
   ExamReport,
   FeynmanFollowUpResult,
@@ -16,7 +19,137 @@ import type {
   ParsedDocumentResult,
   Question,
   QuestionSubjectKind,
+  QuizGradingSummary,
 } from '../types';
+
+export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com';
+export const BUILTIN_MODEL_ID = '青禾内置 28 考研引擎';
+
+export const DEFAULT_GEMINI_MODELS: DiscoveredModelOption[] = [
+  {
+    id: 'gemini-flash-latest',
+    displayName: 'Gemini Flash Latest',
+    description: '自动追踪最新 Flash · 推荐默认',
+  },
+  {
+    id: 'gemini-pro-latest',
+    displayName: 'Gemini Pro Latest',
+    description: '自动追踪最新 Pro · 深度数学/作文批改',
+  },
+  {
+    id: 'gemini-2.5-flash',
+    displayName: 'Gemini 2.5 Flash',
+    description: '稳定高效多模态',
+  },
+  {
+    id: 'gemini-2.5-pro',
+    displayName: 'Gemini 2.5 Pro',
+    description: '强推理稳定版',
+  },
+  {
+    id: 'gemini-2.5-flash-lite',
+    displayName: 'Gemini 2.5 Flash-Lite',
+    description: '极速轻量',
+  },
+];
+
+export function normalizeGeminiBaseUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return DEFAULT_GEMINI_BASE_URL;
+  return trimmed.replace(/\/+$/, '').replace(/\/v1beta$/i, '');
+}
+
+export function getConfiguredModelId(config: AiConfig): string {
+  if (config.provider === 'gemini_api') {
+    return config.geminiModel?.trim() || 'gemini-flash-latest';
+  }
+  if (config.provider === 'openai_compatible') {
+    return config.openaiModel?.trim() || 'gpt-4o-mini';
+  }
+  if (config.provider === 'gemini_cli') {
+    return config.geminiCliCommand?.trim() || 'gemini';
+  }
+  return BUILTIN_MODEL_ID;
+}
+
+class AiProviderHttpError extends Error {
+  httpStatus?: number;
+  rawBody?: string;
+
+  constructor(message: string, httpStatus?: number, rawBody?: string) {
+    super(message);
+    this.name = 'AiProviderHttpError';
+    this.httpStatus = httpStatus;
+    this.rawBody = rawBody;
+  }
+}
+
+function makeBuiltinAttribution(
+  fallbackReason?: string,
+  latencyMs = 4
+): AiRuntimeAttribution {
+  return {
+    engine: 'builtin',
+    model: BUILTIN_MODEL_ID,
+    isLiveExternal: false,
+    ...(fallbackReason ? { fallbackReason } : {}),
+    latencyMs,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+function formatActionableAiError(err: unknown, config: AiConfig): {
+  message: string;
+  httpStatus?: number;
+} {
+  const httpStatus = err instanceof AiProviderHttpError ? err.httpStatus : undefined;
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const model = getConfiguredModelId(config);
+
+  if (
+    httpStatus === 404 ||
+    (/404|not found|is not found|deprecated|retired/i.test(rawMessage) &&
+      config.provider === 'gemini_api')
+  ) {
+    return {
+      httpStatus: httpStatus ?? 404,
+      message: `模型「${model}」在当前端点不可用或已退役（HTTP ${httpStatus ?? 404}）。建议点击「一键拉取最新可用模型」刷新账号可用列表，或先切换为 gemini-flash-latest。`,
+    };
+  }
+
+  if (httpStatus === 401 || httpStatus === 403) {
+    return {
+      httpStatus,
+      message: `鉴权失败或区域受限（HTTP ${httpStatus}）。请检查 API Key 是否完整有效，若网络受限可填写自定义 API Base URL（中转/代理）。`,
+    };
+  }
+
+  if (httpStatus === 429) {
+    return {
+      httpStatus,
+      message: `API 请求频率或配额已达上限（HTTP 429）。请稍后重试，或切换为 gemini-2.5-flash-lite / gemini-flash-latest。`,
+    };
+  }
+
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return {
+      httpStatus,
+      message: '请求超时（超过 28 秒），请检查网络连接或配置自定义 API Base URL 代理地址。',
+    };
+  }
+
+  if (/Failed to fetch|NetworkError|ECONNREFUSED|ENOTFOUND/i.test(rawMessage)) {
+    return {
+      httpStatus,
+      message:
+        config.provider === 'gemini_api'
+          ? '无法连接 Gemini API（网络受限或代理未通）。如直连受限，请开启系统代理或在下方填写自定义 Gemini Base URL。'
+          : `网络连接失败：${rawMessage}`,
+    };
+  }
+
+  return { httpStatus, message: rawMessage };
+}
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -136,14 +269,16 @@ async function callGeminiApi(
   config: AiConfig,
   prompt: string,
   imageDataUrl?: string
-): Promise<string> {
-  if (!config.geminiApiKey?.trim()) {
+): Promise<{ text: string; httpStatus: number; model: string }> {
+  const apiKey = config.geminiApiKey?.trim();
+  if (!apiKey) {
     throw new Error('未填写 Gemini API Key');
   }
-  const model = config.geminiModel?.trim() || 'gemini-2.5-flash';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+  const model = config.geminiModel?.trim() || 'gemini-flash-latest';
+  const baseUrl = normalizeGeminiBaseUrl(config.geminiBaseUrl);
+  const url = `${baseUrl}/v1beta/models/${encodeURIComponent(
     model
-  )}:generateContent?key=${encodeURIComponent(config.geminiApiKey.trim())}`;
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const parts: Array<Record<string, unknown>> = [{ text: prompt }];
   if (imageDataUrl && config.enableMultimodalGrading) {
@@ -172,7 +307,11 @@ async function callGeminiApi(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini API 请求失败 (${res.status}): ${errText.slice(0, 180)}`);
+    throw new AiProviderHttpError(
+      `Gemini API 请求失败 (${res.status}): ${errText.slice(0, 200)}`,
+      res.status,
+      errText
+    );
   }
 
   const data = (await res.json()) as {
@@ -183,20 +322,21 @@ async function callGeminiApi(
     .join('\n')
     .trim();
   if (!text) {
-    throw new Error('Gemini API 返回空内容');
+    throw new AiProviderHttpError('Gemini API 返回空内容', res.status);
   }
-  return text;
+  return { text, httpStatus: res.status, model };
 }
 
 async function callOpenAiCompatible(
   config: AiConfig,
   prompt: string,
   imageDataUrl?: string
-): Promise<string> {
-  if (!config.openaiApiKey?.trim()) {
+): Promise<{ text: string; httpStatus: number; model: string }> {
+  const apiKey = config.openaiApiKey?.trim();
+  if (!apiKey) {
     throw new Error('未填写 OpenAI 兼容接口 API Key');
   }
-  const baseUrl = (config.openaiBaseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
+  const baseUrl = (config.openaiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const model = config.openaiModel?.trim() || 'gpt-4o-mini';
 
   const content: unknown =
@@ -211,7 +351,7 @@ async function callOpenAiCompatible(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.openaiApiKey.trim()}`,
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
       model,
@@ -229,7 +369,11 @@ async function callOpenAiCompatible(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`OpenAI 兼容接口失败 (${res.status}): ${errText.slice(0, 180)}`);
+    throw new AiProviderHttpError(
+      `OpenAI 兼容接口失败 (${res.status}): ${errText.slice(0, 200)}`,
+      res.status,
+      errText
+    );
   }
 
   const data = (await res.json()) as {
@@ -237,37 +381,376 @@ async function callOpenAiCompatible(
   };
   const text = data.choices?.[0]?.message?.content?.trim();
   if (!text) {
-    throw new Error('OpenAI 兼容接口返回空内容');
+    throw new AiProviderHttpError('OpenAI 兼容接口返回空内容', res.status);
   }
-  return text;
+  return { text, httpStatus: res.status, model };
 }
 
-async function callGeminiCli(config: AiConfig, prompt: string): Promise<string> {
-  const result = await desktopBridge.runGeminiCli(prompt, config.geminiCliCommand || 'gemini');
+async function callGeminiCli(
+  config: AiConfig,
+  prompt: string
+): Promise<{ text: string; httpStatus?: number; model: string }> {
+  const command = config.geminiCliCommand?.trim() || 'gemini';
+  const result = await desktopBridge.runGeminiCli(prompt, command);
   if (!result.ok || !result.output) {
     throw new Error(result.error || 'Gemini CLI 未返回输出');
   }
-  return result.output.trim();
+  return { text: result.output.trim(), model: command };
 }
 
 async function invokeConfiguredProvider(
   config: AiConfig,
   prompt: string,
   imageDataUrl?: string
-): Promise<{ text: string; provider: AiProvider }> {
+): Promise<{
+  text: string;
+  provider: AiProvider;
+  model: string;
+  httpStatus?: number;
+  latencyMs: number;
+}> {
+  const started = Date.now();
   if (config.provider === 'gemini_api') {
-    const text = await callGeminiApi(config, prompt, imageDataUrl);
-    return { text, provider: 'gemini_api' };
+    const res = await callGeminiApi(config, prompt, imageDataUrl);
+    return {
+      text: res.text,
+      provider: 'gemini_api',
+      model: res.model,
+      httpStatus: res.httpStatus,
+      latencyMs: Date.now() - started,
+    };
   }
   if (config.provider === 'openai_compatible') {
-    const text = await callOpenAiCompatible(config, prompt, imageDataUrl);
-    return { text, provider: 'openai_compatible' };
+    const res = await callOpenAiCompatible(config, prompt, imageDataUrl);
+    return {
+      text: res.text,
+      provider: 'openai_compatible',
+      model: res.model,
+      httpStatus: res.httpStatus,
+      latencyMs: Date.now() - started,
+    };
   }
   if (config.provider === 'gemini_cli') {
-    const text = await callGeminiCli(config, prompt);
-    return { text, provider: 'gemini_cli' };
+    const res = await callGeminiCli(config, prompt);
+    return {
+      text: res.text,
+      provider: 'gemini_cli',
+      model: res.model,
+      httpStatus: res.httpStatus,
+      latencyMs: Date.now() - started,
+    };
   }
   throw new Error('builtin');
+}
+
+function scoreGeminiModelRank(id: string): number {
+  const lower = id.toLowerCase();
+  const verMatch = lower.match(/gemini-(\d+(?:\.\d+)?)/);
+  let base = 1000;
+  if (verMatch) {
+    const num = parseFloat(verMatch[1]);
+    if (Number.isFinite(num)) {
+      base = Math.round(num * 1000);
+    }
+  } else if (lower.includes('-latest')) {
+    base = 2400;
+  } else if (!lower.startsWith('gemini')) {
+    base = 500;
+  }
+
+  let bonus = 0;
+  if (/(ultra|argon|carbon|neon)/.test(lower)) bonus += 40;
+  if (lower.includes('pro')) bonus += 30;
+  if (lower.includes('flash')) bonus += 20;
+  if (lower.includes('thinking')) bonus += 8;
+  if (lower.includes('lite')) bonus -= 12;
+  if (lower.includes('exp') || lower.includes('preview')) bonus -= 4;
+  return base + bonus;
+}
+
+function scoreOpenAiModelRank(id: string): number {
+  const lower = id.toLowerCase();
+  if (/gpt-5/.test(lower)) return 5000;
+  if (/o[34]/.test(lower)) return 4600;
+  if (/gpt-4\.5|gpt-4\.1/.test(lower)) return 4400;
+  if (/gpt-4o/.test(lower)) return 4200;
+  if (/claude-(4|3\.7|3\.5)/.test(lower)) return 4100;
+  if (/gemini-4|gemini-3|gemini-2\.5/.test(lower)) return 4000;
+  if (/deepseek-r1|deepseek-v3|deepseek-chat/.test(lower)) return 3800;
+  if (/qwen/.test(lower)) return 3500;
+  return 2000;
+}
+
+/**
+ * Dynamically discover available text/multimodal models directly from the configured
+ * Gemini API or OpenAI-compatible endpoint so retired model IDs never trap the user in 404.
+ */
+export async function fetchAvailableModels(aiConfig: AiConfig): Promise<{
+  ok: boolean;
+  models: DiscoveredModelOption[];
+  message: string;
+}> {
+  if (aiConfig.provider === 'builtin') {
+    return {
+      ok: true,
+      models: DEFAULT_GEMINI_MODELS,
+      message: '当前使用内置离线引擎，已载入最新 Gemini 推荐模型列表供切换参考。',
+    };
+  }
+
+  if (aiConfig.provider === 'gemini_cli') {
+    return {
+      ok: true,
+      models: DEFAULT_GEMINI_MODELS,
+      message: 'Gemini CLI 由本机命令行管理模型，已展示推荐模型预设。',
+    };
+  }
+
+  if (aiConfig.provider === 'gemini_api') {
+    const apiKey = aiConfig.geminiApiKey?.trim();
+    if (!apiKey) {
+      return {
+        ok: false,
+        models: DEFAULT_GEMINI_MODELS,
+        message: '请先填写 Gemini API Key，再点击拉取账号最新可用模型。',
+      };
+    }
+
+    const baseUrl = normalizeGeminiBaseUrl(aiConfig.geminiBaseUrl);
+    const url = `${baseUrl}/v1beta/models?key=${encodeURIComponent(apiKey)}&pageSize=100`;
+
+    try {
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        },
+        20000
+      );
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        const formatted = formatActionableAiError(
+          new AiProviderHttpError(`HTTP ${res.status}: ${errText.slice(0, 160)}`, res.status, errText),
+          aiConfig
+        );
+        return {
+          ok: false,
+          models: DEFAULT_GEMINI_MODELS,
+          message: `拉取模型列表失败：${formatted.message}`,
+        };
+      }
+
+      const data = (await res.json()) as {
+        models?: Array<{
+          name?: string;
+          id?: string;
+          displayName?: string;
+          description?: string;
+          inputTokenLimit?: number;
+          supportedGenerationMethods?: string[];
+        }>;
+      };
+
+      const rawList = Array.isArray(data.models) ? data.models : [];
+      const excludedPattern = /(embedding|imagen|aqa|veo|lyria|bison|gecko|attribution|tts)/i;
+      const seen = new Set<string>();
+      const models: DiscoveredModelOption[] = [];
+
+      for (const item of rawList) {
+        const cleanId = (item.name || item.id || '').replace(/^models\//i, '').trim();
+        if (!cleanId || seen.has(cleanId)) continue;
+        if (excludedPattern.test(cleanId)) continue;
+        if (
+          Array.isArray(item.supportedGenerationMethods) &&
+          item.supportedGenerationMethods.length > 0 &&
+          !item.supportedGenerationMethods.includes('generateContent')
+        ) {
+          continue;
+        }
+        seen.add(cleanId);
+        models.push({
+          id: cleanId,
+          displayName: item.displayName?.trim() || cleanId,
+          description: item.description?.trim() || undefined,
+          inputTokenLimit:
+            typeof item.inputTokenLimit === 'number' && Number.isFinite(item.inputTokenLimit)
+              ? item.inputTokenLimit
+              : undefined,
+        });
+      }
+
+      models.sort((a, b) => {
+        const diff = scoreGeminiModelRank(b.id) - scoreGeminiModelRank(a.id);
+        if (diff !== 0) return diff;
+        return b.id.localeCompare(a.id);
+      });
+
+      if (models.length === 0) {
+        return {
+          ok: false,
+          models: DEFAULT_GEMINI_MODELS,
+          message: '接口返回成功，但未发现支持 generateContent 的对话模型，已保留默认推荐列表。',
+        };
+      }
+
+      return {
+        ok: true,
+        models,
+        message: `已实时拉取 ${models.length} 个可用 Gemini 模型（按最新版本优先排序）`,
+      };
+    } catch (err) {
+      const formatted = formatActionableAiError(err, aiConfig);
+      return {
+        ok: false,
+        models: DEFAULT_GEMINI_MODELS,
+        message: `拉取模型列表失败：${formatted.message}`,
+      };
+    }
+  }
+
+  // OpenAI-compatible endpoint discovery
+  const apiKey = aiConfig.openaiApiKey?.trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      models: [],
+      message: '请先填写 OpenAI 兼容接口 API Key，再拉取可用模型列表。',
+    };
+  }
+  const baseUrl = (aiConfig.openaiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/models`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+      },
+      20000
+    );
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      const formatted = formatActionableAiError(
+        new AiProviderHttpError(`HTTP ${res.status}: ${errText.slice(0, 160)}`, res.status, errText),
+        aiConfig
+      );
+      return {
+        ok: false,
+        models: [],
+        message: `拉取模型列表失败：${formatted.message}`,
+      };
+    }
+
+    const data = (await res.json()) as {
+      data?: Array<{ id?: string; owned_by?: string }>;
+    };
+    const rawList = Array.isArray(data.data) ? data.data : [];
+    const excludedPattern = /(embedding|whisper|tts|dall-e|moderation|davinci|babbage)/i;
+    const seen = new Set<string>();
+    const models: DiscoveredModelOption[] = [];
+
+    for (const item of rawList) {
+      const cleanId = (item.id || '').trim();
+      if (!cleanId || seen.has(cleanId) || excludedPattern.test(cleanId)) continue;
+      seen.add(cleanId);
+      models.push({
+        id: cleanId,
+        displayName: cleanId,
+        description: item.owned_by ? `提供方：${item.owned_by}` : undefined,
+      });
+    }
+
+    models.sort((a, b) => {
+      const diff = scoreOpenAiModelRank(b.id) - scoreOpenAiModelRank(a.id);
+      if (diff !== 0) return diff;
+      return a.id.localeCompare(b.id);
+    });
+
+    return {
+      ok: models.length > 0,
+      models: models.slice(0, 50),
+      message:
+        models.length > 0
+          ? `已从 OpenAI 兼容端点拉取 ${models.length} 个可用模型`
+          : '接口未返回可用的对话模型列表，请手动填写 Model ID。',
+    };
+  } catch (err) {
+    const formatted = formatActionableAiError(err, aiConfig);
+    return {
+      ok: false,
+      models: [],
+      message: `拉取模型列表失败：${formatted.message}`,
+    };
+  }
+}
+
+const DEFAULT_DIAGNOSTIC_PROMPT =
+  '请用一句话说明你当前的模型身份，并顺手写出不定积分 $\\int x e^x dx$ 的最终结果（用于青禾学律实测验证）。';
+
+/**
+ * Honest live AI diagnostic prompt runner.
+ * NEVER silently falls back to built-in when testing gemini_api / gemini_cli / openai_compatible!
+ */
+export async function runLiveAiDiagnostic(
+  aiConfig: AiConfig,
+  prompt?: string
+): Promise<AiDiagnosticResult> {
+  const effectivePrompt = prompt?.trim() || DEFAULT_DIAGNOSTIC_PROMPT;
+  const started = Date.now();
+
+  if (aiConfig.provider === 'builtin') {
+    const latencyMs = Math.max(3, Date.now() - started);
+    return {
+      ok: true,
+      attribution: makeBuiltinAttribution(undefined, latencyMs),
+      replyText:
+        '当前处于「内置离线 28 考研引擎」（未调用外部大模型）。不定积分参考结果：$\\int x e^x dx = (x - 1)e^x + C$（分部积分法：令 $u = x, dv = e^x dx$）。如需体验真实 Gemini 多模态批改与苏格拉底追问，请切换至 Gemini API 并填入 API Key。',
+      httpStatus: 200,
+    };
+  }
+
+  const configuredModel = getConfiguredModelId(aiConfig);
+  try {
+    const { text, provider, model, httpStatus, latencyMs } = await invokeConfiguredProvider(
+      aiConfig,
+      effectivePrompt
+    );
+    return {
+      ok: true,
+      attribution: {
+        engine: provider,
+        model,
+        isLiveExternal: true,
+        latencyMs,
+        timestamp: new Date().toISOString(),
+      },
+      replyText: text,
+      httpStatus: httpStatus ?? 200,
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - started;
+    const { message, httpStatus } = formatActionableAiError(err, aiConfig);
+    return {
+      ok: false,
+      attribution: {
+        engine: aiConfig.provider,
+        model: configuredModel,
+        isLiveExternal: false,
+        fallbackReason: message,
+        latencyMs,
+        timestamp: new Date().toISOString(),
+      },
+      replyText: '',
+      httpStatus,
+      errorMessage: message,
+    };
+  }
 }
 
 export async function testAiConnection(
@@ -281,32 +764,48 @@ export async function testAiConnection(
       latencyMs: 6,
       message:
         '内置 28 考研智能引擎已就绪：支持大纲结构化拆解、数学二步骤分 Rubric 核查、英语一五档估分与离线错题诊断（零配置离线可用）。',
+      attribution: makeBuiltinAttribution(undefined, 6),
     };
   }
 
+  const configuredModel = getConfiguredModelId(config);
   try {
-    const { text, provider } = await invokeConfiguredProvider(
+    const { text, provider, model, latencyMs } = await invokeConfiguredProvider(
       config,
       '请仅回复 "OK" 两个字母用于连通性自检。'
     );
-    const latencyMs = Date.now() - started;
     const preview = text.replace(/\s+/g, ' ').slice(0, 48);
     return {
       ok: true,
       provider,
       latencyMs,
-      message: `连接成功（${latencyMs} ms），模型响应：${preview}`,
+      message: `真实连接成功（${model} · ${latencyMs} ms），模型响应：${preview}`,
+      attribution: {
+        engine: provider,
+        model,
+        isLiveExternal: true,
+        latencyMs,
+        timestamp: new Date().toISOString(),
+      },
     };
   } catch (err) {
     const latencyMs = Date.now() - started;
-    const reason = err instanceof Error ? err.message : String(err);
+    const { message: reason } = formatActionableAiError(err, config);
     return {
       ok: false,
       provider: config.provider,
       latencyMs,
       message: `连接失败：${reason}${
-        config.fallbackToBuiltin ? '（已启用自动降级，日常刷题与批改将无缝回退至内置智能引擎）' : ''
+        config.fallbackToBuiltin ? '（已启用自动降级，日常刷题与批改将回退至内置离线引擎并显式标注）' : ''
       }`,
+      attribution: {
+        engine: config.provider,
+        model: configuredModel,
+        isLiveExternal: false,
+        fallbackReason: reason,
+        latencyMs,
+        timestamp: new Date().toISOString(),
+      },
     };
   }
 }
@@ -732,6 +1231,7 @@ function parseSyllabusBuiltin(
     notes: doc
       ? `本地文档解析引擎已解析《${doc.fileName}》（${doc.pageCount} 页 / ${doc.charCount} 字），拆解出 ${nodes.length} 个核心专题与 ${questions.length} 道配套测评题。`
       : `内置 28 考研大纲引擎已拆解出 ${nodes.length} 个核心专题与 ${questions.length} 道配套测评题。`,
+    attribution: makeBuiltinAttribution(),
   };
 }
 
@@ -740,13 +1240,18 @@ export async function decomposeCourseSyllabus(
   aiConfig: AiConfig,
   parsedDoc?: ParsedDocumentResult
 ): Promise<CourseImportResult> {
+  const started = Date.now();
   const doc = parsedDoc ?? input.parsedDocument;
   const effectiveInput: CourseImportInput = doc
     ? { ...input, parsedDocument: doc }
     : input;
 
   if (aiConfig.provider === 'builtin') {
-    return parseSyllabusBuiltin(effectiveInput, doc);
+    const builtin = parseSyllabusBuiltin(effectiveInput, doc);
+    return {
+      ...builtin,
+      attribution: makeBuiltinAttribution(undefined, Math.max(4, Date.now() - started)),
+    };
   }
 
   const combinedText = [
@@ -802,7 +1307,7 @@ export async function decomposeCourseSyllabus(
 ${combinedText}`;
 
   try {
-    const { text, provider } = await invokeConfiguredProvider(aiConfig, prompt);
+    const { text, provider, model, latencyMs } = await invokeConfiguredProvider(aiConfig, prompt);
     const parsed = JSON.parse(stripJsonFence(text)) as {
       shortName?: string;
       description?: string;
@@ -916,25 +1421,34 @@ ${combinedText}`;
       });
     }
 
+    const attribution: AiRuntimeAttribution = {
+      engine: provider,
+      model,
+      isLiveExternal: true,
+      latencyMs,
+      timestamp: new Date().toISOString(),
+    };
+
     return {
       course,
       nodes,
       questions,
       providerUsed: provider,
       notes: doc
-        ? `已通过 ${provider} 解析《${doc.fileName}》并生成 ${nodes.length} 个知识点与 ${questions.length} 道配套题。`
-        : `已通过 ${provider} 智能拆解生成 ${nodes.length} 个知识点与 ${questions.length} 道配套题。`,
+        ? `已通过真实 ${model} 解析《${doc.fileName}》并生成 ${nodes.length} 个知识点与 ${questions.length} 道配套题。`
+        : `已通过真实 ${model} 智能拆解生成 ${nodes.length} 个知识点与 ${questions.length} 道配套题。`,
+      attribution,
     };
   } catch (err) {
     if (!aiConfig.fallbackToBuiltin) {
       throw err;
     }
+    const { message: reason } = formatActionableAiError(err, aiConfig);
     const fallback = parseSyllabusBuiltin(effectiveInput, doc);
     return {
       ...fallback,
-      notes: `外部 AI 暂不可用（${
-        err instanceof Error ? err.message : '网络异常'
-      }），已无缝降级为内置智能引擎完成拆解：共 ${fallback.nodes.length} 个专题、${fallback.questions.length} 道题。`,
+      notes: `外部 AI 调用失败（${reason}），已降级为内置离线引擎完成拆解：共 ${fallback.nodes.length} 个专题、${fallback.questions.length} 道题。`,
+      attribution: makeBuiltinAttribution(reason, Date.now() - started),
     };
   }
 }
@@ -1296,15 +1810,22 @@ export async function gradeAnswer(
   aiConfig: AiConfig,
   imageDataUrl?: string
 ): Promise<AnswerRecord> {
+  const started = Date.now();
   if (
     (question.type === 'single' || question.type === 'multi') &&
     (!imageDataUrl || aiConfig.provider === 'builtin')
   ) {
-    return gradeObjectiveQuestion(question, userAnswer, imageDataUrl);
+    return {
+      ...gradeObjectiveQuestion(question, userAnswer, imageDataUrl),
+      attribution: makeBuiltinAttribution(undefined, Math.max(1, Date.now() - started)),
+    };
   }
 
   if (aiConfig.provider === 'builtin') {
-    return gradeSubjectiveBuiltin(question, userAnswer, imageDataUrl);
+    return {
+      ...gradeSubjectiveBuiltin(question, userAnswer, imageDataUrl),
+      attribution: makeBuiltinAttribution(undefined, Math.max(2, Date.now() - started)),
+    };
   }
 
   const subjectKind = inferSubjectKind(question);
@@ -1314,7 +1835,11 @@ export async function gradeAnswer(
   const prompt = buildMultimodalKaoyanPrompt(question, answerText, Boolean(imageDataUrl));
 
   try {
-    const { text } = await invokeConfiguredProvider(aiConfig, prompt, imageDataUrl);
+    const { text, provider, model, latencyMs } = await invokeConfiguredProvider(
+      aiConfig,
+      prompt,
+      imageDataUrl
+    );
     const parsed = JSON.parse(stripJsonFence(text)) as {
       score?: number;
       isCorrect?: boolean;
@@ -1347,11 +1872,288 @@ export async function gradeAnswer(
           : undefined,
       bandEstimate: parsed.bandEstimate?.trim() || undefined,
       answeredAt: new Date().toISOString(),
+      attribution: {
+        engine: provider,
+        model,
+        isLiveExternal: true,
+        latencyMs,
+        timestamp: new Date().toISOString(),
+      },
     };
-  } catch {
-    return question.type === 'single' || question.type === 'multi'
-      ? gradeObjectiveQuestion(question, userAnswer, imageDataUrl)
-      : gradeSubjectiveBuiltin(question, userAnswer, imageDataUrl);
+  } catch (err) {
+    const { message: reason } = formatActionableAiError(err, aiConfig);
+    const fallbackRec =
+      question.type === 'single' || question.type === 'multi'
+        ? gradeObjectiveQuestion(question, userAnswer, imageDataUrl)
+        : gradeSubjectiveBuiltin(question, userAnswer, imageDataUrl);
+    return {
+      ...fallbackRec,
+      attribution: makeBuiltinAttribution(reason, Date.now() - started),
+    };
+  }
+}
+
+/**
+ * Grade an entire quiz session and return aggregate score, pass verdict, and honest engine attribution.
+ */
+export async function gradeQuizWithAi(
+  questions: Question[],
+  answersInput: Record<
+    string,
+    { userAnswer: string | string[]; imageDataUrl?: string }
+  >,
+  aiConfig: AiConfig,
+  passThreshold = 80
+): Promise<QuizGradingSummary> {
+  const started = Date.now();
+  const gradedAnswers: Record<string, AnswerRecord> = {};
+  let liveAttribution: AiRuntimeAttribution | undefined;
+  let fallbackAttribution: AiRuntimeAttribution | undefined;
+
+  for (const question of questions) {
+    const entry = answersInput[question.id];
+    const rec = await gradeAnswer(
+      question,
+      entry?.userAnswer ?? '',
+      aiConfig,
+      entry?.imageDataUrl
+    );
+    gradedAnswers[question.id] = rec;
+    if (rec.attribution?.isLiveExternal && !liveAttribution) {
+      liveAttribution = rec.attribution;
+    } else if (rec.attribution?.fallbackReason && !fallbackAttribution) {
+      fallbackAttribution = rec.attribution;
+    }
+  }
+
+  const records = Object.values(gradedAnswers);
+  const totalQuestions = Math.max(1, questions.length);
+  const totalScore = Math.round(
+    records.reduce((sum, r) => sum + r.score, 0) / totalQuestions
+  );
+  const passed = totalScore >= passThreshold;
+
+  const attribution: AiRuntimeAttribution = liveAttribution
+    ? { ...liveAttribution, latencyMs: Date.now() - started }
+    : fallbackAttribution
+      ? { ...fallbackAttribution, latencyMs: Date.now() - started }
+      : makeBuiltinAttribution(undefined, Math.max(2, Date.now() - started));
+
+  return {
+    answers: gradedAnswers,
+    totalScore,
+    passed,
+    attribution,
+  };
+}
+
+// ============================================================================
+// Document-to-Quiz Generator (Local Vault / Uploaded .pdf / .md / .txt)
+// ============================================================================
+
+function generateQuizFromDocumentBuiltin(
+  docText: string,
+  title: string,
+  courseId: string,
+  nodeId: string
+): Question[] {
+  const nowIso = new Date().toISOString();
+  const subjectKind = inferCourseSubjectKind({
+    courseName: title,
+    syllabusText: docText.slice(0, 1200),
+  });
+  const segments = extractSegmentsFromSyllabus(title, docText.slice(0, 6000));
+  const topSegs = segments.slice(0, 4);
+  const formulas = Array.from(
+    new Set((docText.match(/\$[^$\n]{2,80}\$/g) || []).slice(0, 4))
+  );
+  const questions: Question[] = [];
+
+  // 2 targeted single-choice questions grounded in the document's sections
+  topSegs.slice(0, 2).forEach((seg, idx) => {
+    const primary = seg.details[0] || seg.title;
+    const secondary = seg.details[1] || `与《${title}》其他考点的逻辑联系`;
+    const formulaHint = formulas[idx] ? `（参考公式 ${formulas[idx]}）` : '';
+    questions.push({
+      id: makeId(`q-doc-s${idx + 1}`),
+      courseId,
+      nodeId,
+      type: 'single',
+      subjectKind,
+      prompt: `【本地讲义自测 · ${title}】结合文档中「${seg.title}」一节${formulaHint}，下列哪项理解最准确？`,
+      options: [
+        `A. 「${primary.slice(0, 44)}」可脱离文档给定条件直接套用，无需检验边界`,
+        `B. 应以「${primary.slice(0, 44)}」为主线，同时兼顾「${secondary.slice(0, 38)}」`,
+        `C. 该考点与《${title}》整体逻辑无关，仅需死记单一结论`,
+        `D. 考场上可直接跳过推导与条件核验，仅凭直觉判断`,
+      ],
+      correctAnswer: 'B',
+      explanation: `文档《${title}》在「${seg.title}」部分重点强调：${seg.details.slice(0, 3).join('；')}。`,
+      difficulty: 3,
+      source: 'ai_generated',
+      createdAt: nowIso,
+    });
+  });
+
+  // 2 targeted short_answer questions grounded in the document's sections/keywords
+  const subjectiveSegs = topSegs.length >= 3 ? topSegs.slice(1, 3) : topSegs.slice(0, 2);
+  subjectiveSegs.forEach((seg, idx) => {
+    const keywords = extractKeywordsFromText(`${seg.title} ${seg.details.join(' ')}`);
+    const formulaHint = formulas[idx] ? `并规范写出涉及表达式 ${formulas[idx]}` : '并按步骤写出推导或因果链条';
+    questions.push({
+      id: makeId(`q-doc-a${idx + 1}`),
+      courseId,
+      nodeId,
+      type: 'short_answer',
+      subjectKind,
+      prompt: `【讲义精练 · ${title}】请结合《${title}》中「${seg.title}」的要点，完整阐述其核心原理与解题/分析步骤，${formulaHint}（至少涵盖：${seg.details.slice(0, 3).join('、')}）。`,
+      correctAnswer: `关于「${seg.title}」的核心作答要点：1）${seg.details[0] || seg.title}；2）${
+        seg.details[1] || '明确前置条件与适用边界'
+      }；3）${seg.details[2] || '结合典型真题或实验场景完成闭环验证'}。`,
+      rubricKeywords:
+        keywords.length > 0 ? keywords.slice(0, 6) : [seg.title, title, '条件', '步骤'],
+      gradingRubric: [
+        `准确阐述「${seg.details[0] || seg.title}」（35分）`,
+        `展开「${seg.details[1] || '核心逻辑与推导过程'}」（40分）`,
+        `指明适用条件、易错边界或应用迁移（25分）`,
+      ],
+      explanation: `参考《${title}》「${seg.title}」核心摘要：${seg.details.slice(0, 3).join('；')}。`,
+      difficulty: 3,
+      source: 'ai_generated',
+      createdAt: nowIso,
+    });
+  });
+
+  return questions.slice(0, 4);
+}
+
+/**
+ * Generate 3-4 targeted Kaoyan exam questions (single + short_answer) directly from
+ * a local vault or uploaded .pdf / .md / .txt document's extracted text.
+ */
+export async function generateQuizFromDocumentText(
+  docText: string,
+  title: string,
+  courseId: string,
+  nodeId: string,
+  aiConfig: AiConfig
+): Promise<{ questions: Question[]; attribution: AiRuntimeAttribution }> {
+  const started = Date.now();
+  const cleanTitle = title.trim() || '本地学习讲义';
+  const cleanText = docText.trim();
+  const subjectKind = inferCourseSubjectKind({
+    courseName: cleanTitle,
+    syllabusText: cleanText.slice(0, 1200),
+  });
+
+  if (aiConfig.provider === 'builtin') {
+    const questions = generateQuizFromDocumentBuiltin(cleanText, cleanTitle, courseId, nodeId);
+    return {
+      questions,
+      attribution: makeBuiltinAttribution(undefined, Math.max(4, Date.now() - started)),
+    };
+  }
+
+  const prompt = `你是 28 考研（目标南京大学生物学）命题与阅卷专家。请**严格基于**下面这份本地学习资料的正文内容，直接命制 4 道高质量随堂测评题（前 2 道为 single 单选题，后 2 道为 short_answer 简答/推导题；数学表达式规范使用行内 $...$ LaTeX）。
+请仅输出严格 JSON（不要包含任何额外解释）：
+{
+  "questions": [
+    {
+      "type": "single",
+      "prompt": "紧扣文档具体知识点的题干",
+      "options": ["A. ...", "B. ...", "C. ...", "D. ..."],
+      "correctAnswer": "B",
+      "explanation": "基于文档内容的详细解析",
+      "difficulty": 3
+    },
+    {
+      "type": "short_answer",
+      "prompt": "紧扣文档核心公式/机制/长难句的简答或推导题",
+      "correctAnswer": "完整标准答案",
+      "rubricKeywords": ["关键词1", "关键词2", "关键词3"],
+      "gradingRubric": ["采分点1（35分）", "采分点2（40分）", "采分点3（25分）"],
+      "explanation": "标准解析与失分提醒",
+      "difficulty": 3
+    }
+  ]
+}
+文档标题：${cleanTitle}
+文档正文（节选）：
+${cleanText.slice(0, 9000)}`;
+
+  try {
+    const { text, provider, model, latencyMs } = await invokeConfiguredProvider(aiConfig, prompt);
+    const parsed = JSON.parse(stripJsonFence(text)) as {
+      questions?: Array<{
+        type?: Question['type'];
+        prompt?: string;
+        options?: string[];
+        correctAnswer?: string | string[];
+        rubricKeywords?: string[];
+        gradingRubric?: string[];
+        explanation?: string;
+        difficulty?: number;
+      }>;
+    };
+
+    const nowIso = new Date().toISOString();
+    const mapped: Question[] = (parsed.questions || [])
+      .filter((q) => Boolean(q.prompt?.trim()) && Boolean(q.correctAnswer))
+      .slice(0, 4)
+      .map((q, idx) => {
+        const type: Question['type'] =
+          q.type === 'single' || q.type === 'multi' || q.type === 'short_answer' || q.type === 'feynman'
+            ? q.type
+            : Array.isArray(q.options) && q.options.length >= 2
+              ? 'single'
+              : 'short_answer';
+        return {
+          id: makeId(`q-doc-ai${idx + 1}`),
+          courseId,
+          nodeId,
+          type,
+          subjectKind,
+          prompt: q.prompt!.trim(),
+          options: type === 'single' || type === 'multi' ? q.options : undefined,
+          correctAnswer: q.correctAnswer!,
+          rubricKeywords: q.rubricKeywords,
+          gradingRubric: q.gradingRubric,
+          explanation: q.explanation?.trim() || `参考《${cleanTitle}》对应章节要点。`,
+          difficulty: Math.min(5, Math.max(1, Number(q.difficulty) || 3)) as 1 | 2 | 3 | 4 | 5,
+          source: 'ai_generated',
+          createdAt: nowIso,
+        };
+      });
+
+    if (mapped.length < 2) {
+      throw new Error('外部 AI 生成的有效题目不足 2 道');
+    }
+
+    return {
+      questions: mapped,
+      attribution: {
+        engine: provider,
+        model,
+        isLiveExternal: true,
+        latencyMs,
+        timestamp: nowIso,
+      },
+    };
+  } catch (err) {
+    if (!aiConfig.fallbackToBuiltin) {
+      throw err;
+    }
+    const { message: reason } = formatActionableAiError(err, aiConfig);
+    const fallbackQuestions = generateQuizFromDocumentBuiltin(
+      cleanText,
+      cleanTitle,
+      courseId,
+      nodeId
+    );
+    return {
+      questions: fallbackQuestions,
+      attribution: makeBuiltinAttribution(reason, Date.now() - started),
+    };
   }
 }
 
@@ -1458,12 +2260,13 @@ export async function generateVariantQuestions(
 // Exam Diagnosis Summary
 // ============================================================================
 
-export async function generateExamSummary(
+export async function generateExamSummaryWithAttribution(
   report: Omit<ExamReport, 'aiSummary' | 'planAdjustments'>,
   nodes: KnowledgeNode[],
   courses: Course[],
   aiConfig: AiConfig
-): Promise<string> {
+): Promise<{ summary: string; attribution: AiRuntimeAttribution }> {
+  const started = Date.now();
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const weakTitles = report.weakNodeIds
     .map((id) => nodeMap.get(id)?.title)
@@ -1487,7 +2290,10 @@ export async function generateExamSummary(
       }」。建议立即点击“根据薄弱点重排下阶段计划”，在 48 小时内完成定向错题复测。`;
 
   if (aiConfig.provider === 'builtin') {
-    return builtinSummary;
+    return {
+      summary: builtinSummary,
+      attribution: makeBuiltinAttribution(undefined, Math.max(2, Date.now() - started)),
+    };
   }
 
   try {
@@ -1497,11 +2303,34 @@ export async function generateExamSummary(
 学科细分：${courseSummary}
 薄弱知识点：${weakTitles.join('、') || '无'}
 所涉课程数：${courses.length}`;
-    const { text } = await invokeConfiguredProvider(aiConfig, prompt);
-    return text.replace(/\n+/g, ' ').slice(0, 220) || builtinSummary;
-  } catch {
-    return builtinSummary;
+    const { text, provider, model, latencyMs } = await invokeConfiguredProvider(aiConfig, prompt);
+    return {
+      summary: text.replace(/\n+/g, ' ').slice(0, 220) || builtinSummary,
+      attribution: {
+        engine: provider,
+        model,
+        isLiveExternal: true,
+        latencyMs,
+        timestamp: new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    const { message: reason } = formatActionableAiError(err, aiConfig);
+    return {
+      summary: builtinSummary,
+      attribution: makeBuiltinAttribution(reason, Date.now() - started),
+    };
   }
+}
+
+export async function generateExamSummary(
+  report: Omit<ExamReport, 'aiSummary' | 'planAdjustments'>,
+  nodes: KnowledgeNode[],
+  courses: Course[],
+  aiConfig: AiConfig
+): Promise<string> {
+  const res = await generateExamSummaryWithAttribution(report, nodes, courses, aiConfig);
+  return res.summary;
 }
 
 // ============================================================================
@@ -1842,9 +2671,13 @@ export async function generateFeynmanFollowUp(
   studentInput: string,
   aiConfig: AiConfig
 ): Promise<FeynmanFollowUpResult> {
+  const started = Date.now();
   const builtinResult = evaluateFeynmanBuiltin(node, history, studentInput);
   if (aiConfig.provider === 'builtin') {
-    return builtinResult;
+    return {
+      ...builtinResult,
+      attribution: makeBuiltinAttribution(undefined, Math.max(3, Date.now() - started)),
+    };
   }
 
   const domain = inferNodeDomain(node);
@@ -1882,7 +2715,7 @@ ${transcript}
 }`;
 
   try {
-    const { text } = await invokeConfiguredProvider(aiConfig, prompt);
+    const { text, provider, model, latencyMs } = await invokeConfiguredProvider(aiConfig, prompt);
     const parsed = JSON.parse(stripJsonFence(text)) as Partial<FeynmanFollowUpResult>;
     const score = Math.max(
       10,
@@ -1903,8 +2736,19 @@ ${transcript}
       understandingScore: score,
       masterTip: parsed.masterTip?.trim() || builtinResult.masterTip,
       isComplete,
+      attribution: {
+        engine: provider,
+        model,
+        isLiveExternal: true,
+        latencyMs,
+        timestamp: new Date().toISOString(),
+      },
     };
-  } catch {
-    return builtinResult;
+  } catch (err) {
+    const { message: reason } = formatActionableAiError(err, aiConfig);
+    return {
+      ...builtinResult,
+      attribution: makeBuiltinAttribution(reason, Date.now() - started),
+    };
   }
 }

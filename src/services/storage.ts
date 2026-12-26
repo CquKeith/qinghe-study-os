@@ -4,8 +4,72 @@ import {
   createInitialFocusState,
   createSeedData,
 } from '../data/seedData';
-import type { StudyAppState } from '../types';
+import type { AiConfig, AiConnectionStatus, StudyAppState } from '../types';
+import { DEFAULT_GEMINI_BASE_URL, normalizeGeminiBaseUrl } from './aiAgent';
 import { desktopBridge } from './desktopBridge';
+
+const RETIRED_GEMINI_MODELS = new Set([
+  'gemini-1.5-pro',
+  'gemini-1.5-pro-latest',
+  'gemini-1.5-flash',
+  'gemini-1.5-flash-latest',
+  'gemini-1.5-flash-8b',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-exp',
+  'gemini-2.0-flash-lite',
+  'gemini-pro',
+  'gemini-1.0-pro',
+]);
+
+function normalizeHydratedAiConfig(rawAiConfig?: Partial<AiConfig>): AiConfig {
+  const merged: AiConfig = {
+    ...createDefaultAiConfig(),
+    ...(rawAiConfig || {}),
+  };
+
+  const trimmedModel = (merged.geminiModel || '').trim();
+  const isRetired =
+    !trimmedModel || RETIRED_GEMINI_MODELS.has(trimmedModel.toLowerCase());
+  const normalizedGeminiModel = isRetired ? 'gemini-flash-latest' : trimmedModel;
+  const normalizedGeminiBaseUrl = normalizeGeminiBaseUrl(
+    merged.geminiBaseUrl || DEFAULT_GEMINI_BASE_URL
+  );
+
+  let connectionStatus: AiConnectionStatus;
+  if (merged.provider === 'builtin') {
+    connectionStatus = 'connected';
+  } else if (isRetired && merged.provider === 'gemini_api') {
+    connectionStatus = 'untested';
+  } else if (
+    merged.connectionStatus === 'connected' ||
+    merged.connectionStatus === 'error' ||
+    merged.connectionStatus === 'untested'
+  ) {
+    // Guard against fake-green connected state when credentials are missing
+    const missingCreds =
+      (merged.provider === 'gemini_api' && !merged.geminiApiKey?.trim()) ||
+      (merged.provider === 'openai_compatible' && !merged.openaiApiKey?.trim());
+    connectionStatus =
+      merged.connectionStatus === 'connected' && missingCreds
+        ? 'untested'
+        : merged.connectionStatus;
+  } else {
+    // Upgraded from v2.0 without connectionStatus: never claim connected until verified
+    connectionStatus = 'untested';
+  }
+
+  return {
+    ...merged,
+    geminiModel: normalizedGeminiModel,
+    geminiBaseUrl: normalizedGeminiBaseUrl,
+    connectionStatus,
+    discoveredModels: Array.isArray(merged.discoveredModels)
+      ? merged.discoveredModels.filter(
+          (m) => m && typeof m.id === 'string' && m.id.trim().length > 0
+        )
+      : undefined,
+  };
+}
 
 export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v3_kaoyan28';
 export const CURRENT_SCHEMA_VERSION = 3;
@@ -55,10 +119,22 @@ function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppS
       ...createDefaultSupervisionConfig(),
       ...(raw.supervision || {}),
     },
-    aiConfig: {
-      ...createDefaultAiConfig(),
-      ...(raw.aiConfig || {}),
-    },
+    aiConfig: normalizeHydratedAiConfig(raw.aiConfig),
+    localVaultPath:
+      typeof raw.localVaultPath === 'string' && raw.localVaultPath.trim().length > 0
+        ? raw.localVaultPath.trim()
+        : undefined,
+    localVaultFiles: Array.isArray(raw.localVaultFiles)
+      ? raw.localVaultFiles
+      : undefined,
+    localVaultSyncedAt:
+      typeof raw.localVaultSyncedAt === 'string'
+        ? raw.localVaultSyncedAt
+        : undefined,
+    lastAiAttribution:
+      raw.lastAiAttribution && typeof raw.lastAiAttribution === 'object'
+        ? raw.lastAiAttribution
+        : undefined,
     focus: {
       ...createInitialFocusState(),
       ...(raw.focus || {}),
@@ -142,6 +218,9 @@ function compactPayloadForQuota(state: StudyAppState): StudyAppState {
     distractionLogs: state.distractionLogs.slice(0, 30),
     breakageLogs: state.breakageLogs.slice(0, 30),
     examReports: state.examReports.slice(0, 20),
+    localVaultFiles: Array.isArray(state.localVaultFiles)
+      ? state.localVaultFiles.slice(0, 200)
+      : undefined,
   };
 }
 

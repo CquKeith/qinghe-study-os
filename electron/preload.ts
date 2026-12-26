@@ -80,6 +80,29 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   toggleHostsBlock: (enabled: boolean, domains?: string[]) =>
     ipcRenderer.invoke('toggle-hosts-block', enabled, domains),
+
+  selectLocalFolder: () => ipcRenderer.invoke('vault:select-folder'),
+
+  scanLocalFolder: (folderPath: string) =>
+    ipcRenderer.invoke('vault:scan-folder', folderPath),
+
+  readLocalFile: (absolutePath: string) =>
+    ipcRenderer.invoke('vault:read-file', absolutePath),
+
+  writeLocalMarkdown: (
+    folderPath: string,
+    relativeFileName: string,
+    content: string
+  ) =>
+    ipcRenderer.invoke(
+      'vault:write-markdown',
+      folderPath,
+      relativeFileName,
+      content
+    ),
+
+  openPathInExplorer: (targetPath: string) =>
+    ipcRenderer.invoke('vault:open-explorer', targetPath),
 };
 
 contextBridge.exposeInMainWorld('qingheDesktop', desktopBridgeApi);

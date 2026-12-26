@@ -11,6 +11,7 @@ import {
   CheckCircle,
   ClipboardText,
   Clock,
+  Cpu,
   Exam,
   Funnel,
   Image,
@@ -26,6 +27,7 @@ import {
   Timer,
   Trophy,
   Warning,
+  WarningCircle,
   X,
   XCircle,
 } from '@phosphor-icons/react';
@@ -57,6 +59,7 @@ import {
 } from '../../store/useStudyStore';
 import type {
   ActiveRoute,
+  AiRuntimeAttribution,
   ExamReport,
   MistakeErrorTag,
   Question,
@@ -77,6 +80,64 @@ const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   short_answer: '简答 / 计算推导',
   feynman: '费曼 / 翻译写作',
 };
+
+function formatExamAttributionLatency(latencyMs?: number): string {
+  if (typeof latencyMs !== 'number' || !Number.isFinite(latencyMs) || latencyMs <= 0) {
+    return '';
+  }
+  return latencyMs >= 1000
+    ? ` · ${(latencyMs / 1000).toFixed(1)}s`
+    : ` · ${Math.round(latencyMs)}ms`;
+}
+
+function getExamAttributionTitle(attr: AiRuntimeAttribution): string {
+  if (attr.engine === 'gemini_api') return `真实 Gemini (${attr.model})`;
+  if (attr.engine === 'gemini_cli') return `真实 Gemini CLI (${attr.model})`;
+  if (attr.engine === 'openai_compatible') return `真实 OpenAI (${attr.model})`;
+  return '内置离线引擎';
+}
+
+function renderExamAttributionPill(attr?: AiRuntimeAttribution) {
+  if (!attr) return null;
+  const latency = formatExamAttributionLatency(attr.latencyMs);
+  if (attr.isLiveExternal) {
+    return (
+      <span
+        data-ai-attribution="live"
+        className="inline-flex items-center gap-1 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#15694B] whitespace-nowrap"
+      >
+        <Sparkle size={11} weight="fill" className="shrink-0" />
+        <span>
+          {getExamAttributionTitle(attr)}
+          {latency}
+        </span>
+      </span>
+    );
+  }
+  const reason = attr.fallbackReason?.trim();
+  if (reason) {
+    const shortReason = reason.length > 34 ? `${reason.slice(0, 34)}…` : reason;
+    return (
+      <span
+        data-ai-attribution="fallback"
+        title={reason}
+        className="inline-flex items-center gap-1 rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2.5 py-0.5 text-[11px] font-semibold text-[#B4690E] whitespace-nowrap"
+      >
+        <WarningCircle size={11} weight="fill" className="shrink-0" />
+        <span>内置离线引擎（原因：{shortReason}）</span>
+      </span>
+    );
+  }
+  return (
+    <span
+      data-ai-attribution="builtin"
+      className="inline-flex items-center gap-1 rounded-full border border-[#DCE5DF] bg-[#EFF4F0] px-2.5 py-0.5 text-[11px] font-medium text-[#52665E] whitespace-nowrap"
+    >
+      <Cpu size={11} weight="duotone" className="shrink-0" />
+      <span>内置离线引擎{latency}</span>
+    </span>
+  );
+}
 
 const QUIZ_MODE_LABELS: Record<QuizMode, string> = {
   after_class: '随堂练习',
@@ -667,6 +728,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
               <span className="font-mono-num text-xs text-[#52665E]">
                 {report.date} · 用时 {formatDuration(report.durationSeconds)}
               </span>
+              {renderExamAttributionPill(report.attribution)}
             </div>
             <h3 className="text-lg font-semibold text-[#14241E]">
               {report.title}
@@ -1522,8 +1584,12 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                       </p>
                       <p className="text-[11px] text-[#52665E]">
                         {state.aiConfig.provider === 'gemini_api'
-                          ? `已接入 ${state.aiConfig.geminiModel} 多模态视觉批改，自动定位推导错步并给出考研步骤分。`
-                          : `支持任意位置直接按 ${pasteShortcut} 粘贴剪贴板截图；内置引擎可离线评阅，配置 Gemini API Key 解锁逐行识图。`}
+                          ? state.aiConfig.connectionStatus === 'connected'
+                            ? `已连通 ${state.aiConfig.lastVerifiedModel || state.aiConfig.geminiModel} 多模态视觉批改，自动定位推导错步并给出考研步骤分。`
+                            : state.aiConfig.connectionStatus === 'error'
+                              ? `当前 Gemini 接口异常，提交时将尝试重连并在失败后回退内置采分规则评阅。`
+                              : `已配置 ${state.aiConfig.geminiModel}（待设置页验证连通性），支持按 ${pasteShortcut} 粘贴截图进行多模态批改。`
+                          : `支持任意位置直接按 ${pasteShortcut} 粘贴剪贴板截图；内置离线引擎可按采分点评阅，配置真实 Gemini API 解锁逐行识图。`}
                         {q.gradingRubric && q.gradingRubric.length > 0
                           ? `（本题含 ${q.gradingRubric.length} 项考研采分步骤）`
                           : ''}
@@ -1701,6 +1767,66 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
         {/* Completed Exam Summary & Structured Grading Review */}
         {isCompleted ? (
           <div className="space-y-6">
+            {/* Explicit Post-Grading AI Engine Attribution Banner */}
+            {(() => {
+              const gradingAttr: AiRuntimeAttribution =
+                activeQuiz.attribution ??
+                displayReport?.attribution ??
+                Object.values(activeQuiz.answers).find((r) => r.attribution)
+                  ?.attribution ?? {
+                  engine: 'builtin',
+                  model: 'builtin-rubric',
+                  isLiveExternal: false,
+                  timestamp: activeQuiz.submittedAt || new Date().toISOString(),
+                };
+              const latency = formatExamAttributionLatency(gradingAttr.latencyMs);
+              const isFallback = !gradingAttr.isLiveExternal && Boolean(gradingAttr.fallbackReason);
+              return (
+                <div
+                  data-ai-attribution-banner={
+                    gradingAttr.isLiveExternal
+                      ? 'live'
+                      : isFallback
+                        ? 'fallback'
+                        : 'builtin'
+                  }
+                  className={`flex flex-wrap items-center justify-between gap-3 rounded-[12px] border px-4 py-3 text-xs ${
+                    gradingAttr.isLiveExternal
+                      ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                      : isFallback
+                        ? 'border-[#F2D6A2] bg-[#FEF6E7] text-[#B4690E]'
+                        : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    {gradingAttr.isLiveExternal ? (
+                      <Sparkle size={16} weight="fill" className="shrink-0" />
+                    ) : isFallback ? (
+                      <WarningCircle size={16} weight="fill" className="shrink-0" />
+                    ) : (
+                      <Cpu size={16} weight="duotone" className="shrink-0" />
+                    )}
+                    <span className="font-semibold">
+                      {gradingAttr.isLiveExternal
+                        ? `本次阅卷引擎：${getExamAttributionTitle(gradingAttr)}${latency}`
+                        : isFallback
+                          ? `本次阅卷引擎：内置离线引擎（原因：${gradingAttr.fallbackReason}）`
+                          : `本次阅卷引擎：内置离线引擎（考研采分规则评阅）${latency}`}
+                    </span>
+                  </div>
+                  {!gradingAttr.isLiveExternal && onNavigate && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('settings')}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-current/25 bg-white px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90"
+                    >
+                      <span>{isFallback ? '前往排查 Gemini 设置' : '配置真实 Gemini 阅卷'}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
             {displayReport ? (
               renderReportAnalytics(displayReport, false)
             ) : (
@@ -1848,10 +1974,13 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                     {/* Structured Step-by-Step Feedback & AI Diagnosis */}
                     <div className="mt-3 space-y-2.5 rounded-[10px] border border-[#DCE5DF] bg-white p-3.5 text-xs leading-relaxed text-[#14241E]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 font-semibold text-[#1B7F5C]">
-                          <Sparkle size={13} weight="fill" />
-                          AI 考研导师批改评语与解析：
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#1B7F5C]">
+                            <Sparkle size={13} weight="fill" />
+                            AI 考研导师批改评语与解析：
+                          </span>
+                          {renderExamAttributionPill(record?.attribution)}
+                        </div>
                         {record?.bandEstimate && (
                           <span className="font-mono-num text-[11px] font-medium text-[#52665E]">
                             评定档位：{record.bandEstimate}

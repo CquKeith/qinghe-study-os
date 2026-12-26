@@ -9,15 +9,23 @@ import React, {
 } from 'react';
 import { createInitialFocusState, createSeedData } from '../data/seedData';
 import {
+  DEFAULT_GEMINI_BASE_URL,
   decomposeCourseSyllabus,
-  generateExamSummary,
+  fetchAvailableModels,
+  generateExamSummaryWithAttribution,
   generateFeynmanFollowUp,
+  generateQuizFromDocumentText,
   generateVariantQuestions,
-  gradeAnswer,
+  gradeQuizWithAi,
+  runLiveAiDiagnostic,
   testAiConnection,
 } from '../services/aiAgent';
 import { ambientAudioEngine } from '../services/ambientAudio';
 import { desktopBridge } from '../services/desktopBridge';
+import {
+  parsePlainTextSyllabus,
+  parseUploadedDocument,
+} from '../services/documentParser';
 import {
   exportMistakePaperHtml,
   exportNotesMarkdown,
@@ -61,13 +69,17 @@ import type {
   ActiveRoute,
   AiConfig,
   AiConnectionTestResult,
+  AiDiagnosticResult,
+  AiRuntimeAttribution,
   AmbientSoundType,
   AnswerRecord,
   BreakageLog,
   Course,
   CourseBreakdownItem,
+  CourseCategory,
   CourseImportInput,
   CourseImportResult,
+  DiscoveredModelOption,
   DistractionLog,
   ErrorReason,
   ExamReport,
@@ -80,10 +92,14 @@ import type {
   HeatmapDayEntry,
   HudStatePayload,
   KnowledgeNode,
+  LocalVaultFile,
+  LocalVaultFileExt,
+  LocalVaultScanResult,
   MistakeErrorTag,
   MistakeItem,
   MonitorEventPayload,
   OnboardingPatch,
+  ParsedDocumentResult,
   QuestionSubjectKind,
   QuizMode,
   QuizSession,
@@ -129,6 +145,10 @@ export interface StudyContextValue {
   isGeneratingCourse: boolean;
   isSimulatingDistraction: boolean;
   isSettingsLocked: boolean;
+  isScanningVault: boolean;
+  isFetchingModels: boolean;
+  isRunningDiagnostic: boolean;
+  lastDiagnosticResult: AiDiagnosticResult | null;
 
   // Navigation & UI chrome state
   activeRoute: ActiveRoute;
@@ -255,10 +275,42 @@ export interface StudyContextValue {
   markMistakeResolved: (mistakeId: string, resolved?: boolean) => void;
   startMistakeDrill: (courseId?: string) => void;
 
-  // Settings, AI & Persistence actions
+  // Settings, AI, Local Folder Vault & Persistence actions
   updateSettings: (patch: Partial<SupervisionConfig>) => void;
   updateAiConfig: (patch: Partial<AiConfig>) => void;
   testAiEngine: () => Promise<AiConnectionTestResult>;
+  fetchAvailableAiModels: () => Promise<{
+    ok: boolean;
+    models: DiscoveredModelOption[];
+    message: string;
+  }>;
+  runAiDiagnostic: (customPrompt?: string) => Promise<AiDiagnosticResult>;
+  selectAndMountLocalFolder: () => Promise<LocalVaultScanResult | null>;
+  mountWebDirectoryFiles: (
+    folderName: string,
+    files: File[] | FileList
+  ) => LocalVaultScanResult;
+  rescanLocalFolder: () => Promise<LocalVaultScanResult | null>;
+  disconnectLocalFolder: () => void;
+  readLocalVaultFileContent: (
+    file: LocalVaultFile
+  ) => Promise<ParsedDocumentResult | { imageDataUrl: string; fileName: string } | null>;
+  importLocalVaultFileAsCourse: (
+    file: LocalVaultFile,
+    opts?: { title?: string; courseId?: string }
+  ) => Promise<CourseImportResult | null>;
+  startQuizFromLocalVaultFile: (
+    file: LocalVaultFile
+  ) => Promise<QuizSession | null>;
+  syncNotesToLocalFolder: () => Promise<{
+    ok: boolean;
+    savedPath?: string;
+    fileName?: string;
+    message: string;
+  }>;
+  openLocalVaultInExplorer: (
+    targetPath?: string
+  ) => Promise<{ ok: boolean; message?: string }>;
   exportStateJson: () => string;
   importStateJson: (rawJson: string) => { ok: boolean; error?: string };
   resetDemoData: () => void;
@@ -360,16 +412,194 @@ function errorReasonToTag(
   }
 }
 
+const SUPPORTED_VAULT_EXTS = new Set<LocalVaultFileExt>([
+  'pdf',
+  'md',
+  'txt',
+  'markdown',
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+]);
+
+const IMAGE_VAULT_EXTS = new Set<string>(['png', 'jpg', 'jpeg', 'webp']);
+
+function isImageVaultExt(ext: string): boolean {
+  return IMAGE_VAULT_EXTS.has(ext.toLowerCase());
+}
+
+function getMimeTypeForExt(ext: string): string {
+  switch (ext.toLowerCase()) {
+    case 'pdf':
+      return 'application/pdf';
+    case 'md':
+    case 'markdown':
+      return 'text/markdown';
+    case 'txt':
+      return 'text/plain';
+    case 'png':
+      return 'image/png';
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg';
+    case 'webp':
+      return 'image/webp';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+function stripFileExtension(fileName: string): string {
+  return fileName.replace(/\.[^.]+$/, '').trim() || fileName;
+}
+
+function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const cleaned = base64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function readBrowserFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('读取本地图片失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function inferCourseCategoryFromText(text: string): CourseCategory {
+  if (/(数学|高数|线代|微积分|积分|泰勒|矩阵|特征值|极限|概率)/i.test(text)) {
+    return 'kaoyan_math';
+  }
+  if (/(英语|长难句|阅读理解|翻译|作文|外刊|词汇|english)/i.test(text)) {
+    return 'kaoyan_english';
+  }
+  if (/(生物|生化|分子|细胞|酶|代谢|基因|蛋白|南大|bio)/i.test(text)) {
+    return 'kaoyan_major';
+  }
+  if (/(政治|马原|史纲|思修|肖四|肖八|新思想)/i.test(text)) {
+    return 'kaoyan_politics';
+  }
+  return 'custom';
+}
+
+function createInitialSeedWithHonestAi(): StudyAppState {
+  const seed = createSeedData();
+  return {
+    ...seed,
+    aiConfig: {
+      ...seed.aiConfig,
+      geminiModel: 'gemini-flash-latest',
+      geminiBaseUrl: seed.aiConfig.geminiBaseUrl || DEFAULT_GEMINI_BASE_URL,
+      connectionStatus:
+        seed.aiConfig.provider === 'builtin' ? 'connected' : 'untested',
+    },
+  };
+}
+
+function mergeAiConfigWithHonestStatus(
+  prev: AiConfig,
+  patch: Partial<AiConfig>
+): { next: AiConfig; connectionChanged: boolean } {
+  const nextProvider = patch.provider ?? prev.provider;
+  const providerChanged = patch.provider !== undefined && patch.provider !== prev.provider;
+  const connectionChanged =
+    providerChanged ||
+    (patch.geminiApiKey !== undefined && patch.geminiApiKey !== prev.geminiApiKey) ||
+    (patch.geminiModel !== undefined && patch.geminiModel !== prev.geminiModel) ||
+    (patch.geminiBaseUrl !== undefined && patch.geminiBaseUrl !== prev.geminiBaseUrl) ||
+    (patch.openaiBaseUrl !== undefined && patch.openaiBaseUrl !== prev.openaiBaseUrl) ||
+    (patch.openaiApiKey !== undefined && patch.openaiApiKey !== prev.openaiApiKey) ||
+    (patch.openaiModel !== undefined && patch.openaiModel !== prev.openaiModel) ||
+    (patch.geminiCliCommand !== undefined &&
+      patch.geminiCliCommand !== prev.geminiCliCommand);
+
+  const merged: AiConfig = {
+    ...prev,
+    ...patch,
+  };
+
+  if (connectionChanged) {
+    return {
+      connectionChanged: true,
+      next: {
+        ...merged,
+        connectionStatus: nextProvider === 'builtin' ? 'connected' : 'untested',
+        lastVerifiedModel:
+          nextProvider === 'builtin' ? '青禾内置 28 考研引擎' : undefined,
+        lastVerifiedAt:
+          nextProvider === 'builtin' ? new Date().toISOString() : undefined,
+        lastLatencyMs: undefined,
+        lastErrorMessage: undefined,
+        ...(providerChanged ? { discoveredModels: undefined } : {}),
+      },
+    };
+  }
+
+  return { connectionChanged: false, next: merged };
+}
+
+function applyAiAttributionToConfig(
+  prevAiConfig: AiConfig,
+  attribution?: AiRuntimeAttribution
+): AiConfig {
+  if (!attribution) return prevAiConfig;
+  if (attribution.isLiveExternal) {
+    return {
+      ...prevAiConfig,
+      connectionStatus: 'connected',
+      lastVerifiedModel: attribution.model,
+      lastVerifiedAt: attribution.timestamp,
+      lastLatencyMs: attribution.latencyMs,
+      lastErrorMessage: undefined,
+    };
+  }
+  if (prevAiConfig.provider !== 'builtin' && attribution.fallbackReason) {
+    return {
+      ...prevAiConfig,
+      connectionStatus: 'error',
+      lastLatencyMs: attribution.latencyMs,
+      lastErrorMessage: attribution.fallbackReason,
+    };
+  }
+  if (prevAiConfig.provider === 'builtin') {
+    return {
+      ...prevAiConfig,
+      connectionStatus: 'connected',
+      lastVerifiedModel: attribution.model,
+      lastVerifiedAt: attribution.timestamp,
+      lastLatencyMs: attribution.latencyMs,
+      lastErrorMessage: undefined,
+    };
+  }
+  return prevAiConfig;
+}
+
 export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [state, setState] = useState<StudyAppState>(() => createSeedData());
+  const [state, setState] = useState<StudyAppState>(() =>
+    createInitialSeedWithHonestAi()
+  );
   const [isHydrated, setIsHydrated] = useState(false);
   const [platform, setPlatform] = useState('web');
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [isGrading, setIsGrading] = useState(false);
   const [isGeneratingCourse, setIsGeneratingCourse] = useState(false);
   const [isSimulatingDistraction, setIsSimulatingDistraction] = useState(false);
+  const [isScanningVault, setIsScanningVault] = useState(false);
+  const [isFetchingModels, setIsFetchingModels] = useState(false);
+  const [isRunningDiagnostic, setIsRunningDiagnostic] = useState(false);
+  const [lastDiagnosticResult, setLastDiagnosticResult] =
+    useState<AiDiagnosticResult | null>(null);
+  const webVaultFilesRef = useRef<Map<string, File>>(new Map());
 
   const [activeRoute, setActiveRouteState] = useState<ActiveRoute>('dashboard');
   const [examSubTab, setExamSubTab] = useState<ExamSubTab>('after_class');
@@ -441,6 +671,24 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
           ambientAudioEngine.setVolume(normalizedLoaded.ambientVolume);
           if (normalizedLoaded.courses.length > 0) {
             setSelectedCourseId(normalizedLoaded.courses[0].id);
+          }
+          // In Electron desktop mode, refresh persisted mounted study folder on startup
+          if (desktopBridge.isElectron() && normalizedLoaded.localVaultPath) {
+            void desktopBridge
+              .scanLocalFolder(normalizedLoaded.localVaultPath)
+              .then((scanRes) => {
+                if (!alive || !scanRes.ok) return;
+                setState((prev) =>
+                  prev.localVaultPath === normalizedLoaded.localVaultPath
+                    ? {
+                        ...prev,
+                        localVaultFiles: scanRes.files,
+                        localVaultSyncedAt: scanRes.scannedAt,
+                      }
+                    : prev
+                );
+              })
+              .catch(() => undefined);
           }
         } else {
           ambientAudioEngine.setVolume(stateRef.current.ambientVolume);
@@ -1168,10 +1416,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
             ? { dailyBudgetMinutes: patch.dailyBudgetMinutes }
             : {}),
         };
-        const nextAiConfig: AiConfig = {
-          ...prev.aiConfig,
-          ...(patch?.aiConfig || {}),
-        };
+        const nextAiConfig: AiConfig = patch?.aiConfig
+          ? mergeAiConfigWithHonestStatus(prev.aiConfig, patch.aiConfig).next
+          : prev.aiConfig;
         const nextCourses = applyStageCourseWeights(prev.courses, nextStage);
 
         return {
@@ -1238,13 +1485,17 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
           nodes: [...prev.nodes, ...result.nodes],
           questions: [...prev.questions, ...result.questions],
           tasks: [...prev.tasks, ...scheduledTasks],
+          aiConfig: applyAiAttributionToConfig(prev.aiConfig, result.attribution),
+          lastAiAttribution: result.attribution ?? prev.lastAiAttribution,
         }));
 
         setSelectedCourseId(result.course.id);
         pushToast({
-          kind: 'success',
+          kind: result.attribution?.fallbackReason ? 'warning' : 'success',
           title: `《${result.course.shortName}》已智能拆解并排期`,
-          detail: `生成 ${result.nodes.length} 个考研专题、${result.questions.length} 道配套题，并自动排入 ${scheduledTasks.length} 项任务。`,
+          detail: result.attribution?.isLiveExternal
+            ? `由真实 ${result.attribution.model} 拆解：生成 ${result.nodes.length} 个专题、${result.questions.length} 道题并排入 ${scheduledTasks.length} 项任务。`
+            : `生成 ${result.nodes.length} 个考研专题、${result.questions.length} 道配套题，并自动排入 ${scheduledTasks.length} 项任务。`,
         });
         return result;
       } finally {
@@ -1943,27 +2194,31 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       );
 
       try {
-        const gradedAnswers: Record<string, AnswerRecord> = {};
+        const normalizedInputs: Record<
+          string,
+          { userAnswer: string | string[]; imageDataUrl?: string }
+        > = {};
         for (const question of targetSession.questions) {
           const override = answersInput?.[question.id];
           const draft = targetSession.answers[question.id];
-          const userAnswer = override?.userAnswer ?? draft?.userAnswer ?? '';
-          const imageDataUrl = override?.imageDataUrl ?? draft?.imageDataUrl;
-          gradedAnswers[question.id] = await gradeAnswer(
-            question,
-            userAnswer,
-            current.aiConfig,
-            imageDataUrl
-          );
+          normalizedInputs[question.id] = {
+            userAnswer: override?.userAnswer ?? draft?.userAnswer ?? '',
+            imageDataUrl: override?.imageDataUrl ?? draft?.imageDataUrl,
+          };
         }
 
+        const gradingSummary = await gradeQuizWithAi(
+          targetSession.questions,
+          normalizedInputs,
+          current.aiConfig,
+          targetSession.passThreshold
+        );
+        const gradedAnswers = gradingSummary.answers;
         const records = Object.values(gradedAnswers);
         const totalQuestions = Math.max(1, targetSession.questions.length);
-        const totalScore = Math.round(
-          records.reduce((sum, r) => sum + r.score, 0) / totalQuestions
-        );
+        const totalScore = gradingSummary.totalScore;
         const correctCount = records.filter((r) => r.isCorrect).length;
-        const passed = totalScore >= targetSession.passThreshold;
+        const passed = gradingSummary.passed;
         const submittedAt = new Date().toISOString();
         const durationSeconds = Math.max(
           15,
@@ -1974,14 +2229,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
           )
         );
 
-        const completedSession: QuizSession = {
-          ...targetSession,
-          answers: gradedAnswers,
-          submittedAt,
-          totalScore,
-          passed,
-          status: 'completed',
-        };
+        let finalAttribution: AiRuntimeAttribution | undefined =
+          gradingSummary.attribution;
 
         const nodeScores = new Map<string, number[]>();
         for (const q of targetSession.questions) {
@@ -2101,19 +2350,40 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
             weakNodeIds: Array.from(new Set(weakNodeIds)),
           };
 
-          const aiSummary = await generateExamSummary(
+          const summaryRes = await generateExamSummaryWithAttribution(
             draftReport,
             updatedNodes,
             current.courses,
             current.aiConfig
           );
 
+          if (!finalAttribution?.isLiveExternal && summaryRes.attribution.isLiveExternal) {
+            finalAttribution = summaryRes.attribution;
+          } else if (
+            !finalAttribution?.isLiveExternal &&
+            !finalAttribution?.fallbackReason &&
+            summaryRes.attribution.fallbackReason
+          ) {
+            finalAttribution = summaryRes.attribution;
+          }
+
           generatedReport = {
             ...draftReport,
-            aiSummary,
+            aiSummary: summaryRes.summary,
             planAdjustments: [],
+            attribution: finalAttribution,
           };
         }
+
+        const completedSession: QuizSession = {
+          ...targetSession,
+          answers: gradedAnswers,
+          submittedAt,
+          totalScore,
+          passed,
+          status: 'completed',
+          attribution: finalAttribution,
+        };
 
         const tKey = formatDateKey();
 
@@ -2170,6 +2440,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
               : prev.examReports,
             activeQuiz: isExamLock ? prev.activeQuiz : completedSession,
             examLockQuiz: isExamLock ? completedSession : prev.examLockQuiz,
+            aiConfig: applyAiAttributionToConfig(prev.aiConfig, finalAttribution),
+            lastAiAttribution: finalAttribution ?? prev.lastAiAttribution,
           };
         });
 
@@ -2373,17 +2645,28 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const updateAiConfig = useCallback((patch: Partial<AiConfig>) => {
+    const { connectionChanged } = mergeAiConfigWithHonestStatus(
+      stateRef.current.aiConfig,
+      patch
+    );
     setState((prev) => ({
       ...prev,
-      aiConfig: {
-        ...prev.aiConfig,
-        ...patch,
-      },
+      aiConfig: mergeAiConfigWithHonestStatus(prev.aiConfig, patch).next,
     }));
+    if (connectionChanged) {
+      setLastDiagnosticResult(null);
+    }
   }, []);
 
   const testAiEngine = useCallback(async (): Promise<AiConnectionTestResult> => {
     const res = await testAiConnection(stateRef.current.aiConfig);
+    if (res.attribution) {
+      setState((prev) => ({
+        ...prev,
+        aiConfig: applyAiAttributionToConfig(prev.aiConfig, res.attribution),
+        lastAiAttribution: res.attribution ?? prev.lastAiAttribution,
+      }));
+    }
     pushToast({
       kind: res.ok ? 'success' : 'warning',
       title: res.ok ? 'AI 智能体连通正常' : 'AI 连接测试未通过',
@@ -2391,6 +2674,742 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     });
     return res;
   }, [pushToast]);
+
+  const fetchAvailableAiModels = useCallback(async (): Promise<{
+    ok: boolean;
+    models: DiscoveredModelOption[];
+    message: string;
+  }> => {
+    setIsFetchingModels(true);
+    try {
+      const res = await fetchAvailableModels(stateRef.current.aiConfig);
+      if (res.ok && res.models.length > 0) {
+        setState((prev) => ({
+          ...prev,
+          aiConfig: {
+            ...prev.aiConfig,
+            discoveredModels: res.models,
+          },
+        }));
+        pushToast({
+          kind: 'success',
+          title: `已拉取 ${res.models.length} 个最新可用模型`,
+          detail: res.message,
+        });
+      } else {
+        pushToast({
+          kind: 'warning',
+          title: '拉取可用模型未成功',
+          detail: res.message,
+        });
+      }
+      return res;
+    } finally {
+      setIsFetchingModels(false);
+    }
+  }, [pushToast]);
+
+  const runAiDiagnostic = useCallback(
+    async (customPrompt?: string): Promise<AiDiagnosticResult> => {
+      setIsRunningDiagnostic(true);
+      try {
+        const result = await runLiveAiDiagnostic(
+          stateRef.current.aiConfig,
+          customPrompt
+        );
+        setLastDiagnosticResult(result);
+        setState((prev) => ({
+          ...prev,
+          aiConfig: applyAiAttributionToConfig(prev.aiConfig, result.attribution),
+          lastAiAttribution: result.attribution,
+        }));
+        pushToast({
+          kind: result.ok ? 'success' : 'danger',
+          title: result.ok
+            ? result.attribution.isLiveExternal
+              ? `真实 ${result.attribution.model} 响应成功`
+              : '内置离线引擎自检正常'
+            : '实测对话调用失败（未走真实外部 AI）',
+          detail: result.ok
+            ? `耗时 ${result.attribution.latencyMs ?? 0} ms · HTTP ${result.httpStatus ?? 200}`
+            : result.errorMessage || '请检查 API Key、模型 ID 或网络代理配置。',
+        });
+        return result;
+      } finally {
+        setIsRunningDiagnostic(false);
+      }
+    },
+    [pushToast]
+  );
+
+  // ============================================================================
+  // Local Study Folder Vault Actions (Electron Native IPC + Web webkitdirectory)
+  // ============================================================================
+
+  const selectAndMountLocalFolder =
+    useCallback(async (): Promise<LocalVaultScanResult | null> => {
+      if (!desktopBridge.isElectron()) {
+        pushToast({
+          kind: 'info',
+          title: '浏览器模式文件夹挂载',
+          detail: '请直接通过页面中的文件夹选择器导入本地学习资料目录。',
+        });
+        return null;
+      }
+
+      const picked = await desktopBridge.selectLocalFolder();
+      if (!picked.ok || picked.canceled || !picked.path) {
+        if (!picked.canceled && picked.message) {
+          pushToast({
+            kind: 'warning',
+            title: '选择本地文件夹失败',
+            detail: picked.message,
+          });
+        }
+        return null;
+      }
+
+      setIsScanningVault(true);
+      try {
+        const scanRes = await desktopBridge.scanLocalFolder(picked.path);
+        if (!scanRes.ok) {
+          pushToast({
+            kind: 'warning',
+            title: '扫描本地学习文件夹失败',
+            detail: scanRes.message || '请确认目录存在且具有读取权限。',
+          });
+          return scanRes;
+        }
+
+        webVaultFilesRef.current.clear();
+        setState((prev) => ({
+          ...prev,
+          localVaultPath: scanRes.rootPath || picked.path,
+          localVaultFiles: scanRes.files,
+          localVaultSyncedAt: scanRes.scannedAt,
+        }));
+
+        pushToast({
+          kind: 'success',
+          title: '已挂载本地学习文件夹',
+          detail: `${scanRes.rootPath} · 扫描到 ${scanRes.files.length} 份学习资料`,
+        });
+        return scanRes;
+      } finally {
+        setIsScanningVault(false);
+      }
+    }, [pushToast]);
+
+  const mountWebDirectoryFiles = useCallback(
+    (folderName: string, filesInput: File[] | FileList): LocalVaultScanResult => {
+      const filesArr = Array.from(filesInput || []);
+      const ignoredSegments = new Set(['.git', 'node_modules', '__MACOSX']);
+      const scannedAt = new Date().toISOString();
+
+      let inferredRoot = folderName?.trim() || '';
+      if (!inferredRoot && filesArr.length > 0) {
+        const firstRel = (
+          (filesArr[0] as File & { webkitRelativePath?: string }).webkitRelativePath || ''
+        )
+          .replace(/\\/g, '/')
+          .replace(/^\/+/, '');
+        const firstParts = firstRel.split('/').filter(Boolean);
+        if (firstParts.length >= 2) {
+          inferredRoot = firstParts[0];
+        }
+      }
+      const rootPath = inferredRoot || '本地学习资料文件夹';
+
+      const nextMap = new Map<string, File>();
+      const collected: LocalVaultFile[] = [];
+
+      filesArr.forEach((file, idx) => {
+        const rawRel = (
+          (file as File & { webkitRelativePath?: string }).webkitRelativePath ||
+          file.name ||
+          ''
+        )
+          .replace(/\\/g, '/')
+          .replace(/^\/+/, '');
+        if (!rawRel) return;
+
+        const segments = rawRel.split('/').filter(Boolean);
+        if (segments.length === 0) return;
+
+        const fileName = segments[segments.length - 1];
+        if (
+          fileName === '.DS_Store' ||
+          fileName.startsWith('.') ||
+          fileName.startsWith('~$')
+        ) {
+          return;
+        }
+        if (
+          segments
+            .slice(0, -1)
+            .some((seg) => ignoredSegments.has(seg) || seg.startsWith('.'))
+        ) {
+          return;
+        }
+
+        const extMatch = fileName.toLowerCase().match(/\.([a-z0-9]+)$/);
+        const ext = extMatch?.[1] as LocalVaultFileExt | undefined;
+        if (!ext || !SUPPORTED_VAULT_EXTS.has(ext)) return;
+
+        const relSegments =
+          segments.length >= 2 && segments[0] === rootPath
+            ? segments.slice(1)
+            : segments;
+        const relativePath = relSegments.join('/');
+        const folderGroup = relSegments.length >= 2 ? relSegments[0] : '根目录';
+        const absolutePath = `web-vault://${rootPath}/${relativePath}`;
+        const id = `vault-web-${idx}-${relativePath}`;
+        const modifiedMs =
+          typeof file.lastModified === 'number' && file.lastModified > 0
+            ? file.lastModified
+            : Date.now();
+
+        const entry: LocalVaultFile = {
+          id,
+          name: fileName,
+          relativePath,
+          absolutePath,
+          folderGroup,
+          ext,
+          sizeBytes: file.size || 0,
+          modifiedAt: new Date(modifiedMs).toISOString(),
+        };
+
+        nextMap.set(id, file);
+        nextMap.set(absolutePath, file);
+        collected.push(entry);
+      });
+
+      collected.sort((a, b) => {
+        if (a.folderGroup !== b.folderGroup) {
+          if (a.folderGroup === '根目录') return 1;
+          if (b.folderGroup === '根目录') return -1;
+          return a.folderGroup.localeCompare(b.folderGroup, 'zh-CN');
+        }
+        return b.modifiedAt.localeCompare(a.modifiedAt);
+      });
+
+      const capped = collected.slice(0, 500);
+      webVaultFilesRef.current = nextMap;
+
+      setState((prev) => ({
+        ...prev,
+        localVaultPath: rootPath,
+        localVaultFiles: capped,
+        localVaultSyncedAt: scannedAt,
+      }));
+
+      const result: LocalVaultScanResult = {
+        ok: true,
+        rootPath,
+        files: capped,
+        scannedAt,
+        message: `已加载浏览器目录「${rootPath}」，发现 ${capped.length} 份学习资料`,
+      };
+
+      pushToast({
+        kind: capped.length > 0 ? 'success' : 'info',
+        title: `已挂载文件夹「${rootPath}」`,
+        detail:
+          capped.length > 0
+            ? `共扫描到 ${capped.length} 份学习资料（PDF / Markdown / TXT / 图片）。`
+            : '目录中未发现 .pdf / .md / .txt / 图片文件。',
+      });
+
+      return result;
+    },
+    [pushToast]
+  );
+
+  const rescanLocalFolder =
+    useCallback(async (): Promise<LocalVaultScanResult | null> => {
+      const currentPath = stateRef.current.localVaultPath;
+      if (!currentPath) {
+        pushToast({
+          kind: 'info',
+          title: '尚未挂载本地学习文件夹',
+          detail: '请先点击「挂载电脑学习文件夹」选择您的 28 考研资料目录。',
+        });
+        return null;
+      }
+
+      if (!desktopBridge.isElectron()) {
+        const memFiles = Array.from(new Set(webVaultFilesRef.current.values()));
+        if (memFiles.length > 0) {
+          return mountWebDirectoryFiles(currentPath, memFiles);
+        }
+        pushToast({
+          kind: 'info',
+          title: '请重新选择文件夹以刷新内容',
+          detail: '浏览器安全沙盒无法在后台重新读取硬盘，请点击「更换文件夹」重新选择。',
+        });
+        return null;
+      }
+
+      setIsScanningVault(true);
+      try {
+        const scanRes = await desktopBridge.scanLocalFolder(currentPath);
+        if (!scanRes.ok) {
+          pushToast({
+            kind: 'warning',
+            title: '刷新本地文件夹失败',
+            detail: scanRes.message || '目录可能已被移动或移除。',
+          });
+          return scanRes;
+        }
+        setState((prev) => ({
+          ...prev,
+          localVaultFiles: scanRes.files,
+          localVaultSyncedAt: scanRes.scannedAt,
+        }));
+        pushToast({
+          kind: 'success',
+          title: '本地学习资料库已刷新',
+          detail: `当前共索引 ${scanRes.files.length} 份学习文件`,
+        });
+        return scanRes;
+      } finally {
+        setIsScanningVault(false);
+      }
+    }, [mountWebDirectoryFiles, pushToast]);
+
+  const disconnectLocalFolder = useCallback(() => {
+    webVaultFilesRef.current.clear();
+    setState((prev) => ({
+      ...prev,
+      localVaultPath: undefined,
+      localVaultFiles: undefined,
+      localVaultSyncedAt: undefined,
+    }));
+    pushToast({
+      kind: 'info',
+      title: '已断开本地文件夹挂载',
+      detail: '不会删除电脑上的任何原始文件，可随时重新挂载。',
+    });
+  }, [pushToast]);
+
+  const readLocalVaultFileContent = useCallback(
+    async (
+      file: LocalVaultFile
+    ): Promise<ParsedDocumentResult | { imageDataUrl: string; fileName: string } | null> => {
+      try {
+        // 1) Check in-memory Web File map first (when mounted via <input webkitdirectory>)
+        const memFile =
+          webVaultFilesRef.current.get(file.id) ||
+          webVaultFilesRef.current.get(file.absolutePath);
+        if (memFile) {
+          if (isImageVaultExt(file.ext)) {
+            const imageDataUrl = await readBrowserFileAsDataUrl(memFile);
+            return { imageDataUrl, fileName: file.name };
+          }
+          return await parseUploadedDocument(memFile);
+        }
+
+        // 2) Electron native disk read via authorized vault IPC
+        if (desktopBridge.isElectron()) {
+          const readRes = await desktopBridge.readLocalFile(file.absolutePath);
+          if (!readRes.ok) {
+            pushToast({
+              kind: 'warning',
+              title: `读取文件「${file.name}」失败`,
+              detail: readRes.message || '请确认文件仍在挂载的本地文件夹内。',
+            });
+            return null;
+          }
+
+          const resolvedName = readRes.fileName || file.name;
+          const resolvedExt = (readRes.ext || file.ext || '').toLowerCase().replace(/^\./, '');
+
+          if (isImageVaultExt(resolvedExt)) {
+            if (!readRes.base64) {
+              pushToast({
+                kind: 'warning',
+                title: `图片「${resolvedName}」内容为空`,
+              });
+              return null;
+            }
+            const mime = getMimeTypeForExt(resolvedExt);
+            const imageDataUrl = readRes.base64.startsWith('data:')
+              ? readRes.base64
+              : `data:${mime};base64,${readRes.base64}`;
+            return { imageDataUrl, fileName: resolvedName };
+          }
+
+          if (resolvedExt === 'pdf') {
+            if (readRes.base64) {
+              try {
+                const bytes = decodeBase64ToBytes(readRes.base64);
+                const pdfFile = new File([bytes], resolvedName, {
+                  type: 'application/pdf',
+                });
+                return await parseUploadedDocument(pdfFile);
+              } catch (pdfErr) {
+                if (typeof readRes.text === 'string' && readRes.text.trim().length > 0) {
+                  return {
+                    ...parsePlainTextSyllabus(readRes.text, resolvedName),
+                    fileType: 'pdf',
+                  };
+                }
+                throw pdfErr;
+              }
+            }
+            if (typeof readRes.text === 'string') {
+              return {
+                ...parsePlainTextSyllabus(readRes.text, resolvedName),
+                fileType: 'pdf',
+              };
+            }
+            return null;
+          }
+
+          // Markdown / plain text
+          if (typeof readRes.text === 'string') {
+            return parsePlainTextSyllabus(readRes.text, resolvedName);
+          }
+          if (readRes.base64) {
+            const bytes = decodeBase64ToBytes(readRes.base64);
+            const decodedText = new TextDecoder('utf-8').decode(bytes);
+            return parsePlainTextSyllabus(decodedText, resolvedName);
+          }
+          return null;
+        }
+
+        // 3) Web mode after page reload (in-memory File references cleared by browser)
+        pushToast({
+          kind: 'warning',
+          title: '需要重新选择本地文件夹',
+          detail: '浏览器刷新后安全沙盒会重置文件句柄，请点击「更换文件夹」重新授权（桌面端永久有效）。',
+        });
+        return null;
+      } catch (err) {
+        pushToast({
+          kind: 'danger',
+          title: `解析「${file.name}」失败`,
+          detail: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      }
+    },
+    [pushToast]
+  );
+
+  const importLocalVaultFileAsCourse = useCallback(
+    async (
+      file: LocalVaultFile,
+      opts?: { title?: string; courseId?: string }
+    ): Promise<CourseImportResult | null> => {
+      const content = await readLocalVaultFileContent(file);
+      if (!content) return null;
+
+      if ('imageDataUrl' in content) {
+        pushToast({
+          kind: 'info',
+          title: '图片暂不支持拆解为大纲课程',
+          detail: '手写演草或题图请在「测评中心」作答区上传，由多模态 AI 逐行识图批改。',
+        });
+        return null;
+      }
+
+      const courseName = opts?.title?.trim() || stripFileExtension(file.name);
+      const category = inferCourseCategoryFromText(
+        `${file.folderGroup} ${courseName} ${content.extractedText.slice(0, 600)}`
+      );
+
+      const targetCourse = opts?.courseId
+        ? stateRef.current.courses.find((c) => c.id === opts.courseId)
+        : undefined;
+
+      if (targetCourse) {
+        setIsGeneratingCourse(true);
+        try {
+          const decomposed = await decomposeCourseSyllabus(
+            {
+              courseName: targetCourse.name,
+              shortName: targetCourse.shortName,
+              category: targetCourse.category,
+              examDate: targetCourse.examDate,
+              dailyMinutes: targetCourse.dailyMinutes,
+              syllabusText: `来自本地资料库《${file.relativePath}》`,
+              parsedDocument: content,
+            },
+            stateRef.current.aiConfig,
+            content
+          );
+
+          const reboundNodes = decomposed.nodes.map((n) => ({
+            ...n,
+            courseId: targetCourse.id,
+          }));
+          const reboundQuestions = decomposed.questions.map((q) => ({
+            ...q,
+            courseId: targetCourse.id,
+          }));
+          const scheduledTasks = scheduleCourseNodes(
+            targetCourse,
+            reboundNodes,
+            stateRef.current.tasks,
+            stateRef.current.supervision.dailyBudgetMinutes,
+            formatDateKey()
+          );
+
+          setState((prev) => ({
+            ...prev,
+            nodes: [...prev.nodes, ...reboundNodes],
+            questions: [...prev.questions, ...reboundQuestions],
+            tasks: [...prev.tasks, ...scheduledTasks],
+            aiConfig: applyAiAttributionToConfig(prev.aiConfig, decomposed.attribution),
+            lastAiAttribution: decomposed.attribution ?? prev.lastAiAttribution,
+          }));
+
+          setSelectedCourseId(targetCourse.id);
+          pushToast({
+            kind: decomposed.attribution?.fallbackReason ? 'warning' : 'success',
+            title: `已从《${file.name}》扩充「${targetCourse.shortName}」`,
+            detail: `新增 ${reboundNodes.length} 个专题节点、${reboundQuestions.length} 道测评题并排入 ${scheduledTasks.length} 项任务。`,
+          });
+
+          return {
+            ...decomposed,
+            course: targetCourse,
+            nodes: reboundNodes,
+            questions: reboundQuestions,
+          };
+        } finally {
+          setIsGeneratingCourse(false);
+        }
+      }
+
+      return addCustomCourse({
+        courseName,
+        category,
+        syllabusText: `来自本地学习资料库：${file.relativePath}`,
+        parsedDocument: content,
+      });
+    },
+    [addCustomCourse, pushToast, readLocalVaultFileContent]
+  );
+
+  const startQuizFromLocalVaultFile = useCallback(
+    async (file: LocalVaultFile): Promise<QuizSession | null> => {
+      const content = await readLocalVaultFileContent(file);
+      if (!content) return null;
+
+      if ('imageDataUrl' in content) {
+        pushToast({
+          kind: 'info',
+          title: '图片文件暂不支持直接自动出卷',
+          detail: '请选择 .pdf / .md / .txt 讲义或笔记文件生成随堂测评。',
+        });
+        return null;
+      }
+
+      setIsGeneratingCourse(true);
+      try {
+        const current = stateRef.current;
+        const cleanTitle = stripFileExtension(file.name);
+        const inferredCategory = inferCourseCategoryFromText(
+          `${file.folderGroup} ${cleanTitle} ${content.extractedText.slice(0, 600)}`
+        );
+
+        const matchedCourse =
+          current.courses.find(
+            (c) =>
+              file.folderGroup.includes(c.shortName) ||
+              cleanTitle.includes(c.shortName)
+          ) ||
+          current.courses.find((c) => c.category === inferredCategory) ||
+          current.courses.find((c) => c.id === selectedCourseId) ||
+          current.courses[0];
+
+        const courseId = matchedCourse?.id || 'course-custom';
+        const courseNodes = current.nodes.filter((n) => n.courseId === courseId);
+        const matchedNode =
+          courseNodes.find((n) =>
+            cleanTitle.includes(n.title.slice(0, 4))
+          ) ||
+          courseNodes[0] ||
+          current.nodes[0];
+        const nodeId = matchedNode?.id || 'node-vault';
+
+        const genResult = await generateQuizFromDocumentText(
+          content.extractedText,
+          cleanTitle,
+          courseId,
+          nodeId,
+          current.aiConfig
+        );
+
+        const session: QuizSession = {
+          id: makeId('quiz-vault'),
+          mode: 'after_class',
+          title: `本地讲义随堂考 · ${cleanTitle}`,
+          courseId,
+          nodeIds: [nodeId],
+          questions: genResult.questions,
+          answers: {},
+          passThreshold: current.supervision.passThreshold,
+          startedAt: new Date().toISOString(),
+          status: 'in_progress',
+          triggerReason: `基于本地文件《${file.relativePath}》智能命制`,
+          attribution: genResult.attribution,
+        };
+
+        setState((prev) => ({
+          ...prev,
+          questions: [...genResult.questions, ...prev.questions],
+          activeQuiz: session,
+          aiConfig: applyAiAttributionToConfig(prev.aiConfig, genResult.attribution),
+          lastAiAttribution: genResult.attribution,
+        }));
+
+        setExamSubTab('after_class');
+        setActiveRoute('exam');
+        pushToast({
+          kind: genResult.attribution.fallbackReason ? 'warning' : 'success',
+          title: `已基于《${file.name}》生成 ${genResult.questions.length} 道随堂考题`,
+          detail: genResult.attribution.isLiveExternal
+            ? `由真实 ${genResult.attribution.model} 实时命制，已自动跳转测评中心。`
+            : genResult.attribution.fallbackReason
+              ? `外部 AI 调用失败，已降级内置离线引擎出题：${genResult.attribution.fallbackReason}`
+              : '由内置 28 考研出题引擎生成，已自动跳转测评中心。',
+        });
+
+        return session;
+      } finally {
+        setIsGeneratingCourse(false);
+      }
+    },
+    [pushToast, readLocalVaultFileContent, selectedCourseId, setActiveRoute]
+  );
+
+  const syncNotesToLocalFolder = useCallback(async (): Promise<{
+    ok: boolean;
+    savedPath?: string;
+    fileName?: string;
+    message: string;
+  }> => {
+    const current = stateRef.current;
+    const targetLabel = `${current.studentProfile.examCohort} · ${current.studentProfile.targetUniversity}${current.studentProfile.targetMajor}`;
+
+    if (desktopBridge.isElectron() && current.localVaultPath) {
+      const generated = exportNotesMarkdown(
+        current.courses,
+        current.nodes,
+        current.formulas,
+        {
+          studentName: current.studentProfile.name,
+          targetLabel,
+          longSentences: current.longSentences,
+          essayTemplates: current.essayTemplates,
+          triggerDownload: false,
+        }
+      );
+
+      const writeRes = await desktopBridge.writeLocalMarkdown(
+        current.localVaultPath,
+        '28考研笔记归档.md',
+        generated.markdown
+      );
+
+      if (!writeRes.ok) {
+        const msg = writeRes.message || '写入本地学习文件夹失败';
+        pushToast({
+          kind: 'danger',
+          title: '同步笔记到本地文件夹失败',
+          detail: msg,
+        });
+        return { ok: false, message: msg };
+      }
+
+      const syncedAt = new Date().toISOString();
+      const scanRes = await desktopBridge
+        .scanLocalFolder(current.localVaultPath)
+        .catch(() => null);
+
+      setState((prev) => ({
+        ...prev,
+        localVaultSyncedAt: syncedAt,
+        localVaultFiles: scanRes?.ok ? scanRes.files : prev.localVaultFiles,
+      }));
+
+      const msg = `已直接写入 ${writeRes.savedPath || `${current.localVaultPath}/青禾同步笔记/28考研笔记归档.md`}（含 ${generated.nodeCount} 节点 · ${generated.formulaCount} 条公式）`;
+      pushToast({
+        kind: 'success',
+        title: '笔记已同步至本地学习文件夹',
+        detail: msg,
+      });
+      return {
+        ok: true,
+        savedPath: writeRes.savedPath,
+        fileName: '28考研笔记归档.md',
+        message: msg,
+      };
+    }
+
+    // Browser mode fallback: trigger clean Markdown download
+    const downloaded = exportNotesMarkdown(
+      current.courses,
+      current.nodes,
+      current.formulas,
+      {
+        studentName: current.studentProfile.name,
+        targetLabel,
+        longSentences: current.longSentences,
+        essayTemplates: current.essayTemplates,
+        triggerDownload: true,
+      }
+    );
+    const syncedAt = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      localVaultSyncedAt: syncedAt,
+    }));
+    const msg = `浏览器模式已自动下载 ${downloaded.fileName}（含 ${downloaded.nodeCount} 节点 · ${downloaded.formulaCount} 条公式），可放入您的本地学习文件夹。`;
+    pushToast({
+      kind: 'success',
+      title: '已导出 Markdown 笔记归档',
+      detail: msg,
+    });
+    return {
+      ok: true,
+      fileName: downloaded.fileName,
+      message: msg,
+    };
+  }, [pushToast]);
+
+  const openLocalVaultInExplorer = useCallback(
+    async (targetPath?: string): Promise<{ ok: boolean; message?: string }> => {
+      const resolved = targetPath || stateRef.current.localVaultPath;
+      if (!resolved) {
+        return { ok: false, message: '尚未挂载本地学习文件夹' };
+      }
+      if (!desktopBridge.isElectron()) {
+        const msg =
+          '浏览器沙盒不支持直接唤起系统资源管理器，请使用 Windows / macOS 桌面客户端。';
+        pushToast({
+          kind: 'info',
+          title: '仅桌面客户端支持打开本地目录',
+          detail: msg,
+        });
+        return { ok: false, message: msg };
+      }
+      const res = await desktopBridge.openPathInExplorer(resolved);
+      if (!res.ok) {
+        pushToast({
+          kind: 'warning',
+          title: '打开文件夹失败',
+          detail: res.message || '目标路径不存在或无访问权限。',
+        });
+      }
+      return res;
+    },
+    [pushToast]
+  );
 
   const exportStateJson = useCallback(() => {
     return exportStateToJson(stateRef.current);
@@ -2565,6 +3584,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
               : n
           ),
           heatmapHistory: patchHeatmapDay(prev.heatmapHistory, tKey, { quizzesDone: 1 }),
+          aiConfig: applyAiAttributionToConfig(prev.aiConfig, result.attribution),
+          lastAiAttribution: result.attribution ?? prev.lastAiAttribution,
         }));
 
         pushToast({
@@ -2572,6 +3593,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
           title: `费曼验真完成 · ${result.understandingScore} 分`,
           detail: `「${node.title}」的掌握度与 FSRS 间隔复习周期已自动更新。`,
         });
+      } else if (result.attribution) {
+        setState((prev) => ({
+          ...prev,
+          aiConfig: applyAiAttributionToConfig(prev.aiConfig, result.attribution),
+          lastAiAttribution: result.attribution ?? prev.lastAiAttribution,
+        }));
       }
 
       return result;
@@ -2624,7 +3651,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const resetDemoData = useCallback(() => {
     ambientAudioEngine.stop();
     clearPersistedState();
-    const fresh = createSeedData();
+    webVaultFilesRef.current.clear();
+    setLastDiagnosticResult(null);
+    const fresh = createInitialSeedWithHonestAi();
     setState(fresh);
     setSelectedCourseId(fresh.courses[0]?.id ?? null);
     pushToast({
@@ -2645,6 +3674,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isGeneratingCourse,
       isSimulatingDistraction,
       isSettingsLocked,
+      isScanningVault,
+      isFetchingModels,
+      isRunningDiagnostic,
+      lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
       examSubTab,
@@ -2728,6 +3761,17 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       updateSettings,
       updateAiConfig,
       testAiEngine,
+      fetchAvailableAiModels,
+      runAiDiagnostic,
+      selectAndMountLocalFolder,
+      mountWebDirectoryFiles,
+      rescanLocalFolder,
+      disconnectLocalFolder,
+      readLocalVaultFileContent,
+      importLocalVaultFileAsCourse,
+      startQuizFromLocalVaultFile,
+      syncNotesToLocalFolder,
+      openLocalVaultInExplorer,
       exportStateJson,
       importStateJson,
       resetDemoData,
@@ -2742,6 +3786,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isGeneratingCourse,
       isSimulatingDistraction,
       isSettingsLocked,
+      isScanningVault,
+      isFetchingModels,
+      isRunningDiagnostic,
+      lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
       examSubTab,
@@ -2816,6 +3864,17 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       updateSettings,
       updateAiConfig,
       testAiEngine,
+      fetchAvailableAiModels,
+      runAiDiagnostic,
+      selectAndMountLocalFolder,
+      mountWebDirectoryFiles,
+      rescanLocalFolder,
+      disconnectLocalFolder,
+      readLocalVaultFileContent,
+      importLocalVaultFileAsCourse,
+      startQuizFromLocalVaultFile,
+      syncNotesToLocalFolder,
+      openLocalVaultInExplorer,
       exportStateJson,
       importStateJson,
       resetDemoData,

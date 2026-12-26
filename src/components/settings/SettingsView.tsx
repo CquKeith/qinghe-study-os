@@ -3,16 +3,20 @@ import {
   Alarm,
   AppleLogo,
   ArrowCounterClockwise,
+  ArrowsClockwise,
   Bell,
   Books,
+  ChatCircleDots,
   Check,
   CheckCircle,
+  CloudArrowDown,
   CloudRain,
   Cpu,
   DownloadSimple,
   Eye,
   EyeSlash,
   FileText,
+  Globe,
   GlobeSimpleX,
   Headphones,
   Info,
@@ -20,13 +24,14 @@ import {
   LockKey,
   MoonStars,
   Palette,
-  PlugsConnected,
+  PaperPlaneTilt,
   Plus,
   Power,
   Printer,
   ShieldCheck,
   ShieldWarning,
   SlidersHorizontal,
+  Sparkle,
   SpeakerHigh,
   SpeakerLow,
   SpeakerSlash,
@@ -40,14 +45,18 @@ import {
   WindowsLogo,
   X,
 } from '@phosphor-icons/react';
+import {
+  DEFAULT_GEMINI_BASE_URL,
+  DEFAULT_GEMINI_MODELS,
+} from '../../services/aiAgent';
 import { useStudyStore } from '../../store/useStudyStore';
 import type {
   ActiveRoute,
-  AiConnectionTestResult,
   AiProvider,
   AmbientSoundType,
   SupervisionLevel,
 } from '../../types';
+import { MathText } from '../common/MathText';
 
 export interface SettingsViewProps {
   onNavigate?: (route: ActiveRoute) => void;
@@ -63,12 +72,8 @@ const WEEKDAY_OPTIONS = [
   { value: 6, label: '每周六' },
 ];
 
-const GEMINI_MODELS = [
-  { value: 'gemini-2.5-flash', label: 'gemini-2.5-flash（速度与性价比平衡 · 推荐）' },
-  { value: 'gemini-2.5-pro', label: 'gemini-2.5-pro（数二深度推导与英一精批）' },
-  { value: 'gemini-2.0-flash', label: 'gemini-2.0-flash（轻量高速）' },
-  { value: 'gemini-1.5-pro', label: 'gemini-1.5-pro（长文本大纲拆解）' },
-];
+const DEFAULT_DIAGNOSTIC_PROMPT =
+  '请用一句话说明你是哪个模型，并给出 $\\lim_{x \\to 0}\\frac{\\sin x}{x}$ 的结果。';
 
 const SUPERVISION_RANK: Record<SupervisionLevel, number> = {
   gentle: 1,
@@ -218,6 +223,9 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     isElectron,
     platform,
     isSettingsLocked,
+    isFetchingModels,
+    isRunningDiagnostic,
+    lastDiagnosticResult,
     theme,
     setTheme,
     ambientSound,
@@ -233,7 +241,8 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     setAutoLaunch,
     toggleHostsBlock,
     reopenOnboarding,
-    testAiEngine,
+    fetchAvailableAiModels,
+    runAiDiagnostic,
     exportStateJson,
     importStateJson,
     resetDemoData,
@@ -244,10 +253,15 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
 
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showOpenaiKey, setShowOpenaiKey] = useState(false);
-  const [testingAi, setTestingAi] = useState(false);
-  const [testResult, setTestResult] = useState<AiConnectionTestResult | null>(
-    null
+  const [diagnosticPrompt, setDiagnosticPrompt] = useState(
+    DEFAULT_DIAGNOSTIC_PROMPT
   );
+  const [modelFetchStatus, setModelFetchStatus] = useState<{
+    ok: boolean;
+    message: string;
+    count: number;
+  } | null>(null);
+  const [showAllDiscoveredModels, setShowAllDiscoveredModels] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [togglingAutoLaunch, setTogglingAutoLaunch] = useState(false);
   const [togglingHosts, setTogglingHosts] = useState(false);
@@ -330,16 +344,58 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     },
   ];
 
-  const handleTestAi = async () => {
-    setTestingAi(true);
-    setTestResult(null);
-    try {
-      const res = await testAiEngine();
-      setTestResult(res);
-    } finally {
-      setTestingAi(false);
-    }
+  const handleFetchModels = async () => {
+    setModelFetchStatus(null);
+    const res = await fetchAvailableAiModels();
+    setModelFetchStatus({
+      ok: res.ok,
+      message: res.message,
+      count: res.models.length,
+    });
+    setShowAllDiscoveredModels(false);
   };
+
+  const handleRunDiagnostic = async () => {
+    await runAiDiagnostic(diagnosticPrompt.trim() || DEFAULT_DIAGNOSTIC_PROMPT);
+  };
+
+  const discoveredModels = aiConfig.discoveredModels || [];
+  const quickPickGeminiModels =
+    discoveredModels.length > 0 ? discoveredModels : DEFAULT_GEMINI_MODELS;
+  const visibleGeminiModels = showAllDiscoveredModels
+    ? quickPickGeminiModels
+    : quickPickGeminiModels.slice(0, 10);
+
+  const aiHeaderStatus = (() => {
+    if (aiConfig.provider === 'builtin') {
+      return {
+        label: '内置离线引擎',
+        classes: 'bg-[#EFF4F0] text-[#52665E] border-[#DCE5DF]',
+      };
+    }
+    const status = aiConfig.connectionStatus ?? 'untested';
+    if (status === 'connected') {
+      const modelName =
+        aiConfig.lastVerifiedModel ||
+        (aiConfig.provider === 'openai_compatible'
+          ? aiConfig.openaiModel
+          : aiConfig.geminiModel);
+      return {
+        label: `已验证连通 · ${modelName}${aiConfig.lastLatencyMs ? ` (${aiConfig.lastLatencyMs}ms)` : ''}`,
+        classes: 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]',
+      };
+    }
+    if (status === 'error') {
+      return {
+        label: '接口异常 · 当前回退内置引擎',
+        classes: 'bg-[#FCECEC] text-[#C43131] border-[#F3BEBE]',
+      };
+    }
+    return {
+      label: '配置待验证 · 请发送实测对话',
+      classes: 'bg-[#FEF6E7] text-[#B4690E] border-[#F2D6A2]',
+    };
+  })();
 
   const handleToggleAutoLaunch = async (enabled: boolean) => {
     setTogglingAutoLaunch(true);
@@ -1355,21 +1411,23 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
       </section>
 
       {/* Section 4: AI Agent Configuration (Native Gemini Support) */}
-      <section className="qh-card p-6 space-y-5">
+      <section id="ai-engine-settings" className="qh-card p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cpu size={20} weight="duotone" className="text-[#1B7F5C]" />
             <div>
               <h2 className="text-[16px] font-semibold text-[#14241E]">
-                AI 智能体配置（原生适配 Gemini）
+                AI 智能体配置（原生适配最新 Gemini）
               </h2>
               <p className="text-[12.5px] text-[#52665E]">
-                驱动考研数学二演草纸拍照/截图步骤分批改、英语一翻译作文五档精批与课程大纲拆解
+                驱动考研数学二演草纸拍照/截图步骤分批改、英语一翻译作文五档精批、本地讲义拆解与出题
               </p>
             </div>
           </div>
-          <span className="text-[12px] font-medium text-[#52665E] bg-[#EFF4F0] px-2.5 py-1 rounded-full">
-            支持零配置回退内置引擎
+          <span
+            className={`text-[12px] font-semibold border px-2.5 py-1 rounded-full whitespace-nowrap ${aiHeaderStatus.classes}`}
+          >
+            {aiHeaderStatus.label}
           </span>
         </div>
 
@@ -1389,7 +1447,7 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                 aria-checked={active}
                 onClick={() => {
                   updateAiConfig({ provider: p.id });
-                  setTestResult(null);
+                  setModelFetchStatus(null);
                 }}
                 className={`text-left p-3.5 rounded-[12px] border transition qh-focus-ring active:scale-[0.99] ${
                   active
@@ -1426,9 +1484,9 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
               />
               <div className="text-[13px] text-[#52665E] leading-relaxed">
                 <strong className="text-[#14241E]">
-                  内置智能引擎已就绪（无需任何 API Key）：
+                  内置离线引擎已就绪（无需任何 API Key）：
                 </strong>
-                可离线解析任意考研教材目录与大纲文本、生成结构化知识点与练习题，并按采分点批改数学二推导题与英语一翻译作文。如需多模态识别手写演草纸照片，可随时切换至{' '}
+                可离线解析任意考研教材目录与本地讲义、生成结构化知识点与练习题，并按采分点批改数学二推导题与英语一翻译作文。如需多模态识别手写演草纸照片与真实大模型追问，可随时切换至{' '}
                 <strong className="text-[#15694B]">Gemini API</strong> 或{' '}
                 <strong className="text-[#15694B]">本机 Gemini CLI</strong>。
               </div>
@@ -1436,61 +1494,159 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
           )}
 
           {aiConfig.provider === 'gemini_api' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label
-                  htmlFor="gemini-api-key"
-                  className="flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E] mb-1.5"
-                >
-                  <Key size={14} className="text-[#1B7F5C]" />
-                  <span>Gemini API Key</span>
-                </label>
-                <div className="relative">
-                  <input
-                    id="gemini-api-key"
-                    type={showGeminiKey ? 'text' : 'password'}
-                    value={aiConfig.geminiApiKey}
-                    onChange={(e) =>
-                      updateAiConfig({ geminiApiKey: e.target.value })
-                    }
-                    placeholder="AIzaSy...（仅保存在本机，不上传第三方）"
-                    className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[13px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowGeminiKey((v) => !v)}
-                    aria-label={showGeminiKey ? '隐藏 API Key' : '显示 API Key'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="gemini-api-key"
+                    className="flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E] mb-1.5"
                   >
-                    {showGeminiKey ? <EyeSlash size={16} /> : <Eye size={16} />}
-                  </button>
+                    <Key size={14} className="text-[#1B7F5C]" />
+                    <span>Gemini API Key</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="gemini-api-key"
+                      type={showGeminiKey ? 'text' : 'password'}
+                      value={aiConfig.geminiApiKey}
+                      onChange={(e) =>
+                        updateAiConfig({ geminiApiKey: e.target.value })
+                      }
+                      placeholder="AIzaSy...（仅保存在本机，不上传第三方）"
+                      className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[13px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowGeminiKey((v) => !v)}
+                      aria-label={showGeminiKey ? '隐藏 API Key' : '显示 API Key'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+                    >
+                      {showGeminiKey ? <EyeSlash size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="gemini-base-url"
+                    className="flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E] mb-1.5"
+                  >
+                    <Globe size={14} className="text-[#1B7F5C]" />
+                    <span>自定义 Gemini API Base URL（可选，中转/代理填写）</span>
+                  </label>
+                  <input
+                    id="gemini-base-url"
+                    type="url"
+                    value={aiConfig.geminiBaseUrl || ''}
+                    onChange={(e) =>
+                      updateAiConfig({ geminiBaseUrl: e.target.value })
+                    }
+                    placeholder={DEFAULT_GEMINI_BASE_URL}
+                    className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                  />
                 </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="gemini-model-select"
-                  className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
-                >
-                  Gemini 模型版本
-                </label>
-                <select
-                  id="gemini-model-select"
+              {/* Dynamic Model ID Input + Live Discovery Button + Quick-Pick Chips */}
+              <div className="space-y-2.5 rounded-[12px] border border-[#DCE5DF] bg-white p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="gemini-model-input"
+                    className="flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E]"
+                  >
+                    <Sparkle size={14} weight="duotone" className="text-[#1B7F5C]" />
+                    <span>Gemini 模型 ID（支持自由输入最新模型）</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleFetchModels()}
+                    disabled={isFetchingModels}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-[#E7F4EE] hover:bg-[#D9EFE4] disabled:opacity-60 border border-[#B9DEC9] text-[12px] font-semibold text-[#15694B] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+                  >
+                    {isFetchingModels ? (
+                      <ArrowsClockwise size={14} className="animate-spin" />
+                    ) : (
+                      <CloudArrowDown size={14} weight="duotone" />
+                    )}
+                    <span>
+                      {isFetchingModels ? '正在拉取最新模型...' : '一键拉取最新可用模型'}
+                    </span>
+                  </button>
+                </div>
+
+                <input
+                  id="gemini-model-input"
+                  type="text"
                   value={aiConfig.geminiModel}
                   onChange={(e) =>
                     updateAiConfig({ geminiModel: e.target.value })
                   }
-                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] text-[13px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
-                >
-                  {GEMINI_MODELS.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="可手填任意最新模型，如 gemini-flash-latest / gemini-2.5-flash"
+                  className="w-full px-3 py-2 rounded-[10px] bg-[#FAFDFB] border border-[#DCE5DF] font-mono-num text-[13px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C] focus:bg-white"
+                />
+
+                {modelFetchStatus && (
+                  <div
+                    className={`flex items-center gap-2 rounded-[9px] border px-3 py-1.5 text-[12px] ${
+                      modelFetchStatus.ok
+                        ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                        : 'border-[#F2D6A2] bg-[#FEF6E7] text-[#B4690E]'
+                    }`}
+                  >
+                    {modelFetchStatus.ok ? (
+                      <CheckCircle size={14} weight="fill" className="shrink-0" />
+                    ) : (
+                      <WarningCircle size={14} weight="fill" className="shrink-0" />
+                    )}
+                    <span>{modelFetchStatus.message}</span>
+                  </div>
+                )}
+
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#52665E]">
+                    <span>
+                      {discoveredModels.length > 0
+                        ? `已拉取账号实时可用模型（共 ${discoveredModels.length} 个，最新代际优先 · 点击即选）：`
+                        : '快捷预设（已移除停服旧模型，点击即填）：'}
+                    </span>
+                    {quickPickGeminiModels.length > 10 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllDiscoveredModels((v) => !v)}
+                        className="text-[11.5px] font-medium text-[#1B7F5C] hover:underline whitespace-nowrap"
+                      >
+                        {showAllDiscoveredModels
+                          ? '收起列表'
+                          : `展开全部 ${quickPickGeminiModels.length} 个`}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {visibleGeminiModels.map((m) => {
+                      const selected = aiConfig.geminiModel.trim() === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => updateAiConfig({ geminiModel: m.id })}
+                          title={m.description || m.displayName}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11.5px] font-mono-num whitespace-nowrap transition active:scale-[0.98] ${
+                            selected
+                              ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white font-semibold'
+                              : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#14241E] hover:border-[#B9DEC9] hover:bg-[#E7F4EE] hover:text-[#15694B]'
+                          }`}
+                        >
+                          {selected && <Check size={11} weight="bold" />}
+                          <span>{m.id}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
-              <div className="md:col-span-2 flex flex-wrap items-center gap-5 pt-1">
+              <div className="flex flex-wrap items-center gap-5 pt-0.5">
                 <label className="inline-flex items-center gap-2 text-[12.5px] text-[#14241E]">
                   <input
                     type="checkbox"
@@ -1516,7 +1672,7 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                     }
                     className="w-4 h-4 accent-[#1B7F5C] rounded"
                   />
-                  <span>网络受限时自动回退内置智能引擎</span>
+                  <span>网络受限时自动回退内置离线引擎（并明确标注回退原因）</span>
                 </label>
               </div>
             </div>
@@ -1548,111 +1704,270 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                 <code className="font-mono-num px-1.5 py-0.5 rounded bg-[#EFF4F0] text-[#14241E]">
                   gemini
                 </code>{' '}
-                CLI，无需单独申请 API Key；纯浏览器模式下将自动回退内置引擎。
+                CLI，无需单独申请 API Key；纯浏览器模式下将提示无法直接执行本机命令。
               </p>
             </div>
           )}
 
           {aiConfig.provider === 'openai_compatible' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <label
-                  htmlFor="openai-base-url"
-                  className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
-                >
-                  API Base URL
-                </label>
-                <input
-                  id="openai-base-url"
-                  type="url"
-                  value={aiConfig.openaiBaseUrl}
-                  onChange={(e) =>
-                    updateAiConfig({ openaiBaseUrl: e.target.value })
-                  }
-                  placeholder="https://api.openai.com/v1"
-                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="openai-api-key"
-                  className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
-                >
-                  API Key
-                </label>
-                <div className="relative">
-                  <input
-                    id="openai-api-key"
-                    type={showOpenaiKey ? 'text' : 'password'}
-                    value={aiConfig.openaiApiKey}
-                    onChange={(e) =>
-                      updateAiConfig({ openaiApiKey: e.target.value })
-                    }
-                    placeholder="sk-..."
-                    className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowOpenaiKey((v) => !v)}
-                    aria-label={showOpenaiKey ? '隐藏 Key' : '显示 Key'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label
+                    htmlFor="openai-base-url"
+                    className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
                   >
-                    {showOpenaiKey ? <EyeSlash size={16} /> : <Eye size={16} />}
-                  </button>
+                    API Base URL
+                  </label>
+                  <input
+                    id="openai-base-url"
+                    type="url"
+                    value={aiConfig.openaiBaseUrl}
+                    onChange={(e) =>
+                      updateAiConfig({ openaiBaseUrl: e.target.value })
+                    }
+                    placeholder="https://api.openai.com/v1"
+                    className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="openai-api-key"
+                    className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
+                  >
+                    API Key
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="openai-api-key"
+                      type={showOpenaiKey ? 'text' : 'password'}
+                      value={aiConfig.openaiApiKey}
+                      onChange={(e) =>
+                        updateAiConfig({ openaiApiKey: e.target.value })
+                      }
+                      placeholder="sk-..."
+                      className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowOpenaiKey((v) => !v)}
+                      aria-label={showOpenaiKey ? '隐藏 Key' : '显示 Key'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+                    >
+                      {showOpenaiKey ? <EyeSlash size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label
+                      htmlFor="openai-model"
+                      className="block text-[13px] font-semibold text-[#14241E]"
+                    >
+                      模型名称
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handleFetchModels()}
+                      disabled={isFetchingModels}
+                      className="text-[11.5px] font-semibold text-[#1B7F5C] hover:underline whitespace-nowrap disabled:opacity-60"
+                    >
+                      {isFetchingModels ? '拉取中...' : '一键拉取最新可用模型'}
+                    </button>
+                  </div>
+                  <input
+                    id="openai-model"
+                    type="text"
+                    value={aiConfig.openaiModel}
+                    onChange={(e) =>
+                      updateAiConfig({ openaiModel: e.target.value })
+                    }
+                    placeholder="gpt-4o-mini"
+                    className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                  />
                 </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="openai-model"
-                  className="block text-[13px] font-semibold text-[#14241E] mb-1.5"
-                >
-                  模型名称
-                </label>
-                <input
-                  id="openai-model"
-                  type="text"
-                  value={aiConfig.openaiModel}
-                  onChange={(e) =>
-                    updateAiConfig({ openaiModel: e.target.value })
-                  }
-                  placeholder="gpt-4o-mini"
-                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
-                />
-              </div>
+              {discoveredModels.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {discoveredModels.slice(0, 12).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => updateAiConfig({ openaiModel: m.id })}
+                      className={`px-2.5 py-1 rounded-full border text-[11.5px] font-mono-num whitespace-nowrap transition ${
+                        aiConfig.openaiModel.trim() === m.id
+                          ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white font-semibold'
+                          : 'border-[#DCE5DF] bg-white text-[#14241E] hover:border-[#B9DEC9] hover:bg-[#E7F4EE]'
+                      }`}
+                    >
+                      {m.id}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
-          {/* Live Connection Test Action + Feedback */}
-          <div className="pt-2 border-t border-[#E4EDE7] flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => void handleTestAi()}
-              disabled={testingAi}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] disabled:opacity-60 text-white text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
-            >
-              <PlugsConnected size={16} weight="duotone" />
-              <span>{testingAi ? '正在测试连接...' : '测试连接'}</span>
-            </button>
+          {/* Live Diagnostic Chat Verification Box */}
+          <div className="pt-4 border-t border-[#E4EDE7] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ChatCircleDots
+                  size={17}
+                  weight="duotone"
+                  className="text-[#1B7F5C]"
+                />
+                <h3 className="text-[13.5px] font-semibold text-[#14241E]">
+                  实测对话验证（一眼确认是不是真 Gemini）
+                </h3>
+              </div>
+              <span className="text-[11.5px] text-[#52665E]">
+                直连当前配置引擎，绝不静默假装成功
+              </span>
+            </div>
 
-            {testResult && (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <input
+                id="ai-diagnostic-prompt"
+                type="text"
+                value={diagnosticPrompt}
+                onChange={(e) => setDiagnosticPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isRunningDiagnostic) {
+                    e.preventDefault();
+                    void handleRunDiagnostic();
+                  }
+                }}
+                placeholder="输入一句测试问题（支持 LaTeX），例如：请说明你是哪个模型..."
+                className="flex-1 min-w-0 px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] text-[13px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+              />
+              <button
+                type="button"
+                onClick={() => void handleRunDiagnostic()}
+                disabled={isRunningDiagnostic}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] disabled:opacity-60 text-white text-[13px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring shrink-0"
+              >
+                {isRunningDiagnostic ? (
+                  <ArrowsClockwise size={15} className="animate-spin" />
+                ) : (
+                  <PaperPlaneTilt size={15} weight="fill" />
+                )}
+                <span>{isRunningDiagnostic ? '正在实测调用...' : '发送实测对话'}</span>
+              </button>
+            </div>
+
+            {lastDiagnosticResult && (
               <div
-                className={`flex-1 min-w-[240px] flex items-center gap-2 px-3.5 py-2 rounded-[10px] border text-[12.5px] ${
-                  testResult.ok
-                    ? 'bg-[#E7F4EE] border-[#B9DEC9] text-[#15694B]'
-                    : 'bg-[#FEF6E7] border-[#F2D6A2] text-[#9A5507]'
+                data-diagnostic-status={
+                  lastDiagnosticResult.ok
+                    ? lastDiagnosticResult.attribution.isLiveExternal
+                      ? 'live'
+                      : 'builtin'
+                    : 'error'
+                }
+                className={`rounded-[12px] border p-3.5 space-y-2.5 ${
+                  lastDiagnosticResult.ok
+                    ? lastDiagnosticResult.attribution.isLiveExternal
+                      ? 'border-[#B9DEC9] bg-[#E7F4EE]'
+                      : 'border-[#DCE5DF] bg-[#EFF4F0]'
+                    : 'border-[#F3BEBE] bg-[#FCECEC]'
                 }`}
               >
-                {testResult.ok ? (
-                  <CheckCircle size={16} weight="duotone" className="shrink-0" />
-                ) : (
-                  <WarningCircle size={16} weight="duotone" className="shrink-0" />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {lastDiagnosticResult.ok ? (
+                      lastDiagnosticResult.attribution.isLiveExternal ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1B7F5C] px-2.5 py-0.5 text-[11.5px] font-semibold text-white whitespace-nowrap">
+                          <CheckCircle size={13} weight="fill" />
+                          <span>
+                            {lastDiagnosticResult.attribution.engine === 'gemini_api'
+                              ? '真实 Gemini API 实时响应'
+                              : lastDiagnosticResult.attribution.engine === 'gemini_cli'
+                                ? '真实 Gemini CLI 实时响应'
+                                : '真实 OpenAI 兼容接口实时响应'}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE5DF] bg-white px-2.5 py-0.5 text-[11.5px] font-semibold text-[#52665E] whitespace-nowrap">
+                          <Cpu size={13} weight="duotone" />
+                          <span>内置离线引擎响应</span>
+                        </span>
+                      )
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#C43131] px-2.5 py-0.5 text-[11.5px] font-semibold text-white whitespace-nowrap">
+                        <WarningCircle size={13} weight="fill" />
+                        <span>
+                          {aiConfig.provider === 'openai_compatible'
+                            ? '调用失败（当前未走真实外部接口）'
+                            : '调用失败（当前未走真实 Gemini）'}
+                        </span>
+                      </span>
+                    )}
+
+                    <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-white px-2 py-0.5 text-[11px] font-medium text-[#14241E]">
+                      {lastDiagnosticResult.attribution.model}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 font-mono-num text-[11.5px]">
+                    {typeof lastDiagnosticResult.httpStatus === 'number' && (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 font-semibold ${
+                          lastDiagnosticResult.ok
+                            ? 'border-[#B9DEC9] bg-white text-[#15694B]'
+                            : 'border-[#F3BEBE] bg-white text-[#C43131]'
+                        }`}
+                      >
+                        HTTP {lastDiagnosticResult.httpStatus}
+                      </span>
+                    )}
+                    {typeof lastDiagnosticResult.attribution.latencyMs ===
+                      'number' && (
+                      <span className="text-[#52665E]">
+                        {lastDiagnosticResult.attribution.latencyMs}ms
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {!lastDiagnosticResult.ok && lastDiagnosticResult.errorMessage && (
+                  <div className="space-y-2">
+                    <div className="rounded-[9px] border border-[#F3BEBE] bg-white px-3 py-2 text-[12px] leading-relaxed text-[#C43131]">
+                      {lastDiagnosticResult.errorMessage}
+                    </div>
+                    {aiConfig.provider === 'gemini_api' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleFetchModels()}
+                          disabled={isFetchingModels}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] border border-[#B9DEC9] bg-white hover:bg-[#E7F4EE] text-[11.5px] font-semibold text-[#15694B] whitespace-nowrap transition"
+                        >
+                          <CloudArrowDown size={13} weight="duotone" />
+                          <span>一键拉取最新可用模型</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateAiConfig({ geminiModel: 'gemini-flash-latest' })
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] border border-[#DCE5DF] bg-white hover:bg-[#EFF4F0] text-[11.5px] font-medium text-[#14241E] whitespace-nowrap transition"
+                        >
+                          <span>切回 gemini-flash-latest</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
-                <span className="flex-1 min-w-0">{testResult.message}</span>
-                <span className="font-mono-num text-[11.5px] opacity-80 shrink-0">
-                  {testResult.latencyMs}ms
-                </span>
+
+                {lastDiagnosticResult.replyText && (
+                  <div className="rounded-[10px] border border-[#DCE5DF] bg-white px-3.5 py-2.5 text-[13px] leading-relaxed text-[#14241E]">
+                    <MathText text={lastDiagnosticResult.replyText} />
+                  </div>
+                )}
               </div>
             )}
           </div>

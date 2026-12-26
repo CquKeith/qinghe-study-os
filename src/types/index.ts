@@ -165,6 +165,7 @@ export interface AnswerRecord {
   stepBreakdown?: string[];
   bandEstimate?: string;
   answeredAt: string;
+  attribution?: AiRuntimeAttribution;
 }
 
 export interface QuizComposition {
@@ -190,6 +191,7 @@ export interface QuizSession {
   status: 'in_progress' | 'grading' | 'completed';
   triggerReason?: string;
   composition?: QuizComposition;
+  attribution?: AiRuntimeAttribution;
 }
 
 export type MistakeErrorTag =
@@ -242,6 +244,7 @@ export interface ExamReport {
   weakNodeIds: string[];
   aiSummary: string;
   planAdjustments: string[];
+  attribution?: AiRuntimeAttribution;
 }
 
 export type AiProvider =
@@ -250,16 +253,49 @@ export type AiProvider =
   | 'gemini_cli'
   | 'openai_compatible';
 
+export type AiConnectionStatus = 'untested' | 'connected' | 'error';
+
+export interface DiscoveredModelOption {
+  id: string;
+  displayName: string;
+  description?: string;
+  inputTokenLimit?: number;
+}
+
+export interface AiRuntimeAttribution {
+  engine: AiProvider;
+  model: string;
+  isLiveExternal: boolean;
+  fallbackReason?: string;
+  latencyMs?: number;
+  timestamp: string;
+}
+
+export interface AiDiagnosticResult {
+  ok: boolean;
+  attribution: AiRuntimeAttribution;
+  replyText: string;
+  httpStatus?: number;
+  errorMessage?: string;
+}
+
 export interface AiConfig {
   provider: AiProvider;
   geminiApiKey: string;
   geminiModel: string;
+  geminiBaseUrl?: string;
   openaiBaseUrl: string;
   openaiApiKey: string;
   openaiModel: string;
   geminiCliCommand: string;
   enableMultimodalGrading: boolean;
   fallbackToBuiltin: boolean;
+  connectionStatus?: AiConnectionStatus;
+  lastVerifiedModel?: string;
+  lastVerifiedAt?: string;
+  lastLatencyMs?: number;
+  lastErrorMessage?: string;
+  discoveredModels?: DiscoveredModelOption[];
 }
 
 export interface SupervisionConfig {
@@ -445,6 +481,7 @@ export interface FeynmanFollowUpResult {
   understandingScore: number;
   masterTip: string;
   isComplete: boolean;
+  attribution?: AiRuntimeAttribution;
 }
 
 export interface ParsedDocumentResult {
@@ -454,6 +491,45 @@ export interface ParsedDocumentResult {
   charCount: number;
   detectedChapters: string[];
   extractedText: string;
+}
+
+export type LocalVaultFileExt =
+  | 'pdf'
+  | 'md'
+  | 'txt'
+  | 'markdown'
+  | 'png'
+  | 'jpg'
+  | 'jpeg'
+  | 'webp';
+
+export interface LocalVaultFile {
+  id: string;
+  name: string;
+  relativePath: string;
+  absolutePath: string;
+  folderGroup: string;
+  ext: LocalVaultFileExt;
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
+export interface LocalVaultScanResult {
+  ok: boolean;
+  rootPath: string;
+  files: LocalVaultFile[];
+  scannedAt: string;
+  message?: string;
+}
+
+export interface LocalVaultReadResult {
+  ok: boolean;
+  fileName: string;
+  ext: string;
+  text?: string;
+  base64?: string;
+  sizeBytes: number;
+  message?: string;
 }
 
 export interface HeatmapDayEntry {
@@ -493,6 +569,10 @@ export interface StudyAppState {
   focus: FocusSessionState;
   activeQuiz: QuizSession | null;
   examLockQuiz: QuizSession | null;
+  localVaultPath?: string;
+  localVaultFiles?: LocalVaultFile[];
+  localVaultSyncedAt?: string;
+  lastAiAttribution?: AiRuntimeAttribution;
   lastSyncedAt: string;
 }
 
@@ -596,6 +676,22 @@ export interface DesktopBridgeAPI {
     enabled: boolean,
     domains?: string[]
   ) => Promise<{ ok: boolean; active: boolean; message?: string }>;
+  selectLocalFolder: () => Promise<{
+    ok: boolean;
+    path?: string;
+    canceled?: boolean;
+    message?: string;
+  }>;
+  scanLocalFolder: (folderPath: string) => Promise<LocalVaultScanResult>;
+  readLocalFile: (absolutePath: string) => Promise<LocalVaultReadResult>;
+  writeLocalMarkdown: (
+    folderPath: string,
+    relativeFileName: string,
+    content: string
+  ) => Promise<{ ok: boolean; savedPath?: string; message?: string }>;
+  openPathInExplorer: (
+    targetPath: string
+  ) => Promise<{ ok: boolean; message?: string }>;
 }
 
 // ============================================================================
@@ -619,6 +715,7 @@ export interface CourseImportResult {
   questions: Question[];
   providerUsed: AiProvider;
   notes: string;
+  attribution?: AiRuntimeAttribution;
 }
 
 export interface AiConnectionTestResult {
@@ -626,6 +723,14 @@ export interface AiConnectionTestResult {
   provider: AiProvider;
   latencyMs: number;
   message: string;
+  attribution?: AiRuntimeAttribution;
+}
+
+export interface QuizGradingSummary {
+  answers: Record<string, AnswerRecord>;
+  totalScore: number;
+  passed: boolean;
+  attribution?: AiRuntimeAttribution;
 }
 
 export interface WorkloadMetrics {
