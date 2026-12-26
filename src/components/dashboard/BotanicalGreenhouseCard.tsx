@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import {
   ArrowCounterClockwise,
+  BatteryCharging,
   Check,
+  Cube,
   Drop,
   Leaf,
   Plant,
@@ -15,6 +17,8 @@ import type {
   BotanicalStageId,
   StudyAppState,
 } from '../../types';
+
+const Terrarium3dView = React.lazy(() => import('../lab3d/Terrarium3dView'));
 
 export type BotanicalVitality = 'hydrated' | 'needs_water';
 
@@ -1347,8 +1351,18 @@ export const BotanicalGreenhouseCard: React.FC<BotanicalGreenhouseCardProps> = (
   compact = false,
   onActionMemoryRescue,
 }) => {
-  const { state, setBotanicalSpecies, startMemoryRescueDrill } = useStudyStore();
+  const {
+    state,
+    setBotanicalSpecies,
+    startMemoryRescueDrill,
+    render3dEnabled,
+    setRender3dEnabled,
+    greenhouseViewMode,
+    setGreenhouseViewMode,
+  } = useStudyStore();
   const [previewStageId, setPreviewStageId] = useState<BotanicalStageId | null>(null);
+
+  const show3dTerrarium = greenhouseViewMode === '3d' && render3dEnabled;
 
   const growth = useMemo(() => computeBotanicalGrowth(state), [state]);
   const speciesMeta = BOTANICAL_SPECIES_META[growth.species];
@@ -1404,16 +1418,35 @@ export const BotanicalGreenhouseCard: React.FC<BotanicalGreenhouseCardProps> = (
             </span>
           </div>
           <div className="mt-1 flex items-center gap-2 text-[10.5px] text-[var(--qh-ink-secondary)]">
-            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+            {growth.vitality === 'needs_water' && growth.overdueRescueCount > 0 ? (
+              <button
+                type="button"
+                onClick={handleRescue}
+                title="点击立即进入 FSRS 记忆灌溉抢救"
+                className="inline-flex items-center gap-1 whitespace-nowrap text-[var(--qh-warn)] font-semibold hover:underline qh-focus-ring rounded"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--qh-warn)]" />
+                <span>{growth.vitalityLabel}</span>
+                <span className="font-mono-num">· {growth.overdueRescueCount} 项</span>
+              </button>
+            ) : (
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  growth.vitality === 'hydrated'
-                    ? 'bg-[var(--qh-accent)]'
-                    : 'bg-[var(--qh-warn)]'
+                className={`inline-flex items-center gap-1 whitespace-nowrap ${
+                  growth.vitality === 'needs_water'
+                    ? 'text-[var(--qh-warn)] font-semibold'
+                    : ''
                 }`}
-              />
-              <span>{growth.vitalityLabel}</span>
-            </span>
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    growth.vitality === 'hydrated'
+                      ? 'bg-[var(--qh-accent)]'
+                      : 'bg-[var(--qh-warn)]'
+                  }`}
+                />
+                <span>{growth.vitalityLabel}</span>
+              </span>
+            )}
             <span className="font-mono-num text-[var(--qh-ink-muted)]">
               {growth.nextStageName
                 ? `至${growth.nextStageName} ${growth.progressToNextPct}%`
@@ -1422,19 +1455,54 @@ export const BotanicalGreenhouseCard: React.FC<BotanicalGreenhouseCardProps> = (
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            setBotanicalSpecies(
-              growth.species === 'arabidopsis' ? 'rice' : 'arabidopsis'
-            )
-          }
-          title="切换拟南芥 / 青禾水稻标本"
-          aria-label="切换温室培养物种"
-          className="ml-0.5 inline-flex items-center justify-center rounded-[7px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-accent-ink)] px-2 py-1 text-[10.5px] font-medium text-[var(--qh-ink-secondary)] whitespace-nowrap transition qh-focus-ring"
-        >
-          {growth.species === 'arabidopsis' ? '切水稻' : '切拟南芥'}
-        </button>
+        <div className="ml-0.5 flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="greenhouse-compact-mode-toggle"
+            onClick={() => {
+              if (!render3dEnabled) {
+                setRender3dEnabled(true);
+                setGreenhouseViewMode('3d');
+              } else {
+                setGreenhouseViewMode(greenhouseViewMode === '3d' ? '2d' : '3d');
+              }
+            }}
+            title={
+              !render3dEnabled
+                ? '当前全局 2D 省电模式，点击恢复作战台 3D 生态缸（沉浸自习室保持 0 GPU 占用）'
+                : greenhouseViewMode === '3d'
+                  ? '作战台生态缸：3D 模式（点击切换 2D 省电；自习室内始终零 GPU）'
+                  : '作战台生态缸：2D 省电模式（点击预设 3D 生态缸）'
+            }
+            aria-label="切换温室 2D 省电或 3D 生态缸偏好"
+            className={`inline-flex items-center gap-1 rounded-[7px] border px-2 py-1 text-[10.5px] font-mono-num font-semibold whitespace-nowrap transition qh-focus-ring ${
+              show3dTerrarium
+                ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                : 'border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-border-strong)] hover:text-[var(--qh-ink)]'
+            }`}
+          >
+            {show3dTerrarium ? (
+              <Cube size={11} weight="duotone" className="text-[var(--qh-accent)]" />
+            ) : (
+              <BatteryCharging size={11} weight="duotone" />
+            )}
+            <span>{show3dTerrarium ? '3D' : '2D'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setBotanicalSpecies(
+                growth.species === 'arabidopsis' ? 'rice' : 'arabidopsis'
+              )
+            }
+            title="切换拟南芥 / 青禾水稻标本"
+            aria-label="切换温室培养物种"
+            className="inline-flex items-center justify-center rounded-[7px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-accent-ink)] px-2 py-1 text-[10.5px] font-medium text-[var(--qh-ink-secondary)] whitespace-nowrap transition qh-focus-ring"
+          >
+            {growth.species === 'arabidopsis' ? '切水稻' : '切拟南芥'}
+          </button>
+        </div>
       </div>
     );
   }
@@ -1489,6 +1557,52 @@ export const BotanicalGreenhouseCard: React.FC<BotanicalGreenhouseCardProps> = (
             )}
           </span>
 
+          {/* 2D Power-Saving vs 3D Terrarium Segmented Toggle */}
+          <div
+            role="radiogroup"
+            aria-label="选择温室呈现模式"
+            className="inline-flex items-center gap-1 rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-1"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={greenhouseViewMode === '2d'}
+              data-testid="greenhouse-mode-2d"
+              onClick={() => setGreenhouseViewMode('2d')}
+              className={`inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-[12px] font-semibold whitespace-nowrap transition qh-focus-ring ${
+                greenhouseViewMode === '2d'
+                  ? 'bg-[var(--qh-surface)] text-[var(--qh-accent-ink)] shadow-[0_1px_2px_rgba(20,36,30,0.08)]'
+                  : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+              }`}
+            >
+              <BatteryCharging
+                size={12}
+                weight={greenhouseViewMode === '2d' ? 'fill' : 'regular'}
+                className={greenhouseViewMode === '2d' ? 'text-[var(--qh-accent)]' : ''}
+              />
+              <span>2D 省电</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={greenhouseViewMode === '3d'}
+              data-testid="greenhouse-mode-3d"
+              onClick={() => setGreenhouseViewMode('3d')}
+              className={`inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-[12px] font-semibold whitespace-nowrap transition qh-focus-ring ${
+                greenhouseViewMode === '3d'
+                  ? 'bg-[var(--qh-surface)] text-[var(--qh-accent-ink)] shadow-[0_1px_2px_rgba(20,36,30,0.08)]'
+                  : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+              }`}
+            >
+              <Cube
+                size={12}
+                weight={greenhouseViewMode === '3d' ? 'duotone' : 'regular'}
+                className={greenhouseViewMode === '3d' ? 'text-[var(--qh-accent)]' : ''}
+              />
+              <span>3D 生态缸</span>
+            </button>
+          </div>
+
           {/* Species Switcher: Arabidopsis vs Rice */}
           <div
             role="radiogroup"
@@ -1534,12 +1648,60 @@ export const BotanicalGreenhouseCard: React.FC<BotanicalGreenhouseCardProps> = (
           </div>
 
           <div className="w-full flex items-center justify-center py-1">
-            <BotanicalSpecimenSvg
-              species={growth.species}
-              stageId={displayedStageSpec.id}
-              vitality={growth.vitality}
-            />
+            {show3dTerrarium ? (
+              <Suspense
+                fallback={
+                  <div className="w-full h-[220px] rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] flex flex-col items-center justify-center gap-2 text-[11.5px] text-[var(--qh-ink-secondary)]">
+                    <Cube
+                      size={20}
+                      weight="duotone"
+                      className="text-[var(--qh-accent)] animate-pulse"
+                    />
+                    <span>正在加载 3D 生态缸模型…</span>
+                  </div>
+                }
+              >
+                <Terrarium3dView
+                  stageId={displayedStageSpec.id}
+                  species={growth.species}
+                  vitality={growth.vitality}
+                  heightClass="h-[220px]"
+                  fallback2d={
+                    <BotanicalSpecimenSvg
+                      species={growth.species}
+                      stageId={displayedStageSpec.id}
+                      vitality={growth.vitality}
+                    />
+                  }
+                />
+              </Suspense>
+            ) : (
+              <BotanicalSpecimenSvg
+                species={growth.species}
+                stageId={displayedStageSpec.id}
+                vitality={growth.vitality}
+              />
+            )}
           </div>
+
+          {!render3dEnabled && (
+            <button
+              type="button"
+              data-testid="greenhouse-restore-3d-notice"
+              onClick={() => {
+                setRender3dEnabled(true);
+                setGreenhouseViewMode('3d');
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] transition qh-focus-ring"
+            >
+              <BatteryCharging
+                size={13}
+                weight="duotone"
+                className="text-[var(--qh-accent)] shrink-0"
+              />
+              <span>当前处于 2D 省电模式 · 点击恢复 3D 生态缸</span>
+            </button>
+          )}
 
           <div className="w-full flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--qh-border)] text-[11px]">
             <span className="italic text-[var(--qh-ink-secondary)] truncate">
@@ -1658,7 +1820,10 @@ export const BotanicalGreenhouseCard: React.FC<BotanicalGreenhouseCardProps> = (
           {/* 6-Stage Developmental Roadmap (Clickable to inspect herbarium plates) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px] text-[var(--qh-ink-muted)]">
-              <span>6 阶植物发育路线（点击任意阶段可预览标本线稿）</span>
+              <span>
+                6 阶植物发育路线（点击任意阶段可预览
+                {show3dTerrarium ? ' 3D 生态缸形态' : '标本线稿'}）
+              </span>
               <span className="font-mono-num">
                 {growth.stageIndex + 1} / {BOTANICAL_STAGES.length}
               </span>

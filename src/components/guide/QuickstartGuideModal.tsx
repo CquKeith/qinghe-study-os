@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  BatteryCharging,
   BookOpenText,
   Cards,
   ChartPolar,
@@ -11,6 +12,7 @@ import {
   CloudCheck,
   Compass,
   Cpu,
+  Cube,
   DeviceMobileCamera,
   FirstAidKit,
   Flask,
@@ -344,6 +346,18 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         route: 'dashboard',
       },
       {
+        id: 'v30-terrarium-power-save',
+        category: 'daily',
+        categoryLabel: '每日必用',
+        title: '3D 青禾生态缸与 2D 省电模式切换',
+        description:
+          '今日督学的植物温室支持在「2D 省电标本」与「3D 青禾生态缸」之间一键切换。用 Win11 集显轻薄本插电池刷题时，可在设置里开启「2D 极速省电降级」暂停全局 3D 渲染与微动画；切出标签页也会自动停帧省电。',
+        icon: BatteryCharging,
+        shortcuts: [{ label: '2D 极速省电降级 · 切页自动暂停 rAF' }],
+        route: 'settings',
+        settingsAnchor: '#render-3d-settings',
+      },
+      {
         id: 'discipline-bilibili-whitelist',
         category: 'discipline',
         categoryLabel: '防摸鱼与救命',
@@ -414,6 +428,17 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
           '在「课程与资料库 → 南大生物实验室」，可点选寡霉素、2,4-DNP、氰化物等 8 种经典抑制剂观察糖酵解、TCA 与氧化磷酸化的断路效应，支持限速酶挖空默写，以及按「假说→对照→技术→预期结果→排错」5 步框架演练南大压轴实验题。',
         icon: Flask,
         shortcuts: [{ label: '8 种经典抑制剂断路 · 限速酶默写 · 5 步实验脚手架' }],
+        route: 'curriculum',
+      },
+      {
+        id: 'v30-spatial-3d-labs',
+        category: 'ai_vault',
+        categoryLabel: 'AI 与本地资料',
+        title: '数学二 3D 积分实验室 & 南大生物 3D 分子解剖台',
+        description:
+          '在「课程与资料库 → 3D 空间与分子实验室」，拖动滑块直观理解马鞍面极值、极坐标二重积分微元与圆盘/柱壳旋转体；切到生物解剖台还能 360° 爆炸拆解 DNA 双螺旋、ATP 合酶与线粒体呼吸链，考点热点一键存入 FSRS 闪卡。',
+        icon: Cube,
+        shortcuts: [{ label: '按需懒加载 · 爆炸图拆解 · 知识树内嵌机理微动画' }],
         route: 'curriculum',
       },
       {

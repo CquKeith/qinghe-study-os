@@ -20,6 +20,7 @@ import {
   type DashboardMode,
   type FullMockExamReport,
   type FullMockSubject,
+  type GreenhouseViewMode,
   type ProfileMode,
   type Question,
   type StudyAppState,
@@ -637,6 +638,10 @@ export function migrateAndHydrateState(
       : 'full';
   const validBotanicalSpecies: BotanicalSpecies =
     raw.botanicalSpecies === 'rice' ? 'rice' : 'arabidopsis';
+  const validRender3dEnabled =
+    typeof raw.render3dEnabled === 'boolean' ? raw.render3dEnabled : true;
+  const validGreenhouseViewMode: GreenhouseViewMode =
+    raw.greenhouseViewMode === '3d' ? '3d' : '2d';
   const validAmbient =
     raw.ambientSound === 'off' ||
     raw.ambientSound === 'rain' ||
@@ -696,6 +701,8 @@ export function migrateAndHydrateState(
     theme: validTheme,
     dashboardMode: validDashboardMode,
     botanicalSpecies: validBotanicalSpecies,
+    render3dEnabled: validRender3dEnabled,
+    greenhouseViewMode: validGreenhouseViewMode,
     onboardingCompleted:
       typeof raw.onboardingCompleted === 'boolean'
         ? raw.onboardingCompleted

@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowsClockwise,
   ArrowSquareOut,
+  BatteryCharging,
   Bell,
   BellRinging,
   BookOpenText,
@@ -27,6 +28,7 @@ import {
   Copy,
   Cpu,
   Crosshair,
+  Cube,
   Desktop,
   DownloadSimple,
   Eye,
@@ -41,6 +43,7 @@ import {
   Headphones,
   Info,
   Key,
+  Leaf,
   Lightning,
   LinkSimple,
   LockKey,
@@ -50,6 +53,8 @@ import {
   Package,
   Palette,
   PaperPlaneTilt,
+  PauseCircle,
+  Plant,
   PlugCharging,
   Plus,
   Power,
@@ -108,6 +113,7 @@ import {
   type GeminiAutoProbeResult,
   type GeminiErrorCategory,
   type GeminiProbeStepResult,
+  type GreenhouseViewMode,
   type StateBackupSnapshotInfo,
   type SupervisionLevel,
   type WebhookEventType,
@@ -140,7 +146,7 @@ const SETTINGS_TABS: Array<{
   {
     id: 'appearance',
     label: '外观与专注',
-    subtitle: '双主题 · 白噪音 · 默认视图',
+    subtitle: '双主题 · 白噪音 · 3D 与省电',
     icon: Palette,
   },
   {
@@ -171,6 +177,7 @@ const SETTINGS_TABS: Array<{
 
 const SECTION_TO_TAB: Record<string, SettingsTabId> = {
   'appearance-settings': 'appearance',
+  'render-3d-settings': 'appearance',
   'supervision-settings': 'supervision',
   'daily-contract-settings': 'supervision',
   'webhook-settings': 'supervision',
@@ -576,6 +583,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTheme,
     dashboardMode,
     setDashboardMode,
+    render3dEnabled,
+    setRender3dEnabled,
+    greenhouseViewMode,
+    setGreenhouseViewMode,
     ambientSound,
     ambientVolume,
     setAmbientSound,
@@ -866,6 +877,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const activeDashboardMode: DashboardMode =
     dashboardMode ?? state.dashboardMode ?? 'full';
+  const activeGreenhouseViewMode: GreenhouseViewMode =
+    greenhouseViewMode ?? state.greenhouseViewMode ?? '2d';
+  const render3dSectionPulse = pulsingSectionId === 'render-3d-settings';
   const idlePauseMinutes =
     typeof supervision.idlePauseMinutes === 'number'
       ? supervision.idlePauseMinutes
@@ -1740,6 +1754,246 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <p className="text-[11.5px] text-[#52665E]">
               推荐 45 分钟贴合考研单题群深度推导节律，开启快速专注或极简开工时自动套用。
             </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 0.8: 3D Hardware Rendering & 2D Power-Saving Master Switch */}
+      <section
+        id="render-3d-settings"
+        data-testid="render-3d-settings"
+        className={`qh-card p-6 space-y-5 transition ${
+          render3dSectionPulse
+            ? 'border-[#1B7F5C] ring-2 ring-[#1B7F5C]/25'
+            : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cube size={20} weight="duotone" className="text-[#1B7F5C]" />
+            <div>
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                3D 硬件渲染与省电降级
+              </h2>
+              <p className="text-[12.5px] text-[#52665E]">
+                统一管理数学二 3D 积分实验室、南大生物 3D 分子解剖台、知识树机理微动画与 3D 青禾生态缸的 WebGL 硬件渲染策略
+              </p>
+            </div>
+          </div>
+          <span
+            className={`font-mono-num inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-1 rounded-full border whitespace-nowrap ${
+              render3dEnabled
+                ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                : 'bg-[#FEF6E7] text-[#9A5507] border-[#F2D6A2]'
+            }`}
+          >
+            {render3dEnabled ? (
+              <Cube size={13} weight="fill" />
+            ) : (
+              <BatteryCharging size={13} weight="fill" />
+            )}
+            <span>
+              {render3dEnabled ? '3D 硬件渲染开启' : '2D 极速省电降级'}
+            </span>
+          </span>
+        </div>
+
+        {/* Master 3D / 2D Power-Saving Radio Cards */}
+        <div
+          className="grid grid-cols-1 md:grid-cols-2 gap-4"
+          role="radiogroup"
+          aria-label="3D 硬件渲染总开关"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={render3dEnabled}
+            data-testid="toggle-render-3d-on"
+            onClick={() => setRender3dEnabled(true)}
+            className={`text-left rounded-[13px] p-4 border transition flex items-start justify-between gap-3 qh-focus-ring ${
+              render3dEnabled
+                ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+            }`}
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C] flex items-center justify-center shrink-0">
+                <Cube size={20} weight="duotone" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[14px] font-semibold text-[#14241E]">
+                    3D 硬件渲染开启
+                  </span>
+                  <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]">
+                    默认推荐
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] text-[#52665E] leading-relaxed">
+                  按需懒加载 Three.js WebGL 引擎，完整体验数二 3D 积分旋转体、南大生物 3D 分子爆炸拆解、知识树微动画与 3D 青禾生态缸；切出标签页或滚出视口时自动暂停 rAF 渲染，不空转耗电。
+                </p>
+              </div>
+            </div>
+            <span
+              className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 mt-0.5 ${
+                render3dEnabled
+                  ? 'bg-[#1B7F5C] border-[#1B7F5C] text-white'
+                  : 'bg-white border-[#C6D4CB]'
+              }`}
+            >
+              {render3dEnabled && <Check size={12} weight="bold" />}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!render3dEnabled}
+            data-testid="toggle-render-3d-off"
+            onClick={() => setRender3dEnabled(false)}
+            className={`text-left rounded-[13px] p-4 border transition flex items-start justify-between gap-3 qh-focus-ring ${
+              !render3dEnabled
+                ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+            }`}
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-[10px] border border-[#F2D6A2] bg-[#FEF6E7] text-[#B4690E] flex items-center justify-center shrink-0">
+                <BatteryCharging size={20} weight="duotone" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[14px] font-semibold text-[#14241E]">
+                    2D 极速省电降级
+                  </span>
+                  <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#9A5507] border border-[#F2D6A2]">
+                    Win11 集显续航优先
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] text-[#52665E] leading-relaxed">
+                  全局停用 WebGL 3D 画布与自动循环微动画，自动切换为 2D KaTeX 精要解析与轻量植物标本卡片，适合图书馆插电池使用 Win11 集显轻薄本长时间刷题（单条机理微动画仍可按需点播）。
+                </p>
+              </div>
+            </div>
+            <span
+              className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 mt-0.5 ${
+                !render3dEnabled
+                  ? 'bg-[#1B7F5C] border-[#1B7F5C] text-white'
+                  : 'bg-white border-[#C6D4CB]'
+              }`}
+            >
+              {!render3dEnabled && <Check size={12} weight="bold" />}
+            </span>
+          </button>
+        </div>
+
+        {/* Greenhouse Default View Mode & Win11 iGPU Protection Details */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-[#14241E]">
+                青禾植物温室默认视图
+              </span>
+              <span className="font-mono-num text-[11px] font-medium text-[#15694B]">
+                {activeGreenhouseViewMode === '3d' ? '3D 生态缸' : '2D 标本（默认）'}
+              </span>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="青禾植物温室默认视图"
+              className="grid grid-cols-2 gap-2"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeGreenhouseViewMode === '2d'}
+                data-testid="greenhouse-mode-2d"
+                onClick={() => setGreenhouseViewMode('2d')}
+                className={`flex items-center gap-2 rounded-[10px] border px-3 py-2.5 text-left transition qh-focus-ring ${
+                  activeGreenhouseViewMode === '2d'
+                    ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#15694B]'
+                    : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                }`}
+              >
+                <Leaf size={16} weight="duotone" className="shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-semibold text-[#14241E]">
+                    2D 省电标本
+                  </div>
+                  <div className="text-[10.5px] text-[#7C8F87] truncate">
+                    默认推荐 · 零 GPU 开销
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeGreenhouseViewMode === '3d'}
+                data-testid="greenhouse-mode-3d"
+                onClick={() => setGreenhouseViewMode('3d')}
+                className={`flex items-center gap-2 rounded-[10px] border px-3 py-2.5 text-left transition qh-focus-ring ${
+                  activeGreenhouseViewMode === '3d'
+                    ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#15694B]'
+                    : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                }`}
+              >
+                <Plant size={16} weight="duotone" className="shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-semibold text-[#14241E]">
+                    3D 青禾生态缸
+                  </div>
+                  <div className="text-[10.5px] text-[#7C8F87] truncate">
+                    互动旋转 · 6 阶发育
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            {!render3dEnabled && activeGreenhouseViewMode === '3d' ? (
+              <div className="flex items-start gap-1.5 rounded-[9px] border border-[#F2D6A2] bg-[#FEF6E7] px-2.5 py-2 text-[11.5px] text-[#9A5507]">
+                <WarningCircle size={14} weight="fill" className="shrink-0 mt-0.5" />
+                <span>
+                  当前总开关处于「2D 极速省电降级」，今日督学生态缸将保持轻量 2D 展示；切回「3D 硬件渲染开启」后即自动生效。
+                </span>
+              </div>
+            ) : (
+              <p className="text-[11.5px] text-[#52665E]">
+                默认保持 2D 植物标本零显卡唤醒，也可在今日督学温室卡片右上角随时一键切换。
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-2.5">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-[#14241E]">
+              <PauseCircle size={16} weight="duotone" className="text-[#1B7F5C]" />
+              <span>Win11 集显续航保护与自动停帧机制</span>
+            </div>
+            <ul className="space-y-2 text-[11.5px] leading-relaxed text-[#52665E]">
+              <li className="flex items-start gap-2">
+                <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#1B7F5C] shrink-0" />
+                <span>
+                  <strong className="text-[#14241E]">切页与离屏自动停帧：</strong>
+                  窗口隐藏（<code className="font-mono-num text-[11px]">document.hidden</code>）或 3D 画布滚出视口时自动暂停{' '}
+                  <code className="font-mono-num text-[11px]">requestAnimationFrame</code>，杜绝集显后台空转与风扇啸叫。
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#1B7F5C] shrink-0" />
+                <span>
+                  <strong className="text-[#14241E]">独立按需懒加载：</strong>
+                  日常背闪卡、做题与排期绝不加载 Three.js，仅在打开 3D 实验室或切至 3D 生态缸时动态加载并完整释放显存。
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#1B7F5C] shrink-0" />
+                <span>
+                  <strong className="text-[#14241E]">无 WebGL 静默兜底：</strong>
+                  老旧集显驱动或远程桌面无法创建 WebGL 上下文时，自动切换为 2D 学术视图且零报错弹窗。
+                </span>
+              </li>
+            </ul>
           </div>
         </div>
       </section>

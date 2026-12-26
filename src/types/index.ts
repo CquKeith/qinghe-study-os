@@ -803,6 +803,23 @@ export type BotanicalStageId =
   | 'flowering'
   | 'silique';
 
+// ============================================================================
+// v3.0.0 3D Spatial Math/Bio Labs & Botanical Terrarium Contracts
+// ============================================================================
+
+export type Math3dSceneId =
+  | 'saddle_extrema'
+  | 'polar_integral'
+  | 'solid_revolution';
+
+export type Bio3dModelId =
+  | 'dna_helix'
+  | 'atp_synthase'
+  | 'mitochondria_etc'
+  | 'protein_fold';
+
+export type GreenhouseViewMode = '2d' | '3d';
+
 export interface ExperimentalDesignScenario {
   id: string;
   title: string;
@@ -902,6 +919,8 @@ export interface StudyAppState {
   theme: ThemeMode;
   dashboardMode?: DashboardMode;
   botanicalSpecies?: BotanicalSpecies;
+  render3dEnabled?: boolean; // Default true (3D WebGL labs & terrarium; false = 2D power-saving fallback)
+  greenhouseViewMode?: GreenhouseViewMode; // Default '2d'
   studentProfile: StudentProfile;
   courses: Course[];
   nodes: KnowledgeNode[];

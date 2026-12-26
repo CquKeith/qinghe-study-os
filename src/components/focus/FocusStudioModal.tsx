@@ -88,6 +88,7 @@ export const FocusStudioModal: React.FC = () => {
     resumeFocus,
     stopFocus,
     completeTaskAndStartQuiz,
+    startMemoryRescueDrill,
     setActiveRoute,
     setExamSubTab,
     theme,
@@ -244,7 +245,13 @@ export const FocusStudioModal: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <BotanicalGreenhouseCard compact={true} />
+          <BotanicalGreenhouseCard
+            compact={true}
+            onActionMemoryRescue={() => {
+              setFocusStudioOpen(false);
+              startMemoryRescueDrill();
+            }}
+          />
 
           <button
             type="button"

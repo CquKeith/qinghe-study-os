@@ -4,6 +4,27 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [3.0.0] - 2026-12-26
+
+Interactive 3D Spatial Learning, Blender Matte-Lab Assets, Mechanism Micro-Animations & Power-Safe Chunk Architecture: **Math II 3D Integral & Solid-of-Revolution Lab (`Math3dLab.tsx`)**, **NJU Biology 3D Molecule & Organelle Anatomy Lab (`Bio3dAnatomyLab.tsx` + 4 Blender 5.3.0 `.glb` Models)**, **3D *Arabidopsis* Botanical Terrarium (`Terrarium3dView.tsx` + `arabidopsis_terrarium.glb`)**, **Embedded VP9 Mechanism Micro-Animations (`MechanismVideoCard.tsx` + 3 Looping WebMs + 30s Product Showcase)**, **Global 3D/2D Integrated-GPU Power-Saving Master Switch (`#render-3d-settings`)**, and **Lazy `vendor-three` Bundle Isolation (`vite.config.ts`)**.
+
+### Added
+- **Blender 5.3.0 博物馆级哑光实验室 3D 模型与机理微动画产线 (`scripts/blender/generate_bio_models.py`, `scripts/media/generate_mechanism_videos.py`, `public/assets/3d/*.glb`, `public/assets/media/*.webm`)**：
+  - 通过 Blender 5.3.0 脚本程序化构建 5 套遵循 Botanical Precision 哑光实验室配色（零赛博霓虹）的轻量化 `.glb` 模型（单体均严格 ≤ 500 KB，携带标准 `glTF` 二进制魔数与完整命名子网格）：`dna_helix.glb`（277.8 KB，呈现真实 136°/224° 不对称大小沟与 A=T/G≡C 氢键结构）、`atp_synthase.glb`（151.3 KB，$F_0$ $c$-环转子 / $\gamma$ 中心轴 / $\alpha_3\beta_3$ 头部 / 外周定子臂）、`mitochondria_etc.glb`（114.7 KB，外膜 / 内膜嵴 / 基质 / 复合物 I–IV / ATP 合酶 V）、`protein_fold.glb`（89.7 KB，$\alpha$-螺旋 / $\beta$-折叠片 / 二硫键 / 疏水核）以及 `arabidopsis_terrarium.glb`（138.5 KB，含 `Stage_Base` 与 `Stage_Seed` 至 `Stage_Silique` 六阶段独立网格）。
+  - 生成 3 支 6 秒 30fps（640×360，静音循环 VP9，单体 ≤ 250 KB）高频机理微动画：`oxphos-proton-pump.webm`（氧化磷酸化跨膜质子泵与 ATP 合酶偶联）、`lac-operon-switch.webm`（lac 操纵子别乳糖诱导与转录开关）、`polar-double-integral.webm`（极坐标扇环微元 $d\sigma = r\,dr\,d\theta$ 扫掠），并同步产出 30 秒网页轻量宣传片 `qinghe-showcase.webm`（2.00 MB）及 720p H.264 展示视频。
+- **电源安全共享 Three.js 视口、数学二 3D 积分实验室与南大生物 3D 分子解剖台 (`src/types/index.ts`, `src/data/lab3dData.ts`, `src/components/lab3d/ThreeViewportCore.tsx`, `src/components/lab3d/Math3dLab.tsx`, `src/components/lab3d/Bio3dAnatomyLab.tsx`, `src/components/curriculum/CurriculumView.tsx`)**：
+  - `ThreeViewportCore.tsx` 封装统一 Three.js + `OrbitControls` 渲染核心：当页面隐藏（`document.hidden`）、容器移出视口（`IntersectionObserver`）或显式暂停时自动停止 `requestAnimationFrame`，卸载时递归释放全部 Geometry / Material / Renderer 防止 WebGL 上下文泄漏；实时自适应浅色（`#F3F7F4`）与深林暗色（`#0F1915`）双主题灯光与网格地面，WebGL 不可用或上下文丢失时无报错降级为 2D 植物学说明卡。
+  - `Math3dLab.tsx` 纯程序化构建 3 大数学二 3D 交互实验：**二元函数极值与马鞍面**（马鞍面 / 椭圆抛物面 / 双峰高斯面预设，$a, b, y_0$ 滑块、截线与实时 KaTeX Hessian 判别式 $AC-B^2$ 读数）、**极坐标二重积分与面积微元**（$\theta_{\max}, r_{\max}$ 滑块、翡翠高亮 $d\sigma = r\,dr\,d\theta$ 微元柱体与精确/数值体积读数）、**旋转体体积：圆盘法与柱壳法**（Disk vs Shell 一键切换、切片数 $N \in [4, 24]$、剖切角 $\phi \in [30^\circ, 360^\circ]$ 与黎曼和收敛对比），关闭 3D 时自动切换为 2D KaTeX 解析速查卡。
+  - `Bio3dAnatomyLab.tsx` 基于 `GLTFLoader` 加载 4 套南大生物 `.glb` 模型（内置同命名子网格程序化兜底几何体），支持 **0%–100% 爆炸图径向拆解**、自动旋转、相机复位、3D 网格点击与 16 处高频考点热点高亮、KaTeX 考点精解及一键 **`存入 FSRS 生物闪卡`**。
+  - `CurriculumView.tsx` 通过 `React.lazy` + `<Suspense>` 新增 **`3D 空间与分子实验室`** 知识库标签，确保未进入 3D 模块时零 `three` 脚本加载。
+- **3D 青禾拟南芥生态缸、知识树机理微动画嵌入与全局 3D/2D 省电主开关 (`src/components/lab3d/Terrarium3dView.tsx`, `src/components/curriculum/MechanismVideoCard.tsx`, `src/components/dashboard/BotanicalGreenhouseCard.tsx`, `src/components/focus/FocusStudioModal.tsx`, `src/components/settings/SettingsView.tsx`, `src/components/guide/QuickstartGuideModal.tsx`, `src/store/useStudyStore.tsx`, `src/services/storage.ts`, `src/data/seedData.ts`)**：
+  - `BotanicalGreenhouseCard.tsx` 新增 **`2D 省电` / `3D 生态缸`** 分段切换（默认保持零 GPU 2D 线稿），切至 3D 时懒加载 `Terrarium3dView.tsx`，按备考进度动态显隐 6 阶段生态网格并联动 `needs_water` 活力色调；`FocusStudioModal.tsx` 保持零 GPU 精简徽标并同步显示 2D/3D 状态与灌溉抢救入口。
+  - `MechanismVideoCard.tsx` 自动挂载于知识树核心节点详情页（`node-bio-4` 氧化磷酸化、`node-bio-7` lac 操纵子、`node-m2-8` 极坐标二重积分），提供显式播放/暂停、视口外自动暂停、2D 省电模式静态占位与一键临时播放覆盖及 KaTeX 考点总结。
+  - `SettingsView.tsx` 在「外观与专注」标签新增 **`3D 硬件渲染与省电降级`** 卡片（`#render-3d-settings`），支持全局切换 3D 硬件渲染 / 2D 极速省电降级与温室默认视图并持久化（兼容旧档无损迁移与正式档重置保留配置）；同步更新《3 分钟上手手册》新增 2 张 `v3.0.0` 导览卡片。
+- **Vite 懒加载分包卫生与 v3.0.0 自动化验证套组 (`vite.config.ts`, `scripts/test-v30.mjs`, `package.json`, `src/services/updateChecker.ts`, `AGENTS.md`)**：
+  - `vite.config.ts` 新增 `manualChunks` 将 `three` 及其 `OrbitControls` / `GLTFLoader` 严格剥离至独立懒加载 `vendor-three` chunk，保持 `index.html` 首屏入口零 `vendor-three` 预加载。
+  - 新增 `npm run test:v30`，自动校验 5 套 `.glb` 二进制魔数/≤500 KB/子网格命名、3 支机理 `.webm`（≤1.5 MB）与宣传片 `ffprobe` 视频流、`electron-builder.yml` 排除 `scripts/blender`/`scripts/media` 与构建产物零 Blender/FFmpeg 泄漏、`vendor-three` 隔离、`lab3dData.ts` 严格 KaTeX 编译及 `render3dEnabled`/`greenhouseViewMode` 持久化迁移。
+
 ## [2.9.0] - 2026-12-26
 
 NJU Biology Domain Mastery, Full 4-Subject 500-Point Mock Realism & Botanical Companion Upgrade: **NJU Biology Interactive Metabolic Pathway Simulator + 5-Step Experimental Design Lab (`bioPathwayData.ts` + `BioPathwayLab.tsx` + `ExperimentalDesignLab.tsx` + `CurriculumView.tsx`)**, **4-Subject 2-Day Full Mock Timetable + 500-Point NJU Biology Target Radar & 10-Hour ROI Diagnostics (`fsrs.ts` + `FullMockExamModal.tsx` + `ExamCenterView.tsx` + `storage.ts`)**, and **Botanical Precision Plant Growth Greenhouse (`Arabidopsis` / `Rice`) + Pre-Exam 7-Day A4 Foldable Pocket Booklet + Dynamic-Version《3 分钟上手手册》(`BotanicalGreenhouseCard.tsx` + `exportService.ts` + `DashboardView.tsx` + `FocusStudioModal.tsx` + `QuickstartGuideModal.tsx`)**.

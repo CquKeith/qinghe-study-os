@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowSquareOut,
@@ -17,10 +17,13 @@ import {
   CloudArrowUp,
   Copy,
   Cpu,
+  Cube,
+  Dna,
   Eye,
   EyeSlash,
   FilePdf,
   FileText,
+  FilmSlate,
   Flask,
   FloppyDisk,
   FolderOpen,
@@ -49,6 +52,7 @@ import {
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import { MECHANISM_VIDEO_BY_NODE } from '../../data/lab3dData';
 import {
   buildParsedDocFromSelectedChapters,
   parseUploadedDocument,
@@ -77,6 +81,10 @@ import { MathText } from '../common/MathText';
 import { BioPathwayLab } from './BioPathwayLab';
 import { ExperimentalDesignLab } from './ExperimentalDesignLab';
 import { FeynmanTutorModal } from './FeynmanTutorModal';
+import { MechanismVideoCard } from './MechanismVideoCard';
+
+const LazyMath3dLab = React.lazy(() => import('../lab3d/Math3dLab'));
+const LazyBio3dAnatomyLab = React.lazy(() => import('../lab3d/Bio3dAnatomyLab'));
 
 type VaultTab =
   | 'tree'
@@ -84,8 +92,10 @@ type VaultTab =
   | 'sentences'
   | 'essays'
   | 'local_folder'
-  | 'bio_lab';
+  | 'bio_lab'
+  | 'lab_3d';
 type BioLabSubTab = 'pathway' | 'experimental';
+type Lab3dSubTab = 'math3d' | 'bio3d';
 type LocalVaultExtFilter = 'all' | 'pdf' | 'md' | 'txt' | 'image';
 
 export interface CurriculumViewProps {
@@ -550,6 +560,7 @@ export function CurriculumView({
 
   const [vaultTab, setVaultTab] = useState<VaultTab>('tree');
   const [bioLabSubTab, setBioLabSubTab] = useState<BioLabSubTab>('pathway');
+  const [lab3dSubTab, setLab3dSubTab] = useState<Lab3dSubTab>('math3d');
   const [feynmanNode, setFeynmanNode] = useState<KnowledgeNode | null>(null);
 
   const currentStage: StudyStage =
@@ -1468,12 +1479,19 @@ export function CurriculumView({
             count: null,
             icon: <Flask size={16} weight="duotone" />,
           },
+          {
+            id: 'lab_3d' as VaultTab,
+            label: '3D 空间与分子实验室',
+            count: null,
+            icon: <Cube size={16} weight="duotone" />,
+          },
         ].map((tab) => {
           const active = vaultTab === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
+              data-vault-tab-btn={tab.id}
               onClick={() => setVaultTab(tab.id)}
               className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border px-3.5 py-2 text-sm font-medium transition active:scale-[0.98] ${
                 active
@@ -2139,10 +2157,12 @@ export function CurriculumView({
                 ).length;
                 const currentDraft = noteDrafts[node.id] ?? node.notes ?? '';
                 const hasNoteChanges = currentDraft !== (node.notes ?? '');
+                const hasMechanismVideo = Boolean(MECHANISM_VIDEO_BY_NODE[node.id]);
 
                 return (
                   <div
                     key={node.id}
+                    data-node-id={node.id}
                     className="border-t border-[#DCE5DF] p-5 transition first:border-t-0 hover:bg-[#F7F9F7]"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-4">
@@ -2164,6 +2184,20 @@ export function CurriculumView({
                           >
                             {reviewInfo.label}
                           </span>
+                          {hasMechanismVideo && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedNodeId(isExpanded ? null : node.id)
+                              }
+                              data-mechanism-video-badge={node.id}
+                              title="展开查看本考点机理循环微动画"
+                              className="inline-flex items-center gap-1 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#15694B] transition hover:bg-[#1B7F5C] hover:text-white whitespace-nowrap"
+                            >
+                              <FilmSlate size={12} weight="duotone" />
+                              <span>机理微动画</span>
+                            </button>
+                          )}
                           <span className="font-mono-num inline-flex items-center gap-1 text-xs text-[#7C8F87]">
                             <Clock size={13} />
                             {node.estimatedMinutes} 分钟
@@ -2391,6 +2425,12 @@ export function CurriculumView({
                             </button>
                           </div>
                         </div>
+
+                        {/* Embedded Mechanism Micro-Animation Card (auto-renders for node-bio-4, node-bio-7, node-m2-8) */}
+                        <MechanismVideoCard
+                          nodeId={node.id}
+                          className="lg:col-span-12"
+                        />
                       </div>
                     )}
                   </div>
@@ -3815,6 +3855,93 @@ export function CurriculumView({
           ) : (
             <ExperimentalDesignLab />
           )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VAULT TAB 7: 3D 空间与分子实验室（数二 3D 积分与旋转体 + 南大生物 3D 解剖台） */}
+      {/* ==================================================================== */}
+      {vaultTab === 'lab_3d' && (
+        <div className="space-y-5" data-vault-tab="lab_3d">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#B9DEC9] bg-[#FAFDFB] px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-semibold text-[#15694B]">
+                <Cube size={14} weight="duotone" />
+                <span>3D 空间与分子实验室</span>
+              </span>
+              <span className="text-xs text-[#52665E]">
+                按需懒加载 Three.js · 数二多元曲面与旋转体微元 · 南大生物 3D 分子爆炸拆解
+              </span>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="3D 实验室学科切换"
+              className="flex items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#EFF4F0] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={lab3dSubTab === 'math3d'}
+                data-lab3d-subtab="math3d"
+                onClick={() => setLab3dSubTab('math3d')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                  lab3dSubTab === 'math3d'
+                    ? 'bg-[#1B7F5C] text-white shadow-xs'
+                    : 'text-[#52665E] hover:text-[#14241E]'
+                }`}
+              >
+                <MathOperations size={14} weight="duotone" />
+                <span>数学二 3D 积分与旋转体</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={lab3dSubTab === 'bio3d'}
+                data-lab3d-subtab="bio3d"
+                onClick={() => setLab3dSubTab('bio3d')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                  lab3dSubTab === 'bio3d'
+                    ? 'bg-[#1B7F5C] text-white shadow-xs'
+                    : 'text-[#52665E] hover:text-[#14241E]'
+                }`}
+              >
+                <Dna size={14} weight="duotone" />
+                <span>南大生物 3D 分子解剖台</span>
+              </button>
+            </div>
+          </div>
+
+          <Suspense
+            fallback={
+              <div
+                data-testid="lab3d-suspense-fallback"
+                className="qh-card flex flex-col items-center justify-center gap-3 py-16 text-center"
+              >
+                <div className="inline-flex h-12 w-12 items-center justify-center rounded-[14px] border border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]">
+                  <ArrowsClockwise
+                    size={22}
+                    weight="bold"
+                    className="animate-spin"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-[#14241E]">
+                    正在按需加载 3D 空间与分子实验引擎...
+                  </div>
+                  <p className="text-xs text-[#52665E]">
+                    主界面与刷题页不预载 Three.js，离开标签页将自动暂停帧渲染以节省电量
+                  </p>
+                </div>
+              </div>
+            }
+          >
+            {lab3dSubTab === 'math3d' ? (
+              <LazyMath3dLab />
+            ) : (
+              <LazyBio3dAnatomyLab />
+            )}
+          </Suspense>
         </div>
       )}
 

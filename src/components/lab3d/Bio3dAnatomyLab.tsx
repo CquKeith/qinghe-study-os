@@ -1,0 +1,942 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {
+  ArrowCounterClockwise,
+  ArrowsClockwise,
+  ArrowsOutCardinal,
+  Atom,
+  BookmarkSimple,
+  CheckCircle,
+  Crosshair,
+  CubeTransparent,
+  Dna,
+  Flask,
+  Sparkle,
+} from '@phosphor-icons/react';
+import {
+  BIO_3D_MODELS,
+  BIO_3D_MODEL_BY_ID,
+  type Bio3dHotspot,
+} from '../../data/lab3dData';
+import { useStudyStore } from '../../store/useStudyStore';
+import type { Bio3dModelId } from '../../types';
+import { MathText } from '../common/MathText';
+import {
+  ThreeViewportCore,
+  disposeObject3D,
+  type ThreeViewportContext,
+} from './ThreeViewportCore';
+
+interface ExplodablePart {
+  object: THREE.Object3D;
+  basePos: THREE.Vector3;
+  explodeDir: THREE.Vector3;
+  meshes: {
+    mesh: THREE.Mesh;
+    origColor: THREE.Color;
+    origEmissive: THREE.Color;
+    origEmissiveIntensity: number;
+    origOpacity: number;
+    origTransparent: boolean;
+  }[];
+  searchableName: string;
+}
+
+function makeMatteMaterial(colorHex: number, roughness = 0.56): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: colorHex,
+    roughness,
+    metalness: 0.06,
+  });
+}
+
+/**
+ * Clean museum-grade procedural Three.js fallbacks with the EXACT SAME named sub-meshes
+ * as Blender GLB assets so hotspots & exploded disassembly work seamlessly in any environment.
+ */
+function buildProceduralBioFallback(modelId: Bio3dModelId): THREE.Group {
+  const root = new THREE.Group();
+  root.name = `Procedural_${modelId}`;
+
+  if (modelId === 'dna_helix') {
+    const turns = 1.65;
+    const steps = 48;
+    const radius = 0.72;
+    const height = 2.8;
+    const phaseOffset = 2.25; // Authentic B-DNA asymmetric Major vs Minor groove (~130 deg vs ~230 deg)
+
+    const ptsA: THREE.Vector3[] = [];
+    const ptsB: THREE.Vector3[] = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const angle = t * turns * Math.PI * 2;
+      const y = (t - 0.5) * height;
+      ptsA.push(new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius));
+      ptsB.push(
+        new THREE.Vector3(
+          Math.cos(angle + phaseOffset) * radius,
+          y,
+          Math.sin(angle + phaseOffset) * radius
+        )
+      );
+    }
+
+    const backboneA = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ptsA), 72, 0.085, 12, false),
+      makeMatteMaterial(0x1b7f5c)
+    );
+    backboneA.name = 'Backbone_A';
+    root.add(backboneA);
+
+    const backboneB = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ptsB), 72, 0.085, 12, false),
+      makeMatteMaterial(0x2f5b4f)
+    );
+    backboneB.name = 'Backbone_B';
+    root.add(backboneB);
+
+    const atGroup = new THREE.Group();
+    atGroup.name = 'BasePairs_AT';
+    const gcGroup = new THREE.Group();
+    gcGroup.name = 'BasePairs_GC';
+
+    const pairCount = 14;
+    for (let i = 1; i < pairCount; i += 1) {
+      const t = i / pairCount;
+      const angle = t * turns * Math.PI * 2;
+      const y = (t - 0.5) * height;
+      const pA = new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+      const pB = new THREE.Vector3(
+        Math.cos(angle + phaseOffset) * radius,
+        y,
+        Math.sin(angle + phaseOffset) * radius
+      );
+      const dist = pA.distanceTo(pB);
+      const mid = pA.clone().add(pB).multiplyScalar(0.5);
+      const dir = pB.clone().sub(pA).normalize();
+      const isGC = i % 2 === 0;
+      const rung = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.048, 0.048, dist * 0.9, 10),
+        makeMatteMaterial(isGC ? 0xd9822b : 0x6bae94)
+      );
+      rung.position.copy(mid);
+      rung.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      rung.name = isGC ? `BasePairs_GC_${i}` : `BasePairs_AT_${i}`;
+      (isGC ? gcGroup : atGroup).add(rung);
+    }
+    root.add(atGroup, gcGroup);
+
+    const majorMarker = new THREE.Mesh(
+      new THREE.TorusGeometry(0.42, 0.036, 12, 28, Math.PI * 1.1),
+      makeMatteMaterial(0xd9822b, 0.42)
+    );
+    majorMarker.name = 'MajorGroove_Marker';
+    majorMarker.position.set(0.38, 0.35, 0.45);
+    majorMarker.rotation.set(0.4, 0.6, 0.2);
+    root.add(majorMarker);
+
+    const minorMarker = new THREE.Mesh(
+      new THREE.TorusGeometry(0.28, 0.032, 12, 24, Math.PI * 0.9),
+      makeMatteMaterial(0x88bfa9, 0.45)
+    );
+    minorMarker.name = 'MinorGroove_Marker';
+    minorMarker.position.set(-0.42, -0.45, 0.32);
+    minorMarker.rotation.set(-0.3, -0.5, 0.25);
+    root.add(minorMarker);
+
+    return root;
+  }
+
+  if (modelId === 'atp_synthase') {
+    const membrane = new THREE.Mesh(
+      new THREE.TorusGeometry(1.25, 0.16, 16, 36),
+      makeMatteMaterial(0xdce5df, 0.72)
+    );
+    membrane.rotation.x = Math.PI / 2;
+    membrane.position.y = -0.85;
+    membrane.name = 'Membrane_Ring';
+    root.add(membrane);
+
+    const f0Group = new THREE.Group();
+    f0Group.name = 'F0_cRing_Rotor';
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * Math.PI * 2;
+      const cyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, 0.72, 12),
+        makeMatteMaterial(0x2f5b4f)
+      );
+      cyl.position.set(Math.cos(a) * 0.48, -0.82, Math.sin(a) * 0.48);
+      cyl.name = `F0_cRing_Subunit_${i}`;
+      f0Group.add(cyl);
+    }
+    root.add(f0Group);
+
+    const gamma = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.16, 1.55, 16),
+      makeMatteMaterial(0xd9822b, 0.42)
+    );
+    gamma.position.set(0, 0.02, 0);
+    gamma.rotation.z = 0.08;
+    gamma.name = 'Gamma_CentralStalk';
+    root.add(gamma);
+
+    const alphaGroup = new THREE.Group();
+    alphaGroup.name = 'F1_AlphaSubunits';
+    const betaGroup = new THREE.Group();
+    betaGroup.name = 'F1_BetaSubunits';
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2;
+      const isBeta = i % 2 === 1;
+      const lobe = new THREE.Mesh(
+        new THREE.SphereGeometry(0.36, 18, 18),
+        makeMatteMaterial(isBeta ? 0x1b7f5c : 0x6bae94)
+      );
+      lobe.scale.set(0.85, 1.32, 0.85);
+      lobe.position.set(Math.cos(a) * 0.56, 0.78, Math.sin(a) * 0.56);
+      lobe.name = isBeta ? `F1_BetaSubunit_${i}` : `F1_AlphaSubunit_${i}`;
+      (isBeta ? betaGroup : alphaGroup).add(lobe);
+    }
+    root.add(alphaGroup, betaGroup);
+
+    const statorCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.82, -0.95, 0),
+      new THREE.Vector3(1.06, -0.1, 0),
+      new THREE.Vector3(0.92, 0.88, 0),
+      new THREE.Vector3(0.25, 1.32, 0),
+    ]);
+    const stator = new THREE.Mesh(
+      new THREE.TubeGeometry(statorCurve, 32, 0.085, 12, false),
+      makeMatteMaterial(0xc94a4a, 0.5)
+    );
+    stator.name = 'Stator_Arm';
+    root.add(stator);
+    return root;
+  }
+
+  if (modelId === 'mitochondria_etc') {
+    const outer = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.92, 1.55, 14, 28),
+      new THREE.MeshStandardMaterial({
+        color: 0x2f5b4f,
+        roughness: 0.65,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+      })
+    );
+    outer.rotation.z = Math.PI / 2;
+    outer.name = 'Outer_Membrane';
+    root.add(outer);
+
+    const cristaeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.25, -0.18, 0),
+      new THREE.Vector3(-0.85, 0.42, 0.15),
+      new THREE.Vector3(-0.35, -0.32, -0.1),
+      new THREE.Vector3(0.15, 0.42, 0.15),
+      new THREE.Vector3(0.65, -0.32, -0.1),
+      new THREE.Vector3(1.15, 0.22, 0),
+    ]);
+    const cristae = new THREE.Mesh(
+      new THREE.TubeGeometry(cristaeCurve, 56, 0.12, 12, false),
+      makeMatteMaterial(0x6bae94, 0.6)
+    );
+    cristae.name = 'Inner_Cristae';
+    root.add(cristae);
+
+    const matrix = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.54, 1.25, 10, 20),
+      new THREE.MeshStandardMaterial({
+        color: 0xdce5df,
+        roughness: 0.75,
+        transparent: true,
+        opacity: 0.28,
+      })
+    );
+    matrix.rotation.z = Math.PI / 2;
+    matrix.position.y = -0.14;
+    matrix.name = 'Matrix_Core';
+    root.add(matrix);
+
+    const complexes: { name: string; x: number; y: number; color: number; h: number }[] = [
+      { name: 'Complex_I', x: -0.95, y: 0.34, color: 0x1b7f5c, h: 0.48 },
+      { name: 'Complex_II', x: -0.42, y: 0.06, color: 0x6bae94, h: 0.3 },
+      { name: 'Complex_III', x: 0.12, y: 0.34, color: 0x2f5b4f, h: 0.44 },
+      { name: 'Complex_IV', x: 0.62, y: 0.22, color: 0xc94a4a, h: 0.42 },
+      { name: 'ATP_Synthase_V', x: 1.08, y: 0.38, color: 0xd9822b, h: 0.56 },
+    ];
+    for (const c of complexes) {
+      const m = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.17, c.h, 16),
+        makeMatteMaterial(c.color, 0.44)
+      );
+      m.position.set(c.x, c.y, 0.24);
+      m.name = c.name;
+      root.add(m);
+    }
+    return root;
+  }
+
+  // protein_fold fallback
+  const makeHelix = (xOff: number, name: string, colorHex: number) => {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 42; i += 1) {
+      const t = i / 42;
+      const a = t * 3.2 * Math.PI * 2;
+      pts.push(new THREE.Vector3(xOff + Math.cos(a) * 0.34, (t - 0.5) * 1.9, Math.sin(a) * 0.34));
+    }
+    const mesh = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.085, 12, false),
+      makeMatteMaterial(colorHex)
+    );
+    mesh.name = name;
+    return mesh;
+  };
+
+  root.add(makeHelix(-0.78, 'Alpha_Helix_A', 0x1b7f5c));
+  root.add(makeHelix(0.78, 'Alpha_Helix_B', 0x2f5b4f));
+
+  const sheetGroup = new THREE.Group();
+  sheetGroup.name = 'Beta_Sheet_Strands';
+  for (let i = -1; i <= 1; i += 1) {
+    const strand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 1.45, 0.06),
+      makeMatteMaterial(0x6bae94, 0.48)
+    );
+    strand.position.set(i * 0.32, -0.05, 0.65);
+    strand.name = `Beta_Sheet_Strand_${i + 2}`;
+    sheetGroup.add(strand);
+  }
+  root.add(sheetGroup);
+
+  const core = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.46, 2),
+    makeMatteMaterial(0xd9822b, 0.62)
+  );
+  core.name = 'Hydrophobic_Core';
+  root.add(core);
+
+  const bridge = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.055, 1.25, 12),
+    makeMatteMaterial(0xc94a4a, 0.38)
+  );
+  bridge.rotation.z = Math.PI / 2;
+  bridge.position.set(0, 0.58, -0.18);
+  bridge.name = 'Disulfide_Bridge';
+  root.add(bridge);
+
+  return root;
+}
+
+/**
+ * Normalizes a loaded GLB or procedural model to fit cleanly inside a ~2.8-unit sphere
+ * centered at the origin, and extracts explodable sub-parts with radial disassembly vectors.
+ */
+function prepareExplodableModel(rawRoot: THREE.Object3D): {
+  wrapper: THREE.Group;
+  parts: ExplodablePart[];
+} {
+  const wrapper = new THREE.Group();
+  wrapper.name = '__qh_bio_model_wrapper__';
+  wrapper.add(rawRoot);
+
+  // Measure & center rawRoot inside wrapper
+  rawRoot.updateMatrixWorld(true);
+  const bbox = new THREE.Box3().setFromObject(rawRoot);
+  const center = bbox.getCenter(new THREE.Vector3());
+  const size = bbox.getSize(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+  const scaleFactor = 2.85 / maxDim;
+
+  rawRoot.position.sub(center);
+  wrapper.scale.setScalar(scaleFactor);
+  wrapper.updateMatrixWorld(true);
+
+  // Determine top-level explodable children (unwrap single container group if GLB exports a root scene node)
+  let candidates: THREE.Object3D[] = rawRoot.children;
+  if (candidates.length === 1 && candidates[0].children.length > 1) {
+    candidates = candidates[0].children;
+  }
+
+  const modelBox = new THREE.Box3().setFromObject(rawRoot);
+  const modelCentroid = modelBox.getCenter(new THREE.Vector3());
+  const parts: ExplodablePart[] = [];
+
+  candidates.forEach((child, idx) => {
+    const childBox = new THREE.Box3().setFromObject(child);
+    if (childBox.isEmpty()) return;
+    const childCenter = childBox.getCenter(new THREE.Vector3());
+
+    // Radial vector away from model centroid (with deterministic golden-angle fallback if centered)
+    const radial = childCenter.clone().sub(modelCentroid);
+    if (radial.lengthSq() < 0.015) {
+      const phi = idx * 2.39996;
+      radial.set(Math.cos(phi), ((idx % 3) - 1) * 0.55, Math.sin(phi));
+    }
+    radial.normalize();
+
+    const collectedMeshes: ExplodablePart['meshes'] = [];
+    const nameTokens: string[] = [];
+    if (child.name) nameTokens.push(child.name);
+
+    child.traverse((node) => {
+      if (node.name) nameTokens.push(node.name);
+      if (node instanceof THREE.Mesh) {
+        // Clone materials so highlighting one part never mutates shared GLB materials
+        if (Array.isArray(node.material)) {
+          node.material = node.material.map((m) => m.clone());
+        } else if (node.material) {
+          node.material = node.material.clone();
+        }
+        const mat = Array.isArray(node.material) ? node.material[0] : node.material;
+        const stdMat = mat as THREE.MeshStandardMaterial | undefined;
+        collectedMeshes.push({
+          mesh: node,
+          origColor: stdMat?.color ? stdMat.color.clone() : new THREE.Color(0x6bae94),
+          origEmissive: stdMat?.emissive
+            ? stdMat.emissive.clone()
+            : new THREE.Color(0x000000),
+          origEmissiveIntensity:
+            typeof stdMat?.emissiveIntensity === 'number'
+              ? stdMat.emissiveIntensity
+              : 0,
+          origOpacity: typeof mat?.opacity === 'number' ? mat.opacity : 1,
+          origTransparent: Boolean(mat?.transparent),
+        });
+      }
+    });
+
+    if (collectedMeshes.length > 0) {
+      const parentWorldScale = new THREE.Vector3(1, 1, 1);
+      if (child.parent) {
+        child.parent.getWorldScale(parentWorldScale);
+      }
+      const localExplodeDir = new THREE.Vector3(
+        radial.x / Math.max(Math.abs(parentWorldScale.x), 0.001),
+        radial.y / Math.max(Math.abs(parentWorldScale.y), 0.001),
+        radial.z / Math.max(Math.abs(parentWorldScale.z), 0.001)
+      );
+      parts.push({
+        object: child,
+        basePos: child.position.clone(),
+        explodeDir: localExplodeDir,
+        meshes: collectedMeshes,
+        searchableName: nameTokens.join(' ').toLowerCase(),
+      });
+    }
+  });
+
+  return { wrapper, parts };
+}
+
+export const Bio3dAnatomyLab: React.FC = () => {
+  const store = useStudyStore() as ReturnType<typeof useStudyStore> & {
+    render3dEnabled?: boolean;
+    setRender3dEnabled?: (enabled: boolean) => void;
+  };
+  const globalRender3dEnabled =
+    store.render3dEnabled ?? store.state.render3dEnabled ?? true;
+  const [localOverride3d, setLocalOverride3d] = useState(false);
+
+  useEffect(() => {
+    if (!globalRender3dEnabled) {
+      setLocalOverride3d(false);
+    }
+  }, [globalRender3dEnabled]);
+
+  const is3dEnabled = globalRender3dEnabled || localOverride3d;
+
+  const handleEnable3d = useCallback(() => {
+    if (typeof store.setRender3dEnabled === 'function') {
+      store.setRender3dEnabled(true);
+    } else {
+      setLocalOverride3d(true);
+    }
+  }, [store]);
+
+  const [modelId, setModelId] = useState<Bio3dModelId>('dna_helix');
+  const [explodePct, setExplodePct] = useState(0);
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [resetSignal, setResetSignal] = useState(0);
+  const [selectedHotspotId, setSelectedHotspotId] = useState<string>(
+    BIO_3D_MODEL_BY_ID.dna_helix.hotspots[0].id
+  );
+  const [modelSource, setModelSource] = useState<'loading' | 'glb' | 'procedural'>(
+    'loading'
+  );
+  const [savedHotspotIds, setSavedHotspotIds] = useState<Record<string, boolean>>({});
+
+  const activeModel = BIO_3D_MODEL_BY_ID[modelId];
+  const activeHotspot: Bio3dHotspot = useMemo(
+    () =>
+      activeModel.hotspots.find((h) => h.id === selectedHotspotId) ??
+      activeModel.hotspots[0],
+    [activeModel, selectedHotspotId]
+  );
+
+  const viewportCtxRef = useRef<ThreeViewportContext | null>(null);
+  const partsRef = useRef<ExplodablePart[]>([]);
+  const loadTokenRef = useRef(0);
+  const explodePctRef = useRef(explodePct);
+  const activeHotspotRef = useRef(activeHotspot);
+
+  explodePctRef.current = explodePct;
+  activeHotspotRef.current = activeHotspot;
+
+  const isDarkTheme = store.theme === 'dark';
+
+  const applyExplodeAndHighlight = useCallback(() => {
+    const ctx = viewportCtxRef.current;
+    const parts = partsRef.current;
+    if (!ctx || parts.length === 0) return;
+
+    const factor = (explodePctRef.current / 100) * 1.15;
+    const keyword = activeHotspotRef.current.meshKeyword.toLowerCase();
+    const matchedIndices = new Set<number>();
+
+    parts.forEach((part, idx) => {
+      part.object.position
+        .copy(part.basePos)
+        .addScaledVector(part.explodeDir, factor);
+
+      if (keyword && part.searchableName.includes(keyword)) {
+        matchedIndices.add(idx);
+      }
+    });
+
+    const hasMatch = matchedIndices.size > 0;
+    const highlightHex = isDarkTheme ? 0x2ea87b : 0x1b7f5c;
+
+    parts.forEach((part, idx) => {
+      const isHighlighted = matchedIndices.has(idx);
+      for (const entry of part.meshes) {
+        const mats = Array.isArray(entry.mesh.material)
+          ? entry.mesh.material
+          : [entry.mesh.material];
+        for (const rawMat of mats) {
+          const mat = rawMat as THREE.MeshStandardMaterial;
+          if (!mat) continue;
+          if (isHighlighted) {
+            if (mat.color) mat.color.setHex(highlightHex);
+            if (mat.emissive) {
+              mat.emissive.setHex(highlightHex);
+              mat.emissiveIntensity = isDarkTheme ? 0.65 : 0.42;
+            }
+            mat.opacity = 1;
+            mat.transparent = false;
+          } else {
+            if (mat.color) mat.color.copy(entry.origColor);
+            if (mat.emissive) {
+              mat.emissive.copy(entry.origEmissive);
+              mat.emissiveIntensity = entry.origEmissiveIntensity;
+            }
+            if (hasMatch) {
+              mat.transparent = true;
+              mat.opacity = Math.min(entry.origOpacity, 0.72);
+            } else {
+              mat.transparent = entry.origTransparent;
+              mat.opacity = entry.origOpacity;
+            }
+          }
+          mat.needsUpdate = true;
+        }
+      }
+    });
+
+    ctx.renderer.render(ctx.scene, ctx.camera);
+  }, [isDarkTheme]);
+
+  const mountPreparedObject = useCallback(
+    (rawObject: THREE.Object3D, sourceKind: 'glb' | 'procedural') => {
+      const ctx = viewportCtxRef.current;
+      if (!ctx) {
+        disposeObject3D(rawObject);
+        return;
+      }
+      disposeObject3D(ctx.contentRoot);
+      ctx.contentRoot.clear();
+
+      const { wrapper, parts } = prepareExplodableModel(rawObject);
+      ctx.contentRoot.add(wrapper);
+      partsRef.current = parts;
+      setModelSource(sourceKind);
+      applyExplodeAndHighlight();
+    },
+    [applyExplodeAndHighlight]
+  );
+
+  // Load GLB model (falling back cleanly to procedural Three.js geometry if unavailable)
+  const loadBioModel = useCallback(
+    (targetId: Bio3dModelId) => {
+      const ctx = viewportCtxRef.current;
+      if (!ctx) return;
+
+      const token = ++loadTokenRef.current;
+      const meta = BIO_3D_MODEL_BY_ID[targetId];
+      setModelSource('loading');
+
+      const loader = new GLTFLoader();
+      loader.load(
+        meta.modelUrl,
+        (gltf) => {
+          if (token !== loadTokenRef.current || !viewportCtxRef.current) {
+            disposeObject3D(gltf.scene);
+            return;
+          }
+          mountPreparedObject(gltf.scene, 'glb');
+        },
+        undefined,
+        () => {
+          if (token !== loadTokenRef.current || !viewportCtxRef.current) return;
+          const fallbackGroup = buildProceduralBioFallback(targetId);
+          mountPreparedObject(fallbackGroup, 'procedural');
+        }
+      );
+    },
+    [mountPreparedObject]
+  );
+
+  const handleViewportReady = useCallback(
+    (ctx: ThreeViewportContext) => {
+      viewportCtxRef.current = ctx;
+      loadBioModel(modelId);
+      return () => {
+        loadTokenRef.current += 1;
+        partsRef.current = [];
+        viewportCtxRef.current = null;
+      };
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  // Trigger model load when active model changes (while 3D viewport is mounted)
+  useEffect(() => {
+    if (is3dEnabled && viewportCtxRef.current) {
+      loadBioModel(modelId);
+    }
+  }, [modelId, is3dEnabled, loadBioModel]);
+
+  // Apply explode & hotspot highlight reactively
+  useEffect(() => {
+    applyExplodeAndHighlight();
+  }, [explodePct, activeHotspot, store.theme, applyExplodeAndHighlight]);
+
+  const handleSelectModel = (nextId: Bio3dModelId) => {
+    setModelId(nextId);
+    setExplodePct(0);
+    setSelectedHotspotId(BIO_3D_MODEL_BY_ID[nextId].hotspots[0].id);
+    setResetSignal((n) => n + 1);
+  };
+
+  // Clicking a 3D mesh selects its corresponding anatomical hotspot
+  const handleMeshClick = useCallback(
+    (hit: THREE.Intersection<THREE.Object3D>) => {
+      const chainNames: string[] = [];
+      let cur: THREE.Object3D | null = hit.object;
+      while (cur) {
+        if (cur.name) chainNames.push(cur.name.toLowerCase());
+        cur = cur.parent;
+      }
+      const joined = chainNames.join(' ');
+      const matched = activeModel.hotspots.find((h) =>
+        joined.includes(h.meshKeyword.toLowerCase())
+      );
+      if (matched) {
+        setSelectedHotspotId(matched.id);
+      }
+    },
+    [activeModel]
+  );
+
+  const handleSaveFlashcard = (hotspot: Bio3dHotspot) => {
+    store.saveAiSnippetToFlashcard({
+      courseId: activeModel.courseId,
+      nodeId: activeModel.nodeId,
+      front: hotspot.flashcardFront,
+      back: hotspot.flashcardBack,
+      latex: hotspot.flashcardLatex,
+      deck: 'bio_term',
+    });
+    setSavedHotspotIds((prev) => ({ ...prev, [hotspot.id]: true }));
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 4 Model Selector Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {BIO_3D_MODELS.map((model) => {
+          const isActive = model.id === modelId;
+          return (
+            <button
+              key={model.id}
+              type="button"
+              onClick={() => handleSelectModel(model.id)}
+              className={`qh-focus-ring text-left rounded-[12px] border p-3.5 transition-all ${
+                isActive
+                  ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] shadow-sm'
+                  : 'border-[var(--qh-border)] bg-[var(--qh-surface)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-surface-elevated)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--qh-accent-ink)]">
+                  {model.id === 'dna_helix' ? (
+                    <Dna size={13} weight="duotone" />
+                  ) : model.id === 'protein_fold' ? (
+                    <Atom size={13} weight="duotone" />
+                  ) : (
+                    <Flask size={13} weight="duotone" />
+                  )}
+                  {model.examWeight}
+                </span>
+                {isActive && (
+                  <span className="w-2 h-2 rounded-full bg-[var(--qh-accent)]" />
+                )}
+              </div>
+              <h3 className="text-sm font-semibold text-[var(--qh-ink)]">
+                <MathText text={model.shortTitle} />
+              </h3>
+              <p className="text-xs text-[var(--qh-ink-secondary)] mt-0.5 line-clamp-1">
+                <MathText text={model.subtitle} />
+              </p>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Main Anatomy Split Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Left: 3D Specimen Viewport + Explode Slider */}
+        <div className="lg:col-span-7 space-y-3">
+          {is3dEnabled ? (
+            <div className="qh-card p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-semibold text-[var(--qh-ink)] truncate">
+                    <MathText text={activeModel.title} />
+                  </span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)] shrink-0">
+                    {modelSource === 'loading'
+                      ? '加载模型中...'
+                      : modelSource === 'glb'
+                        ? 'Blender GLB 实验室模型'
+                        : '程序化分子结构'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAutoRotate((v) => !v)}
+                    className={`qh-focus-ring inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      autoRotate
+                        ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                        : 'border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)]'
+                    }`}
+                  >
+                    <ArrowsClockwise size={13} weight="bold" />
+                    {autoRotate ? '自动旋转中' : '自动旋转'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResetSignal((n) => n + 1)}
+                    className="qh-focus-ring inline-flex items-center gap-1 rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]"
+                  >
+                    <ArrowCounterClockwise size={13} weight="bold" />
+                    重置视角
+                  </button>
+                </div>
+              </div>
+
+              <ThreeViewportCore
+                className="h-[380px] sm:h-[420px]"
+                cameraPosition={activeModel.defaultCamera}
+                cameraTarget={activeModel.defaultTarget}
+                autoRotate={autoRotate}
+                autoRotateSpeed={0.8}
+                resetSignal={resetSignal}
+                gridY={-1.55}
+                onReady={handleViewportReady}
+                onMeshClick={handleMeshClick}
+                ariaLabel={`南大生物 3D 分子解剖台：${activeModel.shortTitle}`}
+              >
+                <div className="pointer-events-none absolute top-3 left-3 rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)]/90 px-2.5 py-1 text-[11px] text-[var(--qh-ink-secondary)] backdrop-blur-sm">
+                  点击 3D 结构部件或右侧热点按钮定位考点
+                </div>
+              </ThreeViewportCore>
+
+              {/* Exploded-View Disassembly Slider */}
+              <div className="rounded-xl border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3.5 py-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--qh-ink)] flex items-center gap-1.5">
+                    <ArrowsOutCardinal
+                      size={15}
+                      weight="duotone"
+                      className="text-[var(--qh-accent)]"
+                    />
+                    爆炸图拆解（按亚基径向分离）
+                  </span>
+                  <span className="font-mono-num font-semibold text-[var(--qh-accent-ink)]">
+                    {explodePct}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={2}
+                  value={explodePct}
+                  onChange={(e) => setExplodePct(Number(e.target.value))}
+                  aria-label="爆炸图拆解比例"
+                  className="qh-slider w-full"
+                />
+              </div>
+            </div>
+          ) : (
+            /* 2D Power-Saving Summary Card */
+            <div className="qh-card p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] flex items-center justify-center text-[var(--qh-accent-ink)] shrink-0">
+                    <CubeTransparent size={20} weight="duotone" />
+                  </div>
+                  <div>
+                    <span className="inline-block text-[11px] font-medium px-2 py-0.5 rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)] mb-1">
+                      2D 极速省电降级模式 · 零 GPU 占用
+                    </span>
+                    <h3 className="text-base font-semibold text-[var(--qh-ink)]">
+                      <MathText text={activeModel.title} />
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleEnable3d}
+                  className="qh-focus-ring inline-flex items-center gap-1.5 rounded-lg bg-[var(--qh-accent)] hover:bg-[var(--qh-accent-hover)] text-white px-3.5 py-2 text-xs font-semibold transition-colors"
+                >
+                  <Sparkle size={14} weight="bold" />
+                  启用 3D 分子解剖台
+                </button>
+              </div>
+              <p className="text-sm leading-relaxed text-[var(--qh-ink-secondary)]">
+                <MathText text={activeModel.summary} />
+              </p>
+              <p className="text-xs text-[var(--qh-ink-muted)]">
+                右侧全部结构热点高频笔记与「一键存入 FSRS 生物闪卡」在 2D 省电模式下依然完整可用。
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Clickable Anatomical Hotspots & NJU High-Yield Exam Note */}
+        <div className="lg:col-span-5 space-y-3">
+          <div className="qh-card p-4 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold text-[var(--qh-ink)] flex items-center gap-1.5">
+                <Crosshair size={16} weight="duotone" className="text-[var(--qh-accent)]" />
+                结构解剖热点（点击高亮部件）
+              </h4>
+              <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
+                {activeModel.hotspots.length} 个核心考点
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
+              {activeModel.hotspots.map((hotspot, index) => {
+                const isSelected = hotspot.id === activeHotspot.id;
+                return (
+                  <button
+                    key={hotspot.id}
+                    type="button"
+                    onClick={() => setSelectedHotspotId(hotspot.id)}
+                    className={`qh-focus-ring text-left rounded-xl border px-3 py-2.5 transition-all flex items-center justify-between gap-2 ${
+                      isSelected
+                        ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                        : 'border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink)] hover:border-[var(--qh-accent-border)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`font-mono-num text-[11px] font-bold w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                          isSelected
+                            ? 'bg-[var(--qh-accent)] text-white'
+                            : 'bg-[var(--qh-surface)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)]'
+                        }`}
+                      >
+                        {index + 1}
+                      </span>
+                      <span className="text-xs font-semibold truncate">
+                        <MathText text={hotspot.label} />
+                      </span>
+                    </div>
+                    {isSelected && (
+                      <span className="text-[10px] font-semibold shrink-0">
+                        翡翠高亮中
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Active Hotspot NJU Exam Note + 1-Click FSRS Flashcard */}
+            <div className="rounded-xl border border-[var(--qh-accent-border)] bg-[var(--qh-surface-elevated)] p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                    南大生物学高频考点精析
+                  </span>
+                  <h5 className="text-sm font-semibold text-[var(--qh-ink)] mt-0.5">
+                    <MathText text={activeHotspot.label} />
+                  </h5>
+                </div>
+                <span className="font-mono-num text-[10px] px-2 py-0.5 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-muted)] shrink-0">
+                  {activeHotspot.meshKeyword}
+                </span>
+              </div>
+
+              <p className="text-xs leading-relaxed text-[var(--qh-ink)]">
+                <MathText text={activeHotspot.examNote} />
+              </p>
+
+              {activeHotspot.flashcardLatex && (
+                <div className="pt-0.5">
+                  <MathText text={`$$${activeHotspot.flashcardLatex}$$`} />
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-[var(--qh-border)] flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--qh-ink-muted)]">
+                  关联知识树节点 · 自动排入 FSRS 间隔复习
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSaveFlashcard(activeHotspot)}
+                  disabled={Boolean(savedHotspotIds[activeHotspot.id])}
+                  className={`qh-focus-ring inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors shrink-0 ${
+                    savedHotspotIds[activeHotspot.id]
+                      ? 'border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] cursor-default'
+                      : 'bg-[var(--qh-accent)] hover:bg-[var(--qh-accent-hover)] text-white'
+                  }`}
+                >
+                  {savedHotspotIds[activeHotspot.id] ? (
+                    <>
+                      <CheckCircle size={14} weight="fill" />
+                      已存入 FSRS 生物闪卡
+                    </>
+                  ) : (
+                    <>
+                      <BookmarkSimple size={14} weight="bold" />
+                      存入 FSRS 生物闪卡
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default Bio3dAnatomyLab;

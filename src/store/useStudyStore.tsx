@@ -134,6 +134,7 @@ import {
   type FullMockSubject,
   type GeminiAutoProbeResult,
   type GeminiProbeStepResult,
+  type GreenhouseViewMode,
   type HeatmapDayEntry,
   type HudStatePayload,
   type KnowledgeNode,
@@ -222,6 +223,10 @@ export interface StudyContextValue {
   dashboardMode: DashboardMode;
   setDashboardMode: (mode: DashboardMode) => void;
   setBotanicalSpecies: (species: BotanicalSpecies) => void;
+  render3dEnabled: boolean;
+  setRender3dEnabled: (enabled: boolean) => void;
+  greenhouseViewMode: GreenhouseViewMode;
+  setGreenhouseViewMode: (mode: GreenhouseViewMode) => void;
   systemIdleSeconds: number;
   isIdlePaused: boolean;
   resumeFromIdlePause: () => void;
@@ -2288,6 +2293,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         botanicalSpecies: preserveConfig
           ? (current.botanicalSpecies ?? 'arabidopsis')
           : 'arabidopsis',
+        render3dEnabled: preserveConfig
+          ? (current.render3dEnabled ?? true)
+          : true,
+        greenhouseViewMode: preserveConfig
+          ? (current.greenhouseViewMode ?? '2d')
+          : '2d',
         studentProfile: preserveConfig
           ? {
               ...fresh.studentProfile,
@@ -2372,6 +2383,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     const nextState: StudyAppState = {
       ...demo,
       theme: current.theme,
+      render3dEnabled: current.render3dEnabled ?? true,
+      greenhouseViewMode: current.greenhouseViewMode ?? '2d',
       aiConfig: { ...current.aiConfig },
       cloudSyncConfig: { ...current.cloudSyncConfig },
       localVaultPath: current.localVaultPath,
@@ -5916,6 +5929,22 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     );
   }, []);
 
+  const setRender3dEnabled = useCallback((enabled: boolean) => {
+    setState((prev) =>
+      (prev.render3dEnabled ?? true) === enabled
+        ? prev
+        : { ...prev, render3dEnabled: enabled }
+    );
+  }, []);
+
+  const setGreenhouseViewMode = useCallback((mode: GreenhouseViewMode) => {
+    setState((prev) =>
+      (prev.greenhouseViewMode ?? '2d') === mode
+        ? prev
+        : { ...prev, greenhouseViewMode: mode }
+    );
+  }, []);
+
   const setTheme = useCallback((mode: ThemeMode) => {
     setState((prev) => (prev.theme === mode ? prev : { ...prev, theme: mode }));
   }, []);
@@ -6429,6 +6458,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       dashboardMode: state.dashboardMode ?? 'full',
       setDashboardMode,
       setBotanicalSpecies,
+      render3dEnabled: state.render3dEnabled ?? true,
+      setRender3dEnabled,
+      greenhouseViewMode: state.greenhouseViewMode ?? '2d',
+      setGreenhouseViewMode,
       systemIdleSeconds,
       isIdlePaused,
       resumeFromIdlePause,
@@ -6589,6 +6622,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       setActiveRoute,
       setDashboardMode,
       setBotanicalSpecies,
+      setRender3dEnabled,
+      setGreenhouseViewMode,
       systemIdleSeconds,
       isIdlePaused,
       resumeFromIdlePause,
