@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowElbowDownLeft,
   BookBookmark,
+  BookOpenText,
   Books,
   Cards,
   Command,
@@ -100,6 +101,20 @@ export const CommandPalette: React.FC = () => {
 
   const quickCommands = useMemo<PaletteItem[]>(() => {
     return [
+      {
+        id: 'cmd-quickstart-guide',
+        scope: 'command',
+        categoryLabel: '快捷指令',
+        title: '打开 3 分钟上手手册（快捷键 ?）',
+        subtitle:
+          '6 步通关打卡条 + 考研人真实一天功能地图（AI 自动探通、闪卡、防摸鱼逃生热键、扫码传题、备份与云同步）',
+        badge: '快捷键 ?',
+        icon: BookOpenText,
+        onSelect: () => {
+          closePalette();
+          window.dispatchEvent(new CustomEvent('qh:open-quickstart-guide'));
+        },
+      },
       {
         id: 'cmd-focus-studio',
         scope: 'command',
@@ -248,7 +263,19 @@ export const CommandPalette: React.FC = () => {
           (q.includes('dark') && cmd.id === 'cmd-toggle-theme') ||
           (q.includes('theme') && cmd.id === 'cmd-toggle-theme') ||
           (q.includes('白噪音') && cmd.id === 'cmd-focus-studio') ||
-          (q.includes('番茄') && cmd.id === 'cmd-focus-studio')
+          (q.includes('番茄') && cmd.id === 'cmd-focus-studio') ||
+          ((q.includes('手册') ||
+            q.includes('帮助') ||
+            q.includes('指南') ||
+            q.includes('教程') ||
+            q.includes('新手') ||
+            q.includes('怎么用') ||
+            q.includes('上手') ||
+            q.includes('逃生') ||
+            q.includes('guide') ||
+            q.includes('help') ||
+            q === '?') &&
+            cmd.id === 'cmd-quickstart-guide')
       );
       out.push(...matchedCmds);
     }
@@ -574,7 +601,7 @@ export const CommandPalette: React.FC = () => {
                 未找到与「{query}」匹配的条目
               </div>
               <p className="mt-1 text-[12px] text-[var(--qh-ink-secondary)]">
-                试试搜索：泰勒公式、中值定理、address、长难句、深色主题、自习室、A4 错题卷
+                试试搜索：上手手册、泰勒公式、中值定理、address、长难句、深色主题、自习室、A4 错题卷
               </p>
             </div>
           ) : (

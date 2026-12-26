@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
+  BookOpenText,
   Books,
   Cards,
   ChartLineUp,
@@ -43,6 +44,7 @@ export interface SidebarProps {
   onNavigate: (route: ActiveRoute) => void;
   floatingHudOpen: boolean;
   onToggleFloatingHud: () => void;
+  onOpenQuickstartGuide?: () => void;
 }
 
 const SUPERVISION_META: Record<
@@ -178,6 +180,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNavigate,
   floatingHudOpen,
   onToggleFloatingHud,
+  onOpenQuickstartGuide,
 }) => {
   const {
     state,
@@ -260,12 +263,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, []);
 
   const handleJumpToAiSettings = () => {
+    try {
+      sessionStorage.setItem('qh_settings_scroll_target', 'ai-engine-settings');
+    } catch {
+      // Ignore storage restriction in private mode
+    }
     onNavigate('settings');
+    window.dispatchEvent(
+      new CustomEvent('qh:scroll-to-settings-section', {
+        detail: { id: 'ai-engine-settings' },
+      })
+    );
     window.setTimeout(() => {
       document
         .getElementById('ai-engine-settings')
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 100);
+    }, 120);
+  };
+
+  const handleOpenQuickstartGuide = () => {
+    if (onOpenQuickstartGuide) {
+      onOpenQuickstartGuide();
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('qh:open-quickstart-guide'));
   };
 
   const handleJumpToUpdateSettings = () => {
@@ -638,6 +659,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
             weight={floatingHudOpen ? 'duotone' : 'regular'}
           />
           <span>{floatingHudOpen ? '收起悬浮督学条' : '呼出悬浮督学条'}</span>
+        </button>
+
+        {/* Always-Accessible 3-Minute Quickstart Guide Trigger */}
+        <button
+          type="button"
+          onClick={handleOpenQuickstartGuide}
+          title="打开 3 分钟上手手册与 6 步通关打卡（快捷键 ?）"
+          data-testid="sidebar-quickstart-guide-btn"
+          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[11.5px] font-medium text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] transition active:scale-[0.98] qh-focus-ring"
+        >
+          <span className="flex items-center gap-1.5 min-w-0">
+            <BookOpenText
+              size={14}
+              weight="duotone"
+              className="text-[var(--qh-accent)] shrink-0"
+            />
+            <span className="truncate">上手手册</span>
+          </span>
+          <kbd className="font-mono-num text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[6px] bg-[var(--qh-canvas)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)] leading-none shrink-0">
+            ?
+          </kbd>
         </button>
 
         {/* Version Label & Silent GitHub Release Update Pill */}

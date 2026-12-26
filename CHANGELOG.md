@@ -4,6 +4,36 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.8.0] - 2026-12-26
+
+High-Frequency Study-Loop Friction Elimination, P0 Gemini Resilience & In-App Quickstart Upgrade: **P0 Gemini 429/503 12-Tier Multi-Gen Auto-Probe + 48-Model Live Search + Same-Gen Failover**, **Interactive《3 分钟上手手册》(`QuickstartGuideModal.tsx` + `?` Hotkey)**, **Zero-Dependency Same-Wi-Fi LAN Phone-Snap Bridge (`electron/lanSnapBridge.ts` + `LanSnapModal.tsx`)**, **Anki / Vocab Deck Offline Importer & Flashcards Spelling Dictation Mode (`vocabImport.ts` + `VocabImportModal.tsx` + `FlashcardView.tsx`)**, and **Mistake DNA 5-Dimension Attribution, Analytics Graph & 15-Minute Surgical Drill (`mistakeDna.ts` + `ExamCenterView.tsx` + `AnalyticsView.tsx`)**.
+
+### Added
+- **P0 Gemini 429/503 12 槽位跨代际一键自动探通、48+ 模型搜索展开与最新代优先容灾热修 (`src/types/index.ts`, `src/services/aiAgent.ts`, `src/store/useStudyStore.tsx`, `src/services/storage.ts`, `src/data/seedData.ts`, `src/components/onboarding/OnboardingWizard.tsx`, `src/components/settings/SettingsView.tsx`)**：
+  - **彻底清除过时 `gemini-2.5-*` 硬编码推荐与报错文案**：`DEFAULT_GEMINI_MODELS` 仅保留动态追踪别名（`gemini-flash-latest`、`gemini-pro-latest`）；模型排序（`scoreGeminiModelRank`、`buildMixedGeminiQuickPicks`、`pickGeminiFallbackModel`）严格遵循 **最新主版本代际优先（`4.x > 3.x > 2.x`）**，同代内优先推荐高速高配额轻量兄弟模型，不再把过时旧代或 Gemma 推到最新代之前。
+  - **12 槽位 3 层跨代际代表抽样自动探通（`probeWorkingGeminiModel` + `selectProbeCandidates`）**：面向真实免费 API Key 暴露 48 个模型但仅少数代际有免费配额的场景，默认按 **Tier 1 最新代（≤4 槽）→ Tier 2 中间/前代按 `major.minor` 去重代表（如 `3.8 / 3.6 / 3.5 / 3.0`，≤4 槽）→ Tier 3 高配额轻量 `*-lite` 与 `gemma` 家族（≤4 槽）** 自动跨全库抽样探通直至首个 `HTTP 200` 优胜模型，并在文案中诚实标注可用性取决于**「当前账号 API Key 的实时可用配额（非青禾软件限制）」**。
+  - **真实解析 Google 429/503 JSON 错误体（`parseGeminiHttpError`）**：精准区分 `free_tier_zero_limit`（免费层 `limit: 0`）、`rpm_rate_limit`（每分钟频控 RPM）、`rpd_quota_exhausted`（今日配额 RPD 耗尽）、`server_overloaded_503`（`503 UNAVAILABLE` 高负载拥堵）、`model_not_found` 与 `auth_error`，保留脱敏后的 **`Google 原始报错`（`rawSnippet` ≤180 字符）** 不吞信息。
+  - **运行时 503/瞬时 429 自动退避重试 + 同代轻量容灾切换**：`callGeminiApi` 与 `callGeminiApiStream` 遇到 `503` 或瞬时 `429 RPM` 自动退避重试 1 次，若仍失败（或命中 `limit: 0` / `RPD`）则自动切换至 `geminiFallbackModel` 或同代高速兄弟模型重试 1 次，并将真实响应模型 ID 与切换说明诚实写入 `AiRuntimeAttribution`。
+  - **首次向导 Step 3 与设置页 `#ai-engine-settings` 全面升级**：移除 `slice(0, 8)` 死胡同，支持 **实时搜索全部已拉取模型 + `展开全部 N 个模型` 折叠滚动面板**、**`最新代优先` / `同代轻量` 徽标**、**`一键自动探通可用模型`**、设置页新增 **`备用轻量容灾模型（503 / 429 自动切换）`** 配置项，并在任意 429/503 提示框内附带 **`改用本机 Gemini CLI（免 API 限额）`** 与 **`切换 OpenAI 兼容接口`** 双一键切换入口。
+- **交互式《3 分钟上手手册》与全局 `?` 快捷键直达 (`src/components/guide/QuickstartGuideModal.tsx`, `src/components/layout/Sidebar.tsx`, `src/components/layout/AppShell.tsx`, `src/components/common/CommandPalette.tsx`)**：
+  - 新增零黑话、按「考研人真实一天」编排的交互式《3 分钟上手手册》，顶部内置 **「6 步 3 分钟通关打卡条」**（实时读取 `useStudyStore()` 进度并支持 `我已记住` 本地持久勾选，展示 `X / 6 已通关`），下方提供 5 大分类 12 张大白话实战卡片（覆盖极简开工、闪卡听背/拼写/Anki 导入、B站网课白名单、`Ctrl+Shift+Alt+E` 逃生热键、48 模型自动探通、本地文件夹挂载、演草纸与手机扫码传题、错题基因外科手术、正式/演示档切换与 7 天时间机器等），每张卡片附带 `<kbd>` 快捷键与一键 **`立即前往`** 跨页/锚点直达。
+  - 支持侧边栏底部 **`上手手册`** 按钮、全局 `?` 快捷键（输入框及弹窗打开时自动暂停）与 `⌘K` / `Ctrl+K` 命令面板三大随手入口。
+- **零依赖同 Wi-Fi 手机扫码传题/传演草纸桥接与纯 ISO 18004 二维码引擎 (`src/types/index.ts`, `electron/lanSnapBridge.ts`, `electron/main.ts`, `electron/preload.ts`, `src/services/desktopBridge.ts`, `src/components/exam/LanSnapModal.tsx`, `src/components/exam/ExamCenterView.tsx`)**：
+  - `electron/lanSnapBridge.ts` 内置零依赖纯 ISO/IEC 18004 Byte 模式二维码 SVG 编码器（`generateQrSvg` / `encodeQrMatrixM`，支持 V1–V8 ECC-M、GF(256) Reed-Solomon 纠错、BCH 格式与版本信息、8 种掩码最优惩罚选择及 4 模块静区），以及临时局域网 HTTP 桥接服务（`LanSnapBridgeManager`）。
+  - 桥接服务监听 `0.0.0.0:0` 随机空闲端口并自动优选本机私网 IPv4（跳过回环、链路本地及虚拟网卡）；严格执行 24 位十六进制随机会话令牌 + `crypto.timingSafeEqual` 校验（非法/缺失返回 `403`）、15 分钟自动过期销毁、10 MB 上传硬上限（超限返回 `413`）、JPEG/PNG/WebP 魔数校验（非图片返回 `400`）与零落盘内存直传，关窗或应用退出（`before-quit` / `will-quit` / `SIGINT` / `SIGTERM`）立即回收端口。
+  - `GET /snap?t=<token>` 提供零外部 CDN 的移动端 Botanical 拍照页，自动调用后置相机并在手机端 Canvas 压缩至 ≤1600px JPEG 实现局域网秒传；桌面端通过 `lan-snap:start` / `lan-snap:stop` / `lan-snap:photo-received` IPC 推送，Web 端自动降级为清晰提示 + 一键本地选图/剪贴板粘贴兼容流程。
+  - `ExamCenterView.tsx` 在「+ 拍纸质错题入库」弹窗与主观题演草纸批改区分别接入 **`手机扫码传题`** 与 **`手机扫码传演草纸`** 入口，收到照片后直接回填至待识图/批改槽位。
+- **Anki / 词表离线导入与闪卡拼写默写模式 (`src/services/vocabImport.ts`, `src/components/flashcards/VocabImportModal.tsx`, `src/components/flashcards/FlashcardView.tsx`, `src/store/useStudyStore.tsx`)**：
+  - `vocabImport.ts` 支持 TSV / CSV / TXT（Anki「Notes in Plain Text」、墨墨/红宝书/考研词表，兼容制表符、RFC-4180 逗号、分号、竖线与 ` - ` 分隔）与纯前端 `.apkg` ZIP 归档解析（基于 `DecompressionStream('deflate-raw')` 读取经典 `.anki2`/`.anki21` SQLite 笔记字段，并对新版 Zstd `.anki21b` 给出清晰导出引导）；自动清洗 HTML / `[sound:...]` / Cloze 标记、提取 `/音标/` 与 `[音标]`、剥离 `latex` 外层 `$`/`$$`（KaTeX Rule B）并按标准化 `front` 自动去重，内置 2 套一键体验示例词表（`SAMPLE_ANKI_ENG1_TSV` 6 词与 `SAMPLE_BIO_TERMS_CSV` 5 术语）。
+  - `VocabImportModal.tsx` 提供拖拽/选文件、原文粘贴、目标卡组选择、实时统计徽标与预览表格，一键批量写入 FSRS 闪卡库（`importFlashcardsBatch`）。
+  - `FlashcardView.tsx` 顶栏新增 **`导入 Anki / 词表`** 入口与 **`翻卡复习` / `拼写默写`** 分段切换（完整保留「磨耳朵连播」听背与原有快捷键）；「拼写默写」模式展示中文释义、熟词僻义、音标、TTS 朗读、字母长度提示、逐字母提示与提交后的逐字符 LCS 视觉对比（匹配青禾绿 `#1B7F5C` / 拼错或漏字朱红 `#C93B3B`）及一键 FSRS 评分推荐，聚焦输入或打开弹窗时严格暂停全局快捷键。
+- **错题基因图谱（Mistake DNA）与 15 分钟病灶外科手术卷 (`src/services/mistakeDna.ts`, `src/store/useStudyStore.tsx`, `src/components/exam/ExamCenterView.tsx`, `src/components/analytics/AnalyticsView.tsx`)**：
+  - `mistakeDna.ts` 构建 5 维错因归类体系（`concept_gap` 概念盲区、`calculation_slip` 计算粗心、`misread_condition` 审题漏条件、`stuck_strategy` 思路卡壳、`memory_lapse` 记忆遗忘），提供启发式自动打标（`inferMistakeReasonTag`）、5 簇统计聚类（`buildMistakeDnaClusters`，空态严格零 `NaN`）与 15 分钟定向手术组卷（`assembleMistakeSurgeryQuestions`，优先抽取高频未消灭错题并在不足 4 题时自动补齐同节点巩固变式，单卷上限 6 题）。
+  - `useStudyStore.tsx` 新增 `updateMistakeReasonTag`、`startMistakeSurgeryQuiz`，在提交测验、全真模考与拍纸质错题入库时自动推断 `reasonTag`，并新增 2 秒同标题 Toast 去重机制消除重复弹窗干扰。
+  - 错题本顶部新增 **「错题基因外科手术」** 汇总栏与一键 **`发起 15 分钟病灶清零卷`**，每张错题卡支持 5 标签一键改标；学情档案新增 **「错题基因图谱（Mistake DNA）」** 可视化卡片，展示 5 维占比条、主导认知漏洞诊断处方与一键手术卷启动入口，完整兼容 P0 零记录纯净空态。
+- **v2.8.0 自动化验证套组 (`scripts/test-v28.mjs`, `package.json`, `src/services/updateChecker.ts`, `AGENTS.md`)**：
+  - 新增 `npm run test:v28`，覆盖真实端口 LAN Snap HTTP/QR/安全鉴权/PNG 回调/端口回收集成测试、Anki/词表解析清洗与去重测试，以及 Mistake DNA 空态防 `NaN` / 聚类占比 / 外科手术组卷测试。
+
 ## [2.7.0] - 2026-12-26
 
 Deep Study Ergonomics, OS-Level Discipline Hardening & Streaming AI Tutor Upgrade: **Win11 Persistent Low-CPU Foreground Monitor + Multi-Monitor Deep Forest Lock Curtain + AFK Idle Auto-Pause + 7-Day Rolling Local Time Machine**, **True SSE Streaming Multi-Turn Feynman Tutor + 1-Click Note/Flashcard Capture**, **Built-in HiDPI Digital Scratchpad Canvas (`ScratchpadCanvas.tsx`) + Exam/Flashcard Keyboard Flow**, and **5-Tab Settings Architecture + Dashboard `极简开工` Focus-First Mode**.

@@ -1,0 +1,850 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpenText,
+  Cards,
+  Check,
+  CheckCircle,
+  ClockCountdown,
+  ClockCounterClockwise,
+  CloudCheck,
+  Compass,
+  Cpu,
+  DeviceMobileCamera,
+  FirstAidKit,
+  FolderSimple,
+  Keyboard,
+  LockKey,
+  MonitorPlay,
+  ShieldCheck,
+  Sparkle,
+  UploadSimple,
+  X,
+} from '@phosphor-icons/react';
+import { useStudyStore } from '../../store/useStudyStore';
+import type { ActiveRoute } from '../../types';
+
+export type AppRoute = ActiveRoute;
+
+export interface QuickstartGuideModalProps {
+  open: boolean;
+  onClose: () => void;
+  onNavigateToRoute: (route: AppRoute, settingsAnchor?: string) => void;
+}
+
+type GuideCategory =
+  | 'all'
+  | 'daily'
+  | 'discipline'
+  | 'ai_vault'
+  | 'exam_mistake'
+  | 'backup_sync';
+
+type ChecklistStepId =
+  | 'ai_engine'
+  | 'flashcards'
+  | 'focus_session'
+  | 'local_vault'
+  | 'exam_center'
+  | 'safety_hotkey';
+
+interface ChecklistStepItem {
+  id: ChecklistStepId;
+  order: number;
+  title: string;
+  description: string;
+  optional?: boolean;
+  autoDone: boolean;
+  manualPrimaryToggle?: boolean;
+  ctaLabel: string;
+  route: AppRoute;
+  settingsAnchor?: string;
+}
+
+interface ShortcutChip {
+  keyText?: string;
+  label: string;
+}
+
+interface PlaybookCardItem {
+  id: string;
+  category: Exclude<GuideCategory, 'all'>;
+  categoryLabel: string;
+  title: string;
+  description: string;
+  icon: React.ComponentType<{
+    size?: number;
+    weight?: 'regular' | 'duotone' | 'bold' | 'fill';
+    className?: string;
+  }>;
+  shortcuts?: ShortcutChip[];
+  route: AppRoute;
+  settingsAnchor?: string;
+}
+
+const MANUAL_CHECKS_STORAGE_KEY = 'qh_quickstart_manual_checks_v1';
+
+const CATEGORY_TABS: Array<{ id: GuideCategory; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'daily', label: '每日必用' },
+  { id: 'discipline', label: '防摸鱼与救命' },
+  { id: 'ai_vault', label: 'AI 与本地资料' },
+  { id: 'exam_mistake', label: '刷题与错题' },
+  { id: 'backup_sync', label: '备份与云同步' },
+];
+
+function loadManualChecks(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(MANUAL_CHECKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'boolean') {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveManualChecks(checks: Record<string, boolean>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MANUAL_CHECKS_STORAGE_KEY, JSON.stringify(checks));
+  } catch {
+    // Ignore storage restrictions in private mode
+  }
+}
+
+export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
+  open,
+  onClose,
+  onNavigateToRoute,
+}) => {
+  const { state, todayWorkload, platform } = useStudyStore();
+  const [activeCategory, setActiveCategory] = useState<GuideCategory>('all');
+  const [manualChecks, setManualChecks] = useState<Record<string, boolean>>(() =>
+    loadManualChecks()
+  );
+
+  const isMac =
+    platform === 'darwin' ||
+    (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform));
+  const escapeHotkey = isMac ? 'Cmd+Shift+Alt+E' : 'Ctrl+Shift+Alt+E';
+  const searchHotkey = isMac ? '⌘K' : 'Ctrl+K';
+  const pasteHotkey = isMac ? '⌘V' : 'Ctrl+V';
+
+  // Close cleanly on Escape
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
+  const toggleManualCheck = (stepId: ChecklistStepId) => {
+    setManualChecks((prev) => {
+      const next = { ...prev, [stepId]: !prev[stepId] };
+      saveManualChecks(next);
+      return next;
+    });
+  };
+
+  const hasAnyFlashcardReps = useMemo(
+    () => state.flashcards.some((card) => (card.fsrs?.reps ?? 0) > 0),
+    [state.flashcards]
+  );
+
+  const hasAnyHeatmapFocus = useMemo(
+    () =>
+      Object.values(state.heatmapHistory || {}).some(
+        (day) => (day?.focusMinutes ?? 0) > 0
+      ),
+    [state.heatmapHistory]
+  );
+
+  const checklistSteps = useMemo<ChecklistStepItem[]>(() => {
+    const aiReady =
+      state.aiConfig.connectionStatus === 'connected' ||
+      state.aiConfig.provider === 'gemini_cli';
+    const flashcardDone = state.vocabReviewedToday > 0 || hasAnyFlashcardReps;
+    const focusDone =
+      state.focus.isActive ||
+      state.focus.elapsedSeconds > 0 ||
+      todayWorkload.completedMinutes > 0 ||
+      hasAnyHeatmapFocus;
+    const vaultDone = Boolean(
+      state.localVaultPath && state.localVaultPath.trim().length > 0
+    );
+    const examDone =
+      state.examReports.length > 0 ||
+      state.fullMockReports.length > 0 ||
+      state.mistakes.length > 0;
+
+    return [
+      {
+        id: 'ai_engine',
+        order: 1,
+        title: '连通你的 AI 引擎',
+        description:
+          '填好 Gemini 或 OpenAI Key 后点「一键自动探通」，自动跳过受限模型锁定能用的；不配也能离线学习。',
+        autoDone: aiReady,
+        ctaLabel: '去一键探通',
+        route: 'settings',
+        settingsAnchor: '#ai-engine-settings',
+      },
+      {
+        id: 'flashcards',
+        order: 2,
+        title: '复习几张 FSRS 闪卡 / 试拼写默写',
+        description:
+          '空格翻面、数字 1 到 4 打分，也可切「拼写默写」逐字母纠错，或开「磨耳朵」自动连读。',
+        autoDone: flashcardDone,
+        ctaLabel: '去背闪卡',
+        route: 'flashcards',
+      },
+      {
+        id: 'focus_session',
+        order: 3,
+        title: '开启一次沉浸专注计时',
+        description:
+          '在今日督学点开始专注，自动记录真实学时；离开座位发呆超 5 分钟会自动暂停防虚高。',
+        autoDone: focusDone,
+        ctaLabel: '去极简开工',
+        route: 'dashboard',
+      },
+      {
+        id: 'local_vault',
+        order: 4,
+        title: '挂载电脑本地考研文件夹',
+        description:
+          '把存 PDF 讲义、真题和笔记的文件夹挂进来，软件内直接按章读讲义和出题，不改动原件。',
+        optional: true,
+        autoDone: vaultDone,
+        ctaLabel: '去挂载目录',
+        route: 'curriculum',
+      },
+      {
+        id: 'exam_center',
+        order: 5,
+        title: '做 1 组随堂测 / 体验演草纸与扫码传题',
+        description:
+          '做题按 S 键拉开演草纸画板，纸上算好的大题还能用手机扫码直传电脑让 AI 批改。',
+        autoDone: examDone,
+        ctaLabel: '去测评中心',
+        route: 'exam',
+      },
+      {
+        id: 'safety_hotkey',
+        order: 6,
+        title: '牢记紧急逃生热键与演示档无损切换',
+        description:
+          '桌面锁屏遇急事按逃生热键立刻安全退出；切「演示档」前会自动留底，点顶部黄条一秒回到正式档。',
+        autoDone: false,
+        manualPrimaryToggle: true,
+        ctaLabel: '看自律与档案',
+        route: 'settings',
+        settingsAnchor: '#profile-backup-settings',
+      },
+    ];
+  }, [
+    state.aiConfig.connectionStatus,
+    state.aiConfig.provider,
+    state.vocabReviewedToday,
+    hasAnyFlashcardReps,
+    state.focus.isActive,
+    state.focus.elapsedSeconds,
+    todayWorkload.completedMinutes,
+    hasAnyHeatmapFocus,
+    state.localVaultPath,
+    state.examReports.length,
+    state.fullMockReports.length,
+    state.mistakes.length,
+    escapeHotkey,
+  ]);
+
+  const completedStepCount = useMemo(
+    () =>
+      checklistSteps.filter((step) => step.autoDone || Boolean(manualChecks[step.id]))
+        .length,
+    [checklistSteps, manualChecks]
+  );
+
+  const progressPct = Math.round((completedStepCount / checklistSteps.length) * 100);
+
+  const playbookCards = useMemo<PlaybookCardItem[]>(
+    () => [
+      {
+        id: 'daily-focus-contract',
+        category: 'daily',
+        categoryLabel: '每日必用',
+        title: '极简开工与每日早晚契约',
+        description:
+          '每天打开先看「今日督学」，系统已经挑出眼下最该做的那一件事，点一下就能开始学，不用对着长清单发呆。早起背完设定数量的单词、晚上做完 1 组随堂测就能点亮早晚契约；想看全局安排时随时一键切回完整作战台。',
+        icon: Compass,
+        shortcuts: [
+          { keyText: searchHotkey, label: '全局速查公式与词条' },
+          { keyText: '?', label: '随时呼出本手册' },
+        ],
+        route: 'dashboard',
+      },
+      {
+        id: 'daily-flashcard-flow',
+        category: 'daily',
+        categoryLabel: '每日必用',
+        title: '闪卡键盘流、磨耳朵与拼写默写',
+        description:
+          '内置英一高频熟词僻义、数二核心公式和南大生物术语，按遗忘曲线自动安排下次复习时间。电脑上空格翻面、1 到 4 打分全程不碰鼠标；累了可以开「磨耳朵」自动朗读，想扎牢拼写就切到「拼写默写」逐字母标红纠错。',
+        icon: Cards,
+        shortcuts: [
+          { keyText: 'Space', label: '翻面' },
+          { keyText: '1-4', label: '记忆打分' },
+          { keyText: 'R', label: '朗读发音' },
+          { keyText: '←/→', label: '切换卡片' },
+        ],
+        route: 'flashcards',
+      },
+      {
+        id: 'daily-anki-import',
+        category: 'daily',
+        categoryLabel: '每日必用',
+        title: 'Anki 词包与自定义词表一键导入',
+        description:
+          '手里有现成的考研词库或 Anki 记忆包，直接在闪卡页点导入，把 .apkg、.tsv、.csv 或 .txt 拖进去就行。导入前会自动清理网页标签、过滤重复词条，不会覆盖你已经背过的复习记录。',
+        icon: UploadSimple,
+        shortcuts: [{ label: '支持 .apkg / .tsv / .csv / .txt 自动去重' }],
+        route: 'flashcards',
+      },
+      {
+        id: 'discipline-bilibili-whitelist',
+        category: 'discipline',
+        categoryLabel: '防摸鱼与救命',
+        title: 'B站网课白名单，看课不误杀',
+        description:
+          '桌面端开启专注监控后，切去游戏或娱乐网站会提醒或拉回，但浏览器里看考研网课会智能放行。只要网页标题含「高数、武忠祥、唐迟、生物化学、网课」等白名单关键词就不拦截，还能自己把常看老师名字加进去。',
+        icon: MonitorPlay,
+        shortcuts: [{ label: '浏览器网课标题放行 · 独立游戏严格拦截' }],
+        route: 'settings',
+        settingsAnchor: '#supervision-settings',
+      },
+      {
+        id: 'discipline-lv3-escape',
+        category: 'discipline',
+        categoryLabel: '防摸鱼与救命',
+        title: 'Lv.3 随堂考锁屏与紧急逃生热键',
+        description:
+          '需要强自律时可以开到 Lv.3：偷玩超时会自动锁屏出几道考研题，答对达标才放行，多块显示器副屏也会一起遮住。万一有急事或遇到误锁，随时按下紧急逃生热键就能立刻安全解除锁屏，绝不会把电脑锁死。',
+        icon: LockKey,
+        shortcuts: [
+          { keyText: 'Ctrl+Shift+Alt+E', label: 'Win11 逃生热键' },
+          { keyText: 'Cmd+Shift+Alt+E', label: 'Mac 逃生热键' },
+        ],
+        route: 'settings',
+        settingsAnchor: '#supervision-settings',
+      },
+      {
+        id: 'discipline-idle-ambient',
+        category: 'discipline',
+        categoryLabel: '防摸鱼与救命',
+        title: '空闲防挂机暂停与离线白噪音',
+        description:
+          '专注中途去接水、上厕所或发呆超过 5 分钟（可在设置里调整时长），计时器会自动暂停，保证每天统计的学时不掺水。宿舍太吵时点左下角「自习室」，雨声、图书馆和森林溪流全在本地合成，断网也能听。',
+        icon: ClockCountdown,
+        shortcuts: [{ label: '默认 5 分钟无操作自动暂停 · 4 种离线白噪音' }],
+        route: 'settings',
+        settingsAnchor: '#supervision-settings',
+      },
+      {
+        id: 'ai-autoprobe-feynman',
+        category: 'ai_vault',
+        categoryLabel: 'AI 与本地资料',
+        title: '48 模型一键自动探通与流式费曼助教',
+        description:
+          '免费 Gemini Key 拉出来的 48 个模型里常有部分限额或拥堵，点「一键自动探通」会自动试出当前 Key 真正能跑通的模型，并配好备用切换。看考点没懂时打开「费曼 AI 老师」，逐字流式追问，讲透的结论一键存成笔记或闪卡。',
+        icon: Cpu,
+        shortcuts: [{ label: '自动跳过 429/503 · 实时搜全部模型' }],
+        route: 'settings',
+        settingsAnchor: '#ai-engine-settings',
+      },
+      {
+        id: 'ai-local-vault',
+        category: 'ai_vault',
+        categoryLabel: 'AI 与本地资料',
+        title: '电脑本地考研文件夹直连挂载',
+        description:
+          '把电脑里整理好的网课讲义、真题 PDF 和笔记目录挂进「课程与资料库」，最多支持 120 页 PDF 本地离线切分章节并直接出题练习。软件对原文件夹保持只读，导出笔记只写进单独的「青禾同步笔记」文件夹，不碰原文件。',
+        icon: FolderSimple,
+        shortcuts: [{ label: '离线读 PDF / MD / TXT · 绝不改动原件' }],
+        route: 'curriculum',
+      },
+      {
+        id: 'exam-scratchpad-lansnap',
+        category: 'exam_mistake',
+        categoryLabel: '刷题与错题',
+        title: '演草纸画板与手机扫码局域网传题',
+        description:
+          '做数学推导时按 S 键直接在题目旁边拉出演草纸画板，手写草稿随时清空重来；选择题用数字键 1–4 就能速选。纸质题或手写大题想让 AI 批改，点「手机扫码传题」，同一 Wi-Fi 下手机扫二维码拍完立刻传进电脑，免插数据线。',
+        icon: DeviceMobileCamera,
+        shortcuts: [
+          { keyText: 'S', label: '演草纸画板' },
+          { keyText: '1-4', label: '速选选项' },
+          { keyText: '←/→', label: '切题' },
+          { keyText: pasteHotkey, label: '粘贴手写图' },
+        ],
+        route: 'exam',
+      },
+      {
+        id: 'exam-dna-batch',
+        category: 'exam_mistake',
+        categoryLabel: '刷题与错题',
+        title: '错题基因外科手术与批量补题',
+        description:
+          '做错的题会按「概念缺口、计算手滑、审题漏条件、思路卡壳、记忆断层」5 类原因自动体检，一眼看清最近老栽在哪里，点一下直接开 15 分钟定向急救卷。刷 660、880 或真题包可在「题库管理与批量补题」里批量导入，也能导出 A4 纸质错题卷。',
+        icon: FirstAidKit,
+        shortcuts: [{ label: '5 类错因诊断 · JSON / MD / CSV 批量补题' }],
+        route: 'exam',
+      },
+      {
+        id: 'backup-profile-timemachine',
+        category: 'backup_sync',
+        categoryLabel: '备份与云同步',
+        title: '正式档 / 演示档无损切换与 7 天时间机器',
+        description:
+          '想看满数据效果可以随时切去「演示档」体验，切换前系统自动保留一份你的真实备份，点顶部提醒条就能一秒恢复「正式档」。桌面版每天还会悄悄存一份本机滚动快照，留满最近 7 天，万一误操作随时一键回滚。',
+        icon: ClockCounterClockwise,
+        shortcuts: [{ label: '切换前自动留底 · 7 天本地滚动备份' }],
+        route: 'settings',
+        settingsAnchor: '#profile-backup-settings',
+      },
+      {
+        id: 'backup-cloud-webhook',
+        category: 'backup_sync',
+        categoryLabel: '备份与云同步',
+        title: 'WebDAV / Gist 云同步与哥哥监督开关',
+        description:
+          '默认所有学习数据只留在自己电脑里，完全不上传。如果在宿舍和图书馆换电脑学，可以配免费的坚果云 WebDAV 或 GitHub 私有 Gist 一键同步（密钥不会传到云端）。飞书/企微/钉钉「哥哥战报」Webhook 默认关闭，想用时自己打开才发消息。',
+        icon: CloudCheck,
+        shortcuts: [{ label: '云同步脱敏上传 · 哥哥 Webhook 默认关闭' }],
+        route: 'settings',
+        settingsAnchor: '#cloud-sync-settings',
+      },
+    ],
+    [searchHotkey, pasteHotkey]
+  );
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<GuideCategory, number> = {
+      all: playbookCards.length,
+      daily: 0,
+      discipline: 0,
+      ai_vault: 0,
+      exam_mistake: 0,
+      backup_sync: 0,
+    };
+    for (const card of playbookCards) {
+      counts[card.category] += 1;
+    }
+    return counts;
+  }, [playbookCards]);
+
+  const visibleCards = useMemo(() => {
+    if (activeCategory === 'all') return playbookCards;
+    return playbookCards.filter((card) => card.category === activeCategory);
+  }, [playbookCards, activeCategory]);
+
+  if (!open) return null;
+
+  const handleJump = (route: AppRoute, settingsAnchor?: string) => {
+    onClose();
+    onNavigateToRoute(route, settingsAnchor);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[82] flex items-center justify-center bg-[#0D1512]/55 backdrop-blur-[3px] p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quickstart-guide-title"
+      data-testid="quickstart-guide-modal"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-[960px] max-h-[88vh] rounded-[16px] bg-[var(--qh-surface)] border border-[var(--qh-border)] qh-float-shadow flex flex-col overflow-hidden">
+        {/* Sticky Header */}
+        <div className="shrink-0 px-6 py-4 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-[12px] bg-[var(--qh-accent-tint)] border border-[var(--qh-accent-border)] text-[var(--qh-accent)] flex items-center justify-center shrink-0">
+              <BookOpenText size={20} weight="duotone" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2
+                  id="quickstart-guide-title"
+                  className="text-[17px] font-semibold tracking-tight text-[var(--qh-ink)]"
+                >
+                  3 分钟上手手册
+                </h2>
+                <span className="font-mono-num inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] whitespace-nowrap">
+                  <Sparkle size={10} weight="fill" className="text-[var(--qh-accent)]" />
+                  <span>v2.8.0 · 考研人真实一天</span>
+                </span>
+              </div>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                不用一个个按钮盲猜，按下面 6 步走一遍，今天就能直接顺手背词、专注计时、刷题查错和防走神。
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭 3 分钟上手手册"
+            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[9px] bg-[var(--qh-surface)] hover:bg-[var(--qh-surface-subtle)] border border-[var(--qh-border)] text-[11.5px] font-medium text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)] transition qh-focus-ring"
+          >
+            <kbd className="font-mono-num text-[10.5px] font-semibold">ESC</kbd>
+            <X size={14} weight="bold" />
+          </button>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-6 bg-[var(--qh-canvas)]">
+          {/* Section 1: 6-Step Live Progress Checklist */}
+          <section
+            aria-label="6 步 3 分钟通关打卡条"
+            className="rounded-[14px] bg-[var(--qh-surface)] border border-[var(--qh-border)] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-[14.5px] font-semibold text-[var(--qh-ink)]">
+                    6 步 3 分钟通关打卡条
+                  </h3>
+                  {completedStepCount === checklistSteps.length ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] whitespace-nowrap">
+                      <CheckCircle size={12} weight="fill" className="text-[var(--qh-accent)]" />
+                      <span>全部通关</span>
+                    </span>
+                  ) : (
+                    <span className="text-[11.5px] text-[var(--qh-ink-muted)]">
+                      自动读取实时状态，完成一步自动点亮
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <span
+                  data-testid="quickstart-progress-count"
+                  className="font-mono-num text-[12.5px] font-semibold text-[var(--qh-accent-ink)]"
+                >
+                  {completedStepCount} / {checklistSteps.length} 已通关
+                </span>
+                <div
+                  className="w-28 sm:w-36 h-2 rounded-full bg-[var(--qh-surface-subtle)] border border-[var(--qh-border)] overflow-hidden"
+                  role="progressbar"
+                  aria-valuenow={completedStepCount}
+                  aria-valuemin={0}
+                  aria-valuemax={checklistSteps.length}
+                >
+                  <div
+                    className="h-full rounded-full bg-[var(--qh-accent)] transition-all duration-300"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {checklistSteps.map((step) => {
+                const isManualChecked = Boolean(manualChecks[step.id]);
+                const isDone = step.autoDone || isManualChecked;
+
+                return (
+                  <div
+                    key={step.id}
+                    data-step-id={step.id}
+                    data-step-done={isDone ? 'true' : 'false'}
+                    className={`rounded-[12px] border p-3.5 flex flex-col justify-between gap-2.5 transition ${
+                      isDone
+                        ? 'bg-[var(--qh-accent-tint)] border-[var(--qh-accent-border)]'
+                        : 'bg-[var(--qh-surface-elevated)] border-[var(--qh-border)] hover:border-[var(--qh-border-strong)]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!step.autoDone) {
+                            toggleManualCheck(step.id);
+                          }
+                        }}
+                        disabled={step.autoDone}
+                        title={
+                          step.autoDone
+                            ? '已根据你的实时学习进度自动点亮'
+                            : isManualChecked
+                              ? '取消手动勾选'
+                              : '手动标记为已掌握'
+                        }
+                        aria-label={
+                          step.autoDone
+                            ? `${step.title}（已自动完成）`
+                            : isManualChecked
+                              ? `取消勾选：${step.title}`
+                              : `标记完成：${step.title}`
+                        }
+                        className={`mt-0.5 w-6 h-6 rounded-full flex items-center justify-center shrink-0 border transition qh-focus-ring ${
+                          isDone
+                            ? 'bg-[#1B7F5C] border-[#1B7F5C] text-white'
+                            : 'bg-[var(--qh-surface)] border-[var(--qh-border-strong)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-accent)] hover:text-[var(--qh-accent)]'
+                        } ${step.autoDone ? 'cursor-default' : ''}`}
+                      >
+                        {isDone ? (
+                          <Check size={13} weight="bold" />
+                        ) : (
+                          <span className="font-mono-num text-[11px] font-semibold leading-none">
+                            {step.order}
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`text-[13px] font-semibold leading-snug ${
+                              isDone
+                                ? 'text-[var(--qh-accent-ink)]'
+                                : 'text-[var(--qh-ink)]'
+                            }`}
+                          >
+                            {step.title}
+                          </span>
+                          {step.optional && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--qh-surface)] border border-[var(--qh-border)] text-[var(--qh-ink-muted)] whitespace-nowrap">
+                              可选
+                            </span>
+                          )}
+                          {step.autoDone && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--qh-surface)] border border-[var(--qh-accent-border)] text-[var(--qh-accent-ink)] whitespace-nowrap">
+                              已自动点亮
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                          {step.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`flex flex-wrap items-center gap-2 pt-0.5 ${
+                        step.manualPrimaryToggle ? 'justify-between' : 'justify-end'
+                      }`}
+                    >
+                      {step.manualPrimaryToggle && (
+                        <kbd className="font-mono-num text-[10.5px] font-semibold px-2 py-0.5 rounded-[6px] bg-[var(--qh-surface)] border border-[var(--qh-border-strong)] text-[var(--qh-ink)] leading-none whitespace-nowrap">
+                          {escapeHotkey}
+                        </kbd>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {step.manualPrimaryToggle && (
+                          <button
+                            type="button"
+                            onClick={() => toggleManualCheck(step.id)}
+                            data-testid="quickstart-step6-confirm-btn"
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border text-[11.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring ${
+                              isManualChecked
+                                ? 'bg-[#1B7F5C] border-[#1B7F5C] text-white hover:bg-[#15694B]'
+                                : 'bg-[var(--qh-surface)] border-[var(--qh-accent-border)] text-[var(--qh-accent-ink)] hover:bg-[var(--qh-accent-tint)]'
+                            }`}
+                          >
+                            <Check size={12} weight="bold" />
+                            <span>{isManualChecked ? '已记住' : '我已记住'}</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => handleJump(step.route, step.settingsAnchor)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[11.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring ${
+                            isDone
+                              ? 'bg-[var(--qh-surface)] border border-[var(--qh-accent-border)] text-[var(--qh-accent-ink)] hover:brightness-[0.98]'
+                              : 'bg-[#1B7F5C] hover:bg-[#15694B] text-white'
+                          }`}
+                        >
+                          <span>{step.ctaLabel}</span>
+                          <ArrowRight size={12} weight="bold" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Section 2: 5-Category Plain-Language Playbook */}
+          <section aria-label="按场景查功能" className="space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div>
+                <h3 className="text-[14.5px] font-semibold text-[var(--qh-ink)]">
+                  常用功能大白话地图
+                </h3>
+                <p className="text-[12px] text-[var(--qh-ink-secondary)] mt-0.5">
+                  按考研真实一天的 5 个场景分好类，点右下角「立即前往」直接跳到对应页面。
+                </p>
+              </div>
+            </div>
+
+            {/* Category Filter Pills */}
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="tablist"
+              aria-label="功能分类筛选"
+            >
+              {CATEGORY_TABS.map((tab) => {
+                const active = activeCategory === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveCategory(tab.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] text-[12px] font-medium whitespace-nowrap border transition active:scale-[0.98] qh-focus-ring ${
+                      active
+                        ? 'bg-[#1B7F5C] border-[#1B7F5C] text-white font-semibold'
+                        : 'bg-[var(--qh-surface)] border-[var(--qh-border)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-border-strong)] hover:text-[var(--qh-ink)]'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`font-mono-num text-[10.5px] px-1.5 py-0.5 rounded-full leading-none ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-muted)]'
+                      }`}
+                    >
+                      {categoryCounts[tab.id]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Playbook Cards Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {visibleCards.map((card) => {
+                const Icon = card.icon;
+                return (
+                  <article
+                    key={card.id}
+                    className="rounded-[13px] bg-[var(--qh-surface)] border border-[var(--qh-border)] hover:border-[var(--qh-border-strong)] p-4 flex flex-col justify-between gap-3 transition"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-8 h-8 rounded-[9px] bg-[var(--qh-accent-tint)] border border-[var(--qh-accent-border)] text-[var(--qh-accent)] flex items-center justify-center shrink-0">
+                            <Icon size={17} weight="duotone" />
+                          </span>
+                          <h4 className="text-[13.5px] font-semibold text-[var(--qh-ink)] leading-snug">
+                            {card.title}
+                          </h4>
+                        </div>
+                        <span className="shrink-0 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--qh-surface-subtle)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)] whitespace-nowrap">
+                          {card.categoryLabel}
+                        </span>
+                      </div>
+
+                      <p className="text-[12px] leading-[1.65] text-[var(--qh-ink-secondary)]">
+                        {card.description}
+                      </p>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-[var(--qh-border)] flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        {card.shortcuts?.map((chip, idx) => (
+                          <span
+                            key={`${card.id}-chip-${idx}`}
+                            className="inline-flex items-center gap-1 text-[11px] text-[var(--qh-ink-secondary)]"
+                          >
+                            {chip.keyText && (
+                              <kbd className="font-mono-num text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] bg-[var(--qh-canvas)] border border-[var(--qh-border-strong)] text-[var(--qh-ink)] leading-none whitespace-nowrap">
+                                {chip.keyText}
+                              </kbd>
+                            )}
+                            <span
+                              className={
+                                chip.keyText
+                                  ? 'text-[11px] text-[var(--qh-ink-muted)]'
+                                  : 'px-2 py-0.5 rounded-[6px] bg-[var(--qh-surface-subtle)] text-[10.5px] text-[var(--qh-ink-secondary)]'
+                              }
+                            >
+                              {chip.label}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleJump(card.route, card.settingsAnchor)}
+                        className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[var(--qh-accent-tint)] hover:bg-[#1B7F5C] border border-[var(--qh-accent-border)] hover:border-[#1B7F5C] text-[12px] font-semibold text-[var(--qh-accent-ink)] hover:text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+                      >
+                        <span>立即前往</span>
+                        <ArrowRight size={13} weight="bold" />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        {/* Clean Footer */}
+        <div className="shrink-0 px-6 py-3 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-2.5 text-[11.5px] text-[var(--qh-ink-secondary)]">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5">
+              <Keyboard size={14} weight="duotone" className="text-[var(--qh-accent)] shrink-0" />
+              <span>随时按</span>
+              <kbd className="font-mono-num text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] bg-[var(--qh-surface)] border border-[var(--qh-border-strong)] text-[var(--qh-ink)] leading-none">
+                ?
+              </kbd>
+              <span>重开本手册</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck size={14} weight="duotone" className="text-[var(--qh-accent)] shrink-0" />
+              <span>锁屏逃生热键</span>
+              <kbd className="font-mono-num text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] bg-[var(--qh-surface)] border border-[var(--qh-border-strong)] text-[var(--qh-ink)] leading-none">
+                {escapeHotkey}
+              </kbd>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3.5 py-1.5 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+          >
+            知道了，开始学习
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

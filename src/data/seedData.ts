@@ -192,6 +192,7 @@ export function createDefaultAiConfig(): AiConfig {
     provider: 'builtin',
     geminiApiKey: '',
     geminiModel: 'gemini-flash-latest',
+    geminiFallbackModel: '',
     openaiBaseUrl: 'https://api.openai.com/v1',
     openaiApiKey: '',
     openaiModel: 'gpt-4o-mini',

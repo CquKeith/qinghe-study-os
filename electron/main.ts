@@ -26,6 +26,7 @@ import {
   restoreHostsFile,
   restoreHostsFileSync,
 } from './monitor';
+import { LanSnapBridgeManager } from './lanSnapBridge';
 import type {
   CloudSyncHttpRequest,
   CloudSyncHttpResponse,
@@ -34,6 +35,8 @@ import type {
   ExamLockPayload,
   GeminiCliResult,
   HudStatePayload,
+  LanSnapPhotoPayload,
+  LanSnapTargetKind,
   LocalVaultFile,
   LocalVaultFileExt,
   LocalVaultReadResult,
@@ -107,6 +110,12 @@ const monitorEngine = new StudyMonitorEngine({
       };
       enterExamLockInternal(payload);
     }
+  },
+});
+
+const lanSnapBridge = new LanSnapBridgeManager({
+  onPhotoReceived: (payload: LanSnapPhotoPayload) => {
+    sendToMain('lan-snap:photo-received', payload);
   },
 });
 
@@ -422,6 +431,7 @@ function createMainWindow(): BrowserWindow {
   win.on('closed', () => {
     stopExamLockWatchdog();
     destroyExamLockCurtains();
+    lanSnapBridge.stopSync();
     mainWindow = null;
     if (hudWindow && !hudWindow.isDestroyed()) {
       hudWindow.close();
@@ -2907,6 +2917,23 @@ function registerIpcHandlers(): void {
   ipcMain.handle('state:restore-backup', async (_event, fileName: string) => {
     return handleRestoreStateBackup(fileName);
   });
+
+  ipcMain.handle(
+    'lan-snap:start',
+    async (_event, targetKind: LanSnapTargetKind) => {
+      const safeKind: LanSnapTargetKind =
+        targetKind === 'scratchpad_grade' ? 'scratchpad_grade' : 'paper_mistake';
+      return lanSnapBridge.startSession(safeKind);
+    }
+  );
+
+  ipcMain.handle('lan-snap:stop', async (_event, sessionId?: string) => {
+    const safeSessionId =
+      typeof sessionId === 'string' && sessionId.trim()
+        ? sessionId.trim()
+        : undefined;
+    return lanSnapBridge.stopSession(safeSessionId);
+  });
 }
 
 function registerPowerMonitorEvents(): void {
@@ -3001,6 +3028,7 @@ if (!gotSingleInstanceLock) {
     stopExamLockWatchdog();
     destroyExamLockCurtains();
     monitorEngine.stop();
+    lanSnapBridge.stopSync();
     restoreHostsFileSync();
     void restoreHostsFile().catch(() => undefined);
   });
@@ -3010,6 +3038,7 @@ if (!gotSingleInstanceLock) {
     stopExamLockWatchdog();
     destroyExamLockCurtains();
     monitorEngine.stop();
+    lanSnapBridge.stopSync();
     restoreHostsFileSync();
   });
 
@@ -3025,6 +3054,7 @@ if (!gotSingleInstanceLock) {
     stopExamLockWatchdog();
     destroyExamLockCurtains();
     monitorEngine.stop();
+    lanSnapBridge.stopSync();
     restoreHostsFileSync();
     app.quit();
   };

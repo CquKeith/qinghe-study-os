@@ -1,6 +1,6 @@
 {
   "name": "qinghe-study-os",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "private": true,
   "type": "module",
   "description": "青禾学律 · QingHe StudyOS — 面向 28 考研（南京大学生物学 · 数学二 + 英语一）的 Windows 11 高强度防摸鱼督学与 AI 测评桌面系统",
@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test:p0": "node scripts/test-p0-migration.mjs",
     "test:v27": "node scripts/test-v27.mjs",
+    "test:v28": "node scripts/test-v28.mjs",
     "audit:bank": "node scripts/audit-question-bank.mjs"
   },
   "dependencies": {

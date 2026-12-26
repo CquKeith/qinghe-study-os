@@ -8,6 +8,9 @@ import type {
   ExamLockPayload,
   GeminiCliResult,
   HudStatePayload,
+  LanSnapPhotoPayload,
+  LanSnapSessionInfo,
+  LanSnapTargetKind,
   LocalVaultReadResult,
   LocalVaultScanResult,
   MonitorEventPayload,
@@ -1280,6 +1283,41 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
       }
       return { ok: true, state: target.state };
     },
+
+    startLanSnapSession: async (
+      targetKind: LanSnapTargetKind
+    ): Promise<{ ok: boolean; session?: LanSnapSessionInfo; error?: string }> => {
+      const nowMs = Date.now();
+      const safeKind: LanSnapTargetKind =
+        targetKind === 'scratchpad_grade' ? 'scratchpad_grade' : 'paper_mistake';
+      return {
+        ok: true,
+        session: {
+          sessionId: `web-fallback-${nowMs}`,
+          url: '',
+          lanIp: '',
+          port: 0,
+          token: '',
+          targetKind: safeKind,
+          startedAt: new Date(nowMs).toISOString(),
+          expiresAt: new Date(nowMs + 15 * 60 * 1000).toISOString(),
+          qrSvg: '',
+          isDesktopLive: false,
+        },
+      };
+    },
+
+    stopLanSnapSession: async (_sessionId?: string): Promise<{ ok: boolean }> => ({
+      ok: true,
+    }),
+
+    onLanSnapPhotoReceived: (
+      _cb: (payload: LanSnapPhotoPayload) => void
+    ): (() => void) => {
+      return () => {
+        // No-op in Web fallback mode
+      };
+    },
   };
 }
 
@@ -1457,6 +1495,24 @@ export const desktopBridge: DesktopBridgeAPI = {
     typeof window.qingheDesktop!.restoreStateBackup === 'function'
       ? window.qingheDesktop!.restoreStateBackup(fileName)
       : fallbackBridge.restoreStateBackup(fileName),
+
+  startLanSnapSession: (targetKind) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.startLanSnapSession === 'function'
+      ? window.qingheDesktop!.startLanSnapSession(targetKind)
+      : fallbackBridge.startLanSnapSession(targetKind),
+
+  stopLanSnapSession: (sessionId) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.stopLanSnapSession === 'function'
+      ? window.qingheDesktop!.stopLanSnapSession(sessionId)
+      : fallbackBridge.stopLanSnapSession(sessionId),
+
+  onLanSnapPhotoReceived: (cb) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.onLanSnapPhotoReceived === 'function'
+      ? window.qingheDesktop!.onLanSnapPhotoReceived(cb)
+      : fallbackBridge.onLanSnapPhotoReceived(cb),
 };
 
 export default desktopBridge;

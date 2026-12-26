@@ -19,6 +19,7 @@ import {
   Lightning,
   MagnifyingGlass,
   Pause,
+  PencilSimple,
   Play,
   Plus,
   Repeat,
@@ -30,6 +31,7 @@ import {
   Target,
   Translate,
   Trophy,
+  UploadSimple,
   Warning,
   X,
 } from '@phosphor-icons/react';
@@ -47,6 +49,7 @@ import type {
   FSRSRating,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { VocabImportModal } from './VocabImportModal';
 
 export interface FlashcardViewProps {
   initialDeck?: FlashcardDeckKind;
@@ -55,6 +58,245 @@ export interface FlashcardViewProps {
 type SpeechAccent = 'en-GB' | 'en-US';
 type EarPlaySpeed = 0.8 | 1.0 | 1.2;
 type ExplorerFilter = 'all' | 'due' | 'secondary';
+type FlashcardStudyMode = 'flip' | 'spelling';
+
+interface SpellingTargetInfo {
+  target: string;
+  altAccepted: string[];
+  unitCount: number;
+  unitLabel: '个字母' | '个字符';
+  isEnglishLike: boolean;
+  hintSubtitle?: string;
+}
+
+interface SpellingDiffToken {
+  char: string;
+  status: 'match' | 'wrong' | 'missing';
+}
+
+interface SpellingCheckResult {
+  typed: string;
+  target: string;
+  isExactMatch: boolean;
+  accuracyPct: number;
+  tokens: SpellingDiffToken[];
+  matchedViaAlt?: boolean;
+}
+
+function getSpellingTargetInfo(card: FlashcardItem): SpellingTargetInfo {
+  const rawFront = card.front.trim();
+
+  if (card.deck === 'english_vocab') {
+    const letters = rawFront.match(/[A-Za-z]/g)?.length ?? 0;
+    const isEng = letters > 0;
+    return {
+      target: rawFront,
+      altAccepted: [],
+      unitCount: isEng ? letters : Array.from(rawFront.replace(/\s+/g, '')).length,
+      unitLabel: isEng ? '个字母' : '个字符',
+      isEnglishLike: isEng,
+    };
+  }
+
+  if (card.deck === 'math_formula') {
+    const cleanTitle = parseMathPrompt(rawFront)
+      .title.replace(/\$\$([\s\S]*?)\$\$/g, '$1')
+      .replace(/\$([^$]+)\$/g, '$1')
+      .trim();
+    const letters = cleanTitle.match(/[A-Za-z]/g)?.length ?? 0;
+    const nonSpaceLen = Array.from(cleanTitle.replace(/\s+/g, '')).length;
+    const isEng = letters > 0 && letters >= Math.ceil(nonSpaceLen * 0.7);
+    return {
+      target: cleanTitle,
+      altAccepted: [rawFront],
+      unitCount: isEng ? letters : nonSpaceLen,
+      unitLabel: isEng ? '个字母' : '个字符',
+      isEnglishLike: isEng,
+      hintSubtitle: '公式/定理名称默写',
+    };
+  }
+
+  // bio_term or custom: prefer embedded English term in parentheses if present, while accepting Chinese head or full string
+  const parenMatch = rawFront.match(
+    /^(.+?)[（(]([A-Za-z][A-Za-z0-9\s,&/'-]{1,48})[)）]$/
+  );
+  if (parenMatch) {
+    const zhHead = parenMatch[1].trim();
+    const engTerm = parenMatch[2].trim();
+    const letters = engTerm.match(/[A-Za-z]/g)?.length ?? 0;
+    return {
+      target: engTerm,
+      altAccepted: [zhHead, rawFront],
+      unitCount: letters > 0 ? letters : Array.from(engTerm.replace(/\s+/g, '')).length,
+      unitLabel: letters > 0 ? '个字母' : '个字符',
+      isEnglishLike: true,
+      hintSubtitle: `英文术语默写（亦支持输入中文：${zhHead}）`,
+    };
+  }
+
+  const cleaned = rawFront
+    .replace(/\$\$([\s\S]*?)\$\$/g, '$1')
+    .replace(/\$([^$]+)\$/g, '$1')
+    .trim();
+  const letters = cleaned.match(/[A-Za-z]/g)?.length ?? 0;
+  const nonSpaceLen = Array.from(cleaned.replace(/\s+/g, '')).length;
+  const isEng = letters > 0 && letters >= Math.ceil(nonSpaceLen * 0.7);
+  return {
+    target: cleaned,
+    altAccepted: [rawFront],
+    unitCount: isEng ? letters : nonSpaceLen,
+    unitLabel: isEng ? '个字母' : '个字符',
+    isEnglishLike: isEng,
+  };
+}
+
+function normalizeSpellingCompare(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function computeSpellingDiff(
+  rawInput: string,
+  info: SpellingTargetInfo
+): SpellingCheckResult {
+  const typedTrimmed = rawInput.trim().replace(/\s+/g, ' ');
+  const normTyped = normalizeSpellingCompare(typedTrimmed);
+  const normTarget = normalizeSpellingCompare(info.target);
+
+  if (normTyped.length > 0 && normTyped === normTarget) {
+    return {
+      typed: typedTrimmed,
+      target: info.target,
+      isExactMatch: true,
+      accuracyPct: 100,
+      tokens: Array.from(info.target).map((char) => ({ char, status: 'match' })),
+    };
+  }
+
+  // Allow alternate exact forms (e.g., Chinese head term on bilingual bio cards)
+  if (normTyped.length > 0) {
+    const matchedAlt = info.altAccepted.find(
+      (alt) => normalizeSpellingCompare(alt) === normTyped
+    );
+    if (matchedAlt) {
+      return {
+        typed: typedTrimmed,
+        target: info.target,
+        isExactMatch: true,
+        accuracyPct: 100,
+        matchedViaAlt: true,
+        tokens: Array.from(matchedAlt).map((char) => ({ char, status: 'match' })),
+      };
+    }
+  }
+
+  const targetChars = Array.from(info.target);
+  const typedChars = Array.from(typedTrimmed);
+
+  if (typedChars.length === 0) {
+    return {
+      typed: '',
+      target: info.target,
+      isExactMatch: false,
+      accuracyPct: 0,
+      tokens: targetChars.map((char) => ({ char, status: 'missing' })),
+    };
+  }
+
+  const m = typedChars.length;
+  const n = targetChars.length;
+  const tokens: SpellingDiffToken[] = [];
+  let matchedCount = 0;
+
+  if (m * n <= 25000) {
+    // LCS character-level alignment for accurate insertion/deletion/substitution diff
+    const dp: number[][] = Array.from({ length: m + 1 }, () =>
+      new Array<number>(n + 1).fill(0)
+    );
+    for (let i = m - 1; i >= 0; i -= 1) {
+      const aLow = typedChars[i].toLowerCase();
+      for (let j = n - 1; j >= 0; j -= 1) {
+        if (aLow === targetChars[j].toLowerCase()) {
+          dp[i][j] = dp[i + 1][j + 1] + 1;
+        } else {
+          dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+      }
+    }
+
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (typedChars[i].toLowerCase() === targetChars[j].toLowerCase()) {
+        tokens.push({ char: targetChars[j], status: 'match' });
+        matchedCount += 1;
+        i += 1;
+        j += 1;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        tokens.push({ char: typedChars[i], status: 'wrong' });
+        i += 1;
+      } else {
+        tokens.push({ char: targetChars[j], status: 'missing' });
+        j += 1;
+      }
+    }
+    while (i < m) {
+      tokens.push({ char: typedChars[i], status: 'wrong' });
+      i += 1;
+    }
+    while (j < n) {
+      tokens.push({ char: targetChars[j], status: 'missing' });
+      j += 1;
+    }
+  } else {
+    const maxLen = Math.max(m, n);
+    for (let k = 0; k < maxLen; k += 1) {
+      const a = typedChars[k];
+      const b = targetChars[k];
+      if (a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase()) {
+        tokens.push({ char: b, status: 'match' });
+        matchedCount += 1;
+      } else {
+        if (a !== undefined) tokens.push({ char: a, status: 'wrong' });
+        if (b !== undefined) tokens.push({ char: b, status: 'missing' });
+      }
+    }
+  }
+
+  const denom = Math.max(n, m, 1);
+  const accuracyPct = Math.round((matchedCount / denom) * 100);
+  const isExactMatch =
+    matchedCount === n && tokens.every((t) => t.status === 'match');
+
+  return {
+    typed: typedTrimmed,
+    target: info.target,
+    isExactMatch,
+    accuracyPct,
+    tokens,
+  };
+}
+
+function getRevealedPrefixText(target: string, hintCount: number): string {
+  if (hintCount <= 0) return '';
+  const chars = Array.from(target);
+  let revealed = 0;
+  let result = '';
+  for (const ch of chars) {
+    if (ch === ' ' || ch === '-' || ch === "'") {
+      if (revealed < hintCount) {
+        result += ch;
+      } else {
+        break;
+      }
+    } else if (revealed < hintCount) {
+      result += ch;
+      revealed += 1;
+    } else {
+      break;
+    }
+  }
+  return result;
+}
 
 const EAR_SPEED_OPTIONS: readonly EarPlaySpeed[] = [0.8, 1.0, 1.2];
 
@@ -268,10 +510,17 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
   } = useStudyStore();
 
   const [activeDeck, setActiveDeck] = useState<FlashcardDeckKind>(initialDeck);
+  const [studyMode, setStudyMode] = useState<FlashcardStudyMode>('flip');
   const [isFlipped, setIsFlipped] = useState(false);
   const [accent, setAccent] = useState<SpeechAccent>('en-GB');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showFormulaOnFront, setShowFormulaOnFront] = useState(false);
+
+  // Spelling Dictation Mode (拼写默写模式)
+  const [spellingInput, setSpellingInput] = useState('');
+  const [spellingHintCount, setSpellingHintCount] = useState(0);
+  const [spellingResult, setSpellingResult] = useState<SpellingCheckResult | null>(null);
+  const [spellingAutoSpeak, setSpellingAutoSpeak] = useState(false);
 
   // Ear-Training Auto-Listening Mode (磨耳朵自动连播听背模式)
   const [earModeActive, setEarModeActive] = useState(false);
@@ -296,13 +545,16 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
   const [explorerFilter, setExplorerFilter] = useState<ExplorerFilter>('all');
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_LIMIT);
 
-  // Custom flashcard creation modal state
+  // Custom flashcard creation & Anki/Vocab import modal state
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [formState, setFormState] = useState<CustomCardFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
 
   const hintTimerRef = useRef<number | null>(null);
   const initializedDeckRef = useRef<FlashcardDeckKind | null>(null);
+  const pendingImportSyncDeckRef = useRef<FlashcardDeckKind | null>(null);
+  const spellingInputRef = useRef<HTMLInputElement | null>(null);
   const earRunIdRef = useRef(0);
   const earTimersRef = useRef<Set<number>>(new Set());
   const earPausedRef = useRef(false);
@@ -408,11 +660,36 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     setRequeuedIds(new Set());
     setPinnedCardId(null);
     setIsFlipped(false);
+    setSpellingInput('');
+    setSpellingHintCount(0);
+    setSpellingResult(null);
     setSearchQuery('');
     setExplorerFilter('all');
     setVisibleLimit(INITIAL_VISIBLE_LIMIT);
     setLastRatedHint(null);
   }, [activeDeck, dueFlashcardsByDeck, stopEarMode]);
+
+  // Sync newly imported flashcards into the active queue when import completes
+  useEffect(() => {
+    const syncDeck = pendingImportSyncDeckRef.current;
+    if (!syncDeck || syncDeck !== activeDeck) return;
+    pendingImportSyncDeckRef.current = null;
+    const dueIds = dueFlashcardsByDeck[syncDeck].map((c) => c.id);
+    if (dueIds.length === 0) return;
+    setQueueIds((prev) => {
+      const existingSet = new Set(prev);
+      const fresh = dueIds.filter((id) => !existingSet.has(id));
+      if (fresh.length === 0) return prev;
+      const merged = [...fresh.slice(0, EXTRA_BATCH_SIZE), ...prev];
+      setSessionTotal(merged.length + sessionDone);
+      return merged;
+    });
+    setPinnedCardId(null);
+    setIsFlipped(false);
+    setSpellingInput('');
+    setSpellingHintCount(0);
+    setSpellingResult(null);
+  }, [activeDeck, dueFlashcardsByDeck, sessionDone, state.flashcards.length]);
 
   // Keep queue ids valid if cards are ever deleted/reset
   const validQueueIds = useMemo(
@@ -679,6 +956,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
 
     // Cancel any existing playback cleanly
     stopEarMode();
+    setStudyMode('flip');
+    setSpellingInput('');
+    setSpellingHintCount(0);
+    setSpellingResult(null);
     const runId = earRunIdRef.current + 1;
     earRunIdRef.current = runId;
     earPausedRef.current = false;
@@ -846,6 +1127,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       const nextPreview = predictedIntervals?.[rating] ?? '已更新';
 
       setIsFlipped(false);
+      setSpellingInput('');
+      setSpellingHintCount(0);
+      setSpellingResult(null);
 
       if (isPinnedOutsideQueue) {
         setPinnedCardId(null);
@@ -909,6 +1193,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         stopSpeaking();
       }
       setIsFlipped(false);
+      setSpellingInput('');
+      setSpellingHintCount(0);
+      setSpellingResult(null);
       if (validQueueIds.includes(card.id)) {
         setPinnedCardId(null);
         setQueueIds((prev) => [card.id, ...prev.filter((id) => id !== card.id)]);
@@ -928,6 +1215,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         stopSpeaking();
       }
       setIsFlipped(false);
+      setSpellingInput('');
+      setSpellingHintCount(0);
+      setSpellingResult(null);
       if (isPinnedOutsideQueue) {
         setPinnedCardId(null);
         return;
@@ -977,6 +1267,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     setRequeuedIds(new Set());
     setPinnedCardId(null);
     setIsFlipped(false);
+    setSpellingInput('');
+    setSpellingHintCount(0);
+    setSpellingResult(null);
 
     if (ids.length > 0) {
       flashFeedback(
@@ -1008,6 +1301,129 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     speakText(cleanedFront, isPureEnglish ? accent : 'zh-CN');
   }, [accent, currentCard, isFlipped, speakText]);
 
+  const currentSpellingInfo = useMemo<SpellingTargetInfo | null>(() => {
+    if (!currentCard) return null;
+    return getSpellingTargetInfo(currentCard);
+  }, [currentCard]);
+
+  // Reset spelling state and focus input when switching card or entering spelling mode
+  useEffect(() => {
+    setSpellingInput('');
+    setSpellingHintCount(0);
+    setSpellingResult(null);
+  }, [currentCard?.id, studyMode]);
+
+  useEffect(() => {
+    if (
+      studyMode === 'spelling' &&
+      currentCard &&
+      !spellingResult &&
+      !createModalOpen &&
+      !importModalOpen
+    ) {
+      const id = window.setTimeout(() => {
+        spellingInputRef.current?.focus();
+      }, 40);
+      return () => window.clearTimeout(id);
+    }
+    return undefined;
+  }, [createModalOpen, currentCard, importModalOpen, spellingResult, studyMode]);
+
+  // Optional auto-pronounce on card change in Spelling Dictation mode
+  useEffect(() => {
+    if (
+      studyMode !== 'spelling' ||
+      !spellingAutoSpeak ||
+      !currentCard ||
+      !speechSupported ||
+      createModalOpen ||
+      importModalOpen
+    ) {
+      return;
+    }
+    const targetInfo = getSpellingTargetInfo(currentCard);
+    if (targetInfo.isEnglishLike) {
+      speakText(targetInfo.target, accent);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentCard?.id, studyMode, spellingAutoSpeak]);
+
+  const handleSwitchStudyMode = useCallback(
+    (nextMode: FlashcardStudyMode) => {
+      if (nextMode === studyMode) return;
+      if (nextMode === 'spelling' && earModeActive) {
+        stopEarMode();
+      }
+      setIsFlipped(false);
+      setSpellingInput('');
+      setSpellingHintCount(0);
+      setSpellingResult(null);
+      setStudyMode(nextMode);
+    },
+    [earModeActive, stopEarMode, studyMode]
+  );
+
+  const handleSpellingHint = useCallback(() => {
+    if (!currentSpellingInfo || spellingResult) return;
+    const maxUnits = currentSpellingInfo.unitCount;
+    if (spellingHintCount >= maxUnits) return;
+    const nextCount = spellingHintCount + 1;
+    setSpellingHintCount(nextCount);
+
+    const prevPrefix = getRevealedPrefixText(currentSpellingInfo.target, spellingHintCount);
+    const nextPrefix = getRevealedPrefixText(currentSpellingInfo.target, nextCount);
+    setSpellingInput((prev) => {
+      const trimmed = prev.trim();
+      if (
+        trimmed.length === 0 ||
+        normalizeSpellingCompare(trimmed) === normalizeSpellingCompare(prevPrefix) ||
+        normalizeSpellingCompare(nextPrefix).startsWith(normalizeSpellingCompare(trimmed))
+      ) {
+        return nextPrefix;
+      }
+      return prev;
+    });
+    spellingInputRef.current?.focus();
+  }, [currentSpellingInfo, spellingHintCount, spellingResult]);
+
+  const handleSubmitSpelling = useCallback(
+    (e?: React.FormEvent, forceReveal = false) => {
+      e?.preventDefault();
+      if (!currentSpellingInfo || spellingResult) return;
+      const attempt = forceReveal ? spellingInput : spellingInput;
+      const checked = computeSpellingDiff(attempt, currentSpellingInfo);
+      setSpellingResult(checked);
+      spellingInputRef.current?.blur();
+    },
+    [currentSpellingInfo, spellingInput, spellingResult]
+  );
+
+  const handleRetrySpelling = useCallback(() => {
+    setSpellingResult(null);
+    setSpellingInput('');
+    setSpellingHintCount(0);
+    window.setTimeout(() => {
+      spellingInputRef.current?.focus();
+    }, 30);
+  }, []);
+
+  const handleAfterVocabImport = useCallback(
+    (result: { added: number; skipped: number; deck: FlashcardDeckKind }) => {
+      if (result.added <= 0) return;
+      pendingImportSyncDeckRef.current = result.deck;
+      if (result.deck !== activeDeck) {
+        initializedDeckRef.current = null;
+        setActiveDeck(result.deck);
+      }
+      flashFeedback(
+        `已批量导入 ${result.added} 张新闪卡至「${DECK_META_MAP[result.deck].label}」${
+          result.skipped > 0 ? `（跳过重复 ${result.skipped} 张）` : ''
+        }`
+      );
+    },
+    [activeDeck, flashFeedback]
+  );
+
   // Global keyboard shortcuts (Space flip, 1-4 / A-S-D-F rate, R speak, ArrowLeft/ArrowRight navigate)
   useEffect(() => {
     const RATING_KEY_MAP: Record<string, FSRSRating> = {
@@ -1022,9 +1438,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (createModalOpen) {
+      if (createModalOpen || importModalOpen) {
         if (event.key === 'Escape') {
           setCreateModalOpen(false);
+          setImportModalOpen(false);
         }
         return;
       }
@@ -1047,8 +1464,40 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       }
 
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableElement(event.target)) return;
+      if (
+        isEditableElement(event.target) ||
+        (typeof document !== 'undefined' && isEditableElement(document.activeElement))
+      ) {
+        return;
+      }
       if (!currentCard) return;
+
+      // In Spelling Dictation mode, pause global shortcuts until answer is submitted
+      if (studyMode === 'spelling') {
+        if (!spellingResult) return;
+        const lowerKey = event.key.toLowerCase();
+        if (lowerKey === 'r') {
+          if (event.repeat) return;
+          event.preventDefault();
+          speakCurrentCard();
+          return;
+        }
+        const mappedRating = RATING_KEY_MAP[lowerKey];
+        if (mappedRating) {
+          if (event.repeat) return;
+          event.preventDefault();
+          handleRate(mappedRating);
+          return;
+        }
+        if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          handleStepQueue('next');
+        } else if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          handleStepQueue('prev');
+        }
+        return;
+      }
 
       if (event.code === 'Space' || event.key === ' ') {
         if (event.repeat) return;
@@ -1094,9 +1543,12 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     focusStudioOpen,
     handleRate,
     handleStepQueue,
+    importModalOpen,
     isFlipped,
     speakCurrentCard,
+    spellingResult,
     state.onboardingCompleted,
+    studyMode,
   ]);
 
   // Explorer counts & filtered cards
@@ -1352,6 +1804,16 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
               </div>
             </div>
 
+            {/* Import Anki / Vocab Deck Button */}
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2.5 text-xs font-semibold text-[var(--qh-accent-ink)] shadow-xs transition hover:border-[var(--qh-accent)] active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
+            >
+              <UploadSimple size={15} weight="bold" />
+              导入 Anki / 词表
+            </button>
+
             {/* + New Custom Flashcard Button */}
             <button
               type="button"
@@ -1430,8 +1892,72 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
           2. Main 2-Column Study Layout (~64% Left Stage / ~36% Right Explorer)
          ===================================================================== */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,64fr)_minmax(0,36fr)] lg:items-start">
-        {/* LEFT COLUMN (~64%): Interactive Flip Flashcard Stage */}
+        {/* LEFT COLUMN (~64%): Interactive Flip / Spelling Flashcard Stage */}
         <section className="flex min-w-0 flex-col gap-3.5">
+          {/* Study Mode Segmented Switch: 翻卡复习 vs 拼写默写 */}
+          <div className="qh-card flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div
+                role="tablist"
+                aria-label="闪卡学习模式切换"
+                className="inline-flex items-center gap-1 rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={studyMode === 'flip'}
+                  onClick={() => handleSwitchStudyMode('flip')}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-1.5 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50 ${
+                    studyMode === 'flip'
+                      ? 'bg-[var(--qh-accent)] text-white shadow-xs'
+                      : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                  }`}
+                >
+                  <Cards size={14} weight={studyMode === 'flip' ? 'fill' : 'duotone'} />
+                  <span>翻卡复习</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={studyMode === 'spelling'}
+                  onClick={() => handleSwitchStudyMode('spelling')}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-1.5 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50 ${
+                    studyMode === 'spelling'
+                      ? 'bg-[var(--qh-accent)] text-white shadow-xs'
+                      : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                  }`}
+                >
+                  <PencilSimple
+                    size={14}
+                    weight={studyMode === 'spelling' ? 'fill' : 'duotone'}
+                  />
+                  <span>拼写默写</span>
+                </button>
+              </div>
+              <span className="text-[11.5px] text-[var(--qh-ink-muted)]">
+                {studyMode === 'spelling'
+                  ? '看中文释义 + 听音辨词拼写 · 逐字母视觉 Diff 校验并联动 FSRS 推荐评分'
+                  : '主动回忆翻面 + 磨耳朵听背双模式 · 键盘 1-4 / A-S-D-F 极速调度'}
+              </span>
+            </div>
+
+            {studyMode === 'spelling' && speechSupported && (
+              <button
+                type="button"
+                onClick={() => setSpellingAutoSpeak((prev) => !prev)}
+                aria-pressed={spellingAutoSpeak}
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                  spellingAutoSpeak
+                    ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                    : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                }`}
+              >
+                <SpeakerHigh size={12} weight={spellingAutoSpeak ? 'fill' : 'bold'} />
+                <span>切卡自动朗读</span>
+              </button>
+            )}
+          </div>
+
           {/* 磨耳朵自动连播听背模式 Control Dock */}
           <div className="qh-card flex flex-wrap items-center justify-between gap-2.5 px-4 py-3">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -1748,6 +2274,556 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                 </div>
               </div>
 
+              {/* Stage Body & Footer: 拼写默写模式 vs 翻卡复习模式 */}
+              {studyMode === 'spelling' && currentSpellingInfo ? (
+                <>
+                  {/* ================= SPELLING DICTATION STAGE ================= */}
+                  <div className="flex min-h-[395px] flex-col justify-between gap-5 px-6 py-6 sm:px-9 sm:py-7">
+                    {/* Meaning, Secondary Meaning, Phonetic & Audio Prompt */}
+                    <div className="space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                            <PencilSimple size={12} weight="bold" />
+                            拼写默写
+                          </span>
+                          {currentCard.pos && (
+                            <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-ink-secondary)]">
+                              {currentCard.pos}
+                            </span>
+                          )}
+                          {currentCard.phonetic && (
+                            <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-xs text-[var(--qh-ink-secondary)]">
+                              {currentCard.phonetic}
+                            </span>
+                          )}
+                          <span className="font-mono-num inline-flex items-center rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-ink)]">
+                            {currentSpellingInfo.unitCount} {currentSpellingInfo.unitLabel}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!speechSupported}
+                          onClick={() =>
+                            speakText(
+                              currentSpellingInfo.target,
+                              currentSpellingInfo.isEnglishLike ? accent : 'zh-CN'
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-[9px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-1.5 text-xs font-semibold text-[var(--qh-accent-ink)] transition hover:border-[var(--qh-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <SpeakerHigh
+                            size={14}
+                            weight={isSpeaking ? 'fill' : 'bold'}
+                            className={isSpeaking ? 'animate-pulse' : ''}
+                          />
+                          <span>听音辨词 · 朗读发音</span>
+                        </button>
+                      </div>
+
+                      {/* Chinese Meaning Prompt Box */}
+                      <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-4">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--qh-ink-muted)]">
+                          {currentCard.deck === 'math_formula'
+                            ? '根据适用条件默写公式 / 定理名称'
+                            : '请根据中文释义拼写对应词条'}
+                        </div>
+                        <div className="mt-1.5 select-text text-[18px] font-bold leading-relaxed text-[var(--qh-ink)] sm:text-[20px]">
+                          <MathText
+                            text={
+                              parsedMathBack ? parsedMathBack.core : currentCard.back
+                            }
+                          />
+                        </div>
+                        {currentSpellingInfo.hintSubtitle && (
+                          <p className="mt-1.5 text-[11.5px] text-[var(--qh-ink-muted)]">
+                            {currentSpellingInfo.hintSubtitle}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Optional Secondary Meaning Callout */}
+                      {currentCard.secondaryMeaning && (
+                        <div className="relative overflow-hidden rounded-[11px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-4 py-2.5">
+                          <span
+                            className="absolute inset-y-0 left-0 w-1 bg-[var(--qh-warn)]"
+                            aria-hidden="true"
+                          />
+                          <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--qh-warn)]">
+                            <Lightbulb size={13} weight="fill" />
+                            <span>熟词僻义 / 高频考点提示</span>
+                          </div>
+                          <div className="mt-1 text-xs leading-relaxed text-[var(--qh-ink)]">
+                            <MathText text={currentCard.secondaryMeaning} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {!spellingResult ? (
+                      /* ---------- INPUT & PROGRESSIVE HINT PHASE ---------- */
+                      <form
+                        onSubmit={(e) => handleSubmitSpelling(e, false)}
+                        className="space-y-4"
+                      >
+                        {/* Word-Length Visual Letter Slots */}
+                        {Array.from(currentSpellingInfo.target).length <= 36 && (
+                          <div
+                            aria-label="拼写字数槽位提示"
+                            className="flex flex-wrap items-center justify-center gap-1.5 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-4 py-3"
+                          >
+                            {(() => {
+                              let nonSepIndex = 0;
+                              return Array.from(currentSpellingInfo.target).map(
+                                (ch, idx) => {
+                                  if (ch === ' ') {
+                                    return (
+                                      <span
+                                        key={`sp-${idx}`}
+                                        className="w-3"
+                                        aria-hidden="true"
+                                      />
+                                    );
+                                  }
+                                  if (ch === '-' || ch === "'") {
+                                    return (
+                                      <span
+                                        key={`sep-${idx}`}
+                                        className="font-mono-num px-0.5 text-sm font-bold text-[var(--qh-ink-muted)]"
+                                      >
+                                        {ch}
+                                      </span>
+                                    );
+                                  }
+                                  const isRevealed = nonSepIndex < spellingHintCount;
+                                  nonSepIndex += 1;
+                                  return (
+                                    <span
+                                      key={`slot-${idx}`}
+                                      className={`font-mono-num inline-flex h-8 min-w-[26px] items-center justify-center rounded-[7px] border px-1.5 text-sm font-bold transition ${
+                                        isRevealed
+                                          ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[#1B7F5C] [[data-theme=dark]_&]:text-[#5AD4A4]'
+                                          : 'border-[var(--qh-border-strong)] bg-[var(--qh-surface)] text-[var(--qh-ink-muted)]'
+                                      }`}
+                                    >
+                                      {isRevealed ? ch : '_'}
+                                    </span>
+                                  );
+                                }
+                              );
+                            })()}
+                          </div>
+                        )}
+
+                        {/* Spelling Text Input */}
+                        <div className="space-y-2">
+                          <div className="flex flex-col gap-2 sm:flex-row">
+                            <input
+                              ref={spellingInputRef}
+                              type="text"
+                              autoFocus
+                              autoComplete="off"
+                              autoCorrect="off"
+                              autoCapitalize="off"
+                              spellCheck={false}
+                              value={spellingInput}
+                              onChange={(e) => setSpellingInput(e.target.value)}
+                              placeholder={
+                                currentSpellingInfo.isEnglishLike
+                                  ? `输入 ${currentSpellingInfo.unitCount} 个字母的英文拼写，按 Enter 核对…`
+                                  : `输入目标词条（共 ${currentSpellingInfo.unitCount} 个字符），按 Enter 核对…`
+                              }
+                              aria-label="拼写默写输入框"
+                              className="font-mono-num flex-1 rounded-[11px] border-2 border-[var(--qh-border-strong)] bg-[var(--qh-surface)] px-4 py-3 text-base font-semibold tracking-wide text-[var(--qh-ink)] placeholder:font-sans placeholder:text-xs placeholder:font-normal placeholder:tracking-normal placeholder:text-[var(--qh-ink-muted)] transition focus:border-[var(--qh-accent)] focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[11px] bg-[var(--qh-accent)] px-5 py-3 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99]"
+                            >
+                              <Check size={15} weight="bold" />
+                              <span>核对拼写</span>
+                              <kbd className="font-mono-num rounded-[5px] bg-white/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-white">
+                                Enter
+                              </kbd>
+                            </button>
+                          </div>
+
+                          {/* Progressive Hint & Direct Reveal Controls */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={
+                                  spellingHintCount >= currentSpellingInfo.unitCount
+                                }
+                                onClick={handleSpellingHint}
+                                className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-1.5 text-xs font-medium text-[var(--qh-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] hover:text-[var(--qh-accent-ink)] disabled:cursor-not-allowed disabled:opacity-45"
+                              >
+                                <Lightbulb size={13} weight="duotone" className="text-[var(--qh-warn)]" />
+                                <span>提示下一个字母</span>
+                                <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
+                                  ({spellingHintCount}/{currentSpellingInfo.unitCount})
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleSubmitSpelling(undefined, true)}
+                                className="inline-flex items-center gap-1 rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--qh-ink-secondary)] transition hover:text-[var(--qh-ink)]"
+                              >
+                                <Eye size={13} />
+                                <span>不会，直接看答案</span>
+                              </button>
+                            </div>
+
+                            <span className="text-[11px] text-[var(--qh-ink-muted)]">
+                              输入期间全局快捷键已自动暂停，防误触
+                            </span>
+                          </div>
+                        </div>
+                      </form>
+                    ) : (
+                      /* ---------- CHARACTER-BY-CHARACTER DIFF & RECOMMENDATION PHASE ---------- */
+                      <div className="space-y-4">
+                        {/* Diff Result Card */}
+                        <div
+                          className={`rounded-[12px] border p-4 ${
+                            spellingResult.isExactMatch
+                              ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)]'
+                              : 'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)]'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              {spellingResult.isExactMatch ? (
+                                <CheckCircle
+                                  size={18}
+                                  weight="fill"
+                                  className="text-[#1B7F5C] [[data-theme=dark]_&]:text-[#5AD4A4]"
+                                />
+                              ) : (
+                                <Warning
+                                  size={18}
+                                  weight="fill"
+                                  className="text-[#C93B3B] [[data-theme=dark]_&]:text-[#EB6464]"
+                                />
+                              )}
+                              <span
+                                className={`text-sm font-bold ${
+                                  spellingResult.isExactMatch
+                                    ? 'text-[#1B7F5C] [[data-theme=dark]_&]:text-[#5AD4A4]'
+                                    : 'text-[#C93B3B] [[data-theme=dark]_&]:text-[#EB6464]'
+                                }`}
+                              >
+                                {spellingResult.isExactMatch
+                                  ? spellingHintCount > 0
+                                    ? `拼写核对通过（使用了 ${spellingHintCount} 次字母提示）`
+                                    : '拼写完全正确'
+                                  : '存在拼写偏差，请对照逐字母差异强化记忆'}
+                              </span>
+                            </div>
+
+                            <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--qh-ink)]">
+                              匹配度 {spellingResult.accuracyPct}%
+                            </span>
+                          </div>
+
+                          {/* Character-by-Character Visual Diff */}
+                          <div className="mt-3 rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3.5 py-3">
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--qh-ink-muted)]">
+                              <span className="font-semibold text-[var(--qh-ink-secondary)]">
+                                逐字母视觉比对（Character Diff）
+                              </span>
+                              <div className="flex flex-wrap items-center gap-3">
+                                <span className="inline-flex items-center gap-1">
+                                  <span className="h-2 w-2 rounded-full bg-[#1B7F5C]" />
+                                  <span>匹配</span>
+                                </span>
+                                <span className="inline-flex items-center gap-1">
+                                  <span className="h-2 w-2 rounded-full bg-[#C93B3B]" />
+                                  <span>拼错 / 漏拼</span>
+                                </span>
+                              </div>
+                            </div>
+
+                            <div
+                              aria-label="拼写逐字母对比结果"
+                              className="flex flex-wrap items-center gap-1"
+                            >
+                              {spellingResult.tokens.map((tok, idx) => {
+                                if (tok.char === ' ') {
+                                  return (
+                                    <span
+                                      key={`diff-sp-${idx}`}
+                                      className="w-2.5"
+                                      aria-hidden="true"
+                                    />
+                                  );
+                                }
+                                if (tok.status === 'match') {
+                                  return (
+                                    <span
+                                      key={`diff-${idx}`}
+                                      className="font-mono-num inline-flex min-w-[26px] items-center justify-center rounded-[6px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-1.5 py-1 text-base font-bold text-[#1B7F5C] [[data-theme=dark]_&]:text-[#5AD4A4]"
+                                    >
+                                      {tok.char}
+                                    </span>
+                                  );
+                                }
+                                if (tok.status === 'wrong') {
+                                  return (
+                                    <span
+                                      key={`diff-${idx}`}
+                                      title={`误输入：${tok.char}`}
+                                      className="font-mono-num inline-flex min-w-[26px] items-center justify-center rounded-[6px] border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-1.5 py-1 text-base font-bold text-[#C93B3B] line-through decoration-2 [[data-theme=dark]_&]:text-[#EB6464]"
+                                    >
+                                      {tok.char}
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <span
+                                    key={`diff-${idx}`}
+                                    title={`漏拼标准字符：${tok.char}`}
+                                    className="font-mono-num inline-flex min-w-[26px] items-center justify-center rounded-[6px] border border-dashed border-[#C93B3B] bg-[var(--qh-danger-bg)] px-1.5 py-1 text-base font-bold text-[#C93B3B] [[data-theme=dark]_&]:border-[#EB6464] [[data-theme=dark]_&]:text-[#EB6464]"
+                                  >
+                                    {tok.char}
+                                  </span>
+                                );
+                              })}
+                            </div>
+
+                            {/* Target Answer Reference Row */}
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--qh-border)] pt-2.5 text-xs">
+                              <div className="flex flex-wrap items-baseline gap-2">
+                                <span className="text-[var(--qh-ink-muted)]">标准拼写：</span>
+                                <span className="font-mono-num select-text text-base font-bold text-[var(--qh-ink)]">
+                                  {spellingResult.target}
+                                </span>
+                                {currentCard.front.trim() !== spellingResult.target && (
+                                  <span className="text-[11.5px] text-[var(--qh-ink-secondary)]">
+                                    （完整正面：<MathText text={currentCard.front} />）
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                {speechSupported && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      speakText(
+                                        spellingResult.target,
+                                        currentSpellingInfo.isEnglishLike ? accent : 'zh-CN'
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)]"
+                                  >
+                                    <SpeakerHigh size={12} weight="bold" />
+                                    <span>再听发音</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={handleRetrySpelling}
+                                  className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--qh-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-surface-subtle)]"
+                                >
+                                  <ArrowCounterClockwise size={12} weight="bold" />
+                                  <span>重新拼写</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 1-Click FSRS Rating Recommendation Action Row */}
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5">
+                            <span className="text-xs font-semibold text-[var(--qh-ink)]">
+                              {spellingResult.isExactMatch
+                                ? '拼写全对 → 推荐「记得良好 / 非常轻松」'
+                                : '有拼错 → 推荐「忘记重来」'}
+                            </span>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {spellingResult.isExactMatch ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRate(3)}
+                                    className="inline-flex items-center gap-1.5 rounded-[9px] bg-[var(--qh-accent)] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)]"
+                                  >
+                                    <Check size={13} weight="bold" />
+                                    <span>记得良好（{predictedIntervals?.[3] ?? '3 天'}）</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRate(4)}
+                                    className="inline-flex items-center gap-1.5 rounded-[9px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--qh-accent-ink)] transition hover:border-[var(--qh-accent)]"
+                                  >
+                                    <span>非常轻松（{predictedIntervals?.[4] ?? '6 天'}）</span>
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRate(1)}
+                                    className="inline-flex items-center gap-1.5 rounded-[9px] bg-[#C93B3B] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-90"
+                                  >
+                                    <span>忘记重来（本轮复测）</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={handleRetrySpelling}
+                                    className="inline-flex items-center gap-1.5 rounded-[9px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--qh-ink)] transition hover:border-[var(--qh-accent)]"
+                                  >
+                                    <ArrowCounterClockwise size={13} weight="bold" />
+                                    <span>重新拼写</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Supplementary Example / Mnemonic / Formula after Submit */}
+                        {currentCard.latex && (
+                          <div className="rounded-[11px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface-elevated)] px-4 py-2.5">
+                            <MathText text={`$$${currentCard.latex}$$`} />
+                          </div>
+                        )}
+                        {currentCard.example && (
+                          <div className="rounded-[11px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 py-2.5 text-xs">
+                            <div className="font-semibold text-[var(--qh-ink-muted)]">
+                              真题例句参考
+                            </div>
+                            <p className="mt-1 border-l-2 border-[var(--qh-accent)] pl-2.5 leading-relaxed text-[var(--qh-ink)]">
+                              <MathText text={currentCard.example} />
+                            </p>
+                            {currentCard.exampleZh && (
+                              <p className="mt-1 pl-3 text-[var(--qh-ink-secondary)]">
+                                <MathText text={currentCard.exampleZh} />
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Spelling Mode Footer */}
+                  <div className="border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-4">
+                    {!spellingResult ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--qh-ink-secondary)]">
+                        <span>
+                          按 <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)]">Enter</kbd> 提交核对 · 拼错可无限次重写直至肌肉记忆巩固
+                        </span>
+                        <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
+                          已复习 {currentCard.fsrs.reps} 次 · 稳定度 {currentCard.fsrs.stability} 天
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between text-[11.5px] text-[var(--qh-ink-secondary)]">
+                          <span className="font-medium">
+                            选择 FSRS 评分进入下一张卡片（已按拼写结果标出推荐档位）：
+                          </span>
+                          <span className="font-mono-num hidden text-[var(--qh-ink-muted)] sm:inline">
+                            快捷键 1-4 或 A / S / D / F
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                          <button
+                            type="button"
+                            onClick={() => handleRate(1)}
+                            className={`flex flex-col items-start gap-1 rounded-[11px] border px-3.5 py-2.5 text-left transition active:scale-[0.98] ${
+                              !spellingResult.isExactMatch
+                                ? 'border-[var(--qh-danger)] bg-[var(--qh-danger-bg)] ring-1 ring-[var(--qh-danger)]/40'
+                                : 'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] hover:border-[var(--qh-danger)]'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-1">
+                              <span className="text-[13px] font-bold text-[var(--qh-danger)]">
+                                忘记重来
+                              </span>
+                              {!spellingResult.isExactMatch && (
+                                <span className="rounded bg-[var(--qh-danger)] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                  推荐
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono-num text-[11px] text-[var(--qh-danger)] opacity-90">
+                              {predictedIntervals?.[1] ?? '12 小时'} · 本轮复测
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRate(2)}
+                            className="flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-warn)] active:scale-[0.98]"
+                          >
+                            <span className="text-[13px] font-bold text-[var(--qh-warn)]">
+                              模糊困难
+                            </span>
+                            <span className="font-mono-num text-[11px] text-[var(--qh-warn)] opacity-90">
+                              下次：{predictedIntervals?.[2] ?? '1 天'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRate(3)}
+                            className={`flex flex-col items-start gap-1 rounded-[11px] border px-3.5 py-2.5 text-left transition active:scale-[0.98] ${
+                              spellingResult.isExactMatch
+                                ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] ring-1 ring-[var(--qh-accent)]/40'
+                                : 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] hover:border-[var(--qh-accent)]'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-1">
+                              <span className="text-[13px] font-bold text-[var(--qh-accent-ink)]">
+                                记得良好
+                              </span>
+                              {spellingResult.isExactMatch && (
+                                <span className="rounded bg-[var(--qh-accent)] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                  推荐
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono-num text-[11px] text-[var(--qh-accent-ink)] opacity-90">
+                              下次：{predictedIntervals?.[3] ?? '3 天'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRate(4)}
+                            className={`flex flex-col items-start gap-1 rounded-[11px] border px-3.5 py-2.5 text-left transition active:scale-[0.98] ${
+                              spellingResult.isExactMatch && spellingHintCount === 0
+                                ? 'border-[var(--qh-accent)] bg-[var(--qh-surface)] ring-1 ring-[var(--qh-accent)]/35'
+                                : 'border-[var(--qh-border-strong)] bg-[var(--qh-surface)] hover:border-[var(--qh-accent)]'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-1">
+                              <span className="text-[13px] font-bold text-[var(--qh-ink)]">
+                                非常轻松
+                              </span>
+                              {spellingResult.isExactMatch && spellingHintCount === 0 && (
+                                <span className="rounded border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--qh-accent-ink)]">
+                                  推荐
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono-num text-[11px] text-[var(--qh-ink-secondary)]">
+                              下次：{predictedIntervals?.[4] ?? '6 天'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
               {/* Flip Stage Body */}
               <div
                 className="relative flex min-h-[395px] cursor-pointer flex-col justify-between px-6 py-7 sm:px-9 sm:py-8"
@@ -2225,6 +3301,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                   </div>
                 )}
               </div>
+                </>
+              )}
             </div>
           ) : activeDeckCards.length === 0 ? (
             /* ================= EMPTY CUSTOM DECK STATE ================= */
@@ -2328,51 +3406,70 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[var(--qh-ink-secondary)]">
               <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--qh-ink)]">
                 <Keyboard size={14} weight="duotone" className="text-[var(--qh-accent)]" />
-                键盘速背
+                {studyMode === 'spelling' ? '拼写键位' : '键盘速背'}
               </span>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 transition ${
-                  currentCard && !isFlipped
-                    ? 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
-                    : 'text-[var(--qh-ink-secondary)]'
-                }`}
-              >
-                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
-                  Space
-                </kbd>
-                <span>翻面</span>
-              </span>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 transition ${
-                  currentCard && isFlipped
-                    ? 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
-                    : 'text-[var(--qh-ink-secondary)]'
-                }`}
-              >
-                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
-                  1-4
-                </kbd>
-                <span className="text-[10px] text-[var(--qh-ink-muted)]">/</span>
-                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
-                  A S D F
-                </kbd>
-                <span>FSRS 评分</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
-                  R
-                </kbd>
-                <span>朗读发音</span>
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
-                  ←
-                </kbd>
-                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
-                  →
-                </kbd>
-                <span>切卡</span>
-              </span>
+              {studyMode === 'spelling' ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5 rounded-[7px] bg-[var(--qh-accent-tint)] px-1.5 py-0.5 text-[var(--qh-accent-ink)]">
+                    <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                      Enter
+                    </kbd>
+                    <span>核对拼写</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[var(--qh-ink-secondary)]">
+                    <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                      1-4
+                    </kbd>
+                    <span>核对后 FSRS 评分（输入时已暂停）</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 transition ${
+                      currentCard && !isFlipped
+                        ? 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                        : 'text-[var(--qh-ink-secondary)]'
+                    }`}
+                  >
+                    <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                      Space
+                    </kbd>
+                    <span>翻面</span>
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 transition ${
+                      currentCard && isFlipped
+                        ? 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                        : 'text-[var(--qh-ink-secondary)]'
+                    }`}
+                  >
+                    <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                      1-4
+                    </kbd>
+                    <span className="text-[10px] text-[var(--qh-ink-muted)]">/</span>
+                    <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                      A S D F
+                    </kbd>
+                    <span>FSRS 评分</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                      R
+                    </kbd>
+                    <span>朗读发音</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                      ←
+                    </kbd>
+                    <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                      →
+                    </kbd>
+                    <span>切卡</span>
+                  </span>
+                </>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -2888,6 +3985,15 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
           </motion.div>
         )}
       </AnimatePresence>
+      {/* =====================================================================
+          4. Anki / Vocab Deck Batch Import Modal
+         ===================================================================== */}
+      <VocabImportModal
+        open={importModalOpen}
+        initialDeck={activeDeck}
+        onClose={() => setImportModalOpen(false)}
+        onImported={handleAfterVocabImport}
+      />
     </div>
   );
 };

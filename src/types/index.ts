@@ -251,6 +251,17 @@ export interface MistakeItem {
 
 export type MistakeRecord = MistakeItem;
 
+export interface MistakeDnaCluster {
+  reasonTag: MistakeReasonTag;
+  label: string;
+  count: number;
+  unresolvedCount: number;
+  sharePct: number;
+  topCourseIds: string[];
+  topNodeTitles: string[];
+  prescription: string;
+}
+
 export interface CourseBreakdownItem {
   courseId: string;
   courseName: string;
@@ -286,11 +297,45 @@ export type AiProvider =
 
 export type AiConnectionStatus = 'untested' | 'connected' | 'error';
 
+export type GeminiErrorCategory =
+  | 'free_tier_zero_limit'
+  | 'rpm_rate_limit'
+  | 'rpd_quota_exhausted'
+  | 'server_overloaded_503'
+  | 'model_not_found'
+  | 'auth_error'
+  | 'network_error'
+  | 'unknown';
+
+export interface GeminiProbeStepResult {
+  modelId: string;
+  ok: boolean;
+  status?: number;
+  latencyMs: number;
+  category?: GeminiErrorCategory;
+  summary: string;
+  rawSnippet?: string;
+}
+
+export interface GeminiAutoProbeResult {
+  ok: boolean;
+  selectedModel?: string;
+  fallbackModel?: string;
+  discoveredCount: number;
+  discoveredModels?: DiscoveredModelOption[];
+  tested: GeminiProbeStepResult[];
+  message: string;
+}
+
 export interface DiscoveredModelOption {
   id: string;
   displayName: string;
   description?: string;
   inputTokenLimit?: number;
+  quotaTier?: 'high_quota' | 'standard' | 'flagship';
+  isLiteOrOpen?: boolean;
+  generationMajor?: number;
+  isLatestGeneration?: boolean;
 }
 
 export interface AiRuntimeAttribution {
@@ -308,6 +353,8 @@ export interface AiDiagnosticResult {
   replyText: string;
   httpStatus?: number;
   errorMessage?: string;
+  errorCategory?: GeminiErrorCategory;
+  rawErrorSnippet?: string;
 }
 
 export interface AiStreamCallbacks {
@@ -320,6 +367,7 @@ export interface AiConfig {
   geminiApiKey: string;
   geminiModel: string;
   geminiBaseUrl?: string;
+  geminiFallbackModel?: string;
   openaiBaseUrl: string;
   openaiApiKey: string;
   openaiModel: string;
@@ -331,6 +379,8 @@ export interface AiConfig {
   lastVerifiedAt?: string;
   lastLatencyMs?: number;
   lastErrorMessage?: string;
+  lastTestedAt?: string;
+  lastTestMessage?: string;
   discoveredModels?: DiscoveredModelOption[];
 }
 
@@ -499,6 +549,25 @@ export interface FlashcardItem {
   frequency?: 1 | 2 | 3 | 4 | 5;
   tags: string[];
   fsrs: FSRSState;
+}
+
+export interface VocabImportPreviewItem {
+  front: string;
+  back: string;
+  phonetic?: string;
+  secondaryMeaning?: string;
+  example?: string;
+  deck: FlashcardItem['deck'];
+  latex?: string;
+}
+
+export interface VocabImportPreview {
+  format: 'apkg' | 'tsv' | 'csv' | 'txt';
+  sourceFileName: string;
+  totalParsed: number;
+  validItems: VocabImportPreviewItem[];
+  duplicateCount: number;
+  errors: string[];
 }
 
 export interface FormulaItem {
@@ -915,6 +984,31 @@ export type SystemPowerEventType =
   | 'lock-screen'
   | 'unlock-screen';
 
+export type LanSnapTargetKind = 'paper_mistake' | 'scratchpad_grade';
+
+export interface LanSnapSessionInfo {
+  sessionId: string;
+  url: string;
+  lanIp: string;
+  port: number;
+  token: string;
+  targetKind: LanSnapTargetKind;
+  startedAt: string;
+  expiresAt: string;
+  qrSvg: string;
+  isDesktopLive: boolean;
+}
+
+export interface LanSnapPhotoPayload {
+  sessionId: string;
+  targetKind: LanSnapTargetKind;
+  imageDataUrl: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  receivedAt: string;
+}
+
 export interface DesktopBridgeAPI {
   isElectron: () => boolean;
   getPlatform: () => Promise<string>;
@@ -982,6 +1076,13 @@ export interface DesktopBridgeAPI {
   restoreStateBackup: (
     fileName: string
   ) => Promise<{ ok: boolean; state?: StudyAppState; error?: string }>;
+  startLanSnapSession: (
+    targetKind: LanSnapTargetKind
+  ) => Promise<{ ok: boolean; session?: LanSnapSessionInfo; error?: string }>;
+  stopLanSnapSession: (sessionId?: string) => Promise<{ ok: boolean }>;
+  onLanSnapPhotoReceived: (
+    cb: (payload: LanSnapPhotoPayload) => void
+  ) => () => void;
 }
 
 // ============================================================================
@@ -1014,6 +1115,8 @@ export interface AiConnectionTestResult {
   latencyMs: number;
   message: string;
   attribution?: AiRuntimeAttribution;
+  errorCategory?: GeminiErrorCategory;
+  rawErrorSnippet?: string;
 }
 
 export interface QuizGradingSummary {

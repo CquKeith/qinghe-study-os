@@ -7,6 +7,8 @@ import type {
   EnforceFocusAction,
   ExamLockPayload,
   HudStatePayload,
+  LanSnapPhotoPayload,
+  LanSnapTargetKind,
   MonitorEventPayload,
   StudyAppState,
   SupervisionConfig,
@@ -128,6 +130,15 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   restoreStateBackup: (fileName: string) =>
     ipcRenderer.invoke('state:restore-backup', fileName),
+
+  startLanSnapSession: (targetKind: LanSnapTargetKind) =>
+    ipcRenderer.invoke('lan-snap:start', targetKind),
+
+  stopLanSnapSession: (sessionId?: string) =>
+    ipcRenderer.invoke('lan-snap:stop', sessionId),
+
+  onLanSnapPhotoReceived: (cb: (payload: LanSnapPhotoPayload) => void) =>
+    subscribe<LanSnapPhotoPayload>('lan-snap:photo-received', cb),
 };
 
 contextBridge.exposeInMainWorld('qingheDesktop', desktopBridgeApi);

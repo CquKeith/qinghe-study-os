@@ -4,6 +4,8 @@ import {
   ArrowRight,
   ArrowsClockwise,
   CalendarBlank,
+  CaretDown,
+  CaretUp,
   ChatCircleDots,
   Check,
   CheckCircle,
@@ -15,27 +17,38 @@ import {
   Globe,
   GraduationCap,
   Key,
+  Lightning,
   LockKey,
+  MagnifyingGlass,
   PaperPlaneTilt,
+  PlugCharging,
   ShieldCheck,
   Sparkle,
   TerminalWindow,
   WarningCircle,
   X,
+  XCircle,
 } from '@phosphor-icons/react';
 import {
   DEFAULT_GEMINI_BASE_URL,
   DEFAULT_GEMINI_MODELS,
+  buildMixedGeminiQuickPicks,
   fetchAvailableModels,
+  probeWorkingGeminiModel,
   runLiveAiDiagnostic,
+  testAiConnection,
 } from '../../services/aiAgent';
 import { daysBetween } from '../../services/planner';
 import { useStudyStore } from '../../store/useStudyStore';
 import type {
   AiConfig,
+  AiConnectionTestResult,
   AiDiagnosticResult,
   AiProvider,
   DiscoveredModelOption,
+  GeminiAutoProbeResult,
+  GeminiErrorCategory,
+  GeminiProbeStepResult,
   OnboardingPatch,
   ProfileMode,
   StudyStage,
@@ -98,6 +111,94 @@ const STAGE_OPTIONS: Array<{
 const GRACE_PRESETS = [15, 30, 60, 90];
 const BUDGET_PRESETS = [180, 240, 300, 360];
 
+function getModelMajorGen(model: DiscoveredModelOption): number {
+  if (typeof model.generationMajor === 'number' && model.generationMajor > 0) {
+    return model.generationMajor;
+  }
+  const match = model.id.toLowerCase().match(/gemini-(\d+)(?:\.(\d+))?/);
+  return match ? Number(match[1]) || 0 : 0;
+}
+
+function isLatestAliasModel(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower === 'gemini-flash-latest' ||
+    lower === 'gemini-pro-latest' ||
+    lower.endsWith('-latest')
+  );
+}
+
+function isModelLatestGen(
+  model: DiscoveredModelOption,
+  maxMajorGen: number
+): boolean {
+  if (typeof model.isLatestGeneration === 'boolean') {
+    return model.isLatestGeneration;
+  }
+  const major = getModelMajorGen(model);
+  return isLatestAliasModel(model.id) || (maxMajorGen > 0 && major === maxMajorGen);
+}
+
+function getGeminiModelBadge(
+  model: DiscoveredModelOption,
+  maxMajorGen: number
+): string | null {
+  const isAlias = isLatestAliasModel(model.id);
+  if (isModelLatestGen(model, maxMajorGen)) {
+    if (!isAlias && (model.quotaTier === 'high_quota' || model.isLiteOrOpen)) {
+      return '同代轻量';
+    }
+    return '最新代优先';
+  }
+  return null;
+}
+
+function getProbeCategoryMeta(
+  category?: GeminiErrorCategory,
+  status?: number
+): { label: string; tone: 'amber' | 'crimson' } {
+  switch (category) {
+    case 'free_tier_zero_limit':
+      return { label: '429 免费层 limit:0', tone: 'crimson' };
+    case 'rpm_rate_limit':
+      return { label: '429 频控 RPM', tone: 'amber' };
+    case 'rpd_quota_exhausted':
+      return { label: '429 今日配额 RPD', tone: 'crimson' };
+    case 'server_overloaded_503':
+      return { label: '503 服务拥堵', tone: 'amber' };
+    case 'model_not_found':
+      return { label: '404 模型不可用', tone: 'crimson' };
+    case 'auth_error':
+      return { label: `HTTP ${status ?? 403} 鉴权失败`, tone: 'crimson' };
+    case 'network_error':
+      return { label: '网络/代理受限', tone: 'amber' };
+    default:
+      return {
+        label: status ? `HTTP ${status}` : '请求受限',
+        tone: status === 503 ? 'amber' : 'crimson',
+      };
+  }
+}
+
+function isQuotaOrOverloadFailure(
+  category?: GeminiErrorCategory,
+  status?: number,
+  text?: string
+): boolean {
+  if (
+    category === 'free_tier_zero_limit' ||
+    category === 'rpm_rate_limit' ||
+    category === 'rpd_quota_exhausted' ||
+    category === 'server_overloaded_503'
+  ) {
+    return true;
+  }
+  if (status === 429 || status === 503) return true;
+  return /\b(429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|limit:\s*0|quota|overloaded|high demand)\b/i.test(
+    text || ''
+  );
+}
+
 export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   open,
   onClose,
@@ -144,9 +245,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   // Step 3 state
   const [aiProvider, setAiProvider] = useState<AiProvider>(
-    state.aiConfig.provider === 'openai_compatible'
-      ? 'gemini_api'
-      : state.aiConfig.provider || 'gemini_api'
+    state.aiConfig.provider === 'gemini_cli'
+      ? 'gemini_cli'
+      : state.aiConfig.provider === 'openai_compatible'
+        ? 'openai_compatible'
+        : 'gemini_api'
   );
   const [geminiApiKey, setGeminiApiKey] = useState<string>(
     state.aiConfig.geminiApiKey || ''
@@ -157,17 +260,44 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [geminiBaseUrl, setGeminiBaseUrl] = useState<string>(
     state.aiConfig.geminiBaseUrl || ''
   );
+  const [geminiFallbackModel, setGeminiFallbackModel] = useState<string>(
+    state.aiConfig.geminiFallbackModel || ''
+  );
   const [geminiCliCommand, setGeminiCliCommand] = useState<string>(
     state.aiConfig.geminiCliCommand || 'gemini'
+  );
+  const [openaiBaseUrl, setOpenaiBaseUrl] = useState<string>(
+    state.aiConfig.openaiBaseUrl || 'https://api.openai.com/v1'
+  );
+  const [openaiApiKey, setOpenaiApiKey] = useState<string>(
+    state.aiConfig.openaiApiKey || ''
+  );
+  const [openaiModel, setOpenaiModel] = useState<string>(
+    state.aiConfig.openaiModel || 'gpt-4o-mini'
   );
   const [discoveredModels, setDiscoveredModels] = useState<
     DiscoveredModelOption[]
   >(state.aiConfig.discoveredModels || []);
+  const [modelSearchQuery, setModelSearchQuery] = useState('');
+  const [showAllDiscoveredModels, setShowAllDiscoveredModels] = useState(false);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const [fetchHint, setFetchHint] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
+  const [isProbing, setIsProbing] = useState(false);
+  const [probeProgress, setProbeProgress] = useState<{
+    index: number;
+    total: number;
+    modelId: string;
+  } | null>(null);
+  const [probeSteps, setProbeSteps] = useState<GeminiProbeStepResult[]>([]);
+  const [probeResult, setProbeResult] = useState<GeminiAutoProbeResult | null>(
+    null
+  );
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [connectionTestResult, setConnectionTestResult] =
+    useState<AiConnectionTestResult | null>(null);
   const [diagnosticPrompt, setDiagnosticPrompt] = useState(
     '请用一句话说明你是哪个模型，并给出 $\\lim_{x \\to 0}\\frac{\\sin x}{x}$ 的结果。'
   );
@@ -175,6 +305,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [diagnosticResult, setDiagnosticResult] =
     useState<AiDiagnosticResult | null>(null);
   const [showKey, setShowKey] = useState(false);
+  const [showOpenaiKey, setShowOpenaiKey] = useState(false);
 
   // Sync defaults when modal opens
   useEffect(() => {
@@ -193,24 +324,74 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     setAiProvider(
       state.aiConfig.provider === 'gemini_cli'
         ? 'gemini_cli'
-        : state.aiConfig.geminiApiKey
-          ? 'gemini_api'
+        : state.aiConfig.provider === 'openai_compatible'
+          ? 'openai_compatible'
           : 'gemini_api'
     );
     setGeminiApiKey(state.aiConfig.geminiApiKey || '');
     setGeminiModel(state.aiConfig.geminiModel || 'gemini-flash-latest');
     setGeminiBaseUrl(state.aiConfig.geminiBaseUrl || '');
+    setGeminiFallbackModel(state.aiConfig.geminiFallbackModel || '');
     setGeminiCliCommand(state.aiConfig.geminiCliCommand || 'gemini');
+    setOpenaiBaseUrl(state.aiConfig.openaiBaseUrl || 'https://api.openai.com/v1');
+    setOpenaiApiKey(state.aiConfig.openaiApiKey || '');
+    setOpenaiModel(state.aiConfig.openaiModel || 'gpt-4o-mini');
     setDiscoveredModels(state.aiConfig.discoveredModels || []);
+    setModelSearchQuery('');
+    setShowAllDiscoveredModels(false);
     setFetchHint(null);
+    setProbeProgress(null);
+    setProbeSteps([]);
+    setProbeResult(null);
+    setConnectionTestResult(null);
     setDiagnosticResult(null);
     setShowKey(false);
+    setShowOpenaiKey(false);
   }, [open]);
 
   const countdownDays = useMemo(() => {
     if (!examTargetDate) return 358;
     return Math.max(0, daysBetween(todayKey, examTargetDate));
   }, [todayKey, examTargetDate]);
+
+  const quickPickModels = useMemo(
+    () => (discoveredModels.length > 0 ? discoveredModels : DEFAULT_GEMINI_MODELS),
+    [discoveredModels]
+  );
+
+  const maxGeminiMajorGen = useMemo(() => {
+    let maxGen = 0;
+    for (const m of quickPickModels) {
+      const gen = getModelMajorGen(m);
+      if (gen > maxGen) maxGen = gen;
+    }
+    return maxGen;
+  }, [quickPickModels]);
+
+  const mixedQuickPickModels = useMemo(
+    () => buildMixedGeminiQuickPicks(quickPickModels, 10),
+    [quickPickModels]
+  );
+
+  const trimmedModelSearch = modelSearchQuery.trim().toLowerCase();
+
+  const visibleGeminiModels = useMemo(() => {
+    if (trimmedModelSearch) {
+      return quickPickModels.filter((m) => {
+        const hay = `${m.id} ${m.displayName || ''} ${m.description || ''}`.toLowerCase();
+        return hay.includes(trimmedModelSearch);
+      });
+    }
+    if (showAllDiscoveredModels) {
+      return quickPickModels;
+    }
+    return mixedQuickPickModels;
+  }, [
+    trimmedModelSearch,
+    quickPickModels,
+    showAllDiscoveredModels,
+    mixedQuickPickModels,
+  ]);
 
   if (!open) return null;
 
@@ -248,7 +429,17 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     geminiApiKey: geminiApiKey.trim(),
     geminiModel: geminiModel.trim() || 'gemini-flash-latest',
     geminiBaseUrl: geminiBaseUrl.trim() || undefined,
+    geminiFallbackModel: geminiFallbackModel.trim() || undefined,
     geminiCliCommand: geminiCliCommand.trim() || 'gemini',
+    openaiBaseUrl:
+      openaiBaseUrl.trim() ||
+      state.aiConfig.openaiBaseUrl ||
+      'https://api.openai.com/v1',
+    openaiApiKey: openaiApiKey.trim(),
+    openaiModel:
+      openaiModel.trim() || state.aiConfig.openaiModel || 'gpt-4o-mini',
+    discoveredModels:
+      discoveredModels.length > 0 ? discoveredModels : state.aiConfig.discoveredModels,
   });
 
   const handleOnboardingFetchModels = async () => {
@@ -258,10 +449,61 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       const res = await fetchAvailableModels(buildDraftAiConfig());
       if (res.ok && res.models.length > 0) {
         setDiscoveredModels(res.models);
+        setShowAllDiscoveredModels(false);
+        setModelSearchQuery('');
       }
       setFetchHint({ ok: res.ok, message: res.message });
     } finally {
       setIsFetchingModels(false);
+    }
+  };
+
+  const handleOnboardingAutoProbe = async () => {
+    setIsProbing(true);
+    setProbeResult(null);
+    setProbeSteps([]);
+    setProbeProgress({ index: 0, total: 8, modelId: '拉取账号最新代模型列表...' });
+    setConnectionTestResult(null);
+    setDiagnosticResult(null);
+    try {
+      const draft = buildDraftAiConfig();
+      const res = await probeWorkingGeminiModel(
+        draft,
+        discoveredModels.length > 0 ? discoveredModels : undefined,
+        (step, index, total) => {
+          setProbeProgress({
+            index: index + 1,
+            total,
+            modelId: step.modelId,
+          });
+          setProbeSteps((prev) => [...prev, step]);
+        }
+      );
+      if (res.discoveredModels && res.discoveredModels.length > 0) {
+        setDiscoveredModels(res.discoveredModels);
+      }
+      setProbeResult(res);
+      setProbeSteps(res.tested);
+      if (res.ok && res.selectedModel) {
+        setGeminiModel(res.selectedModel);
+        if (res.fallbackModel && !geminiFallbackModel.trim()) {
+          setGeminiFallbackModel(res.fallbackModel);
+        }
+      }
+    } finally {
+      setIsProbing(false);
+      setProbeProgress(null);
+    }
+  };
+
+  const handleOnboardingTestConnection = async () => {
+    setIsTestingConnection(true);
+    setConnectionTestResult(null);
+    try {
+      const res = await testAiConnection(buildDraftAiConfig());
+      setConnectionTestResult(res);
+    } finally {
+      setIsTestingConnection(false);
     }
   };
 
@@ -278,15 +520,24 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     }
   };
 
-  const quickPickModels =
-    discoveredModels.length > 0 ? discoveredModels : DEFAULT_GEMINI_MODELS;
+  const handleSwitchProvider = (next: AiProvider) => {
+    setAiProvider(next);
+    setFetchHint(null);
+    setProbeResult(null);
+    setProbeSteps([]);
+    setProbeProgress(null);
+    setConnectionTestResult(null);
+    setDiagnosticResult(null);
+  };
 
   const buildPatch = (overrideProvider?: AiProvider): OnboardingPatch => {
     const resolvedProvider: AiProvider =
       overrideProvider ??
       (aiProvider === 'gemini_api' && !geminiApiKey.trim()
         ? 'builtin'
-        : aiProvider);
+        : aiProvider === 'openai_compatible' && !openaiApiKey.trim()
+          ? 'builtin'
+          : aiProvider);
     const resolvedModel = geminiModel.trim() || 'gemini-flash-latest';
 
     return {
@@ -309,6 +560,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         geminiApiKey: geminiApiKey.trim(),
         geminiModel: resolvedModel,
         geminiBaseUrl: geminiBaseUrl.trim() || undefined,
+        geminiFallbackModel: geminiFallbackModel.trim() || undefined,
+        openaiBaseUrl:
+          openaiBaseUrl.trim() ||
+          state.aiConfig.openaiBaseUrl ||
+          'https://api.openai.com/v1',
+        openaiApiKey: openaiApiKey.trim(),
+        openaiModel:
+          openaiModel.trim() || state.aiConfig.openaiModel || 'gpt-4o-mini',
         geminiCliCommand: geminiCliCommand.trim() || 'gemini',
         discoveredModels:
           discoveredModels.length > 0 ? discoveredModels : undefined,
@@ -844,54 +1103,77 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           {/* STEP 3: Connect Gemini Brain */}
           {step === 3 && (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setAiProvider('gemini_api')}
-                  className={`text-left p-4 rounded-[12px] border transition qh-focus-ring ${
+                  onClick={() => handleSwitchProvider('gemini_api')}
+                  className={`text-left p-3.5 rounded-[12px] border transition qh-focus-ring ${
                     aiProvider === 'gemini_api'
                       ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
                       : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#14241E]">
-                      <Key size={15} weight="duotone" className="text-[#1B7F5C]" />
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E]">
+                      <Key size={15} weight="duotone" className="text-[#1B7F5C] shrink-0" />
                       <span>Gemini API Key</span>
                     </span>
-                    <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]">
-                      推荐拍照批改
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9] whitespace-nowrap">
+                      推荐识图
                     </span>
                   </div>
                   <p className="mt-1.5 text-[11.5px] text-[#52665E] leading-relaxed">
-                    支持考研数学二演草纸拍照/截图粘贴逐行批改步骤分，以及英语一翻译与大小作文五档精批。
+                    支持数二演草纸拍照/截图逐行批改，及英语一翻译作文五档精批。
                   </p>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setAiProvider('gemini_cli')}
-                  className={`text-left p-4 rounded-[12px] border transition qh-focus-ring ${
+                  onClick={() => handleSwitchProvider('gemini_cli')}
+                  className={`text-left p-3.5 rounded-[12px] border transition qh-focus-ring ${
                     aiProvider === 'gemini_cli'
                       ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
                       : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#14241E]">
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E]">
                       <TerminalWindow
                         size={15}
                         weight="duotone"
-                        className="text-[#1B7F5C]"
+                        className="text-[#1B7F5C] shrink-0"
                       />
                       <span>本机 Gemini CLI</span>
                     </span>
-                    <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#EFF4F0] text-[#52665E]">
-                      免填 Key
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#EFF4F0] text-[#52665E] whitespace-nowrap">
+                      免 API 限额
                     </span>
                   </div>
                   <p className="mt-1.5 text-[11.5px] text-[#52665E] leading-relaxed">
-                    若本机 {isMac ? 'macOS' : 'Windows'} 已登录命令行 <code className="font-mono-num">gemini</code> 工具，可直接免密调用。
+                    本机 {isMac ? 'macOS' : 'Windows'} 已登录 <code className="font-mono-num">gemini</code> 命令可直接免密调用。
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSwitchProvider('openai_compatible')}
+                  className={`text-left p-3.5 rounded-[12px] border transition qh-focus-ring ${
+                    aiProvider === 'openai_compatible'
+                      ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                      : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E]">
+                      <Globe size={15} weight="duotone" className="text-[#1B7F5C] shrink-0" />
+                      <span>OpenAI 兼容接口</span>
+                    </span>
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#EFF4F0] text-[#52665E] whitespace-nowrap">
+                      多模型中转
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11.5px] text-[#52665E] leading-relaxed">
+                    支持 DeepSeek / SiliconFlow / 自建网关等任意 OpenAI 协议接口。
                   </p>
                 </button>
               </div>
@@ -914,6 +1196,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                           onChange={(e) => {
                             setGeminiApiKey(e.target.value);
                             setDiagnosticResult(null);
+                            setConnectionTestResult(null);
                           }}
                           placeholder="AIzaSy...（可稍后在设置页随时补充）"
                           className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
@@ -944,6 +1227,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                         onChange={(e) => {
                           setGeminiBaseUrl(e.target.value);
                           setDiagnosticResult(null);
+                          setConnectionTestResult(null);
                         }}
                         placeholder={DEFAULT_GEMINI_BASE_URL}
                         className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
@@ -951,31 +1235,61 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     </div>
                   </div>
 
-                  {/* Free-text Model Input + Live Discovery + Quick-Pick Chips */}
-                  <div className="space-y-2 rounded-[10px] border border-[#DCE5DF] bg-white p-3">
+                  {/* Free-text Model Input + Auto-Probe + Live Discovery + Search + Expand All */}
+                  <div className="space-y-2.5 rounded-[10px] border border-[#DCE5DF] bg-white p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label
                         htmlFor="ob-gemini-model"
                         className="flex items-center gap-1.5 text-[12px] font-semibold text-[#14241E]"
                       >
                         <Cpu size={14} weight="duotone" className="text-[#1B7F5C]" />
-                        <span>Gemini 模型 ID（支持自由输入最新模型）</span>
+                        <span>Gemini 模型 ID（最新代优先 · 支持自由输入）</span>
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => void handleOnboardingFetchModels()}
-                        disabled={isFetchingModels}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#E7F4EE] hover:bg-[#D9EFE4] disabled:opacity-60 border border-[#B9DEC9] text-[11.5px] font-semibold text-[#15694B] whitespace-nowrap transition"
-                      >
-                        {isFetchingModels ? (
-                          <ArrowsClockwise size={13} className="animate-spin" />
-                        ) : (
-                          <CloudArrowDown size={13} weight="duotone" />
-                        )}
-                        <span>
-                          {isFetchingModels ? '拉取中...' : '一键拉取最新可用模型'}
-                        </span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleOnboardingAutoProbe()}
+                          disabled={isProbing || isFetchingModels || isTestingConnection}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] disabled:opacity-60 text-white text-[11.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+                        >
+                          {isProbing ? (
+                            <ArrowsClockwise size={13} className="animate-spin" />
+                          ) : (
+                            <Lightning size={13} weight="fill" />
+                          )}
+                          <span>
+                            {isProbing ? '自动探通中...' : '一键自动探通可用模型'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleOnboardingFetchModels()}
+                          disabled={isFetchingModels || isProbing}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#E7F4EE] hover:bg-[#D9EFE4] disabled:opacity-60 border border-[#B9DEC9] text-[11.5px] font-semibold text-[#15694B] whitespace-nowrap transition"
+                        >
+                          {isFetchingModels ? (
+                            <ArrowsClockwise size={13} className="animate-spin" />
+                          ) : (
+                            <CloudArrowDown size={13} weight="duotone" />
+                          )}
+                          <span>
+                            {isFetchingModels ? '拉取中...' : '拉取最新模型'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleOnboardingTestConnection()}
+                          disabled={isTestingConnection || isProbing}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-white hover:bg-[#EFF4F0] disabled:opacity-60 border border-[#DCE5DF] text-[11.5px] font-medium text-[#14241E] whitespace-nowrap transition"
+                        >
+                          {isTestingConnection ? (
+                            <ArrowsClockwise size={13} className="animate-spin" />
+                          ) : (
+                            <PlugCharging size={13} weight="duotone" className="text-[#1B7F5C]" />
+                          )}
+                          <span>{isTestingConnection ? '测试中...' : '测试连接'}</span>
+                        </button>
+                      </div>
                     </div>
 
                     <input
@@ -985,8 +1299,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       onChange={(e) => {
                         setGeminiModel(e.target.value);
                         setDiagnosticResult(null);
+                        setConnectionTestResult(null);
                       }}
-                      placeholder="可手填任意最新模型，如 gemini-flash-latest / gemini-2.5-flash"
+                      placeholder="可手填任意最新模型，如 gemini-flash-latest / gemini-pro-latest"
                       className="w-full px-3 py-1.5 rounded-[8px] bg-[#FAFDFB] border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C] focus:bg-white"
                     />
 
@@ -1002,29 +1317,337 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       </div>
                     )}
 
-                    <div className="flex flex-wrap gap-1.5">
-                      {quickPickModels.slice(0, 8).map((m) => {
-                        const selected = geminiModel.trim() === m.id;
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => {
-                              setGeminiModel(m.id);
-                              setDiagnosticResult(null);
-                            }}
-                            title={m.description || m.displayName}
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-mono-num text-[11px] whitespace-nowrap transition ${
-                              selected
-                                ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white font-semibold'
-                                : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#14241E] hover:border-[#B9DEC9] hover:bg-[#E7F4EE]'
+                    {/* Live Auto-Probe Progress & Structured Results */}
+                    {(isProbing || probeResult || probeSteps.length > 0) && (
+                      <div
+                        className={`rounded-[9px] border p-2.5 space-y-2 text-[11.5px] ${
+                          isProbing
+                            ? 'border-[#B9DEC9] bg-[#F3FBF7]'
+                            : probeResult?.ok
+                              ? 'border-[#B9DEC9] bg-[#E7F4EE]'
+                              : 'border-[#F3BEBE] bg-[#FCECEC]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 font-semibold ${
+                              isProbing || probeResult?.ok
+                                ? 'text-[#15694B]'
+                                : 'text-[#C43131]'
                             }`}
                           >
-                            {selected && <Check size={10} weight="bold" />}
-                            <span>{m.id}</span>
+                            {isProbing ? (
+                              <ArrowsClockwise size={13} className="animate-spin shrink-0" />
+                            ) : probeResult?.ok ? (
+                              <CheckCircle size={13} weight="fill" className="shrink-0" />
+                            ) : (
+                              <WarningCircle size={13} weight="fill" className="shrink-0" />
+                            )}
+                            <span>
+                              {isProbing && probeProgress
+                                ? probeProgress.index === 0
+                                  ? '正在拉取账号最新代模型列表并准备探测...'
+                                  : `正在探测 ${Math.min(probeProgress.index + 1, probeProgress.total)}/${probeProgress.total}（刚完成 ${probeProgress.modelId}）...`
+                                : probeResult?.ok
+                                  ? `已探通并自动选中：${probeResult.selectedModel}`
+                                  : `已探测 ${probeSteps.length} 个候选模型，暂未找到可连通模型`}
+                            </span>
+                          </span>
+                          {probeResult?.ok && probeResult.fallbackModel && (
+                            <span className="font-mono-num text-[10.5px] px-2 py-0.5 rounded-full bg-white border border-[#B9DEC9] text-[#15694B]">
+                              备用同代容灾：{probeResult.fallbackModel}
+                            </span>
+                          )}
+                        </div>
+
+                        {probeResult?.message && !isProbing && (
+                          <div
+                            className={`text-[11.5px] leading-relaxed ${
+                              probeResult.ok ? 'text-[#15694B]' : 'text-[#C43131]'
+                            }`}
+                          >
+                            {probeResult.message}
+                          </div>
+                        )}
+
+                        {probeSteps.length > 0 && (
+                          <div className="max-h-[155px] overflow-y-auto space-y-1.5 pr-1">
+                            {probeSteps.map((stepItem, idx) => {
+                              const catMeta = stepItem.ok
+                                ? null
+                                : getProbeCategoryMeta(stepItem.category, stepItem.status);
+                              return (
+                                <div
+                                  key={`${stepItem.modelId}-${idx}`}
+                                  className="rounded-[7px] border border-[#DCE5DF] bg-white px-2.5 py-1.5 space-y-1"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      {stepItem.ok ? (
+                                        <CheckCircle
+                                          size={13}
+                                          weight="fill"
+                                          className="text-[#1B7F5C] shrink-0"
+                                        />
+                                      ) : (
+                                        <XCircle
+                                          size={13}
+                                          weight="fill"
+                                          className={
+                                            catMeta?.tone === 'amber'
+                                              ? 'text-[#B4690E] shrink-0'
+                                              : 'text-[#C43131] shrink-0'
+                                          }
+                                        />
+                                      )}
+                                      <span className="font-mono-num font-semibold text-[#14241E]">
+                                        {stepItem.modelId}
+                                      </span>
+                                      {stepItem.ok ? (
+                                        <span className="font-mono-num text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]">
+                                          HTTP {stepItem.status ?? 200}
+                                        </span>
+                                      ) : (
+                                        catMeta && (
+                                          <span
+                                            className={`font-mono-num text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${
+                                              catMeta.tone === 'amber'
+                                                ? 'bg-[#FEF6E7] text-[#B4690E] border-[#F2D6A2]'
+                                                : 'bg-[#FCECEC] text-[#C43131] border-[#F3BEBE]'
+                                            }`}
+                                          >
+                                            {catMeta.label}
+                                          </span>
+                                        )
+                                      )}
+                                    </div>
+                                    <span className="font-mono-num text-[10.5px] text-[#52665E] shrink-0">
+                                      {stepItem.latencyMs}ms
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-[#52665E]">
+                                    {stepItem.summary}
+                                  </div>
+                                  {!stepItem.ok && stepItem.rawSnippet && (
+                                    <div className="rounded-[5px] border border-[#DCE5DF] bg-[#FAFDFB] px-2 py-1 font-mono-num text-[10.5px] text-[#52665E] break-all">
+                                      <span className="font-semibold text-[#14241E]">
+                                        Google 原始报错：
+                                      </span>
+                                      {stepItem.rawSnippet}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {!isProbing && probeResult && !probeResult.ok && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchProvider('gemini_cli')}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border border-[#B9DEC9] bg-white hover:bg-[#E7F4EE] text-[11.5px] font-semibold text-[#15694B] whitespace-nowrap transition"
+                            >
+                              <TerminalWindow size={13} weight="duotone" />
+                              <span>改用本机 Gemini CLI（免 API 限额）</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchProvider('openai_compatible')}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border border-[#DCE5DF] bg-white hover:bg-[#EFF4F0] text-[11.5px] font-medium text-[#14241E] whitespace-nowrap transition"
+                            >
+                              <Globe size={13} weight="duotone" className="text-[#1B7F5C]" />
+                              <span>切换 OpenAI 兼容接口</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Connection Test Result Banner */}
+                    {connectionTestResult && (
+                      <div
+                        className={`rounded-[9px] border p-2.5 space-y-2 text-[11.5px] ${
+                          connectionTestResult.ok
+                            ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                            : 'border-[#F3BEBE] bg-[#FCECEC] text-[#C43131]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-semibold">
+                            {connectionTestResult.ok ? (
+                              <CheckCircle size={13} weight="fill" />
+                            ) : (
+                              <WarningCircle size={13} weight="fill" />
+                            )}
+                            <span>{connectionTestResult.message}</span>
+                          </span>
+                          <span className="font-mono-num text-[10.5px] text-[#52665E]">
+                            {connectionTestResult.latencyMs}ms
+                          </span>
+                        </div>
+                        {!connectionTestResult.ok && connectionTestResult.rawErrorSnippet && (
+                          <div className="rounded-[6px] border border-[#DCE5DF] bg-white px-2.5 py-1.5 font-mono-num text-[10.5px] text-[#52665E] break-all">
+                            <span className="font-semibold text-[#14241E]">
+                              Google 原始报错：
+                            </span>
+                            {connectionTestResult.rawErrorSnippet}
+                          </div>
+                        )}
+                        {!connectionTestResult.ok &&
+                          isQuotaOrOverloadFailure(
+                            connectionTestResult.errorCategory,
+                            undefined,
+                            `${connectionTestResult.message} ${connectionTestResult.rawErrorSnippet || ''}`
+                          ) && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleOnboardingAutoProbe()}
+                                disabled={isProbing}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[7px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[11px] font-semibold whitespace-nowrap transition"
+                              >
+                                <Lightning size={12} weight="fill" />
+                                <span>一键自动探通可用模型</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSwitchProvider('gemini_cli')}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border border-[#B9DEC9] bg-white hover:bg-[#E7F4EE] text-[11px] font-semibold text-[#15694B] whitespace-nowrap transition"
+                              >
+                                <TerminalWindow size={12} weight="duotone" />
+                                <span>改用本机 Gemini CLI（免 API 限额）</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSwitchProvider('openai_compatible')}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border border-[#DCE5DF] bg-white hover:bg-[#EFF4F0] text-[11px] font-medium text-[#14241E] whitespace-nowrap transition"
+                              >
+                                <Globe size={12} weight="duotone" className="text-[#1B7F5C]" />
+                                <span>切换 OpenAI 兼容接口</span>
+                              </button>
+                            </div>
+                          )}
+                      </div>
+                    )}
+
+                    {/* Search Box + Expand All Toggle */}
+                    <div className="space-y-2 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#52665E]">
+                        <span className="font-mono-num">
+                          {discoveredModels.length > 0
+                            ? `已拉取 ${discoveredModels.length} 个模型（最新代优先 · 含同代轻量）`
+                            : '快捷预设（最新代动态别名 · 点击即选）'}
+                        </span>
+                        {quickPickModels.length > mixedQuickPickModels.length &&
+                          !trimmedModelSearch && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShowAllDiscoveredModels((v) => !v)
+                              }
+                              className="inline-flex items-center gap-1 font-mono-num text-[11.5px] font-semibold text-[#1B7F5C] hover:underline whitespace-nowrap"
+                            >
+                              {showAllDiscoveredModels ? (
+                                <>
+                                  <CaretUp size={12} weight="bold" />
+                                  <span>收起</span>
+                                </>
+                              ) : (
+                                <>
+                                  <CaretDown size={12} weight="bold" />
+                                  <span>展开全部 {quickPickModels.length} 个模型</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                      </div>
+
+                      <div className="relative">
+                        <MagnifyingGlass
+                          size={13}
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] pointer-events-none"
+                        />
+                        <input
+                          type="text"
+                          value={modelSearchQuery}
+                          onChange={(e) => setModelSearchQuery(e.target.value)}
+                          placeholder={`搜索全部 ${quickPickModels.length} 个已拉取模型，如 lite / flash / gemma`}
+                          className="w-full pl-8 pr-8 py-1.5 rounded-[8px] bg-[#FAFDFB] border border-[#DCE5DF] text-[11.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C] focus:bg-white"
+                        />
+                        {modelSearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setModelSearchQuery('')}
+                            aria-label="清空模型搜索"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+                          >
+                            <X size={13} />
                           </button>
-                        );
-                      })}
+                        )}
+                      </div>
+
+                      {trimmedModelSearch && (
+                        <div className="font-mono-num text-[11px] text-[#52665E]">
+                          搜索匹配 {visibleGeminiModels.length} / {quickPickModels.length} 个模型
+                        </div>
+                      )}
+
+                      <div
+                        className={
+                          showAllDiscoveredModels || trimmedModelSearch
+                            ? 'max-h-[185px] overflow-y-auto rounded-[9px] border border-[#DCE5DF] bg-[#FAFDFB] p-2'
+                            : ''
+                        }
+                      >
+                        {visibleGeminiModels.length === 0 ? (
+                          <div className="text-[11.5px] text-[#7C8F87] py-1">
+                            未匹配到对应模型，可直接在上方的模型 ID 输入框手填任意名称。
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {visibleGeminiModels.map((m) => {
+                              const selected = geminiModel.trim() === m.id;
+                              const badgeLabel = getGeminiModelBadge(
+                                m,
+                                maxGeminiMajorGen
+                              );
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setGeminiModel(m.id);
+                                    setDiagnosticResult(null);
+                                    setConnectionTestResult(null);
+                                  }}
+                                  title={m.description || m.displayName}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-mono-num text-[11px] whitespace-nowrap transition ${
+                                    selected
+                                      ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white font-semibold'
+                                      : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#14241E] hover:border-[#B9DEC9] hover:bg-[#E7F4EE]'
+                                  }`}
+                                >
+                                  {selected && <Check size={10} weight="bold" />}
+                                  <span>{m.id}</span>
+                                  {badgeLabel && (
+                                    <span
+                                      className={`px-1.5 py-0 rounded-full text-[9.5px] font-sans font-semibold border ${
+                                        selected
+                                          ? 'bg-white/20 text-white border-white/30'
+                                          : 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                                      }`}
+                                    >
+                                      {badgeLabel}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -1062,7 +1685,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     </div>
                     {diagnosticResult && (
                       <div
-                        className={`rounded-[9px] border p-2.5 space-y-1.5 text-[12px] ${
+                        className={`rounded-[9px] border p-2.5 space-y-2 text-[12px] ${
                           diagnosticResult.ok
                             ? diagnosticResult.attribution.isLiveExternal
                               ? 'border-[#B9DEC9] bg-[#E7F4EE]'
@@ -1105,6 +1728,48 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                             {diagnosticResult.errorMessage}
                           </div>
                         )}
+                        {!diagnosticResult.ok && diagnosticResult.rawErrorSnippet && (
+                          <div className="rounded-[6px] border border-[#DCE5DF] bg-white px-2.5 py-1.5 font-mono-num text-[10.5px] text-[#52665E] break-all">
+                            <span className="font-semibold text-[#14241E]">
+                              Google 原始报错：
+                            </span>
+                            {diagnosticResult.rawErrorSnippet}
+                          </div>
+                        )}
+                        {!diagnosticResult.ok &&
+                          isQuotaOrOverloadFailure(
+                            diagnosticResult.errorCategory,
+                            diagnosticResult.httpStatus,
+                            `${diagnosticResult.errorMessage || ''} ${diagnosticResult.rawErrorSnippet || ''}`
+                          ) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleOnboardingAutoProbe()}
+                                disabled={isProbing}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[7px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[11px] font-semibold whitespace-nowrap transition"
+                              >
+                                <Lightning size={12} weight="fill" />
+                                <span>一键自动探通可用模型</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSwitchProvider('gemini_cli')}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border border-[#B9DEC9] bg-white hover:bg-[#E7F4EE] text-[11px] font-semibold text-[#15694B] whitespace-nowrap transition"
+                              >
+                                <TerminalWindow size={12} weight="duotone" />
+                                <span>改用本机 Gemini CLI（免 API 限额）</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSwitchProvider('openai_compatible')}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border border-[#DCE5DF] bg-white hover:bg-[#EFF4F0] text-[11px] font-medium text-[#14241E] whitespace-nowrap transition"
+                              >
+                                <Globe size={12} weight="duotone" className="text-[#1B7F5C]" />
+                                <span>切换 OpenAI 兼容接口</span>
+                              </button>
+                            </div>
+                          )}
                         {diagnosticResult.replyText && (
                           <div className="rounded-[7px] border border-[#DCE5DF] bg-white px-2.5 py-1.5 text-[12px] text-[#14241E]">
                             <MathText text={diagnosticResult.replyText} />
@@ -1114,7 +1779,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     )}
                   </div>
                 </div>
-              ) : (
+              ) : aiProvider === 'gemini_cli' ? (
                 <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-2.5">
                   <label
                     htmlFor="ob-gemini-cli"
@@ -1131,8 +1796,146 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     className="w-full max-w-sm px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[13px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
                   />
                   <p className="text-[11.5px] text-[#52665E]">
-                    桌面端会通过子进程调用该命令完成课程大纲拆解与主观题批改。
+                    桌面端会通过子进程调用该命令完成课程大纲拆解与主观题批改，免受 Gemini API 免费层配额限流影响。
                   </p>
+                </div>
+              ) : (
+                <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label
+                        htmlFor="ob-openai-base-url"
+                        className="block text-[12px] font-semibold text-[#14241E] mb-1.5"
+                      >
+                        API Base URL
+                      </label>
+                      <input
+                        id="ob-openai-base-url"
+                        type="url"
+                        value={openaiBaseUrl}
+                        onChange={(e) => {
+                          setOpenaiBaseUrl(e.target.value);
+                          setConnectionTestResult(null);
+                        }}
+                        placeholder="https://api.openai.com/v1"
+                        className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="ob-openai-key"
+                        className="block text-[12px] font-semibold text-[#14241E] mb-1.5"
+                      >
+                        API Key
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="ob-openai-key"
+                          type={showOpenaiKey ? 'text' : 'password'}
+                          value={openaiApiKey}
+                          onChange={(e) => {
+                            setOpenaiApiKey(e.target.value);
+                            setConnectionTestResult(null);
+                          }}
+                          placeholder="sk-..."
+                          className="w-full pr-9 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowOpenaiKey((v) => !v)}
+                          aria-label={showOpenaiKey ? '隐藏 Key' : '显示 Key'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E]"
+                        >
+                          {showOpenaiKey ? <EyeSlash size={15} /> : <Eye size={15} />}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="ob-openai-model"
+                        className="block text-[12px] font-semibold text-[#14241E] mb-1.5"
+                      >
+                        模型名称
+                      </label>
+                      <input
+                        id="ob-openai-model"
+                        type="text"
+                        value={openaiModel}
+                        onChange={(e) => {
+                          setOpenaiModel(e.target.value);
+                          setConnectionTestResult(null);
+                        }}
+                        placeholder="gpt-4o-mini"
+                        className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12px] text-[#14241E] focus:outline-none focus:border-[#1B7F5C]"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleOnboardingFetchModels()}
+                      disabled={isFetchingModels}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#E7F4EE] hover:bg-[#D9EFE4] disabled:opacity-60 border border-[#B9DEC9] text-[11.5px] font-semibold text-[#15694B] whitespace-nowrap transition"
+                    >
+                      <CloudArrowDown size={13} weight="duotone" />
+                      <span>{isFetchingModels ? '拉取中...' : '拉取最新模型'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleOnboardingTestConnection()}
+                      disabled={isTestingConnection}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-white hover:bg-[#EFF4F0] disabled:opacity-60 border border-[#DCE5DF] text-[11.5px] font-medium text-[#14241E] whitespace-nowrap transition"
+                    >
+                      <PlugCharging size={13} weight="duotone" className="text-[#1B7F5C]" />
+                      <span>{isTestingConnection ? '测试中...' : '测试连接'}</span>
+                    </button>
+                  </div>
+                  {fetchHint && (
+                    <div
+                      className={`text-[11.5px] px-2.5 py-1 rounded-[7px] border ${
+                        fetchHint.ok
+                          ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                          : 'border-[#F2D6A2] bg-[#FEF6E7] text-[#B4690E]'
+                      }`}
+                    >
+                      {fetchHint.message}
+                    </div>
+                  )}
+                  {discoveredModels.length > 0 && (
+                    <div className="max-h-[120px] overflow-y-auto flex flex-wrap gap-1.5">
+                      {discoveredModels.map((m) => {
+                        const selected = openaiModel.trim() === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setOpenaiModel(m.id);
+                              setConnectionTestResult(null);
+                            }}
+                            className={`px-2 py-0.5 rounded-full border font-mono-num text-[11px] whitespace-nowrap transition ${
+                              selected
+                                ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white font-semibold'
+                                : 'border-[#DCE5DF] bg-white text-[#14241E] hover:border-[#B9DEC9] hover:bg-[#E7F4EE]'
+                            }`}
+                          >
+                            {m.id}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {connectionTestResult && (
+                    <div
+                      className={`rounded-[8px] border px-2.5 py-1.5 text-[11.5px] ${
+                        connectionTestResult.ok
+                          ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                          : 'border-[#F3BEBE] bg-[#FCECEC] text-[#C43131]'
+                      }`}
+                    >
+                      {connectionTestResult.message}
+                    </div>
+                  )}
                 </div>
               )}
 

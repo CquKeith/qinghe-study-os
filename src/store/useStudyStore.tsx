@@ -25,6 +25,7 @@ import {
   gradeQuizWithAi,
   lookupEnglishWord,
   ocrAndIngestPaperMistake,
+  probeWorkingGeminiModel,
   runLiveAiDiagnostic,
   testAiConnection,
 } from '../services/aiAgent';
@@ -79,6 +80,11 @@ import {
   type DayWorkloadItem,
 } from '../services/planner';
 import {
+  assembleMistakeSurgeryQuestions,
+  inferMistakeReasonTag,
+  MISTAKE_REASON_META,
+} from '../services/mistakeDna';
+import {
   clearPreSwitchBackup,
   exportStateToJson,
   hasMeaningfulUserProgress,
@@ -124,6 +130,8 @@ import {
   type FullMockExamPaper,
   type FullMockExamReport,
   type FullMockSubject,
+  type GeminiAutoProbeResult,
+  type GeminiProbeStepResult,
   type HeatmapDayEntry,
   type HudStatePayload,
   type KnowledgeNode,
@@ -133,6 +141,7 @@ import {
   type MemoryRescueSummary,
   type MistakeErrorTag,
   type MistakeItem,
+  type MistakeReasonTag,
   type MonitorEventPayload,
   type OnboardingPatch,
   type PaperMistakeIngestInput,
@@ -153,6 +162,7 @@ import {
   type SystemPowerEventType,
   type ThemeMode,
   type ToastMessage,
+  type VocabImportPreviewItem,
   type WebhookConfig,
   type WebhookDeliveryLog,
   type WordLookupResult,
@@ -195,6 +205,7 @@ export interface StudyContextValue {
   isSettingsLocked: boolean;
   isScanningVault: boolean;
   isFetchingModels: boolean;
+  isProbingModels: boolean;
   isRunningDiagnostic: boolean;
   isIngestingPaperMistake: boolean;
   isSendingWebhook: boolean;
@@ -242,6 +253,9 @@ export interface StudyContextValue {
   addCustomFlashcard: (
     card: Omit<FlashcardItem, 'id' | 'fsrs'> & { id?: string; fsrs?: FSRSState }
   ) => FlashcardItem;
+  importFlashcardsBatch: (
+    items: VocabImportPreviewItem[]
+  ) => { added: number; skipped: number };
   setDailyVocabGoal: (goal: number) => void;
 
   // Feynman Socratic Tutor & Exports
@@ -360,7 +374,11 @@ export interface StudyContextValue {
     durationUsedMinutes: number
   ) => Promise<FullMockExamReport>;
   markMistakeResolved: (mistakeId: string, resolved?: boolean) => void;
+  updateMistakeReasonTag: (mistakeId: string, reasonTag: MistakeReasonTag) => void;
   startMistakeDrill: (courseId?: string) => void;
+  startMistakeSurgeryQuiz: (
+    reasonTag?: MistakeReasonTag
+  ) => { launched: boolean; count: number; title?: string };
   ingestPaperMistake: (
     input: PaperMistakeIngestInput
   ) => Promise<PaperMistakeIngestResult>;
@@ -404,6 +422,9 @@ export interface StudyContextValue {
     models: DiscoveredModelOption[];
     message: string;
   }>;
+  autoProbeAiModel: (
+    onProgress?: (step: GeminiProbeStepResult, index: number, total: number) => void
+  ) => Promise<GeminiAutoProbeResult>;
   runAiDiagnostic: (customPrompt?: string) => Promise<AiDiagnosticResult>;
   selectAndMountLocalFolder: () => Promise<LocalVaultScanResult | null>;
   mountWebDirectoryFiles: (
@@ -764,6 +785,7 @@ function createInitialSeedWithHonestAi(
     aiConfig: {
       ...seed.aiConfig,
       geminiModel: seed.aiConfig.geminiModel || 'gemini-flash-latest',
+      geminiFallbackModel: seed.aiConfig.geminiFallbackModel ?? '',
       geminiBaseUrl: seed.aiConfig.geminiBaseUrl || DEFAULT_GEMINI_BASE_URL,
       connectionStatus:
         seed.aiConfig.provider === 'builtin'
@@ -796,6 +818,7 @@ function mergeAiConfigWithHonestStatus(
   };
 
   if (connectionChanged) {
+    const nowIso = new Date().toISOString();
     return {
       connectionChanged: true,
       next: {
@@ -803,8 +826,9 @@ function mergeAiConfigWithHonestStatus(
         connectionStatus: nextProvider === 'builtin' ? 'connected' : 'untested',
         lastVerifiedModel:
           nextProvider === 'builtin' ? '青禾内置 28 考研引擎' : undefined,
-        lastVerifiedAt:
-          nextProvider === 'builtin' ? new Date().toISOString() : undefined,
+        lastVerifiedAt: nextProvider === 'builtin' ? nowIso : undefined,
+        lastTestedAt: nextProvider === 'builtin' ? nowIso : undefined,
+        lastTestMessage: undefined,
         lastLatencyMs: undefined,
         lastErrorMessage: undefined,
         ...(providerChanged ? { discoveredModels: undefined } : {}),
@@ -868,6 +892,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isSimulatingDistraction, setIsSimulatingDistraction] = useState(false);
   const [isScanningVault, setIsScanningVault] = useState(false);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
+  const [isProbingModels, setIsProbingModels] = useState(false);
   const [isRunningDiagnostic, setIsRunningDiagnostic] = useState(false);
   const [isIngestingPaperMistake, setIsIngestingPaperMistake] = useState(false);
   const [isSendingWebhook, setIsSendingWebhook] = useState(false);
@@ -920,14 +945,31 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     windowTitle: 'Steam / 哔哩哔哩 (bilibili.com) - 游戏推荐视频 [Win11 摸鱼演练]',
   });
 
+  const lastToastByTitleRef = useRef<Map<string, number>>(new Map());
+
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   const pushToast = useCallback(
     (toast: Omit<ToastMessage, 'id' | 'createdAt'>) => {
+      const now = Date.now();
+      const dedupeKey = toast.title.trim();
+      const prevTs = lastToastByTitleRef.current.get(dedupeKey);
+      if (typeof prevTs === 'number' && now - prevTs < 2000) {
+        return;
+      }
+      lastToastByTitleRef.current.set(dedupeKey, now);
+      if (lastToastByTitleRef.current.size > 32) {
+        for (const [k, ts] of lastToastByTitleRef.current.entries()) {
+          if (now - ts >= 5000) {
+            lastToastByTitleRef.current.delete(k);
+          }
+        }
+      }
+
       const id = makeId('toast');
-      const item: ToastMessage = { ...toast, id, createdAt: Date.now() };
+      const item: ToastMessage = { ...toast, id, createdAt: now };
       setToasts((prev) => [...prev.slice(-3), item]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -3213,6 +3255,71 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     [startExam]
   );
 
+  const startMistakeSurgeryQuiz = useCallback(
+    (
+      reasonTag?: MistakeReasonTag
+    ): { launched: boolean; count: number; title?: string } => {
+      const current = stateRef.current;
+      const assembled = assembleMistakeSurgeryQuestions(
+        current.mistakes,
+        current.questions,
+        reasonTag
+      );
+
+      if (assembled.questions.length === 0) {
+        const tagLabel = reasonTag
+          ? MISTAKE_REASON_META[reasonTag].label
+          : '高频病灶';
+        pushToast({
+          kind: 'warning',
+          title: `暂无「${tagLabel}」待清零错题`,
+          detail:
+            '完成随堂测验、周测或拍录纸质错题后，即可一键生成 15 分钟病灶外科手术卷。',
+        });
+        return { launched: false, count: 0 };
+      }
+
+      const session: QuizSession = {
+        id: makeId('quiz-surgery'),
+        mode: 'mistake_drill',
+        title: assembled.title,
+        courseId: assembled.questions[0]?.courseId,
+        nodeIds: Array.from(
+          new Set(assembled.questions.map((q) => q.nodeId).filter(Boolean))
+        ),
+        questions: assembled.questions,
+        answers: {},
+        passThreshold: current.supervision.passThreshold,
+        startedAt: new Date().toISOString(),
+        status: 'in_progress',
+        triggerReason:
+          assembled.targetTag === 'all'
+            ? '错题基因外科手术 · 15 分钟高频病灶清零专练'
+            : `错题基因外科手术 · 「${MISTAKE_REASON_META[assembled.targetTag].label}」靶向清零`,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        activeQuiz: session,
+      }));
+      setExamSubTab('mistakes');
+      setActiveRoute('exam');
+
+      pushToast({
+        kind: 'success',
+        title: `已启动 ${assembled.questions.length} 题病灶外科手术卷`,
+        detail: assembled.title,
+      });
+
+      return {
+        launched: true,
+        count: assembled.questions.length,
+        title: assembled.title,
+      };
+    },
+    [pushToast, setActiveRoute]
+  );
+
   const ingestPaperMistake = useCallback(
     async (input: PaperMistakeIngestInput): Promise<PaperMistakeIngestResult> => {
       setIsIngestingPaperMistake(true);
@@ -3228,28 +3335,49 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
           current.aiConfig
         );
 
+        const taggedMistake: MistakeItem = {
+          ...result.mistake,
+          reasonTag:
+            result.mistake.reasonTag ??
+            inferMistakeReasonTag(
+              {
+                ...result.mistake,
+                userNote: input.userNote,
+              },
+              result.mainQuestion
+            ),
+        };
+        const enrichedResult: PaperMistakeIngestResult = {
+          ...result,
+          mistake: taggedMistake,
+        };
+
         const dateKey = formatDateKey();
         setState((prev) => {
           const existingQIds = new Set(prev.questions.map((q) => q.id));
-          const newQuestions = [result.mainQuestion, ...result.variantQuestions].filter(
-            (q) => !existingQIds.has(q.id)
-          );
+          const newQuestions = [
+            enrichedResult.mainQuestion,
+            ...enrichedResult.variantQuestions,
+          ].filter((q) => !existingQIds.has(q.id));
           return {
             ...prev,
             questions: [...newQuestions, ...prev.questions],
-            mistakes: [result.mistake, ...prev.mistakes],
+            mistakes: [taggedMistake, ...prev.mistakes],
             heatmapHistory: patchHeatmapDay(prev.heatmapHistory, dateKey, {
               quizzesDone: 1,
             }),
-            aiConfig: applyAiAttributionToConfig(prev.aiConfig, result.attribution),
-            lastAiAttribution: result.attribution,
+            aiConfig: applyAiAttributionToConfig(
+              prev.aiConfig,
+              enrichedResult.attribution
+            ),
+            lastAiAttribution: enrichedResult.attribution,
           };
         });
 
         // Clear any stale transient toasts so the Paper OCR modal result & CTA stay unobstructed
         setToasts([]);
 
-        return result;
+        return enrichedResult;
       } finally {
         setIsIngestingPaperMistake(false);
       }
@@ -3638,11 +3766,21 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
             const nextReview = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
             const resolvedTag =
               rec.errorTag || errorReasonToTag(rec.errorReason, q.subjectKind);
+            const inferredReason = inferMistakeReasonTag(
+              {
+                errorTag: resolvedTag,
+                aiDiagnosis: rec.aiFeedback,
+                wrongAnswer: rec.userAnswer,
+                courseId: q.courseId,
+              },
+              q
+            );
             if (existingIdx >= 0) {
               nextMistakes[existingIdx] = {
                 ...nextMistakes[existingIdx],
                 wrongAnswer: rec.userAnswer,
                 errorTag: resolvedTag,
+                reasonTag: nextMistakes[existingIdx].reasonTag ?? inferredReason,
                 aiDiagnosis: rec.aiFeedback,
                 wrongCount: nextMistakes[existingIdx].wrongCount + 1,
                 resolved: false,
@@ -3657,6 +3795,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
                 nodeId: q.nodeId,
                 wrongAnswer: rec.userAnswer,
                 errorTag: resolvedTag,
+                reasonTag: inferredReason,
                 aiDiagnosis: rec.aiFeedback,
                 wrongCount: 1,
                 resolved: false,
@@ -4009,11 +4148,21 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
             ).toISOString();
             const resolvedTag =
               rec.errorTag || errorReasonToTag(rec.errorReason, q.subjectKind);
+            const inferredReason = inferMistakeReasonTag(
+              {
+                errorTag: resolvedTag,
+                aiDiagnosis: rec.aiFeedback,
+                wrongAnswer: rec.userAnswer,
+                courseId: q.courseId,
+              },
+              q
+            );
             if (existingIdx >= 0) {
               nextMistakes[existingIdx] = {
                 ...nextMistakes[existingIdx],
                 wrongAnswer: rec.userAnswer,
                 errorTag: resolvedTag,
+                reasonTag: nextMistakes[existingIdx].reasonTag ?? inferredReason,
                 aiDiagnosis: rec.aiFeedback,
                 wrongCount: nextMistakes[existingIdx].wrongCount + 1,
                 resolved: false,
@@ -4028,6 +4177,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
                 nodeId: q.nodeId,
                 wrongAnswer: rec.userAnswer,
                 errorTag: resolvedTag,
+                reasonTag: inferredReason,
                 aiDiagnosis: rec.aiFeedback,
                 wrongCount: 1,
                 resolved: false,
@@ -4141,6 +4291,24 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       ),
     }));
   }, []);
+
+  const updateMistakeReasonTag = useCallback(
+    (mistakeId: string, reasonTag: MistakeReasonTag) => {
+      setState((prev) => ({
+        ...prev,
+        mistakes: prev.mistakes.map((m) =>
+          m.id === mistakeId ? { ...m, reasonTag } : m
+        ),
+      }));
+      const meta = MISTAKE_REASON_META[reasonTag];
+      pushToast({
+        kind: 'info',
+        title: `错题基因已归类为「${meta.label}」`,
+        detail: meta.prescription,
+      });
+    },
+    [pushToast]
+  );
 
   // ============================================================================
   // Settings (with Anti-Self-Sabotage Lock Guard), AI Config & Persistence Actions
@@ -4753,13 +4921,16 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const testAiEngine = useCallback(async (): Promise<AiConnectionTestResult> => {
     const res = await testAiConnection(stateRef.current.aiConfig);
-    if (res.attribution) {
-      setState((prev) => ({
-        ...prev,
-        aiConfig: applyAiAttributionToConfig(prev.aiConfig, res.attribution),
-        lastAiAttribution: res.attribution ?? prev.lastAiAttribution,
-      }));
-    }
+    const nowIso = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      aiConfig: {
+        ...applyAiAttributionToConfig(prev.aiConfig, res.attribution),
+        lastTestedAt: nowIso,
+        lastTestMessage: res.message,
+      },
+      lastAiAttribution: res.attribution ?? prev.lastAiAttribution,
+    }));
     pushToast({
       kind: res.ok ? 'success' : 'warning',
       title: res.ok ? 'AI 智能体连通正常' : 'AI 连接测试未通过',
@@ -4801,6 +4972,109 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       setIsFetchingModels(false);
     }
   }, [pushToast]);
+
+  const autoProbeAiModel = useCallback(
+    async (
+      onProgress?: (step: GeminiProbeStepResult, index: number, total: number) => void
+    ): Promise<GeminiAutoProbeResult> => {
+      const currentAi = stateRef.current.aiConfig;
+      if (currentAi.provider !== 'gemini_api') {
+        const res: GeminiAutoProbeResult = {
+          ok: false,
+          discoveredCount: 0,
+          tested: [],
+          message: '一键自动探通仅适用于 Gemini API 模式。',
+        };
+        pushToast({
+          kind: 'info',
+          title: '当前未启用 Gemini API',
+          detail: res.message,
+        });
+        return res;
+      }
+
+      setIsProbingModels(true);
+      try {
+        const result = await probeWorkingGeminiModel(
+          currentAi,
+          currentAi.discoveredModels,
+          onProgress
+        );
+        const nowIso = new Date().toISOString();
+
+        if (result.ok && result.selectedModel) {
+          const hitStep = result.tested.find((s) => s.ok);
+          const nextPrimary = result.selectedModel;
+          const attribution: AiRuntimeAttribution = {
+            engine: 'gemini_api',
+            model: nextPrimary,
+            isLiveExternal: true,
+            latencyMs: hitStep?.latencyMs,
+            timestamp: nowIso,
+          };
+
+          setState((prev) => {
+            const existingFallback = prev.aiConfig.geminiFallbackModel?.trim();
+            const nextFallback =
+              existingFallback &&
+              existingFallback.toLowerCase() !== nextPrimary.toLowerCase()
+                ? existingFallback
+                : result.fallbackModel || '';
+            return {
+              ...prev,
+              aiConfig: {
+                ...prev.aiConfig,
+                geminiModel: nextPrimary,
+                geminiFallbackModel: nextFallback,
+                connectionStatus: 'connected',
+                lastVerifiedModel: nextPrimary,
+                lastVerifiedAt: nowIso,
+                lastTestedAt: nowIso,
+                lastTestMessage: result.message,
+                lastLatencyMs: hitStep?.latencyMs,
+                lastErrorMessage: undefined,
+                ...(result.discoveredModels && result.discoveredModels.length > 0
+                  ? { discoveredModels: result.discoveredModels }
+                  : {}),
+              },
+              lastAiAttribution: attribution,
+            };
+          });
+
+          pushToast({
+            kind: 'success',
+            title: `已自动锁定可用模型：${nextPrimary}`,
+            detail: result.message,
+          });
+        } else {
+          setState((prev) => ({
+            ...prev,
+            aiConfig: {
+              ...prev.aiConfig,
+              connectionStatus: 'error',
+              lastTestedAt: nowIso,
+              lastTestMessage: result.message,
+              lastErrorMessage: result.message,
+              ...(result.discoveredModels && result.discoveredModels.length > 0
+                ? { discoveredModels: result.discoveredModels }
+                : {}),
+            },
+          }));
+
+          pushToast({
+            kind: 'warning',
+            title: '自动探通未命中可用模型',
+            detail: result.message,
+          });
+        }
+
+        return result;
+      } finally {
+        setIsProbingModels(false);
+      }
+    },
+    [pushToast]
+  );
 
   const runAiDiagnostic = useCallback(
     async (customPrompt?: string): Promise<AiDiagnosticResult> => {
@@ -5751,6 +6025,112 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     [pushToast]
   );
 
+  const importFlashcardsBatch = useCallback(
+    (items: VocabImportPreviewItem[]): { added: number; skipped: number } => {
+      if (!Array.isArray(items) || items.length === 0) {
+        pushToast({
+          kind: 'warning',
+          title: '未检测到可导入的词卡',
+          detail: '请检查导入文件格式或模板内容后重试。',
+        });
+        return { added: 0, skipped: 0 };
+      }
+
+      const normalizeFront = (raw: string) =>
+        raw.trim().toLowerCase().replace(/\s+/g, ' ');
+
+      const current = stateRef.current;
+      const seenFronts = new Set<string>(
+        current.flashcards.map((c) => normalizeFront(c.front))
+      );
+      const nowIso = new Date().toISOString();
+      const toAdd: FlashcardItem[] = [];
+      let skipped = 0;
+
+      const deckToCourseId = (deck: FlashcardDeckKind): string => {
+        if (deck === 'english_vocab') return 'course-eng1';
+        if (deck === 'math_formula') return 'course-math2';
+        if (deck === 'bio_term') return 'course-nju-bio';
+        return current.courses[0]?.id || 'course-eng1';
+      };
+
+      const validDecks = new Set<FlashcardDeckKind>([
+        'english_vocab',
+        'math_formula',
+        'bio_term',
+        'custom',
+      ]);
+
+      items.forEach((item, idx) => {
+        const front = (item.front || '').trim();
+        const back = (item.back || '').trim();
+        if (!front || !back) {
+          skipped += 1;
+          return;
+        }
+        const key = normalizeFront(front);
+        if (seenFronts.has(key)) {
+          skipped += 1;
+          return;
+        }
+        seenFronts.add(key);
+
+        const deck: FlashcardDeckKind = validDecks.has(item.deck)
+          ? item.deck
+          : 'custom';
+        const cleanLatex = stripOuterLatexDelimiters(item.latex);
+
+        toAdd.push({
+          id: `${makeId('fc-imp')}-${idx}`,
+          deck,
+          courseId: deckToCourseId(deck),
+          front,
+          phonetic: item.phonetic?.trim() || undefined,
+          back,
+          secondaryMeaning: item.secondaryMeaning?.trim() || undefined,
+          example: item.example?.trim() || undefined,
+          latex: cleanLatex,
+          tags: ['批量导入'],
+          fsrs: {
+            stability: 1.0,
+            difficultyScore: 5.5,
+            nextReviewAt: nowIso,
+            reps: 0,
+            lapses: 0,
+            state: 'new',
+          },
+        });
+      });
+
+      if (toAdd.length > 0) {
+        setState((prev) => ({
+          ...prev,
+          flashcards: [...toAdd, ...prev.flashcards],
+        }));
+      }
+
+      if (toAdd.length > 0) {
+        pushToast({
+          kind: 'success',
+          title: `已批量导入 ${toAdd.length} 张 FSRS 闪卡`,
+          detail:
+            skipped > 0
+              ? `已自动跳过 ${skipped} 张重复或空白词卡，新卡均按全新状态排入记忆队列。`
+              : '新卡均按全新 FSRS 状态排入记忆队列，可直接开始翻卡或拼写默写。',
+        });
+      } else {
+        pushToast({
+          kind: 'info',
+          title: '全部词卡已存在于闪卡库中',
+          detail: `本次共自动跳过 ${skipped} 条重复项。`,
+        });
+      }
+
+      return { added: toAdd.length, skipped };
+    },
+    [pushToast]
+  );
+
   const saveAiSnippetToFlashcard = useCallback(
     (input: {
       courseId: string;
@@ -6004,6 +6384,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isSettingsLocked,
       isScanningVault,
       isFetchingModels,
+      isProbingModels,
       isRunningDiagnostic,
       isIngestingPaperMistake,
       isSendingWebhook,
@@ -6043,6 +6424,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       dueFlashcardsByDeck,
       reviewFlashcardCard,
       addCustomFlashcard,
+      importFlashcardsBatch,
       setDailyVocabGoal,
       feynmanChat,
       feynmanFollowUpStream,
@@ -6108,7 +6490,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       closeFullMockExam,
       submitFullMockExam,
       markMistakeResolved,
+      updateMistakeReasonTag,
       startMistakeDrill,
+      startMistakeSurgeryQuiz,
       ingestPaperMistake,
       startVariantQuestionsQuiz,
       importQuestionsBatch,
@@ -6128,6 +6512,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       sendMemoryRescueNotificationNow,
       testAiEngine,
       fetchAvailableAiModels,
+      autoProbeAiModel,
       runAiDiagnostic,
       selectAndMountLocalFolder,
       mountWebDirectoryFiles,
@@ -6158,6 +6543,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isSettingsLocked,
       isScanningVault,
       isFetchingModels,
+      isProbingModels,
       isRunningDiagnostic,
       isIngestingPaperMistake,
       isSendingWebhook,
@@ -6188,6 +6574,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       dueFlashcardsByDeck,
       reviewFlashcardCard,
       addCustomFlashcard,
+      importFlashcardsBatch,
       setDailyVocabGoal,
       feynmanChat,
       feynmanFollowUpStream,
@@ -6252,7 +6639,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       closeFullMockExam,
       submitFullMockExam,
       markMistakeResolved,
+      updateMistakeReasonTag,
       startMistakeDrill,
+      startMistakeSurgeryQuiz,
       ingestPaperMistake,
       startVariantQuestionsQuiz,
       importQuestionsBatch,
@@ -6272,6 +6661,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       sendMemoryRescueNotificationNow,
       testAiEngine,
       fetchAvailableAiModels,
+      autoProbeAiModel,
       runAiDiagnostic,
       selectAndMountLocalFolder,
       mountWebDirectoryFiles,

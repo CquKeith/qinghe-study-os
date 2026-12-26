@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowCounterClockwise,
   DownloadSimple,
@@ -9,6 +9,7 @@ import {
 } from '@phosphor-icons/react';
 import { useStudyStore } from '../../store/useStudyStore';
 import type { ActiveRoute } from '../../types';
+import { QuickstartGuideModal } from '../guide/QuickstartGuideModal';
 import { Sidebar } from './Sidebar';
 
 export interface AppShellProps {
@@ -27,14 +28,128 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const {
+    state,
     isElectron,
     profileMode,
     hasPreSwitchBackup,
     resetToFormalProfile,
     restorePreSwitchBackup,
     setDownloadModalOpen,
+    commandPaletteOpen,
+    focusStudioOpen,
+    downloadModalOpen,
+    examLock,
   } = useStudyStore();
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [quickstartOpen, setQuickstartOpen] = useState(false);
+
+  // Listen for custom open event from Sidebar / CommandPalette / external triggers
+  useEffect(() => {
+    const onOpenQuickstart = () => {
+      if (examLock.active) return;
+      setQuickstartOpen(true);
+    };
+    window.addEventListener('qh:open-quickstart-guide', onOpenQuickstart);
+    return () => {
+      window.removeEventListener('qh:open-quickstart-guide', onOpenQuickstart);
+    };
+  }, [examLock.active]);
+
+  // Global '?' shortcut (strictly ignored when typing or when another modal/lock/onboarding is active)
+  useEffect(() => {
+    const isEditableNode = (node: EventTarget | null): boolean => {
+      if (!(node instanceof HTMLElement)) return false;
+      const tag = node.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (node.isContentEditable) return true;
+      return Boolean(
+        node.closest(
+          'input, textarea, select, [contenteditable="true"], [contenteditable=""]'
+        )
+      );
+    };
+
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== '?') return;
+      if (isEditableNode(e.target) || isEditableNode(document.activeElement)) {
+        return;
+      }
+      if (
+        examLock.active ||
+        !state.onboardingCompleted ||
+        commandPaletteOpen ||
+        focusStudioOpen ||
+        downloadModalOpen
+      ) {
+        return;
+      }
+      if (!quickstartOpen) {
+        if (
+          typeof document !== 'undefined' &&
+          document.querySelector('[role="dialog"][aria-modal="true"]')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setQuickstartOpen(true);
+      } else {
+        e.preventDefault();
+        setQuickstartOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [
+    examLock.active,
+    state.onboardingCompleted,
+    commandPaletteOpen,
+    focusStudioOpen,
+    downloadModalOpen,
+    quickstartOpen,
+  ]);
+
+  const handleQuickstartNavigate = useCallback(
+    (route: ActiveRoute, settingsAnchor?: string) => {
+      setQuickstartOpen(false);
+      const normalizedAnchor = settingsAnchor?.trim().replace(/^#/, '');
+
+      if (route === 'settings' && normalizedAnchor) {
+        try {
+          sessionStorage.setItem('qh_settings_scroll_target', normalizedAnchor);
+        } catch {
+          // Ignore storage restriction in private mode
+        }
+        if (
+          typeof window !== 'undefined' &&
+          !window.location.hash.startsWith('#/hud')
+        ) {
+          try {
+            window.history.replaceState(null, '', `#${normalizedAnchor}`);
+          } catch {
+            // Ignore history restriction on restricted schemes
+          }
+        }
+        onNavigate('settings');
+        window.dispatchEvent(
+          new CustomEvent('qh:scroll-to-settings-section', {
+            detail: { id: normalizedAnchor },
+          })
+        );
+        window.setTimeout(() => {
+          document
+            .getElementById(normalizedAnchor)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 140);
+        return;
+      }
+
+      onNavigate(route);
+    },
+    [onNavigate]
+  );
 
   return (
     <div className="h-screen w-screen flex bg-[var(--qh-canvas)] text-[var(--qh-ink)] overflow-hidden">
@@ -43,6 +158,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         onNavigate={onNavigate}
         floatingHudOpen={floatingHudOpen}
         onToggleFloatingHud={onToggleFloatingHud}
+        onOpenQuickstartGuide={() => setQuickstartOpen(true)}
       />
 
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[var(--qh-canvas)]">
@@ -143,6 +259,13 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </main>
       </div>
+
+      {/* Interactive 3-Minute Quickstart Guide Modal (Triggered by Sidebar / ? / CommandPalette) */}
+      <QuickstartGuideModal
+        open={quickstartOpen && !examLock.active}
+        onClose={() => setQuickstartOpen(false)}
+        onNavigateToRoute={handleQuickstartNavigate}
+      />
     </div>
   );
 };

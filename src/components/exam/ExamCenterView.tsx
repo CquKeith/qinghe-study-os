@@ -14,8 +14,12 @@ import {
   Clock,
   ClockCountdown,
   Cpu,
+  Crosshair,
   Database,
+  DeviceMobileCamera,
+  Dna,
   Exam,
+  FirstAidKit,
   FlagCheckered,
   Funnel,
   GearSix,
@@ -31,6 +35,7 @@ import {
   Notebook,
   Plus,
   Printer,
+  QrCode,
   Repeat,
   Sparkle,
   Target,
@@ -68,6 +73,13 @@ import {
   NJU_BIOLOGY_BENCHMARKS,
 } from '../../services/fsrs';
 import {
+  buildMistakeDnaClusters,
+  getDominantMistakeCluster,
+  MISTAKE_REASON_META,
+  MISTAKE_REASON_ORDER,
+  resolveMistakeReasonTag,
+} from '../../services/mistakeDna';
+import {
   type ExamSubTab,
   type QuizSubmissionInput,
   useStudyStore,
@@ -76,7 +88,9 @@ import type {
   ActiveRoute,
   AiRuntimeAttribution,
   ExamReport,
+  LanSnapTargetKind,
   MistakeErrorTag,
+  MistakeReasonTag,
   PaperMistakeIngestResult,
   Question,
   QuestionPassage,
@@ -86,6 +100,7 @@ import type {
 } from '../../types';
 import { MathText } from '../common/MathText';
 import { FullMockExamModal } from './FullMockExamModal';
+import { LanSnapModal } from './LanSnapModal';
 import { QuestionBankManagerModal } from './QuestionBankManagerModal';
 import { ScratchpadCanvas } from './ScratchpadCanvas';
 
@@ -546,6 +561,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     startExam,
     startFullMockExam,
     startMistakeDrill,
+    startMistakeSurgeryQuiz,
     ingestPaperMistake,
     startVariantQuestionsQuiz,
     lookupReadingWord,
@@ -554,6 +570,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     submitQuiz,
     closeActiveQuiz,
     markMistakeResolved,
+    updateMistakeReasonTag,
     applyExamRebalance,
     exportMistakePaper,
   } = useStudyStore();
@@ -587,6 +604,9 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
   const [mistakeTagFilter, setMistakeTagFilter] = useState<
     'all' | MistakeErrorTag
   >('all');
+  const [mistakeReasonFilter, setMistakeReasonFilter] = useState<
+    'all' | MistakeReasonTag
+  >('all');
   const [showResolvedMistakes, setShowResolvedMistakes] = useState(false);
   const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
   const [rebalancedIds, setRebalancedIds] = useState<Record<string, string[]>>(
@@ -600,6 +620,12 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
 
   // Question Bank Manager (Batch Import / SourceTag Drills / Export) Modal state
   const [bankModalOpen, setBankModalOpen] = useState(false);
+
+  // LAN Phone Snap Bridge Modal state (Paper Mistake or Subjective Scratchpad)
+  const [lanSnapTarget, setLanSnapTarget] = useState<{
+    kind: LanSnapTargetKind;
+    questionId?: string;
+  } | null>(null);
 
   const needsMultimodalSetup =
     state.aiConfig.provider === 'builtin' ||
@@ -798,7 +824,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
       {
         dataUrl: string;
         fileName: string;
-        source?: 'upload' | 'paste' | 'scratchpad';
+        source?: 'upload' | 'paste' | 'scratchpad' | 'lan_snap';
       }
     >
   >({});
@@ -852,7 +878,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
       {
         dataUrl: string;
         fileName: string;
-        source?: 'upload' | 'paste' | 'scratchpad';
+        source?: 'upload' | 'paste' | 'scratchpad' | 'lan_snap';
       }
     > = {};
     for (const q of activeQuiz.questions) {
@@ -970,6 +996,54 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
       );
     },
     [saveDraftAnswer, flashAttachNotice]
+  );
+
+  const handleLanSnapPhotoReceived = useCallback(
+    (payload: { imageDataUrl: string; fileName: string }) => {
+      if (!payload?.imageDataUrl || !lanSnapTarget) return;
+      if (lanSnapTarget.kind === 'paper_mistake') {
+        setPaperImageDataUrl(payload.imageDataUrl);
+        setPaperImageLabel(payload.fileName || '手机局域网扫码传题图');
+        setPaperError(null);
+        setLanSnapTarget(null);
+        return;
+      }
+      if (
+        lanSnapTarget.kind === 'scratchpad_grade' &&
+        lanSnapTarget.questionId
+      ) {
+        const qId = lanSnapTarget.questionId;
+        const displayName = payload.fileName || '手机扫码演草纸.jpg';
+        setDraftImages((prev) => ({
+          ...prev,
+          [qId]: {
+            dataUrl: payload.imageDataUrl,
+            fileName: displayName,
+            source: 'lan_snap',
+          },
+        }));
+        saveDraftAnswer(
+          qId,
+          draftAnswersRef.current[qId] ?? '',
+          payload.imageDataUrl,
+          false
+        );
+        flashAttachNotice(
+          '已接收手机局域网扫码传回的演草纸照片，交卷后自动按步骤分批改'
+        );
+        setLanSnapTarget(null);
+      }
+    },
+    [lanSnapTarget, saveDraftAnswer, flashAttachNotice]
+  );
+
+  const renderLanSnapModal = () => (
+    <LanSnapModal
+      open={Boolean(lanSnapTarget)}
+      targetKind={lanSnapTarget?.kind ?? 'paper_mistake'}
+      onClose={() => setLanSnapTarget(null)}
+      onPhotoReceived={handleLanSnapPhotoReceived}
+    />
   );
 
   // Real window-level Ctrl+V clipboard image paste listener for subjective questions
@@ -1141,15 +1215,45 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     return counts;
   }, [state.mistakes, showResolvedMistakes, courseFilter]);
 
+  const mistakeDnaClusters = useMemo(
+    () =>
+      buildMistakeDnaClusters(
+        state.mistakes,
+        state.questions,
+        state.courses,
+        state.nodes
+      ),
+    [state.mistakes, state.questions, state.courses, state.nodes]
+  );
+
+  const dominantDnaCluster = useMemo(
+    () => getDominantMistakeCluster(mistakeDnaClusters),
+    [mistakeDnaClusters]
+  );
+
   const filteredMistakes = useMemo(() => {
     return state.mistakes.filter((m) => {
       if (!showResolvedMistakes && m.resolved) return false;
       if (courseFilter !== 'all' && m.courseId !== courseFilter) return false;
       if (mistakeTagFilter !== 'all' && m.errorTag !== mistakeTagFilter)
         return false;
+      if (mistakeReasonFilter !== 'all') {
+        const resolvedReason = resolveMistakeReasonTag(
+          m,
+          questionMap.get(m.questionId)
+        );
+        if (resolvedReason !== mistakeReasonFilter) return false;
+      }
       return true;
     });
-  }, [state.mistakes, showResolvedMistakes, courseFilter, mistakeTagFilter]);
+  }, [
+    state.mistakes,
+    showResolvedMistakes,
+    courseFilter,
+    mistakeTagFilter,
+    mistakeReasonFilter,
+    questionMap,
+  ]);
 
   const avgExamScore = useMemo(() => {
     if (state.examReports.length === 0) return null;
@@ -1209,6 +1313,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
   const hasBlockingModalOpen =
     bankModalOpen ||
     paperModalOpen ||
+    Boolean(lanSnapTarget) ||
     focusStudioOpen ||
     commandPaletteOpen ||
     downloadModalOpen ||
@@ -2262,6 +2367,19 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                     </button>
                     <button
                       type="button"
+                      onClick={() =>
+                        setLanSnapTarget({
+                          kind: 'scratchpad_grade',
+                          questionId: q.id,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-1.5 text-xs font-semibold text-[var(--qh-accent-ink)] transition hover:bg-[var(--qh-accent)] hover:text-white active:scale-[0.98]"
+                    >
+                      <QrCode size={14} weight="duotone" />
+                      <span>手机扫码传演草纸</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => imageInputRefs.current[q.id]?.click()}
                       className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#1B7F5C] bg-white px-3 py-1.5 text-xs font-medium text-[#1B7F5C] transition hover:bg-[#E7F4EE] active:scale-[0.98]"
                     >
@@ -2299,9 +2417,11 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                         <span className="rounded-full bg-[#E7F4EE] px-2 py-0.5 text-[10px] font-semibold text-[#1B7F5C]">
                           {draftImages[q.id].source === 'scratchpad'
                             ? '演草纸画板附入'
-                            : draftImages[q.id].source === 'paste'
-                              ? `${pasteShortcut} 剪贴板粘贴`
-                              : '本地上传'}
+                            : draftImages[q.id].source === 'lan_snap'
+                              ? '手机扫码传图'
+                              : draftImages[q.id].source === 'paste'
+                                ? `${pasteShortcut} 剪贴板粘贴`
+                                : '本地上传'}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-[#52665E]">
@@ -2903,6 +3023,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
             </span>
           </div>
         )}
+        {renderLanSnapModal()}
       </div>
     );
   }
@@ -4104,6 +4225,100 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
             </div>
           </div>
 
+          {/* Mistake DNA Surgical Drill Summary Strip */}
+          <div
+            data-mistake-dna-strip="true"
+            className="qh-card p-5 space-y-3.5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                    <Dna size={13} weight="duotone" />
+                    <span>错题基因外科手术</span>
+                  </span>
+                  {dominantDnaCluster && unresolvedMistakes.length > 0 && (
+                    <span className="font-mono-num rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-warn)]">
+                      头号病灶：{dominantDnaCluster.label}（
+                      {dominantDnaCluster.unresolvedCount} 题 ·{' '}
+                      {dominantDnaCluster.sharePct}%）
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                  {dominantDnaCluster && unresolvedMistakes.length > 0
+                    ? `靶向处方：${dominantDnaCluster.prescription}`
+                    : '当前暂无待清零的错题病灶。完成随堂测、周测或拍录纸质错题后，系统将自动聚类 5 维错因基因并支持一键发起 15 分钟靶向清零手术卷。'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={unresolvedMistakes.length === 0}
+                onClick={() =>
+                  startMistakeSurgeryQuiz(
+                    mistakeReasonFilter !== 'all'
+                      ? mistakeReasonFilter
+                      : dominantDnaCluster?.reasonTag
+                  )
+                }
+                className="qh-focus-ring inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2 text-xs font-semibold text-white shadow-[0_1px_2px_rgba(20,36,30,0.12)] transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <FirstAidKit size={15} weight="duotone" />
+                <span>发起 15 分钟病灶清零卷</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-[var(--qh-border)] pt-3">
+              <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--qh-ink-secondary)]">
+                <Crosshair size={13} weight="duotone" />
+                <span>按基因靶点筛选：</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setMistakeReasonFilter('all')}
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                  mistakeReasonFilter === 'all'
+                    ? 'border-[var(--qh-accent)] bg-[var(--qh-accent)] text-white'
+                    : 'border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-ink)]'
+                }`}
+              >
+                <span>全部基因</span>
+                <span className="font-mono-num text-[10.5px] opacity-85">
+                  {state.mistakes.length}
+                </span>
+              </button>
+              {mistakeDnaClusters.map((cluster) => {
+                const active = mistakeReasonFilter === cluster.reasonTag;
+                const meta = MISTAKE_REASON_META[cluster.reasonTag];
+                return (
+                  <button
+                    key={cluster.reasonTag}
+                    type="button"
+                    onClick={() =>
+                      setMistakeReasonFilter((prev) =>
+                        prev === cluster.reasonTag ? 'all' : cluster.reasonTag
+                      )
+                    }
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                      active
+                        ? `${meta.accentClass} ring-1 ring-current`
+                        : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-ink)]'
+                    }`}
+                  >
+                    <span>{cluster.label}</span>
+                    <span className="font-mono-num text-[10.5px] font-semibold">
+                      {cluster.unresolvedCount}题
+                    </span>
+                    <span className="font-mono-num text-[10px] opacity-75">
+                      {cluster.sharePct}%
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Mistake Notebook Controls: Course Filter + Kaoyan Error Tag Pills */}
           <div className="space-y-3 rounded-[14px] border border-[#DCE5DF] bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4232,6 +4447,10 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                 const node = nodeMap.get(mistake.nodeId);
                 const reviewDue =
                   new Date(mistake.nextReviewAt).getTime() <= Date.now();
+                const activeReasonTag = resolveMistakeReasonTag(
+                  mistake,
+                  question
+                );
 
                 return (
                   <div
@@ -4341,6 +4560,48 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                       </span>
                       <span className="ml-1">
                         <MathText text={mistake.aiDiagnosis} />
+                      </span>
+                    </div>
+
+                    {/* 1-Click 5-Tag MistakeReasonTag Re-classification Strip */}
+                    <div
+                      data-mistake-reason-selector="true"
+                      className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--qh-border)] pt-2.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--qh-ink-secondary)]">
+                          <Dna
+                            size={13}
+                            weight="duotone"
+                            className="text-[var(--qh-accent)]"
+                          />
+                          <span>错因基因：</span>
+                        </span>
+                        {MISTAKE_REASON_ORDER.map((reasonTag) => {
+                          const meta = MISTAKE_REASON_META[reasonTag];
+                          const selected = activeReasonTag === reasonTag;
+                          return (
+                            <button
+                              key={reasonTag}
+                              type="button"
+                              aria-pressed={selected}
+                              data-mistake-reason-pill={reasonTag}
+                              onClick={() =>
+                                updateMistakeReasonTag(mistake.id, reasonTag)
+                              }
+                              className={`inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition active:scale-[0.98] ${
+                                selected
+                                  ? `${meta.accentClass} font-semibold`
+                                  : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-muted)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-ink)]'
+                              }`}
+                            >
+                              {meta.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="text-[10.5px] text-[var(--qh-ink-muted)]">
+                        点击标签可 1 秒重分错因基因
                       </span>
                     </div>
                   </div>
@@ -4490,16 +4751,28 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                     </div>
                   </div>
 
-                  {/* Step 2: Image Upload or Direct Ctrl+V / Cmd+V Paste */}
+                  {/* Step 2: Image Upload, Phone LAN Snap, or Direct Ctrl+V / Cmd+V Paste */}
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="text-xs font-semibold text-[#14241E]">
-                        2. 拍照上传或 {pasteShortcut} 直接粘贴错题图
+                        2. 拍照上传、手机扫码传题或 {pasteShortcut} 直接粘贴错题图
                       </label>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-medium text-[#15694B]">
-                        <ClipboardText size={12} weight="duotone" />
-                        <span>当前窗口已就绪：直接 {pasteShortcut} 即可贴图</span>
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLanSnapTarget({ kind: 'paper_mistake' })
+                          }
+                          className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-1 text-[11.5px] font-semibold text-[var(--qh-accent-ink)] transition hover:bg-[var(--qh-accent)] hover:text-white active:scale-[0.98]"
+                        >
+                          <DeviceMobileCamera size={14} weight="duotone" />
+                          <span>手机扫码传题</span>
+                        </button>
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-medium text-[#15694B]">
+                          <ClipboardText size={12} weight="duotone" />
+                          <span>支持直接 {pasteShortcut} 贴图</span>
+                        </span>
+                      </div>
                     </div>
 
                     <input
@@ -4900,6 +5173,9 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
         open={bankModalOpen}
         onClose={() => setBankModalOpen(false)}
       />
+
+      {/* Same-Wi-Fi Phone LAN Snap Bridge Modal */}
+      {renderLanSnapModal()}
     </div>
   );
 }

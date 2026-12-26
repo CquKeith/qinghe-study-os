@@ -26,7 +26,11 @@ import {
   type WebhookEventType,
   type WebhookProvider,
 } from '../types';
-import { DEFAULT_GEMINI_BASE_URL, normalizeGeminiBaseUrl } from './aiAgent';
+import {
+  DEFAULT_GEMINI_BASE_URL,
+  enrichDiscoveredGeminiModels,
+  normalizeGeminiBaseUrl,
+} from './aiAgent';
 import { desktopBridge } from './desktopBridge';
 
 export interface StorageLike {
@@ -77,6 +81,16 @@ function normalizeHydratedAiConfig(rawAiConfig?: Partial<AiConfig>): AiConfig {
   const isRetired =
     !trimmedModel || RETIRED_GEMINI_MODELS.has(trimmedModel.toLowerCase());
   const normalizedGeminiModel = isRetired ? 'gemini-flash-latest' : trimmedModel;
+  const rawFallbackModel =
+    typeof merged.geminiFallbackModel === 'string'
+      ? merged.geminiFallbackModel.trim()
+      : '';
+  const normalizedGeminiFallbackModel =
+    rawFallbackModel &&
+    !RETIRED_GEMINI_MODELS.has(rawFallbackModel.toLowerCase()) &&
+    rawFallbackModel.toLowerCase() !== normalizedGeminiModel.toLowerCase()
+      ? rawFallbackModel
+      : '';
   const normalizedGeminiBaseUrl = normalizeGeminiBaseUrl(
     merged.geminiBaseUrl || DEFAULT_GEMINI_BASE_URL
   );
@@ -104,16 +118,28 @@ function normalizeHydratedAiConfig(rawAiConfig?: Partial<AiConfig>): AiConfig {
     connectionStatus = 'untested';
   }
 
+  const filteredDiscovered = Array.isArray(merged.discoveredModels)
+    ? merged.discoveredModels.filter(
+        (m) => m && typeof m.id === 'string' && m.id.trim().length > 0
+      )
+    : undefined;
+
   return {
     ...merged,
     geminiModel: normalizedGeminiModel,
+    geminiFallbackModel: normalizedGeminiFallbackModel,
     geminiBaseUrl: normalizedGeminiBaseUrl,
     connectionStatus,
-    discoveredModels: Array.isArray(merged.discoveredModels)
-      ? merged.discoveredModels.filter(
-          (m) => m && typeof m.id === 'string' && m.id.trim().length > 0
-        )
-      : undefined,
+    lastTestedAt:
+      typeof merged.lastTestedAt === 'string' ? merged.lastTestedAt : undefined,
+    lastTestMessage:
+      typeof merged.lastTestMessage === 'string' ? merged.lastTestMessage : undefined,
+    discoveredModels:
+      filteredDiscovered && filteredDiscovered.length > 0
+        ? merged.provider === 'openai_compatible'
+          ? filteredDiscovered
+          : enrichDiscoveredGeminiModels(filteredDiscovered)
+        : undefined,
   };
 }
 
