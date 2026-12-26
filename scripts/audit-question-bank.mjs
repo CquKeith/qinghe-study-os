@@ -1,15 +1,22 @@
 #!/usr/bin/env node
 /**
- * 青禾学律 · QingHe StudyOS — Automated Question Bank & KaTeX Integrity Audit
+ * 青禾学律 · QingHe StudyOS — Automated Question Bank, Arsenal & KaTeX Integrity Audit (v3.1.0)
  *
- * Audits ALL questions across:
+ * Audits ALL 220 base+supplement questions across:
  *   - src/data/math2Bank.ts
  *   - src/data/english1Bank.ts
  *   - src/data/bioPoliticsBank.ts
  *   - src/data/supplementBank.ts
  *
- * Also checks all 38 KnowledgeNodes, FormulaItems, and raw `.latex` fields
- * against AGENTS.md Section 4 (strict KaTeX + zero raw `**` markdown asterisks).
+ * PLUS all 5 lazy Official Super Content Arsenal packs:
+ *   - src/data/arsenal/eng1Vocab1200.ts   (1,200 unique words across 30 lists, valid IPA, examples)
+ *   - src/data/arsenal/eng1Readings14.ts  (14 new passages -> 20 total, 60 Qs, 100% verbatim highlightSentence)
+ *   - src/data/arsenal/math2Mother40.ts   (45 new multiSolution mother Qs -> 125 Math II total)
+ *   - src/data/arsenal/njuBio500Cards.ts  (500 unique NJU Bio flashcards, 0 dupes vs base/self, KaTeX Rules A & B)
+ *   - src/data/arsenal/njuBioExp20.ts     (14 new cases + 6 base = 20 NJU Bio experimental design cases)
+ *
+ * Also checks all 38 KnowledgeNodes, 56 FormulaItems, and raw `.latex` fields
+ * against AGENTS.md Section 4 (strict KaTeX `throwOnError: true` + zero raw `**` markdown asterisks).
  *
  * Usage: node scripts/audit-question-bank.mjs
  */
@@ -192,12 +199,19 @@ function normalizeStem(prompt) {
 }
 
 async function main() {
-  const [m2, e1, bp, sup] = await Promise.all([
-    loadTsModule('src/data/math2Bank.ts'),
-    loadTsModule('src/data/english1Bank.ts'),
-    loadTsModule('src/data/bioPoliticsBank.ts'),
-    loadTsModule('src/data/supplementBank.ts'),
-  ]);
+  const [m2, e1, bp, sup, bioPath, arsVocab, arsRead, arsMath, arsBioCards, arsBioExp] =
+    await Promise.all([
+      loadTsModule('src/data/math2Bank.ts'),
+      loadTsModule('src/data/english1Bank.ts'),
+      loadTsModule('src/data/bioPoliticsBank.ts'),
+      loadTsModule('src/data/supplementBank.ts'),
+      loadTsModule('src/data/bioPathwayData.ts'),
+      loadTsModule('src/data/arsenal/eng1Vocab1200.ts'),
+      loadTsModule('src/data/arsenal/eng1Readings14.ts'),
+      loadTsModule('src/data/arsenal/math2Mother40.ts'),
+      loadTsModule('src/data/arsenal/njuBio500Cards.ts'),
+      loadTsModule('src/data/arsenal/njuBioExp20.ts'),
+    ]);
 
   const courses = [m2.MATH2_COURSE, e1.ENG1_COURSE, bp.NJU_BIO_COURSE, bp.POLITICS_COURSE];
   const nodes = [...m2.MATH2_NODES, ...e1.ENG1_NODES, ...bp.NJU_BIO_NODES, ...bp.POLITICS_NODES];
@@ -211,7 +225,15 @@ async function main() {
     ...bp.POLITICS_QUESTIONS,
   ];
   const supplementQuestions = sup.SUPPLEMENT_QUESTIONS || [];
-  const allQuestions = [...baseQuestions, ...supplementQuestions];
+  const basePlusSupQuestions = [...baseQuestions, ...supplementQuestions];
+
+  const arsenalReadingQuestions = arsRead.ENG1_ARSENAL_READING_QUESTIONS || [];
+  const arsenalMathQuestions = arsMath.MATH2_ARSENAL_MOTHER_QUESTIONS || [];
+  const allCombinedQuestions = [
+    ...basePlusSupQuestions,
+    ...arsenalReadingQuestions,
+    ...arsenalMathQuestions,
+  ];
 
   const errors = [];
   let katexExpressionsChecked = 0;
@@ -220,10 +242,13 @@ async function main() {
     errors.push(`[${scope}] ${message}`);
   }
 
-  function auditMixedText(scope, text) {
+  function auditMixedText(scope, text, { forbidBackticks = false } = {}) {
     if (typeof text !== 'string') return;
     if (RAW_BOLD_RE.test(text)) {
       addError(scope, `Contains raw markdown bold asterisks: ${text.match(RAW_BOLD_RE)[0]}`);
+    }
+    if (forbidBackticks && text.includes('`')) {
+      addError(scope, 'Contains raw backtick character');
     }
     const segs = tokenizeMathText(text);
     for (const seg of segs) {
@@ -279,17 +304,28 @@ async function main() {
   if (nodes.length !== 38) {
     addError('CATALOG', `Expected 38 knowledge nodes, found ${nodes.length}`);
   }
-  if (allQuestions.length < 220) {
-    addError('CATALOG', `Expected >= 220 total questions after supplementation, found ${allQuestions.length}`);
+  if (basePlusSupQuestions.length < 220) {
+    addError(
+      'CATALOG',
+      `Expected >= 220 base+supplement questions, found ${basePlusSupQuestions.length}`
+    );
   }
 
-  // 2. Audit ALL questions
+  // 2. Audit ALL questions (220 base+supplement + 60 arsenal Eng1 readings + 45 arsenal Math II mother = 325)
   const seenIds = new Set();
   const seenStems = new Map();
   const validTypes = new Set(['single', 'multi', 'short_answer', 'feynman']);
+  let readingHighlightChecked = 0;
+  let multiSolutionChecked = 0;
 
-  for (const q of allQuestions) {
+  const arsenalQuestionIdSet = new Set([
+    ...arsenalReadingQuestions.map((q) => q.id),
+    ...arsenalMathQuestions.map((q) => q.id),
+  ]);
+
+  for (const q of allCombinedQuestions) {
     const scope = `Q:${q.id || '<missing-id>'}`;
+    const isArsenalQ = arsenalQuestionIdSet.has(q.id);
 
     if (!q.id || typeof q.id !== 'string') {
       addError(scope, 'Missing string id');
@@ -317,7 +353,10 @@ async function main() {
     if (!node) {
       addError(scope, `Invalid nodeId "${q.nodeId}"`);
     } else if (node.courseId !== q.courseId) {
-      addError(scope, `courseId mismatch: question has "${q.courseId}" but node "${q.nodeId}" belongs to "${node.courseId}"`);
+      addError(
+        scope,
+        `courseId mismatch: question has "${q.courseId}" but node "${q.nodeId}" belongs to "${node.courseId}"`
+      );
     }
 
     if (!validTypes.has(q.type)) {
@@ -381,31 +420,57 @@ async function main() {
       }
     }
 
-    // Passage & highlightSentence integrity
+    // Passage & highlightSentence strict verbatim substring integrity
     if (q.passage) {
       if (!q.passage.title?.trim() || !Array.isArray(q.passage.paragraphs) || q.passage.paragraphs.length === 0) {
         addError(scope, 'Invalid passage structure');
       } else if (q.passage.highlightSentence) {
-        const joined = q.passage.paragraphs.join(' ');
-        if (!joined.includes(q.passage.highlightSentence)) {
-          addError(scope, `passage.highlightSentence does not match passage paragraphs verbatim`);
+        readingHighlightChecked += 1;
+        const joinedSpace = q.passage.paragraphs.join(' ');
+        const joinedNewline = q.passage.paragraphs.join('\n');
+        if (!joinedSpace.includes(q.passage.highlightSentence)) {
+          addError(scope, 'passage.highlightSentence is not a verbatim substring of passage paragraphs (space-joined)');
+        }
+        if (isArsenalQ && !joinedNewline.includes(q.passage.highlightSentence)) {
+          addError(scope, 'arsenal passage.highlightSentence is not a verbatim substring of passage paragraphs (newline-joined)');
+        }
+      } else if (isArsenalQ) {
+        addError(scope, 'arsenal reading question missing required passage.highlightSentence');
+      }
+      auditMixedText(`${scope}.passage.title`, q.passage.title, { forbidBackticks: isArsenalQ });
+      (q.passage.paragraphs || []).forEach((p, idx) =>
+        auditMixedText(`${scope}.passage.p[${idx}]`, p, { forbidBackticks: isArsenalQ })
+      );
+    }
+
+    // multiSolution audit (required on all 45 Math II arsenal mother questions)
+    if (q.multiSolution) {
+      multiSolutionChecked += 1;
+      for (const field of ['fastTrick', 'standardMethod', 'examTrap']) {
+        const val = q.multiSolution[field];
+        if (typeof val !== 'string' || !val.trim()) {
+          addError(scope, `multiSolution.${field} must be a non-empty string`);
+        } else {
+          auditMixedText(`${scope}.multiSolution.${field}`, val, { forbidBackticks: isArsenalQ });
         }
       }
-      auditMixedText(`${scope}.passage.title`, q.passage.title);
-      (q.passage.paragraphs || []).forEach((p, idx) => auditMixedText(`${scope}.passage.p[${idx}]`, p));
     }
 
     // KaTeX + zero raw `**` checks across all user-visible question fields
-    auditMixedText(`${scope}.prompt`, q.prompt);
-    auditMixedText(`${scope}.explanation`, q.explanation);
+    auditMixedText(`${scope}.prompt`, q.prompt, { forbidBackticks: isArsenalQ });
+    auditMixedText(`${scope}.explanation`, q.explanation, { forbidBackticks: isArsenalQ });
     if (typeof q.correctAnswer === 'string') {
-      auditMixedText(`${scope}.correctAnswer`, q.correctAnswer);
+      auditMixedText(`${scope}.correctAnswer`, q.correctAnswer, { forbidBackticks: isArsenalQ });
     }
-    (q.options || []).forEach((opt, idx) => auditMixedText(`${scope}.options[${idx}]`, opt));
-    (q.gradingRubric || []).forEach((rub, idx) => auditMixedText(`${scope}.gradingRubric[${idx}]`, rub));
+    (q.options || []).forEach((opt, idx) =>
+      auditMixedText(`${scope}.options[${idx}]`, opt, { forbidBackticks: isArsenalQ })
+    );
+    (q.gradingRubric || []).forEach((rub, idx) =>
+      auditMixedText(`${scope}.gradingRubric[${idx}]`, rub, { forbidBackticks: isArsenalQ })
+    );
   }
 
-  // 3. Audit all 38 KnowledgeNodes, 56 Formulas, and all raw .latex flashcards
+  // 3. Audit all 38 KnowledgeNodes, 56 Formulas, and all 269 base flashcards
   for (const n of nodes) {
     auditMixedText(`NODE:${n.id}.title`, n.title);
     auditMixedText(`NODE:${n.id}.summary`, n.summary);
@@ -421,13 +486,13 @@ async function main() {
     auditRawLatex(`FORMULA:${f.id}.latex`, f.latex);
   }
 
-  const allFlashcards = [
+  const baseFlashcards = [
     ...m2.MATH2_FORMULA_FLASHCARDS,
     ...e1.ENG1_VOCAB_FLASHCARDS,
     ...bp.BIO_TERM_FLASHCARDS,
   ];
   let rawLatexChecked = m2.MATH2_FORMULAS.length;
-  for (const fc of allFlashcards) {
+  for (const fc of baseFlashcards) {
     auditMixedText(`FLASHCARD:${fc.id}.front`, fc.front);
     auditMixedText(`FLASHCARD:${fc.id}.back`, fc.back);
     if (fc.latex !== undefined) {
@@ -436,20 +501,264 @@ async function main() {
     }
   }
 
-  // 4. Coverage & Question-Type Balance Report
+  // -------------------------------------------------------------------------
+  // 4. Audit All 5 Official Super Content Arsenal Packs (v3.1.0)
+  // -------------------------------------------------------------------------
+
+  // 4A. Arsenal Pack 1: Eng1 1,200 Unique Vocab Words across 30 Lists
+  const eng1Vocab = typeof arsVocab.getEng1Vocab1200 === 'function' ? arsVocab.getEng1Vocab1200() : [];
+  if (arsVocab.ENG1_VOCAB_LIST_COUNT !== 30) {
+    addError('ARSENAL:VOCAB', `Expected ENG1_VOCAB_LIST_COUNT=30, got ${arsVocab.ENG1_VOCAB_LIST_COUNT}`);
+  }
+  if (arsVocab.ENG1_VOCAB_TOTAL !== 1200 || eng1Vocab.length !== 1200) {
+    addError(
+      'ARSENAL:VOCAB',
+      `Expected 1,200 vocab entries (ENG1_VOCAB_TOTAL=${arsVocab.ENG1_VOCAB_TOTAL}, actual=${eng1Vocab.length})`
+    );
+  }
+  const vocabWordSet = new Set();
+  const vocabIdSet = new Set();
+  const listCounts = new Map();
+  const validTiers = new Set(['核心高频', '进阶高频', '冲刺拔高']);
+  let vocabSecondaryCount = 0;
+
+  for (const entry of eng1Vocab) {
+    const scope = `ARSENAL:VOCAB:${entry.id || entry.word || '?'}`;
+    if (!entry.id || vocabIdSet.has(entry.id)) {
+      addError(scope, `Missing or duplicate vocab id "${entry.id}"`);
+    } else {
+      vocabIdSet.add(entry.id);
+    }
+    const lowerWord = String(entry.word || '').trim().toLowerCase();
+    if (!lowerWord || !/^[a-z][a-z\-']*$/.test(lowerWord)) {
+      addError(scope, `Invalid English vocab word "${entry.word}"`);
+    } else if (vocabWordSet.has(lowerWord)) {
+      addError(scope, `Duplicate vocab word "${lowerWord}"`);
+    } else {
+      vocabWordSet.add(lowerWord);
+    }
+    if (!Number.isInteger(entry.listNumber) || entry.listNumber < 1 || entry.listNumber > 30) {
+      addError(scope, `Invalid listNumber ${entry.listNumber}`);
+    } else {
+      listCounts.set(entry.listNumber, (listCounts.get(entry.listNumber) || 0) + 1);
+    }
+    if (!validTiers.has(entry.frequencyTier)) {
+      addError(scope, `Invalid frequencyTier "${entry.frequencyTier}"`);
+    }
+    const phonetic = String(entry.phonetic || '').trim();
+    if (!/^\/[^/\n]+\/$/.test(phonetic)) {
+      addError(scope, `Invalid IPA phonetic "${phonetic}" (expected /.../)`);
+    }
+    if (!entry.meaning || !String(entry.meaning).trim()) {
+      addError(scope, 'Empty meaning');
+    }
+    if (!entry.rootHint || !String(entry.rootHint).trim()) {
+      addError(scope, 'Empty rootHint');
+    }
+    if (!entry.example || !String(entry.example).trim() || String(entry.example).trim().length < 15) {
+      addError(scope, 'Empty or too-short example sentence');
+    }
+    if (entry.secondaryMeaning && String(entry.secondaryMeaning).trim()) {
+      vocabSecondaryCount += 1;
+    }
+    for (const fld of ['meaning', 'secondaryMeaning', 'rootHint', 'example']) {
+      if (entry[fld]) {
+        auditMixedText(`${scope}.${fld}`, entry[fld], { forbidBackticks: true });
+      }
+    }
+  }
+  for (let listNum = 1; listNum <= 30; listNum += 1) {
+    const cnt = listCounts.get(listNum) || 0;
+    if (cnt !== 40) {
+      addError('ARSENAL:VOCAB', `List ${listNum} expected 40 words, got ${cnt}`);
+    }
+  }
+  if (typeof arsVocab.getEng1VocabByLists === 'function') {
+    const sampleSubset = arsVocab.getEng1VocabByLists([1, 15, 30]);
+    if (sampleSubset.length !== 120) {
+      addError('ARSENAL:VOCAB', `getEng1VocabByLists([1,15,30]) expected 120 words, got ${sampleSubset.length}`);
+    }
+  } else {
+    addError('ARSENAL:VOCAB', 'Missing getEng1VocabByLists helper export');
+  }
+
+  // 4B. Arsenal Pack 2: 20 Total Eng1 Reading Passages (6 base + 14 arsenal)
+  const baseReadingTitles = new Set(
+    e1.ENG1_QUESTIONS.filter((q) => q.passage?.title).map((q) => q.passage.title.trim())
+  );
+  const arsenalReadingTitles = new Set(
+    arsenalReadingQuestions.filter((q) => q.passage?.title).map((q) => q.passage.title.trim())
+  );
+  const totalEng1Passages = new Set([...baseReadingTitles, ...arsenalReadingTitles]).size;
+
+  if (baseReadingTitles.size !== 6) {
+    addError('ARSENAL:READINGS', `Expected 6 base Eng1 reading passages, found ${baseReadingTitles.size}`);
+  }
+  if (arsRead.ENG1_ARSENAL_PASSAGES_COUNT !== 14 || arsenalReadingTitles.size !== 14) {
+    addError(
+      'ARSENAL:READINGS',
+      `Expected 14 arsenal Eng1 reading passages (const=${arsRead.ENG1_ARSENAL_PASSAGES_COUNT}, uniqueTitles=${arsenalReadingTitles.size})`
+    );
+  }
+  if (totalEng1Passages !== 20) {
+    addError('ARSENAL:READINGS', `Expected 20 distinct Eng1 reading passages total, found ${totalEng1Passages}`);
+  }
+  if (arsenalReadingQuestions.length !== 60) {
+    addError('ARSENAL:READINGS', `Expected 60 arsenal Eng1 reading questions, found ${arsenalReadingQuestions.length}`);
+  }
+  for (const q of arsenalReadingQuestions) {
+    if (!q.passage || !Array.isArray(q.passage.paragraphs) || q.passage.paragraphs.length !== 4) {
+      addError(`ARSENAL:READINGS:${q.id}`, `Expected 4 paragraphs per arsenal passage (got ${q.passage?.paragraphs?.length ?? 0})`);
+    }
+  }
+
+  // 4C. Arsenal Pack 3: 125 Total Math II Questions (80 base+sup + 45 arsenal mother with multiSolution)
+  const baseMath2Count = basePlusSupQuestions.filter((q) => q.courseId === 'course-math2').length;
+  const totalMath2Count = baseMath2Count + arsenalMathQuestions.length;
+  if (baseMath2Count !== 80) {
+    addError('ARSENAL:MATH2', `Expected 80 base+sup Math II questions, found ${baseMath2Count}`);
+  }
+  if (arsenalMathQuestions.length !== 45) {
+    addError('ARSENAL:MATH2', `Expected 45 arsenal Math II mother questions, found ${arsenalMathQuestions.length}`);
+  }
+  if (totalMath2Count !== 125) {
+    addError('ARSENAL:MATH2', `Expected 125 total Math II questions, found ${totalMath2Count}`);
+  }
+  const coveredMathNodes = new Set();
+  for (const q of arsenalMathQuestions) {
+    coveredMathNodes.add(q.nodeId);
+    if (!q.multiSolution) {
+      addError(`ARSENAL:MATH2:${q.id}`, 'Missing required multiSolution { fastTrick, standardMethod, examTrap }');
+    }
+  }
+  for (const n of m2.MATH2_NODES) {
+    if (!coveredMathNodes.has(n.id)) {
+      addError('ARSENAL:MATH2', `Math II arsenal mother questions missing coverage for node ${n.id}`);
+    }
+  }
+
+  // 4D. Arsenal Pack 4: 500 Unique NJU Bio Flashcards (0 dupes vs base or self, KaTeX Rules A & B)
+  const arsenalBioCards = arsBioCards.NJU_BIO_ARSENAL_500_CARDS || [];
+  if (arsenalBioCards.length !== 500) {
+    addError('ARSENAL:BIO500', `Expected 500 NJU Bio arsenal flashcards, found ${arsenalBioCards.length}`);
+  }
+  const baseBioFronts = new Map(
+    bp.BIO_TERM_FLASHCARDS.map((fc) => [normalizeStem(fc.front), fc.id])
+  );
+  const arsenalBioIds = new Set();
+  const arsenalBioFronts = new Map();
+  let arsenalBioLatexCount = 0;
+
+  for (const fc of arsenalBioCards) {
+    const scope = `ARSENAL:BIO500:${fc.id || '?'}`;
+    if (!fc.id || arsenalBioIds.has(fc.id)) {
+      addError(scope, `Missing or duplicate bio flashcard id "${fc.id}"`);
+    } else {
+      arsenalBioIds.add(fc.id);
+    }
+    if (fc.deck !== 'bio_term' || fc.courseId !== 'course-nju-bio') {
+      addError(scope, `Expected deck="bio_term" & courseId="course-nju-bio" (got ${fc.deck}/${fc.courseId})`);
+    }
+    const normFront = normalizeStem(fc.front);
+    if (!normFront) {
+      addError(scope, 'Empty flashcard front');
+    } else if (baseBioFronts.has(normFront)) {
+      addError(scope, `Duplicate front vs base bioPoliticsBank (${baseBioFronts.get(normFront)}): ${fc.front}`);
+    } else if (arsenalBioFronts.has(normFront)) {
+      addError(scope, `Duplicate front inside njuBio500Cards (${arsenalBioFronts.get(normFront)}): ${fc.front}`);
+    } else {
+      arsenalBioFronts.set(normFront, fc.id);
+    }
+
+    auditMixedText(`${scope}.front`, fc.front, { forbidBackticks: true });
+    if (fc.pos) auditMixedText(`${scope}.pos`, fc.pos, { forbidBackticks: true });
+    auditMixedText(`${scope}.back`, fc.back, { forbidBackticks: true });
+    if (fc.secondaryMeaning) auditMixedText(`${scope}.secondaryMeaning`, fc.secondaryMeaning, { forbidBackticks: true });
+    if (fc.mnemonic) auditMixedText(`${scope}.mnemonic`, fc.mnemonic, { forbidBackticks: true });
+    if (fc.example) auditMixedText(`${scope}.example`, fc.example, { forbidBackticks: true });
+    if (fc.exampleZh) auditMixedText(`${scope}.exampleZh`, fc.exampleZh, { forbidBackticks: true });
+    if (fc.latex !== undefined) {
+      rawLatexChecked += 1;
+      arsenalBioLatexCount += 1;
+      auditRawLatex(`${scope}.latex`, fc.latex);
+    }
+  }
+
+  // 4E. Arsenal Pack 5: 20 NJU Bio Experimental Design Cases (6 base + 14 arsenal)
+  const baseBioExp = bioPath.EXPERIMENTAL_DESIGN_SCENARIOS || [];
+  const arsenalBioExp = arsBioExp.NJU_BIO_ARSENAL_EXP_14 || [];
+  const allBioExp = [...baseBioExp, ...arsenalBioExp];
+
+  if (baseBioExp.length !== 6) {
+    addError('ARSENAL:BIOEXP', `Expected 6 base experimental design cases, found ${baseBioExp.length}`);
+  }
+  if (arsenalBioExp.length !== 14) {
+    addError('ARSENAL:BIOEXP', `Expected 14 arsenal experimental design cases, found ${arsenalBioExp.length}`);
+  }
+  if (allBioExp.length !== 20) {
+    addError('ARSENAL:BIOEXP', `Expected 20 total experimental design cases, found ${allBioExp.length}`);
+  }
+  const expIdSet = new Set();
+  const expTitleSet = new Set();
+  const validExpCategories = new Set(['molecular', 'biochemistry', 'cell_biology']);
+  const validExpDiffs = new Set(['进阶', '压轴']);
+
+  for (const sc of allBioExp) {
+    const scope = `EXP:${sc.id || '?'}`;
+    const isArsenalExp = String(sc.id || '').startsWith('exp-ars-');
+    if (!sc.id || expIdSet.has(sc.id)) {
+      addError(scope, `Missing or duplicate experimental scenario id "${sc.id}"`);
+    } else {
+      expIdSet.add(sc.id);
+    }
+    const normTitle = normalizeStem(sc.title);
+    if (!normTitle || expTitleSet.has(normTitle)) {
+      addError(scope, `Missing or duplicate experimental scenario title "${sc.title}"`);
+    } else {
+      expTitleSet.add(normTitle);
+    }
+    if (!validExpCategories.has(sc.category)) {
+      addError(scope, `Invalid category "${sc.category}"`);
+    }
+    if (!validExpDiffs.has(sc.difficulty)) {
+      addError(scope, `Invalid difficulty "${sc.difficulty}"`);
+    }
+    if (!Array.isArray(sc.recommendedTechniques) || sc.recommendedTechniques.length < 3) {
+      addError(scope, 'Expected >= 3 recommendedTechniques');
+    }
+    if (!Array.isArray(sc.scoringKeywords) || sc.scoringKeywords.length < 6) {
+      addError(scope, 'Expected >= 6 scoringKeywords');
+    }
+    const ma = sc.modelAnswer || {};
+    for (const stepKey of ['hypothesis', 'controls', 'techniques', 'expectedResults', 'troubleshooting']) {
+      if (typeof ma[stepKey] !== 'string' || !ma[stepKey].trim()) {
+        addError(scope, `Missing modelAnswer.${stepKey}`);
+      } else {
+        auditMixedText(`${scope}.modelAnswer.${stepKey}`, ma[stepKey], { forbidBackticks: isArsenalExp });
+      }
+    }
+    auditMixedText(`${scope}.title`, sc.title, { forbidBackticks: isArsenalExp });
+    auditMixedText(`${scope}.background`, sc.background, { forbidBackticks: isArsenalExp });
+    auditMixedText(`${scope}.taskPrompt`, sc.taskPrompt, { forbidBackticks: isArsenalExp });
+  }
+
+  // 5. Coverage & Question-Type Balance Report
   console.log('======================================================================');
-  console.log('青禾学律 · QingHe StudyOS Question Bank Integrity Audit Report');
+  console.log('青禾学律 · QingHe StudyOS Question Bank & Arsenal Audit Report (v3.1.0)');
   console.log('======================================================================');
   console.log(
-    `Total Questions: ${allQuestions.length} (Base: ${baseQuestions.length} + Supplement: ${supplementQuestions.length})`
+    `Base + Supplement Questions: ${basePlusSupQuestions.length} (Base: ${baseQuestions.length} + Supplement: ${supplementQuestions.length})`
+  );
+  console.log(
+    `Total Audited Questions (Base + Sup + Arsenal): ${allCombinedQuestions.length} (+${arsenalReadingQuestions.length} Eng1 Reading + ${arsenalMathQuestions.length} Math II Mother)`
   );
   console.log(
     `Courses: ${courses.length} | Nodes: ${nodes.length} | Raw .latex Checked: ${rawLatexChecked} | Total KaTeX Expressions Rendered: ${katexExpressionsChecked}`
   );
 
-  console.log('\n--- Per-Course Summary ---');
+  console.log('\n--- Per-Course Base+Sup Summary ---');
   for (const c of courses) {
-    const cqs = allQuestions.filter((q) => q.courseId === c.id);
+    const cqs = basePlusSupQuestions.filter((q) => q.courseId === c.id);
     const counts = { single: 0, multi: 0, short_answer: 0, feynman: 0 };
     for (const q of cqs) counts[q.type] = (counts[q.type] || 0) + 1;
     const supCount = supplementQuestions.filter((q) => q.courseId === c.id).length;
@@ -458,29 +767,51 @@ async function main() {
     );
   }
 
-  console.log('\n--- Per-Node Coverage Matrix (All 38 Nodes) ---');
+  console.log('\n--- Per-Node Base Coverage Matrix (All 38 Nodes) ---');
   for (const n of nodes) {
-    const nqs = allQuestions.filter((q) => q.nodeId === n.id);
+    const nqs = basePlusSupQuestions.filter((q) => q.nodeId === n.id);
     const bCount = baseQuestions.filter((q) => q.nodeId === n.id).length;
     const sCount = supplementQuestions.filter((q) => q.nodeId === n.id).length;
     const counts = { single: 0, multi: 0, short_answer: 0, feynman: 0 };
     for (const q of nqs) counts[q.type] = (counts[q.type] || 0) + 1;
     if (nqs.length < 4) {
-      addError(`COVERAGE:${n.id}`, `Node "${n.title}" has fewer than 4 questions (${nqs.length})`);
+      addError(`COVERAGE:${n.id}`, `Node "${n.title}" has fewer than 4 base questions (${nqs.length})`);
     }
     console.log(
       `  ${n.id.padEnd(11)} total=${String(nqs.length).padStart(2)} (${bCount}+${sCount}) | S:${counts.single} M:${counts.multi} A:${counts.short_answer} F:${counts.feynman} | ${n.title}`
     );
   }
 
+  console.log('\n--- Official Super Content Arsenal (5 Lazy Packs) Summary ---');
+  console.log(
+    `  1. eng1_vocab_1200   : ${eng1Vocab.length} unique words across ${listCounts.size} lists (40/list, ${vocabSecondaryCount} with secondaryMeaning)`
+  );
+  console.log(
+    `  2. eng1_readings_20  : ${totalEng1Passages} passages (${baseReadingTitles.size} base + ${arsenalReadingTitles.size} arsenal), ${arsenalReadingQuestions.length} new Qs, ${readingHighlightChecked} verbatim highlightSentence matches`
+  );
+  console.log(
+    `  3. math2_mother_120  : ${totalMath2Count} Math II Qs (${baseMath2Count} base+sup + ${arsenalMathQuestions.length} arsenal across ${coveredMathNodes.size}/12 nodes, ${multiSolutionChecked} multiSolution audited)`
+  );
+  console.log(
+    `  4. nju_bio_500_cards : ${arsenalBioCards.length} unique NJU Bio flashcards (0 dupes vs ${bp.BIO_TERM_FLASHCARDS.length} base, ${arsenalBioLatexCount} raw .latex formulas)`
+  );
+  console.log(
+    `  5. nju_bio_exp_20    : ${allBioExp.length} NJU Bio experimental design cases (${baseBioExp.length} base + ${arsenalBioExp.length} arsenal)`
+  );
+
   console.log('\n======================================================================');
   if (errors.length === 0) {
-    console.log(`AUDIT PASSED: 0 errors across all ${allQuestions.length} questions, ${nodes.length} nodes, and ${katexExpressionsChecked} KaTeX expressions!`);
+    console.log(
+      `AUDIT PASSED: 0 errors across ${allCombinedQuestions.length} questions, ${eng1Vocab.length} vocab words, ${arsenalBioCards.length} arsenal bio cards, ${allBioExp.length} bio exp cases, ${nodes.length} nodes, and ${katexExpressionsChecked} KaTeX expressions!`
+    );
     process.exit(0);
   } else {
     console.error(`AUDIT FAILED: ${errors.length} error(s) detected:`);
-    for (const err of errors) {
+    for (const err of errors.slice(0, 60)) {
       console.error(`  - ${err}`);
+    }
+    if (errors.length > 60) {
+      console.error(`  ... and ${errors.length - 60} more error(s).`);
     }
     process.exit(1);
   }

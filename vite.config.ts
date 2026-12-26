@@ -28,8 +28,24 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/three/') || id.includes('node_modules\\three\\')) {
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/node_modules/three/')) {
             return 'vendor-three';
+          }
+          if (normalized.includes('/src/data/arsenal/eng1Vocab1200')) {
+            return 'arsenal-eng1-vocab';
+          }
+          if (normalized.includes('/src/data/arsenal/eng1Readings14')) {
+            return 'arsenal-eng1-readings';
+          }
+          if (normalized.includes('/src/data/arsenal/math2Mother40')) {
+            return 'arsenal-math2-mother';
+          }
+          if (normalized.includes('/src/data/arsenal/njuBio500Cards')) {
+            return 'arsenal-nju-bio-cards';
+          }
+          if (normalized.includes('/src/data/arsenal/njuBioExp20')) {
+            return 'arsenal-nju-bio-exp';
           }
           return undefined;
         },

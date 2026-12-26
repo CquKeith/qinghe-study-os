@@ -27,7 +27,10 @@ import {
   restoreHostsFileSync,
 } from './monitor';
 import { LanSnapBridgeManager } from './lanSnapBridge';
+import { BrowserBridgeManager } from './browserBridge';
 import type {
+  BrowserBridgeFocusState,
+  BrowserNoteCapturePayload,
   CloudSyncHttpRequest,
   CloudSyncHttpResponse,
   DesktopNotificationPayload,
@@ -118,6 +121,16 @@ const lanSnapBridge = new LanSnapBridgeManager({
     sendToMain('lan-snap:photo-received', payload);
   },
 });
+
+const browserBridge = new BrowserBridgeManager({
+  onNoteCaptured: (payload: BrowserNoteCapturePayload) => {
+    sendToMain('browser-bridge:note-captured', payload);
+  },
+});
+
+function getBrowserBridgeTokenFilePath(): string {
+  return path.join(app.getPath('userData'), 'browser-bridge-token.json');
+}
 
 function getPreloadPath(): string {
   return path.join(__dirname, 'preload.cjs');
@@ -2934,6 +2947,28 @@ function registerIpcHandlers(): void {
         : undefined;
     return lanSnapBridge.stopSession(safeSessionId);
   });
+
+  ipcMain.handle('browser-bridge:status', async () => {
+    const status = browserBridge.getStatus();
+    if (!status.running) {
+      return browserBridge.start({
+        tokenFilePath: getBrowserBridgeTokenFilePath(),
+        appVersion: app.getVersion() || '3.1.0',
+      });
+    }
+    return status;
+  });
+
+  ipcMain.handle('browser-bridge:regenerate-token', async () => {
+    return browserBridge.regenerateToken();
+  });
+
+  ipcMain.handle(
+    'browser-bridge:sync-focus',
+    (_event, payload: BrowserBridgeFocusState) => {
+      return browserBridge.syncFocusState(payload);
+    }
+  );
 }
 
 function registerPowerMonitorEvents(): void {
@@ -3005,6 +3040,12 @@ if (!gotSingleInstanceLock) {
 
     registerIpcHandlers();
     registerPowerMonitorEvents();
+    void browserBridge
+      .start({
+        tokenFilePath: getBrowserBridgeTokenFilePath(),
+        appVersion: app.getVersion() || '3.1.0',
+      })
+      .catch(() => undefined);
     setupTray();
     registerEmergencyShortcuts();
     mainWindow = createMainWindow();
@@ -3029,6 +3070,7 @@ if (!gotSingleInstanceLock) {
     destroyExamLockCurtains();
     monitorEngine.stop();
     lanSnapBridge.stopSync();
+    browserBridge.stopSync();
     restoreHostsFileSync();
     void restoreHostsFile().catch(() => undefined);
   });
@@ -3039,6 +3081,7 @@ if (!gotSingleInstanceLock) {
     destroyExamLockCurtains();
     monitorEngine.stop();
     lanSnapBridge.stopSync();
+    browserBridge.stopSync();
     restoreHostsFileSync();
   });
 
@@ -3055,6 +3098,7 @@ if (!gotSingleInstanceLock) {
     destroyExamLockCurtains();
     monitorEngine.stop();
     lanSnapBridge.stopSync();
+    browserBridge.stopSync();
     restoreHostsFileSync();
     app.quit();
   };

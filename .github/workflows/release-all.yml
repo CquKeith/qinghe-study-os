@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Optional release tag (e.g. v2.6.0). Leave empty to derive from package.json.'
+        description: 'Optional release tag (e.g. v3.1.0). Leave empty to derive from package.json.'
         required: false
         default: ''
         type: string
@@ -126,6 +126,16 @@ jobs:
           pattern: qinghe-release-*
           path: release-artifacts
           merge-multiple: true
+
+      - name: Package Chrome / Edge companion extension zip
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          EXT_ZIP="release-artifacts/QingHe-StudyOS-browser-extension-${TAG}.zip"
+          mkdir -p release-artifacts
+          rm -f "${EXT_ZIP}"
+          zip -rq "${EXT_ZIP}" browser-extension -x "*.DS_Store" "*__MACOSX*"
+          ls -lh "${EXT_ZIP}"
 
       - name: Generate SHA-256 checksums
         shell: bash

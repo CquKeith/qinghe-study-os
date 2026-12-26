@@ -19,9 +19,12 @@ import {
   FolderSimple,
   Keyboard,
   LockKey,
+  MagnifyingGlass,
   MonitorPlay,
+  Package,
   Plant,
   Printer,
+  PuzzlePiece,
   ShieldCheck,
   Sparkle,
   UploadSimple,
@@ -397,6 +400,18 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         settingsAnchor: '#supervision-settings',
       },
       {
+        id: 'v31-browser-companion',
+        category: 'discipline',
+        categoryLabel: '防摸鱼与救命',
+        title: 'Chrome / Edge 网课伴侣插件',
+        description:
+          '配套浏览器扩展仅连本机 127.0.0.1 回环口与随机配对 Token，30 秒加载解压包即用。看 B 站或网课时点一下就把当前视频画面和时间戳链接存进对应知识点笔记；专注期免管理员权限、不改 hosts 也能自动拦截娱乐标签页。',
+        icon: PuzzlePiece,
+        shortcuts: [{ label: '127.0.0.1 本地配对 · 网课时间戳截图入笔记' }],
+        route: 'settings',
+        settingsAnchor: '#browser-extension-settings',
+      },
+      {
         id: 'ai-autoprobe-feynman',
         category: 'ai_vault',
         categoryLabel: 'AI 与本地资料',
@@ -439,6 +454,31 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
           '在「课程与资料库 → 3D 空间与分子实验室」，拖动滑块直观理解马鞍面极值、极坐标二重积分微元与圆盘/柱壳旋转体；切到生物解剖台还能 360° 爆炸拆解 DNA 双螺旋、ATP 合酶与线粒体呼吸链，考点热点一键存入 FSRS 闪卡。',
         icon: Cube,
         shortcuts: [{ label: '按需懒加载 · 爆炸图拆解 · 知识树内嵌机理微动画' }],
+        route: 'curriculum',
+      },
+      {
+        id: 'v31-arsenal-packs',
+        category: 'ai_vault',
+        categoryLabel: 'AI 与本地资料',
+        title: '超级内容军火库按需装入（5 套官方扩展包）',
+        description:
+          '英语一 1,200 词（支持 List 1–30 勾选分批装入）、英语一 20 篇外刊精读、数学二 125 道一题多解母题、南大生物 500 张深度闪卡与 20 套实验设计全案均采用独立懒加载包。在课程资料库或闪卡页点开军火库，按进度一键装入且自动去重。',
+        icon: Package,
+        shortcuts: [{ label: 'List 1–30 按需勾选 · 懒加载不拖慢启动' }],
+        route: 'curriculum',
+      },
+      {
+        id: 'v31-local-rag',
+        category: 'ai_vault',
+        categoryLabel: 'AI 与本地资料',
+        title: '纯离线本地讲义 RAG 检索与引用溯源',
+        description:
+          '在「本地文件夹」一键对挂载讲义与知识点笔记建立纯本地 BM25 索引，全程零联网上传。按快捷键全局搜索即可秒定位带页码的讲义原文切片；打开费曼 AI 老师时自动联动 Top-3 本地讲义上下文，并在回答下方给出清晰出处标签。',
+        icon: MagnifyingGlass,
+        shortcuts: [
+          { keyText: searchHotkey, label: '秒搜本地讲义 RAG 切片' },
+          { label: '费曼 AI 引用溯源' },
+        ],
         route: 'curriculum',
       },
       {

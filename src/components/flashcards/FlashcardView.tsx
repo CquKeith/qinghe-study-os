@@ -18,6 +18,7 @@ import {
   Lightbulb,
   Lightning,
   MagnifyingGlass,
+  Package,
   Pause,
   PencilSimple,
   Play,
@@ -49,6 +50,7 @@ import type {
   FSRSRating,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { ArsenalManagerModal } from '../curriculum/ArsenalManagerModal';
 import { VocabImportModal } from './VocabImportModal';
 
 export interface FlashcardViewProps {
@@ -506,6 +508,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     focusStudioOpen,
     downloadModalOpen,
     examLock,
+    installedArsenalPacks,
     pushToast,
   } = useStudyStore();
 
@@ -545,9 +548,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
   const [explorerFilter, setExplorerFilter] = useState<ExplorerFilter>('all');
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_LIMIT);
 
-  // Custom flashcard creation & Anki/Vocab import modal state
+  // Custom flashcard creation, Arsenal & Anki/Vocab import modal state
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [arsenalModalOpen, setArsenalModalOpen] = useState(false);
   const [formState, setFormState] = useState<CustomCardFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -1319,7 +1323,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       currentCard &&
       !spellingResult &&
       !createModalOpen &&
-      !importModalOpen
+      !importModalOpen &&
+      !arsenalModalOpen
     ) {
       const id = window.setTimeout(() => {
         spellingInputRef.current?.focus();
@@ -1327,7 +1332,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       return () => window.clearTimeout(id);
     }
     return undefined;
-  }, [createModalOpen, currentCard, importModalOpen, spellingResult, studyMode]);
+  }, [arsenalModalOpen, createModalOpen, currentCard, importModalOpen, spellingResult, studyMode]);
 
   // Optional auto-pronounce on card change in Spelling Dictation mode
   useEffect(() => {
@@ -1337,7 +1342,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       !currentCard ||
       !speechSupported ||
       createModalOpen ||
-      importModalOpen
+      importModalOpen ||
+      arsenalModalOpen
     ) {
       return;
     }
@@ -1438,10 +1444,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (createModalOpen || importModalOpen) {
+      if (createModalOpen || importModalOpen || arsenalModalOpen) {
         if (event.key === 'Escape') {
           setCreateModalOpen(false);
           setImportModalOpen(false);
+          setArsenalModalOpen(false);
         }
         return;
       }
@@ -1535,6 +1542,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    arsenalModalOpen,
     commandPaletteOpen,
     createModalOpen,
     currentCard,
@@ -1803,6 +1811,20 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                 </div>
               </div>
             </div>
+
+            {/* Official Super Content Arsenal Trigger */}
+            <button
+              type="button"
+              data-testid="flashcards-open-arsenal-btn"
+              onClick={() => setArsenalModalOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-3.5 py-2.5 text-xs font-semibold text-[var(--qh-accent-ink)] shadow-xs transition hover:border-[var(--qh-accent)] hover:bg-[var(--qh-accent-tint)] active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
+            >
+              <Package size={15} weight="duotone" />
+              <span>官方超级军火库</span>
+              <span className="font-mono-num rounded-full bg-[var(--qh-accent-tint)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-accent-ink)]">
+                {installedArsenalPacks.length}/5
+              </span>
+            </button>
 
             {/* Import Anki / Vocab Deck Button */}
             <button
@@ -3993,6 +4015,29 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         initialDeck={activeDeck}
         onClose={() => setImportModalOpen(false)}
         onImported={handleAfterVocabImport}
+      />
+
+      {/* =====================================================================
+          5. Official Super Content Arsenal Lazy-Load Modal
+         ===================================================================== */}
+      <ArsenalManagerModal
+        open={arsenalModalOpen}
+        initialHighlightPack={
+          activeDeck === 'bio_term' ? 'nju_bio_500_cards' : 'eng1_vocab_1200'
+        }
+        onClose={() => setArsenalModalOpen(false)}
+        onInstalled={(res) => {
+          if (res.addedFlashcards > 0) {
+            const targetDeck: FlashcardDeckKind =
+              res.packId === 'nju_bio_500_cards' ? 'bio_term' : 'english_vocab';
+            pendingImportSyncDeckRef.current = targetDeck;
+            if (targetDeck !== activeDeck) {
+              initializedDeckRef.current = null;
+              setActiveDeck(targetDeck);
+            }
+            flashFeedback(res.message);
+          }
+        }}
       />
     </div>
   );

@@ -59,6 +59,7 @@ import {
   Plus,
   Power,
   Printer,
+  PuzzlePiece,
   RocketLaunch,
   ShieldCheck,
   ShieldWarning,
@@ -164,7 +165,7 @@ const SETTINGS_TABS: Array<{
   {
     id: 'vault_sync',
     label: '资料与云同步',
-    subtitle: '本地目录 · WebDAV · Gist',
+    subtitle: '本地目录 · 浏览器插件 · 云同步',
     icon: CloudCheck,
   },
   {
@@ -183,6 +184,7 @@ const SECTION_TO_TAB: Record<string, SettingsTabId> = {
   'webhook-settings': 'supervision',
   'ai-engine-settings': 'ai',
   'vault-settings': 'vault_sync',
+  'browser-extension-settings': 'vault_sync',
   'cloud-sync-settings': 'vault_sync',
   'profile-backup-settings': 'profile_version',
   'rolling-backups-settings': 'profile_version',
@@ -621,6 +623,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     importStateJson,
     listRollingBackups,
     restoreRollingBackup,
+    browserBridgeStatus,
+    refreshBrowserBridgeStatus,
+    regenerateBrowserBridgeToken,
     profileMode,
     hasPreSwitchBackup,
     hasRealStudyProgress,
@@ -686,6 +691,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showGithubToken, setShowGithubToken] = useState(false);
   const [confirmCloudPull, setConfirmCloudPull] = useState(false);
   const [copiedGistId, setCopiedGistId] = useState(false);
+  const [showBridgeToken, setShowBridgeToken] = useState(false);
+  const [copiedBridgeToken, setCopiedBridgeToken] = useState(false);
+  const [copiedBridgeUrl, setCopiedBridgeUrl] = useState(false);
+  const [isRefreshingBridge, setIsRefreshingBridge] = useState(false);
+  const [isRegeneratingToken, setIsRegeneratingToken] = useState(false);
   const [sendingRescueNotify, setSendingRescueNotify] = useState(false);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseUpdateInfo | null>(() =>
     getCachedReleaseUpdate()
@@ -889,6 +899,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const dailyContractSectionPulse =
     pulsingSectionId === 'daily-contract-settings';
   const aiSectionPulse = pulsingSectionId === 'ai-engine-settings';
+  const browserExtSectionPulse =
+    pulsingSectionId === 'browser-extension-settings';
   const cloudSectionPulse = pulsingSectionId === 'cloud-sync-settings';
   const profileSectionPulse = pulsingSectionId === 'profile-backup-settings';
   const updateSectionPulse = pulsingSectionId === 'app-update-settings';
@@ -912,6 +924,82 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'vault_sync') {
+      void refreshBrowserBridgeStatus();
+    }
+  }, [activeTab, refreshBrowserBridgeStatus]);
+
+  const maskBridgeToken = (token: string): string => {
+    const clean = (token || '').trim();
+    if (!clean) return '尚未生成（需桌面端运行）';
+    if (clean.length <= 8) return '••••••••';
+    return `${clean.slice(0, 4)}••••••••••••${clean.slice(-4)}`;
+  };
+
+  const handleCopyBridgeValue = async (
+    value: string,
+    kind: 'url' | 'token'
+  ) => {
+    const clean = value.trim();
+    if (!clean) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(clean);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = clean;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      if (kind === 'token') {
+        setCopiedBridgeToken(true);
+        setTimeout(() => setCopiedBridgeToken(false), 1800);
+      } else {
+        setCopiedBridgeUrl(true);
+        setTimeout(() => setCopiedBridgeUrl(false), 1800);
+      }
+      pushToast({
+        kind: 'success',
+        title: kind === 'token' ? '已复制配对 Token' : '已复制本地回环地址',
+        detail:
+          kind === 'token'
+            ? '请粘贴到 Chrome / Edge「青禾网课伴侣」弹窗的配对密钥输入框。'
+            : `已复制 ${clean}，请粘贴到插件弹窗地址栏。`,
+      });
+    } catch {
+      pushToast({
+        kind: 'warning',
+        title: '复制失败',
+        detail: '当前环境未开放剪贴板权限，请展开后手动选中复制。',
+      });
+    }
+  };
+
+  const handleRefreshBridge = async () => {
+    if (isRefreshingBridge) return;
+    setIsRefreshingBridge(true);
+    try {
+      await refreshBrowserBridgeStatus();
+    } finally {
+      setIsRefreshingBridge(false);
+    }
+  };
+
+  const handleRegenerateBridgeToken = async () => {
+    if (isRegeneratingToken) return;
+    setIsRegeneratingToken(true);
+    try {
+      await regenerateBrowserBridgeToken();
+    } finally {
+      setIsRegeneratingToken(false);
+    }
+  };
 
   const handleCheckForUpdates = async () => {
     if (isCheckingUpdate) return;
@@ -4786,6 +4874,273 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         )}
+      </section>
+
+      {/* Section 4.2: Chrome / Edge Browser Extension Companion (127.0.0.1 Loopback Bridge) */}
+      <section
+        id="browser-extension-settings"
+        data-testid="browser-extension-settings"
+        className={`qh-card p-6 space-y-5 transition ${
+          browserExtSectionPulse ? 'border-[#1B7F5C] ring-2 ring-[#1B7F5C]/25' : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <PuzzlePiece
+              size={20}
+              weight="duotone"
+              className="text-[#1B7F5C] shrink-0 mt-0.5"
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[16px] font-semibold text-[#14241E]">
+                  Chrome / Edge 网课伴侣插件（127.0.0.1 本地回环）
+                </h2>
+                <span className="font-mono-num rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-0.5 text-[10.5px] font-semibold text-[#15694B] whitespace-nowrap">
+                  Manifest V3 · 零 Hosts 修改
+                </span>
+              </div>
+              <p className="text-[12.5px] text-[#52665E] mt-0.5 leading-relaxed">
+                仅监听本机回环地址{' '}
+                <code className="font-mono-num text-[11.5px] px-1 py-0.5 rounded bg-[#EFF4F0] text-[#15694B]">
+                  127.0.0.1
+                </code>
+                （绝不暴露公网）：看 B 站 / 公开课一键截取视频帧与时间戳直写知识点笔记，专注期间免管理员权限自动拦截黑名单标签页。
+              </p>
+            </div>
+          </div>
+
+          <span
+            data-testid="browser-bridge-status-badge"
+            className={`font-mono-num inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-1 rounded-full border whitespace-nowrap shrink-0 ${
+              browserBridgeStatus.isDesktopLive && browserBridgeStatus.running
+                ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                : 'bg-[#FEF6E7] text-[#9A5507] border-[#F2D6A2]'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                browserBridgeStatus.isDesktopLive && browserBridgeStatus.running
+                  ? 'bg-[#1B7F5C]'
+                  : 'bg-[#B4690E]'
+              }`}
+            />
+            <span>
+              {browserBridgeStatus.isDesktopLive && browserBridgeStatus.running
+                ? `回环运行中 · 127.0.0.1:${browserBridgeStatus.port}`
+                : isElectron
+                  ? '回环桥待启动'
+                  : 'Web 预览模式 · 桌面版自动启用'}
+            </span>
+          </span>
+        </div>
+
+        {/* 3 Live Status Telemetry Tiles */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-medium text-[#52665E]">
+                本机回环监听地址
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleCopyBridgeValue(
+                    browserBridgeStatus.baseUrl || 'http://127.0.0.1:47821',
+                    'url'
+                  )
+                }
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1B7F5C] hover:underline"
+              >
+                {copiedBridgeUrl ? (
+                  <>
+                    <Check size={12} weight="bold" />
+                    <span>已复制</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={12} />
+                    <span>复制</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="font-mono-num text-[13px] font-semibold text-[#14241E] truncate">
+              {browserBridgeStatus.baseUrl || 'http://127.0.0.1:47821'}
+            </div>
+            <div className="text-[11px] text-[#7C8F87]">
+              仅接受 chrome-extension:// 与 edge-extension:// 来源
+            </div>
+          </div>
+
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-3.5 space-y-1.5">
+            <div className="text-[11.5px] font-medium text-[#52665E]">
+              已捕获网课时间戳笔记
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span
+                data-testid="browser-bridge-captured-count"
+                className="font-mono-num text-[22px] font-bold leading-none text-[#15694B]"
+              >
+                {browserBridgeStatus.capturedNotesCount}
+              </span>
+              <span className="text-[12px] text-[#52665E]">条网课节点摘录</span>
+            </div>
+            <div className="text-[11px] text-[#7C8F87]">
+              自动以 [网课时间点截图 MM:SS](url) 追加到当前知识节点
+            </div>
+          </div>
+
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-3.5 space-y-1.5">
+            <div className="text-[11.5px] font-medium text-[#52665E]">
+              扩展配对连接状态
+            </div>
+            <div className="font-mono-num text-[13px] font-semibold text-[#14241E]">
+              {browserBridgeStatus.isDesktopLive
+                ? browserBridgeStatus.connectedExtensions > 0
+                  ? `已连通 ${browserBridgeStatus.connectedExtensions} 个浏览器扩展`
+                  : '等待插件首次配对握手'
+                : '需在 Win11 / Mac 桌面版运行'}
+            </div>
+            <div className="text-[11px] text-[#7C8F87]">
+              专注计时启停与白名单/黑名单变更将实时同步给插件
+            </div>
+          </div>
+        </div>
+
+        {/* Masked Pairing Token Bar */}
+        <div className="rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#14241E]">
+              <Key size={15} weight="duotone" className="text-[#1B7F5C]" />
+              <span>安全配对密钥（X-QingHe-Token · 32 位随机 Hex）</span>
+            </div>
+            <button
+              type="button"
+              disabled={isRefreshingBridge}
+              onClick={() => void handleRefreshBridge()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-[#DCE5DF] bg-white hover:bg-[#EFF4F0] text-[11.5px] font-medium text-[#52665E] hover:text-[#14241E] transition disabled:opacity-50"
+            >
+              <ArrowsClockwise
+                size={12}
+                className={isRefreshingBridge ? 'animate-spin' : ''}
+              />
+              <span>刷新状态</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex-1 min-w-[220px] flex items-center justify-between gap-2 rounded-[10px] border border-[#DCE5DF] bg-white px-3 py-2">
+              <code
+                data-testid="browser-bridge-token-display"
+                className="font-mono-num text-[12.5px] text-[#14241E] break-all select-all"
+              >
+                {showBridgeToken
+                  ? browserBridgeStatus.token || '桌面端启动后自动生成 32 位安全密钥'
+                  : maskBridgeToken(browserBridgeStatus.token)}
+              </code>
+              {browserBridgeStatus.token && (
+                <button
+                  type="button"
+                  onClick={() => setShowBridgeToken((v) => !v)}
+                  aria-label={showBridgeToken ? '隐藏配对密钥' : '显示完整配对密钥'}
+                  className="shrink-0 p-1 rounded-[6px] text-[#52665E] hover:bg-[#EFF4F0] hover:text-[#14241E] transition"
+                >
+                  {showBridgeToken ? <EyeSlash size={15} /> : <Eye size={15} />}
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={!browserBridgeStatus.token}
+              onClick={() =>
+                void handleCopyBridgeValue(browserBridgeStatus.token, 'token')
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] disabled:opacity-50 text-white text-[12px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+            >
+              {copiedBridgeToken ? (
+                <>
+                  <Check size={14} weight="bold" />
+                  <span>已复制密钥</span>
+                </>
+              ) : (
+                <>
+                  <Copy size={14} weight="bold" />
+                  <span>一键复制密钥</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={isRegeneratingToken || !browserBridgeStatus.isDesktopLive}
+              onClick={() => void handleRegenerateBridgeToken()}
+              title={
+                browserBridgeStatus.isDesktopLive
+                  ? '重新生成 32 位随机 Token（旧配对将立即失效）'
+                  : '请在 Win11 / Mac 桌面版中重置本地回环密钥'
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] border border-[#DCE5DF] bg-white hover:bg-[#EFF4F0] disabled:opacity-50 text-[12px] font-medium text-[#14241E] whitespace-nowrap transition active:scale-[0.98]"
+            >
+              <ArrowsClockwise
+                size={13}
+                className={isRegeneratingToken ? 'animate-spin' : ''}
+              />
+              <span>重置密钥</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Concise 3-Step 30-Second Chrome/Edge Load-Unpacked Guide */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[12.5px] font-semibold text-[#14241E] flex items-center gap-1.5">
+              <ShieldCheck size={15} weight="duotone" className="text-[#1B7F5C]" />
+              <span>30 秒极速安装指引（Chrome / Edge 开发者模式加载解压包）</span>
+            </div>
+            <span className="font-mono-num text-[11px] text-[#7C8F87]">
+              目录：browser-extension/ · 无需上架商店
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[
+              {
+                step: '01',
+                title: '打开扩展管理并开启开发者模式',
+                body: '在 Chrome 地址栏输入 chrome://extensions（Edge 输入 edge://extensions），打开右上角「开发者模式」开关。',
+              },
+              {
+                step: '02',
+                title: '加载解压后的插件目录',
+                body: '点击左上角「加载已解压的扩展程序」，选中仓库或 GitHub Release 解压得到的 browser-extension/ 文件夹即可完成安装。',
+              },
+              {
+                step: '03',
+                title: '粘贴回环地址与配对密钥',
+                body: '点击浏览器工具栏「青禾网课伴侣」图标，填入上方 127.0.0.1 地址与配对 Token；看网课可一键截图+时间戳入笔记，专注期自动护航。',
+              },
+            ].map((item) => (
+              <div
+                key={item.step}
+                className="rounded-[11px] border border-[#DCE5DF] bg-[#FAFDFB] p-3.5 space-y-1.5"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-num inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#1B7F5C] text-[10.5px] font-bold text-white shrink-0">
+                    {item.step}
+                  </span>
+                  <span className="text-[12.5px] font-semibold text-[#14241E]">
+                    {item.title}
+                  </span>
+                </div>
+                <p className="text-[11.5px] leading-relaxed text-[#52665E]">
+                  {item.body}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
       </section>
 
       {/* Section 4.5: Zero-Cost Cross-Device Cloud Sync (WebDAV Jianguoyun / GitHub Private Gist) */}

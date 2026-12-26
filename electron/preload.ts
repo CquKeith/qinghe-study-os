@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import type {
+  BrowserBridgeFocusState,
+  BrowserNoteCapturePayload,
   CloudSyncHttpRequest,
   DesktopBridgeAPI,
   DesktopNotificationPayload,
@@ -139,6 +141,17 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   onLanSnapPhotoReceived: (cb: (payload: LanSnapPhotoPayload) => void) =>
     subscribe<LanSnapPhotoPayload>('lan-snap:photo-received', cb),
+
+  getBrowserBridgeStatus: () => ipcRenderer.invoke('browser-bridge:status'),
+
+  regenerateBrowserBridgeToken: () =>
+    ipcRenderer.invoke('browser-bridge:regenerate-token'),
+
+  syncBrowserBridgeFocusState: (payload: BrowserBridgeFocusState) =>
+    ipcRenderer.invoke('browser-bridge:sync-focus', payload),
+
+  onBrowserNoteCaptured: (cb: (payload: BrowserNoteCapturePayload) => void) =>
+    subscribe<BrowserNoteCapturePayload>('browser-bridge:note-captured', cb),
 };
 
 contextBridge.exposeInMainWorld('qingheDesktop', desktopBridgeApi);

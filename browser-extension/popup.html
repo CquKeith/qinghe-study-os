@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>青禾学律 · 浏览器学习伴侣</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="popup-shell">
+    <header class="popup-header">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20V10" />
+            <path d="M12 12C12 7 7.5 4.5 4 5.5C4.2 9.5 7.5 12 12 12Z" />
+            <path d="M12 10C12 5.5 16.5 3.5 20 4.5C19.8 8.5 16.5 10.5 12 10Z" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">青禾学律 · 学习伴侣</div>
+          <div id="versionLabel" class="brand-subtitle mono-num">127.0.0.1 本机回环</div>
+        </div>
+      </div>
+      <div id="statusPill" class="status-pill">
+        <span class="status-dot"></span>
+        <span id="statusText">检测连接中</span>
+      </div>
+    </header>
+
+    <!-- Focus Guard Live Status -->
+    <section class="card">
+      <div class="section-head">
+        <span class="section-title">标签页级专注护航（免管理员）</span>
+        <label class="checkbox-left" style="font-size: 11px; color: var(--qh-ink-muted); cursor: pointer;">
+          <input id="focusGuardToggle" type="checkbox" checked />
+          <span>启用护航</span>
+        </label>
+      </div>
+      <div class="card-subtle focus-banner">
+        <div style="min-width: 0;">
+          <div id="focusTaskTitle" class="meta-title">桌面端未开启专注计时</div>
+          <div id="focusMetaHint" class="brand-subtitle">不修改系统 Hosts · 保留网课白名单</div>
+        </div>
+        <div id="focusTimerValue" class="focus-timer mono-num">--:--</div>
+      </div>
+    </section>
+
+    <!-- 1-Click Video Timestamp Screenshot + Note Capture -->
+    <section class="card">
+      <div class="section-head">
+        <span class="section-title">B站 / 网课时间戳截图入笔记</span>
+        <span id="videoTimestampBadge" class="timestamp-badge mono-num hidden">00:00</span>
+      </div>
+
+      <div class="card-subtle" style="display: flex; flex-direction: column; gap: 4px;">
+        <div id="pageTitleDisplay" class="meta-title">正在读取当前标签页...</div>
+        <div id="pageUrlDisplay" class="brand-subtitle mono-num" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">-</div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="courseSelect">归属考研科目（可选）</label>
+        <select id="courseSelect" class="select">
+          <option value="">自动归档至伴侣摘录</option>
+          <option value="course-math2">考研数学二（高数 / 线代）</option>
+          <option value="course-eng1">考研英语一（阅读 / 词汇）</option>
+          <option value="course-nju-bio">南京大学生物学（生化 / 分子 / 细胞）</option>
+          <option value="course-politics">考研政治（马原 / 史纲 / 思法）</option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="noteInput">速记要点 / 讲义摘录</label>
+        <textarea
+          id="noteInput"
+          class="textarea"
+          placeholder="记录当前网课推导步骤、易错点或生词释义（若页面已划词将自动带入）"
+        ></textarea>
+      </div>
+
+      <label class="checkbox-row">
+        <span class="checkbox-left">
+          <input id="includeScreenshot" type="checkbox" checked />
+          <span>同时截取当前视频画面（JPEG）</span>
+        </span>
+        <button id="previewFrameBtn" type="button" class="link-btn">预览帧</button>
+      </label>
+
+      <img id="screenshotPreview" class="preview-thumb hidden" alt="视频帧预览" />
+
+      <button id="captureBtn" type="button" class="btn btn-primary">
+        一键时间戳截图并同步至青禾笔记
+      </button>
+
+      <div id="captureFeedback" class="feedback-bar hidden" role="status"></div>
+    </section>
+
+    <!-- Loopback Pairing Section -->
+    <section class="card">
+      <div class="section-head">
+        <span class="section-title">本机桌面端配对（127.0.0.1）</span>
+        <button id="togglePairBtn" type="button" class="link-btn">展开设置</button>
+      </div>
+
+      <div id="pairPanel" style="display: flex; flex-direction: column; gap: 8px;">
+        <div class="field-group">
+          <label class="field-label" for="baseUrlInput">回环接口地址（仅限 127.0.0.1）</label>
+          <input
+            id="baseUrlInput"
+            class="input mono-num"
+            type="text"
+            placeholder="http://127.0.0.1:47821"
+            autocomplete="off"
+          />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="tokenInput">配对令牌（X-QingHe-Token，32位十六进制）</label>
+          <div class="token-row">
+            <input
+              id="tokenInput"
+              class="input mono-num"
+              type="password"
+              placeholder="从青禾桌面端「设置 -> 浏览器伴侣」复制"
+              autocomplete="off"
+            />
+            <button id="toggleTokenVisibilityBtn" type="button" class="btn btn-secondary btn-sm">显示</button>
+          </div>
+        </div>
+        <button id="savePairBtn" type="button" class="btn btn-secondary">
+          保存并校验桌面端连接
+        </button>
+        <div id="pairFeedback" class="feedback-bar hidden" role="status"></div>
+      </div>
+    </section>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

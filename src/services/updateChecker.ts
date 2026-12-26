@@ -1,9 +1,9 @@
 // ============================================================================
-// 青禾学律 · QingHe StudyOS — GitHub Releases Online Update Checker (v3.0.0)
+// 青禾学律 · QingHe StudyOS — GitHub Releases Online Update Checker (v3.1.0)
 // Silent session-cached update discovery that NEVER throws or blocks startup.
 // ============================================================================
 
-export const CURRENT_APP_VERSION = '3.0.0';
+export const CURRENT_APP_VERSION = '3.1.0';
 export const GITHUB_REPO_SLUG = 'CquKeith/qinghe-study-os';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO_SLUG}`;
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
@@ -13,7 +13,7 @@ export const WEB_APP_URL = 'https://cqukeith.github.io/qinghe-study-os/';
 
 const GITHUB_LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases/latest`;
 const UPDATE_CHECK_TIMEOUT_MS = 8_000;
-const SESSION_CACHE_KEY = 'qh_github_latest_release_cache_v30';
+const SESSION_CACHE_KEY = 'qh_github_latest_release_cache_v31';
 
 export interface ReleaseAssetInfo {
   name: string;
@@ -45,6 +45,7 @@ export interface ReleaseUpdateInfo {
   winZipAsset?: ReleaseAssetInfo;
   macDmgAsset?: ReleaseAssetInfo;
   macZipAsset?: ReleaseAssetInfo;
+  browserExtensionZipAsset?: ReleaseAssetInfo;
   checkedAt: string;
   fromCache: boolean;
   errorMessage?: string;
@@ -156,6 +157,7 @@ function classifyReleaseAssets(assets: ReleaseAssetInfo[]): {
   winZipAsset?: ReleaseAssetInfo;
   macDmgAsset?: ReleaseAssetInfo;
   macZipAsset?: ReleaseAssetInfo;
+  browserExtensionZipAsset?: ReleaseAssetInfo;
 } {
   const winPortableAsset =
     assets.find((a) => /portable.*\.exe$/i.test(a.name)) ||
@@ -164,6 +166,9 @@ function classifyReleaseAssets(assets: ReleaseAssetInfo[]): {
   const winZipAsset = assets.find((a) => /win.*\.zip$/i.test(a.name));
   const macDmgAsset = assets.find((a) => /\.dmg$/i.test(a.name));
   const macZipAsset = assets.find((a) => /mac.*\.zip$/i.test(a.name));
+  const browserExtensionZipAsset = assets.find((a) =>
+    /browser-extension.*\.zip$/i.test(a.name)
+  );
 
   return {
     winPortableAsset,
@@ -171,6 +176,7 @@ function classifyReleaseAssets(assets: ReleaseAssetInfo[]): {
     winZipAsset,
     macDmgAsset,
     macZipAsset,
+    browserExtensionZipAsset,
   };
 }
 

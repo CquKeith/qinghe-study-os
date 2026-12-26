@@ -1,5 +1,8 @@
 import type {
   ActiveWindowInfo,
+  BrowserBridgeFocusState,
+  BrowserBridgeStatus,
+  BrowserNoteCapturePayload,
   CloudSyncHttpRequest,
   CloudSyncHttpResponse,
   DesktopBridgeAPI,
@@ -1318,6 +1321,40 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
         // No-op in Web fallback mode
       };
     },
+
+    getBrowserBridgeStatus: async (): Promise<BrowserBridgeStatus> => ({
+      running: false,
+      port: 47821,
+      baseUrl: 'http://127.0.0.1:47821',
+      token: '',
+      connectedExtensions: 0,
+      capturedNotesCount: 0,
+      isDesktopLive: false,
+    }),
+
+    regenerateBrowserBridgeToken: async (): Promise<BrowserBridgeStatus> => ({
+      running: false,
+      port: 47821,
+      baseUrl: 'http://127.0.0.1:47821',
+      token: '',
+      connectedExtensions: 0,
+      capturedNotesCount: 0,
+      isDesktopLive: false,
+    }),
+
+    syncBrowserBridgeFocusState: async (
+      _payload: BrowserBridgeFocusState
+    ): Promise<{ ok: boolean }> => ({
+      ok: true,
+    }),
+
+    onBrowserNoteCaptured: (
+      _cb: (payload: BrowserNoteCapturePayload) => void
+    ): (() => void) => {
+      return () => {
+        // No-op in Web fallback mode
+      };
+    },
   };
 }
 
@@ -1513,6 +1550,30 @@ export const desktopBridge: DesktopBridgeAPI = {
     typeof window.qingheDesktop!.onLanSnapPhotoReceived === 'function'
       ? window.qingheDesktop!.onLanSnapPhotoReceived(cb)
       : fallbackBridge.onLanSnapPhotoReceived(cb),
+
+  getBrowserBridgeStatus: () =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.getBrowserBridgeStatus === 'function'
+      ? window.qingheDesktop!.getBrowserBridgeStatus()
+      : fallbackBridge.getBrowserBridgeStatus(),
+
+  regenerateBrowserBridgeToken: () =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.regenerateBrowserBridgeToken === 'function'
+      ? window.qingheDesktop!.regenerateBrowserBridgeToken()
+      : fallbackBridge.regenerateBrowserBridgeToken(),
+
+  syncBrowserBridgeFocusState: (payload) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.syncBrowserBridgeFocusState === 'function'
+      ? window.qingheDesktop!.syncBrowserBridgeFocusState(payload)
+      : fallbackBridge.syncBrowserBridgeFocusState(payload),
+
+  onBrowserNoteCaptured: (cb) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.onBrowserNoteCaptured === 'function'
+      ? window.qingheDesktop!.onBrowserNoteCaptured(cb)
+      : fallbackBridge.onBrowserNoteCaptured(cb),
 };
 
 export default desktopBridge;

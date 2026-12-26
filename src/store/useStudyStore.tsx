@@ -13,6 +13,7 @@ import {
   createFreshFormalStudyState,
   createInitialFocusState,
 } from '../data/seedData';
+import { loadArsenalPack } from '../data/arsenal/index';
 import {
   DEFAULT_GEMINI_BASE_URL,
   askFeynmanFollowUpStream,
@@ -86,6 +87,15 @@ import {
   MISTAKE_REASON_META,
 } from '../services/mistakeDna';
 import {
+  buildLocalRagIndex,
+  getRagIndexStats,
+  loadLocalRagIndex,
+  saveLocalRagIndex,
+  searchLocalRagIndex,
+  type LocalRagIndex,
+  type RagBuildSourceItem,
+} from '../services/localRag';
+import {
   clearPreSwitchBackup,
   exportStateToJson,
   hasMeaningfulUserProgress,
@@ -108,8 +118,11 @@ import {
   type AiStreamCallbacks,
   type AmbientSoundType,
   type AnswerRecord,
+  type ArsenalPackId,
   type BotanicalSpecies,
   type BreakageLog,
+  type BrowserBridgeStatus,
+  type BrowserNoteCapturePayload,
   type CloudSyncConfig,
   type Course,
   type CourseBreakdownItem,
@@ -123,6 +136,7 @@ import {
   type DistractionLog,
   type ErrorReason,
   type ExamReport,
+  type ExperimentalDesignScenario,
   type FeynmanFollowUpResult,
   type FeynmanTurn,
   type FlashcardDeckKind,
@@ -155,6 +169,8 @@ import {
   type QuestionSubjectKind,
   type QuizMode,
   type QuizSession,
+  type RagIndexStats,
+  type RagSearchHit,
   type StateBackupSnapshotInfo,
   type StudentProfile,
   type StudyAppState,
@@ -271,13 +287,15 @@ export interface StudyContextValue {
     nodeId: string,
     history: FeynmanTurn[],
     studentInput: string,
-    callbacks?: AiStreamCallbacks
+    callbacks?: AiStreamCallbacks,
+    options?: { ragContext?: string }
   ) => Promise<FeynmanFollowUpResult>;
   feynmanFollowUpStream: (
     nodeId: string,
     history: FeynmanTurn[],
     userQuestion: string,
-    callbacks?: AiStreamCallbacks
+    callbacks?: AiStreamCallbacks,
+    options?: { ragContext?: string }
   ) => Promise<{ reply: string; attribution: AiRuntimeAttribution }>;
   appendNoteToNode: (nodeId: string, noteBlock: string) => void;
   saveAiSnippetToFlashcard: (input: {
@@ -475,6 +493,25 @@ export interface StudyContextValue {
   listRollingBackups: () => Promise<StateBackupSnapshotInfo[]>;
   restoreRollingBackup: (fileName: string) => Promise<{ ok: boolean; message: string }>;
   resetDemoData: () => void;
+
+  // v3.1.0 Official Super Content Arsenal, Offline Local Study RAG & Browser Companion Bridge
+  installedArsenalPacks: string[];
+  extraExperimentalScenarios: ExperimentalDesignScenario[];
+  installArsenalPack: (
+    packId: ArsenalPackId,
+    options?: { listNumbers?: number[] }
+  ) => Promise<{
+    addedQuestions: number;
+    addedFlashcards: number;
+    message: string;
+  }>;
+  ragStats: RagIndexStats;
+  isIndexingRag: boolean;
+  rebuildLocalRagIndex: () => Promise<RagIndexStats>;
+  searchLocalRag: (query: string, limit?: number) => RagSearchHit[];
+  browserBridgeStatus: BrowserBridgeStatus;
+  refreshBrowserBridgeStatus: () => Promise<BrowserBridgeStatus>;
+  regenerateBrowserBridgeToken: () => Promise<BrowserBridgeStatus>;
 }
 
 const StudyContext = createContext<StudyContextValue | null>(null);
@@ -785,6 +822,115 @@ function updateStreakOnActivity(
   return prevProfile;
 }
 
+const DEFAULT_BROWSER_BRIDGE_STATUS: BrowserBridgeStatus = {
+  running: false,
+  port: 47821,
+  baseUrl: 'http://127.0.0.1:47821',
+  token: '',
+  connectedExtensions: 0,
+  capturedNotesCount: 0,
+  isDesktopLive: false,
+};
+
+function formatVideoTimestamp(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function buildCurriculumRagSources(
+  courses: Course[],
+  nodes: KnowledgeNode[]
+): RagBuildSourceItem[] {
+  const nowIso = new Date().toISOString();
+  const sources: RagBuildSourceItem[] = [];
+  for (const course of courses) {
+    const courseNodes = nodes.filter((n) => n.courseId === course.id);
+    if (courseNodes.length === 0) continue;
+    const sections = courseNodes.map((node) => {
+      const parts: string[] = [
+        `## ${node.chapter} · ${node.title}`,
+        `核心摘要：${node.summary}`,
+      ];
+      if (node.keyPoints.length > 0) {
+        parts.push(`核心要点：${node.keyPoints.join('；')}`);
+      }
+      if (node.formulasOrTerms && node.formulasOrTerms.length > 0) {
+        parts.push(`关键公式与术语：${node.formulasOrTerms.join('；')}`);
+      }
+      if (node.notes && node.notes.trim().length > 0) {
+        parts.push(`个人学习笔记：\n${node.notes.trim()}`);
+      }
+      return parts.join('\n');
+    });
+    sources.push({
+      fileName: `28考研·${course.shortName}讲义笔记.md`,
+      relativePath: `curriculum/${course.id}.md`,
+      text: `# ${course.name}\n\n${sections.join('\n\n')}`,
+      updatedAt: nowIso,
+    });
+  }
+  return sources;
+}
+
+function hydrateArsenalFlashcards(
+  seeds: Omit<FlashcardItem, 'fsrs'>[],
+  existing: FlashcardItem[]
+): FlashcardItem[] {
+  const normalizeFront = (raw: string) =>
+    (raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const seenIds = new Set(existing.map((c) => c.id));
+  const seenFronts = new Set(existing.map((c) => normalizeFront(c.front)));
+  const nowIso = new Date().toISOString();
+  const additions: FlashcardItem[] = [];
+
+  for (const seed of seeds) {
+    const front = (seed.front || '').trim();
+    if (!front || seenIds.has(seed.id)) continue;
+    const frontKey = normalizeFront(front);
+    if (seenFronts.has(frontKey)) continue;
+    seenIds.add(seed.id);
+    seenFronts.add(frontKey);
+    additions.push({
+      ...seed,
+      front,
+      latex: stripOuterLatexDelimiters(seed.latex),
+      fsrs: {
+        stability: 0,
+        difficultyScore: 5.2,
+        nextReviewAt: nowIso,
+        reps: 0,
+        lapses: 0,
+        state: 'new',
+      },
+    });
+  }
+  return additions;
+}
+
+function deduplicateArsenalQuestions(
+  incoming: Question[],
+  existing: Question[]
+): Question[] {
+  const seenIds = new Set(existing.map((q) => q.id));
+  const seenPrompts = new Set(existing.map((q) => normalizePromptKey(q.prompt)));
+  const additions: Question[] = [];
+  for (const q of incoming) {
+    if (seenIds.has(q.id)) continue;
+    const pKey = normalizePromptKey(q.prompt);
+    if (pKey && seenPrompts.has(pKey)) continue;
+    seenIds.add(q.id);
+    if (pKey) seenPrompts.add(pKey);
+    additions.push(q);
+  }
+  return additions;
+}
+
 function createInitialSeedWithHonestAi(
   baseState?: StudyAppState
 ): StudyAppState {
@@ -906,6 +1052,19 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isIngestingPaperMistake, setIsIngestingPaperMistake] = useState(false);
   const [isSendingWebhook, setIsSendingWebhook] = useState(false);
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
+  const [isIndexingRag, setIsIndexingRag] = useState(false);
+  const ragIndexRef = useRef<LocalRagIndex | null>(null);
+  if (ragIndexRef.current === null) {
+    ragIndexRef.current = loadLocalRagIndex();
+  }
+  const [ragStats, setRagStats] = useState<RagIndexStats>(() =>
+    getRagIndexStats(ragIndexRef.current)
+  );
+  const [extraExperimentalScenarios, setExtraExperimentalScenarios] = useState<
+    ExperimentalDesignScenario[]
+  >([]);
+  const [browserBridgeStatus, setBrowserBridgeStatus] =
+    useState<BrowserBridgeStatus>(DEFAULT_BROWSER_BRIDGE_STATUS);
   const [activeFullMock, setActiveFullMock] = useState<FullMockExamPaper | null>(null);
   const activeFullMockRef = useRef<FullMockExamPaper | null>(null);
   activeFullMockRef.current = activeFullMock;
@@ -2107,6 +2266,179 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     void desktopBridge.syncHudState(hudPayload);
   }, [hudPayload, isHydrated]);
 
+  // Bootstrap baseline offline Local RAG index from curriculum notes if empty on first boot
+  useEffect(() => {
+    if (!isHydrated) return;
+    if (ragIndexRef.current && ragIndexRef.current.chunks.length > 0) {
+      return;
+    }
+    const baselineSources = buildCurriculumRagSources(
+      stateRef.current.courses,
+      stateRef.current.nodes
+    );
+    if (baselineSources.length === 0) return;
+    const built = buildLocalRagIndex(baselineSources);
+    ragIndexRef.current = built;
+    saveLocalRagIndex(built);
+    setRagStats(getRagIndexStats(built));
+  }, [isHydrated]);
+
+  // Refresh Chrome/Edge local loopback browser bridge status & subscribe to captured video notes
+  const refreshBrowserBridgeStatus = useCallback(async (): Promise<BrowserBridgeStatus> => {
+    try {
+      const status = await desktopBridge.getBrowserBridgeStatus();
+      setBrowserBridgeStatus(status);
+      return status;
+    } catch {
+      return DEFAULT_BROWSER_BRIDGE_STATUS;
+    }
+  }, []);
+
+  const regenerateBrowserBridgeToken = useCallback(async (): Promise<BrowserBridgeStatus> => {
+    try {
+      const status = await desktopBridge.regenerateBrowserBridgeToken();
+      setBrowserBridgeStatus(status);
+      pushToast({
+        kind: status.isDesktopLive ? 'success' : 'info',
+        title: status.isDesktopLive
+          ? '已重置浏览器插件配对密钥'
+          : 'Web 预览模式无法重置桌面回环密钥',
+        detail: status.isDesktopLive
+          ? '请在 Chrome / Edge 网课伴侣弹窗中粘贴新密钥以重新配对。'
+          : '请在 Win11 / Mac 桌面端运行青禾学律后重置 127.0.0.1 配对密钥。',
+      });
+      return status;
+    } catch {
+      return DEFAULT_BROWSER_BRIDGE_STATUS;
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    void refreshBrowserBridgeStatus();
+  }, [isHydrated, refreshBrowserBridgeStatus]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    const unsubscribe = desktopBridge.onBrowserNoteCaptured(
+      (payload: BrowserNoteCapturePayload) => {
+        if (!payload || typeof payload !== 'object') return;
+        const current = stateRef.current;
+        const targetNode =
+          (payload.nodeId
+            ? current.nodes.find((n) => n.id === payload.nodeId)
+            : undefined) ??
+          (current.focus.nodeId
+            ? current.nodes.find((n) => n.id === current.focus.nodeId)
+            : undefined) ??
+          (payload.courseId
+            ? current.nodes.find((n) => n.courseId === payload.courseId)
+            : undefined) ??
+          current.nodes[0];
+
+        if (!targetNode) return;
+
+        const tsLabel =
+          payload.videoTimestampLabel?.trim() ||
+          (typeof payload.videoTimestampSec === 'number' &&
+          Number.isFinite(payload.videoTimestampSec) &&
+          payload.videoTimestampSec >= 0
+            ? formatVideoTimestamp(payload.videoTimestampSec)
+            : '');
+        const linkText = tsLabel ? `网课时间点截图 ${tsLabel}` : '网课时间点截图';
+        const cleanUrl = (payload.sourceUrl || '').trim();
+        const headerLine = cleanUrl
+          ? `[${linkText}](${cleanUrl})`
+          : `[${linkText}]`;
+        const titleLine = payload.title?.trim()
+          ? `视频：${payload.title.trim()}`
+          : '';
+        const bodyLine = payload.noteText?.trim() || '';
+        const frameHint = payload.screenshotDataUrl
+          ? '（已随伴侣插件附带视频帧快照）'
+          : '';
+        const noteBlock = [headerLine, titleLine, bodyLine, frameHint]
+          .filter(Boolean)
+          .join('\n');
+
+        setState((prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) => {
+            if (n.id !== targetNode.id) return n;
+            const existing = (n.notes || '').trim();
+            return {
+              ...n,
+              notes: existing ? `${existing}\n\n${noteBlock}` : noteBlock,
+            };
+          }),
+        }));
+
+        setBrowserBridgeStatus((prev) => ({
+          ...prev,
+          capturedNotesCount: prev.capturedNotesCount + 1,
+        }));
+        void refreshBrowserBridgeStatus();
+
+        pushToast({
+          kind: 'success',
+          title: `已捕获${linkText}`,
+          detail: `已自动写入知识点「${targetNode.title}」个人笔记区。`,
+        });
+      }
+    );
+    return () => {
+      unsubscribe();
+    };
+  }, [isHydrated, pushToast, refreshBrowserBridgeStatus]);
+
+  // Hydrate persisted nju_bio_exp_20 scenarios lazily after reload if previously installed
+  useEffect(() => {
+    if (!isHydrated) return;
+    const hasExp20 = Array.isArray(state.installedArsenalPacks)
+      ? state.installedArsenalPacks.includes('nju_bio_exp_20')
+      : false;
+    if (!hasExp20 || extraExperimentalScenarios.length > 0) return;
+    let cancelled = false;
+    void loadArsenalPack('nju_bio_exp_20')
+      .then((loaded) => {
+        if (!cancelled && loaded.packId === 'nju_bio_exp_20') {
+          setExtraExperimentalScenarios(loaded.scenarios);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, state.installedArsenalPacks, extraExperimentalScenarios.length]);
+
+  // Sync focus timer & whitelist/blacklist rules to Chrome/Edge loopback bridge
+  useEffect(() => {
+    if (!isHydrated) return;
+    const remainingSeconds = Math.max(
+      0,
+      Math.round((state.focus.targetMinutes || 25) * 60) -
+        Math.max(0, Math.round(state.focus.elapsedSeconds || 0))
+    );
+    void desktopBridge
+      .syncBrowserBridgeFocusState({
+        active: Boolean(state.focus.isActive && !state.focus.isPaused),
+        remainingSeconds,
+        taskTitle: state.focus.taskTitle || '青禾沉浸专注中',
+        blacklistDomains: state.supervision.blacklistDomains || [],
+        studyTitleWhitelist: state.supervision.studyTitleWhitelist || [],
+      })
+      .catch(() => undefined);
+  }, [
+    isHydrated,
+    state.focus.isActive,
+    state.focus.isPaused,
+    state.focus.elapsedSeconds,
+    state.focus.targetMinutes,
+    state.focus.taskTitle,
+    state.supervision.blacklistDomains,
+    state.supervision.studyTitleWhitelist,
+  ]);
+
   // ============================================================================
   // Kaoyan Stage, Profile & Onboarding Actions
   // ============================================================================
@@ -2283,6 +2615,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       setLastDiagnosticResult(null);
       setActiveFullMock(null);
       setLastFullMockGradedAnswers({});
+      setExtraExperimentalScenarios([]);
 
       const fresh = createInitialSeedWithHonestAi(createFreshFormalStudyState());
       const nextState: StudyAppState = {
@@ -2341,6 +2674,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         localVaultPath: preserveConfig ? current.localVaultPath : undefined,
         localVaultFiles: preserveConfig ? current.localVaultFiles : undefined,
         localVaultSyncedAt: preserveConfig ? current.localVaultSyncedAt : undefined,
+        installedArsenalPacks: [],
       };
 
       if (!preserveConfig) {
@@ -6259,7 +6593,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       nodeId: string,
       history: FeynmanTurn[],
       studentInput: string,
-      callbacks?: AiStreamCallbacks
+      callbacks?: AiStreamCallbacks,
+      options?: { ragContext?: string }
     ): Promise<FeynmanFollowUpResult> => {
       const current = stateRef.current;
       const node = current.nodes.find((n) => n.id === nodeId);
@@ -6273,8 +6608,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       }
 
+      const nodeForPrompt: KnowledgeNode = options?.ragContext?.trim()
+        ? {
+            ...node,
+            summary: `${node.summary}\n\n${options.ragContext.trim()}`,
+          }
+        : node;
+
       const result = await generateFeynmanFollowUp(
-        node,
+        nodeForPrompt,
         history,
         studentInput,
         current.aiConfig,
@@ -6330,7 +6672,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       nodeId: string,
       history: FeynmanTurn[],
       userQuestion: string,
-      callbacks?: AiStreamCallbacks
+      callbacks?: AiStreamCallbacks,
+      options?: { ragContext?: string }
     ): Promise<{ reply: string; attribution: AiRuntimeAttribution }> => {
       const current = stateRef.current;
       const node = current.nodes.find((n) => n.id === nodeId) || current.nodes[0];
@@ -6347,8 +6690,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       }
 
+      const nodeForPrompt: KnowledgeNode = options?.ragContext?.trim()
+        ? {
+            ...node,
+            summary: `${node.summary}\n\n${options.ragContext.trim()}`,
+          }
+        : node;
+
       const result = await askFeynmanFollowUpStream(
-        node,
+        nodeForPrompt,
         history,
         userQuestion,
         current.aiConfig,
@@ -6425,9 +6775,235 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, [pushToast]);
 
+  const rebuildLocalRagIndex = useCallback(async (): Promise<RagIndexStats> => {
+    setIsIndexingRag(true);
+    try {
+      const current = stateRef.current;
+      const sources: RagBuildSourceItem[] = [];
+      let vaultDocsIndexed = 0;
+
+      const textVaultFiles = (current.localVaultFiles || [])
+        .filter((f) => !isImageVaultExt(f.ext))
+        .slice(0, 60);
+
+      for (const file of textVaultFiles) {
+        try {
+          const parsed = await readLocalVaultFileContent(file);
+          if (
+            parsed &&
+            'extractedText' in parsed &&
+            typeof parsed.extractedText === 'string' &&
+            parsed.extractedText.trim().length > 0
+          ) {
+            sources.push({
+              fileName: file.name,
+              relativePath: file.relativePath || file.name,
+              text: parsed.extractedText,
+              updatedAt: file.modifiedAt || new Date().toISOString(),
+            });
+            vaultDocsIndexed += 1;
+          }
+        } catch {
+          // Skip unreadable files during batch local RAG indexing
+        }
+      }
+
+      const curriculumSources = buildCurriculumRagSources(
+        current.courses,
+        current.nodes
+      );
+      sources.push(...curriculumSources);
+
+      const nextIndex = buildLocalRagIndex(sources);
+      ragIndexRef.current = nextIndex;
+      saveLocalRagIndex(nextIndex);
+      const nextStats = getRagIndexStats(nextIndex);
+      setRagStats(nextStats);
+
+      pushToast({
+        kind: 'success',
+        title: '离线 RAG 讲义索引已更新',
+        detail: `已收录 ${nextStats.totalFiles} 份文档（含 ${vaultDocsIndexed} 份本地讲义与课程笔记）· 共 ${nextStats.totalChunks} 个 BM25 切片。`,
+      });
+      return nextStats;
+    } finally {
+      setIsIndexingRag(false);
+    }
+  }, [pushToast, readLocalVaultFileContent]);
+
+  const searchLocalRag = useCallback(
+    (query: string, limit = 6): RagSearchHit[] => {
+      return searchLocalRagIndex(ragIndexRef.current, query, limit);
+    },
+    []
+  );
+
+  const installArsenalPack = useCallback(
+    async (
+      packId: ArsenalPackId,
+      options?: { listNumbers?: number[] }
+    ): Promise<{
+      addedQuestions: number;
+      addedFlashcards: number;
+      message: string;
+    }> => {
+      const loaded = await loadArsenalPack(packId, options);
+      const current = stateRef.current;
+
+      const markInstalled = (prevPacks?: string[]): string[] => {
+        const set = new Set(Array.isArray(prevPacks) ? prevPacks : []);
+        set.add(packId);
+        return Array.from(set);
+      };
+
+      switch (loaded.packId) {
+        case 'eng1_vocab_1200': {
+          const newCards = hydrateArsenalFlashcards(
+            loaded.flashcards,
+            current.flashcards
+          );
+          setState((prev) => ({
+            ...prev,
+            flashcards:
+              newCards.length > 0
+                ? [...prev.flashcards, ...newCards]
+                : prev.flashcards,
+            installedArsenalPacks: markInstalled(prev.installedArsenalPacks),
+          }));
+          const listLabel =
+            loaded.selectedLists.length === loaded.listCount
+              ? '全部 30 个 List'
+              : `${loaded.selectedLists.length} 个所选 List`;
+          const message =
+            newCards.length > 0
+              ? `已按需装入 ${listLabel} 共新增 ${newCards.length} 张英语一核心词闪卡（已自动去重）。`
+              : `${listLabel} 词汇均已在你的英语一词库中，无需重复装入。`;
+          pushToast({
+            kind: 'success',
+            title: '英语一 1,200 词库装入完成',
+            detail: message,
+          });
+          return {
+            addedQuestions: 0,
+            addedFlashcards: newCards.length,
+            message,
+          };
+        }
+
+        case 'eng1_readings_20': {
+          const newQs = deduplicateArsenalQuestions(
+            loaded.questions,
+            current.questions
+          );
+          setState((prev) => ({
+            ...prev,
+            questions:
+              newQs.length > 0 ? [...prev.questions, ...newQs] : prev.questions,
+            installedArsenalPacks: markInstalled(prev.installedArsenalPacks),
+          }));
+          const message =
+            newQs.length > 0
+              ? `已装入 ${loaded.passagesCount} 篇全新外刊精读（新增 ${newQs.length} 道精读题，现已扩充至 20 篇全套）。`
+              : '英语一 14 篇扩展外刊题库均已在当前档案中。';
+          pushToast({
+            kind: 'success',
+            title: '英语一 20 篇外刊精读已就绪',
+            detail: message,
+          });
+          return {
+            addedQuestions: newQs.length,
+            addedFlashcards: 0,
+            message,
+          };
+        }
+
+        case 'math2_mother_120': {
+          const newQs = deduplicateArsenalQuestions(
+            loaded.questions,
+            current.questions
+          );
+          setState((prev) => ({
+            ...prev,
+            questions:
+              newQs.length > 0 ? [...prev.questions, ...newQs] : prev.questions,
+            installedArsenalPacks: markInstalled(prev.installedArsenalPacks),
+          }));
+          const message =
+            newQs.length > 0
+              ? `已装入 ${newQs.length} 道数学二一题多解母题（含考场巧解 / 稳妥通法 / 命题陷阱，现扩充至 125 题）。`
+              : '数学二 45 道一题多解母题均已在当前题库中。';
+          pushToast({
+            kind: 'success',
+            title: '数学二 125 道一题多解母题已就绪',
+            detail: message,
+          });
+          return {
+            addedQuestions: newQs.length,
+            addedFlashcards: 0,
+            message,
+          };
+        }
+
+        case 'nju_bio_500_cards': {
+          const newCards = hydrateArsenalFlashcards(
+            loaded.flashcards,
+            current.flashcards
+          );
+          setState((prev) => ({
+            ...prev,
+            flashcards:
+              newCards.length > 0
+                ? [...prev.flashcards, ...newCards]
+                : prev.flashcards,
+            installedArsenalPacks: markInstalled(prev.installedArsenalPacks),
+          }));
+          const message =
+            newCards.length > 0
+              ? `已装入 ${newCards.length} 张南大生物学深度闪卡（覆盖生化 / 分子 / 细胞 / 组学，已无缝进入 FSRS 队列）。`
+              : '南大生物 500 张深度闪卡均已在当前词库中。';
+          pushToast({
+            kind: 'success',
+            title: '南大生物 500 深度闪卡已就绪',
+            detail: message,
+          });
+          return {
+            addedQuestions: 0,
+            addedFlashcards: newCards.length,
+            message,
+          };
+        }
+
+        case 'nju_bio_exp_20': {
+          setExtraExperimentalScenarios(loaded.scenarios);
+          setState((prev) => ({
+            ...prev,
+            installedArsenalPacks: markInstalled(prev.installedArsenalPacks),
+          }));
+          const message = `已解锁全部 ${6 + loaded.scenarios.length} 套南大生物学实验设计全案（新增 ${loaded.scenarios.length} 套压轴 5 步实验范式）。`;
+          pushToast({
+            kind: 'success',
+            title: '南大生物 20 套实验设计全案已解锁',
+            detail: message,
+          });
+          return {
+            addedQuestions: 0,
+            addedFlashcards: 0,
+            message,
+          };
+        }
+      }
+    },
+    [pushToast]
+  );
+
   const resetDemoData = useCallback(() => {
     resetToFormalProfile({ preserveConfig: true });
   }, [resetToFormalProfile]);
+
+  const installedArsenalPacks = useMemo(
+    () => (Array.isArray(state.installedArsenalPacks) ? state.installedArsenalPacks : []),
+    [state.installedArsenalPacks]
+  );
 
   const value: StudyContextValue = useMemo(
     () => ({
@@ -6595,6 +7171,16 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       listRollingBackups,
       restoreRollingBackup,
       resetDemoData,
+      installedArsenalPacks,
+      extraExperimentalScenarios,
+      installArsenalPack,
+      ragStats,
+      isIndexingRag,
+      rebuildLocalRagIndex,
+      searchLocalRag,
+      browserBridgeStatus,
+      refreshBrowserBridgeStatus,
+      regenerateBrowserBridgeToken,
     }),
     [
       state,
@@ -6748,6 +7334,16 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       listRollingBackups,
       restoreRollingBackup,
       resetDemoData,
+      installedArsenalPacks,
+      extraExperimentalScenarios,
+      installArsenalPack,
+      ragStats,
+      isIndexingRag,
+      rebuildLocalRagIndex,
+      searchLocalRag,
+      browserBridgeStatus,
+      refreshBrowserBridgeStatus,
+      regenerateBrowserBridgeToken,
     ]
   );
 

@@ -18,9 +18,11 @@ import {
   Copy,
   Cpu,
   Cube,
+  Database,
   Dna,
   Eye,
   EyeSlash,
+  FileMagnifyingGlass,
   FilePdf,
   FileText,
   FilmSlate,
@@ -36,11 +38,13 @@ import {
   MagnifyingGlass,
   MathOperations,
   Microscope,
+  Package,
   Path,
   PencilSimple,
   Play,
   Plus,
   Quotes,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkle,
   Star,
@@ -78,6 +82,7 @@ import type {
   TaskCategory,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { ArsenalManagerModal } from './ArsenalManagerModal';
 import { BioPathwayLab } from './BioPathwayLab';
 import { ExperimentalDesignLab } from './ExperimentalDesignLab';
 import { FeynmanTutorModal } from './FeynmanTutorModal';
@@ -555,6 +560,11 @@ export function CurriculumView({
     startQuizFromLocalVaultFile,
     syncNotesToLocalFolder,
     openLocalVaultInExplorer,
+    installedArsenalPacks,
+    ragStats,
+    isIndexingRag,
+    rebuildLocalRagIndex,
+    searchLocalRag,
     pushToast,
   } = useStudyStore();
 
@@ -562,6 +572,52 @@ export function CurriculumView({
   const [bioLabSubTab, setBioLabSubTab] = useState<BioLabSubTab>('pathway');
   const [lab3dSubTab, setLab3dSubTab] = useState<Lab3dSubTab>('math3d');
   const [feynmanNode, setFeynmanNode] = useState<KnowledgeNode | null>(null);
+  const [arsenalModalOpen, setArsenalModalOpen] = useState(false);
+  const [inlineRagQuery, setInlineRagQuery] = useState('');
+  const [selectedMultiSolIdxByNode, setSelectedMultiSolIdxByNode] = useState<
+    Record<string, number>
+  >({});
+
+  // Cross-component deep links from CommandPalette (⌘K) for Arsenal & Local RAG
+  useEffect(() => {
+    const onOpenArsenal = () => setArsenalModalOpen(true);
+    const onOpenRag = (event: Event) => {
+      const detail = (event as CustomEvent<{ query?: string }>).detail;
+      setVaultTab('local_folder');
+      if (detail?.query) {
+        setInlineRagQuery(detail.query);
+      }
+    };
+
+    window.addEventListener('qh:open-arsenal-modal', onOpenArsenal);
+    window.addEventListener('qh:open-curriculum-rag', onOpenRag);
+
+    try {
+      if (sessionStorage.getItem('qh_open_arsenal_modal') === '1') {
+        sessionStorage.removeItem('qh_open_arsenal_modal');
+        setArsenalModalOpen(true);
+      }
+      const pendingRag = sessionStorage.getItem('qh_curriculum_rag_query');
+      if (pendingRag) {
+        sessionStorage.removeItem('qh_curriculum_rag_query');
+        setVaultTab('local_folder');
+        setInlineRagQuery(pendingRag);
+      }
+    } catch {
+      // Ignore restricted storage
+    }
+
+    return () => {
+      window.removeEventListener('qh:open-arsenal-modal', onOpenArsenal);
+      window.removeEventListener('qh:open-curriculum-rag', onOpenRag);
+    };
+  }, []);
+
+  const inlineRagHits = useMemo(() => {
+    const q = inlineRagQuery.trim();
+    if (q.length < 2) return [];
+    return searchLocalRag(q, 6);
+  }, [inlineRagQuery, searchLocalRag, ragStats.totalChunks, ragStats.lastIndexedAt]);
 
   const currentStage: StudyStage =
     state.studentProfile.studyStage ?? 'foundation';
@@ -1431,6 +1487,19 @@ export function CurriculumView({
 
           <button
             type="button"
+            data-testid="curriculum-open-arsenal-btn"
+            onClick={() => setArsenalModalOpen(true)}
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE] px-3.5 py-2 text-sm font-semibold text-[#15694B] transition hover:bg-[#D9EFE4] active:scale-[0.98]"
+          >
+            <Package size={16} weight="duotone" />
+            <span>官方超级军火库</span>
+            <span className="font-mono-num rounded-full bg-white px-1.5 py-0.5 text-[11px] font-semibold text-[#15694B]">
+              {installedArsenalPacks.length}/5
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleOpenDrawer()}
             className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-[#15694B] active:scale-[0.98]"
           >
@@ -2155,6 +2224,15 @@ export function CurriculumView({
                 const nodeQuestionsCount = state.questions.filter(
                   (q) => q.nodeId === node.id
                 ).length;
+                const nodeMultiSolQuestions = state.questions.filter(
+                  (q) => q.nodeId === node.id && Boolean(q.multiSolution)
+                );
+                const activeMultiIdx = Math.min(
+                  selectedMultiSolIdxByNode[node.id] ?? 0,
+                  Math.max(0, nodeMultiSolQuestions.length - 1)
+                );
+                const activeMultiQuestion =
+                  nodeMultiSolQuestions[activeMultiIdx] ?? null;
                 const currentDraft = noteDrafts[node.id] ?? node.notes ?? '';
                 const hasNoteChanges = currentDraft !== (node.notes ?? '');
                 const hasMechanismVideo = Boolean(MECHANISM_VIDEO_BY_NODE[node.id]);
@@ -2425,6 +2503,86 @@ export function CurriculumView({
                             </button>
                           </div>
                         </div>
+
+                        {/* Multi-Solution Mother Question Showcase (考场巧解 / 稳妥通法 / 命题陷阱) */}
+                        {activeMultiQuestion?.multiSolution && (
+                          <div
+                            data-node-multisolution={node.id}
+                            className="lg:col-span-12 rounded-[12px] border border-[#B9DEC9] bg-white p-4 space-y-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#15694B]">
+                                  <Lightning size={12} weight="fill" />
+                                  <span>一题多解母题精析</span>
+                                </span>
+                                <span className="font-mono-num text-[11px] text-[#52665E]">
+                                  本考点已收录 {nodeMultiSolQuestions.length} 道母题
+                                </span>
+                              </div>
+
+                              {nodeMultiSolQuestions.length > 1 && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {nodeMultiSolQuestions.slice(0, 6).map((mq, mIdx) => (
+                                    <button
+                                      key={mq.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedMultiSolIdxByNode((prev) => ({
+                                          ...prev,
+                                          [node.id]: mIdx,
+                                        }))
+                                      }
+                                      className={`font-mono-num rounded-[7px] border px-2 py-0.5 text-[11px] font-semibold transition ${
+                                        activeMultiIdx === mIdx
+                                          ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                                          : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:border-[#B9DEC9]'
+                                      }`}
+                                    >
+                                      母题 {mIdx + 1}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="rounded-[9px] border border-[#DCE5DF] bg-[#FAFDFB] px-3 py-2 text-xs leading-relaxed text-[#14241E]">
+                              <MathText text={activeMultiQuestion.prompt} />
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                              <div className="rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE]/60 p-3 space-y-1">
+                                <div className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#15694B]">
+                                  <Lightning size={13} weight="fill" />
+                                  <span>考场巧解</span>
+                                </div>
+                                <div className="text-xs leading-relaxed text-[#14241E]">
+                                  <MathText text={activeMultiQuestion.multiSolution.fastTrick} />
+                                </div>
+                              </div>
+
+                              <div className="rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] p-3 space-y-1">
+                                <div className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#14241E]">
+                                  <ShieldCheck size={13} weight="duotone" className="text-[#1B7F5C]" />
+                                  <span>稳妥通法</span>
+                                </div>
+                                <div className="text-xs leading-relaxed text-[#52665E]">
+                                  <MathText text={activeMultiQuestion.multiSolution.standardMethod} />
+                                </div>
+                              </div>
+
+                              <div className="rounded-[10px] border border-[#F2D6A2] bg-[#FEF6E7] p-3 space-y-1">
+                                <div className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#B4690E]">
+                                  <Warning size={13} weight="fill" />
+                                  <span>命题陷阱</span>
+                                </div>
+                                <div className="text-xs leading-relaxed text-[#14241E]">
+                                  <MathText text={activeMultiQuestion.multiSolution.examTrap} />
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
 
                         {/* Embedded Mechanism Micro-Animation Card (auto-renders for node-bio-4, node-bio-7, node-m2-8) */}
                         <MechanismVideoCard
@@ -3206,6 +3364,122 @@ export function CurriculumView({
               directory: '',
             } as React.InputHTMLAttributes<HTMLInputElement>)}
           />
+
+          {/* Pure Offline Local Study RAG Index & Inline BM25 Search Panel */}
+          <div
+            data-testid="local-rag-panel"
+            className="qh-card p-4 sm:p-5 space-y-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]">
+                  <Database size={18} weight="duotone" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-[#14241E]">
+                      纯离线本地讲义 RAG 检索（BM25 双语倒排索引）
+                    </h3>
+                    <span
+                      data-testid="rag-stats-badge"
+                      className="font-mono-num rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#15694B]"
+                    >
+                      {ragStats.totalFiles} 文件 · {ragStats.totalChunks} 切片
+                    </span>
+                    {ragStats.lastIndexedAt && (
+                      <span className="font-mono-num text-[11px] text-[#7C8F87]">
+                        索引更新于{' '}
+                        {new Date(ragStats.lastIndexedAt).toLocaleTimeString('zh-CN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-[#52665E]">
+                    自动切分已挂载的本地 PDF/MD/TXT 讲义与课程知识点笔记，无需上传云端；支持全局 ⌘K 秒搜带页码引用片段并联动费曼 AI 溯源。
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-testid="rebuild-rag-btn"
+                disabled={isIndexingRag}
+                onClick={() => void rebuildLocalRagIndex()}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition active:scale-[0.98]"
+              >
+                <ArrowsClockwise
+                  size={14}
+                  weight="bold"
+                  className={isIndexingRag ? 'animate-spin' : ''}
+                />
+                <span>
+                  {isIndexingRag
+                    ? '正在构建本地 RAG 索引...'
+                    : '构建 / 重建离线 RAG 索引'}
+                </span>
+              </button>
+            </div>
+
+            {/* Instant Inline RAG Search Bar */}
+            <div className="relative">
+              <FileMagnifyingGlass
+                size={16}
+                weight="duotone"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#1B7F5C]"
+              />
+              <input
+                type="text"
+                data-testid="inline-rag-search-input"
+                value={inlineRagQuery}
+                onChange={(e) => setInlineRagQuery(e.target.value)}
+                placeholder="输入 2 个以上字符即时离线检索本地讲义与笔记（如：泰勒展开、氧化磷酸化、米氏方程、CRISPR）..."
+                className="qh-focus-ring w-full rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] py-2 pl-9 pr-9 text-xs text-[#14241E] placeholder:text-[#7C8F87] focus:bg-white"
+              />
+              {inlineRagQuery && (
+                <button
+                  type="button"
+                  onClick={() => setInlineRagQuery('')}
+                  aria-label="清空 RAG 搜索"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#7C8F87] hover:text-[#14241E]"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+
+            {inlineRagQuery.trim().length >= 2 && (
+              <div className="space-y-2">
+                {inlineRagHits.length === 0 ? (
+                  <div className="rounded-[10px] border border-dashed border-[#DCE5DF] bg-[#F7F9F7] px-3.5 py-3 text-xs text-[#7C8F87]">
+                    未在当前 {ragStats.totalChunks} 个本地切片中检索到「{inlineRagQuery.trim()}」，可尝试更换关键词或点击右上角重建索引。
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {inlineRagHits.map((hit) => (
+                      <div
+                        key={hit.chunk.id}
+                        className="rounded-[10px] border border-[#B9DEC9] bg-[#FAFDFB] p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-0.5 text-[11px] font-semibold text-[#15694B]">
+                            {hit.citation}
+                          </span>
+                          <span className="font-mono-num shrink-0 text-[10.5px] font-semibold text-[#7C8F87]">
+                            BM25 {hit.score.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="text-xs leading-relaxed text-[#14241E] line-clamp-3">
+                          <MathText text={hit.snippet} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {!state.localVaultPath ? (
             /* Empty State: Welcoming Card */
@@ -4514,6 +4788,12 @@ export function CurriculumView({
             : undefined
         }
         onClose={() => setFeynmanNode(null)}
+      />
+
+      {/* Official Super Content Arsenal Lazy-Load Modal */}
+      <ArsenalManagerModal
+        open={arsenalModalOpen}
+        onClose={() => setArsenalModalOpen(false)}
       />
     </div>
   );

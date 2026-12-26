@@ -144,6 +144,11 @@ export interface Question {
   yearTag?: string;
   addedByUser?: boolean;
   createdAt?: string;
+  multiSolution?: {
+    fastTrick: string;
+    standardMethod: string;
+    examTrap: string;
+  };
 }
 
 export interface QuestionBankImportValidationError {
@@ -820,6 +825,82 @@ export type Bio3dModelId =
 
 export type GreenhouseViewMode = '2d' | '3d';
 
+// ============================================================================
+// v3.1.0 Arsenal Content Packs, Offline Local RAG & Browser Companion Bridge
+// ============================================================================
+
+export type ArsenalPackId =
+  | 'eng1_vocab_1200'
+  | 'eng1_readings_20'
+  | 'math2_mother_120'
+  | 'nju_bio_500_cards'
+  | 'nju_bio_exp_20';
+
+export interface ArsenalVocabEntry {
+  id: string;
+  listNumber: number;
+  word: string;
+  phonetic: string;
+  meaning: string;
+  secondaryMeaning?: string;
+  rootHint: string;
+  example: string;
+  frequencyTier: '核心高频' | '进阶高频' | '冲刺拔高';
+}
+
+export interface RagDocumentChunk {
+  id: string;
+  fileName: string;
+  relativePath: string;
+  pageOrSection: string;
+  text: string;
+  updatedAt: string;
+}
+
+export interface RagSearchHit {
+  chunk: RagDocumentChunk;
+  score: number;
+  snippet: string;
+  citation: string;
+}
+
+export interface RagIndexStats {
+  totalFiles: number;
+  totalChunks: number;
+  lastIndexedAt: string | null;
+}
+
+export interface BrowserBridgeStatus {
+  running: boolean;
+  port: number;
+  baseUrl: string;
+  token: string;
+  connectedExtensions: number;
+  capturedNotesCount: number;
+  isDesktopLive: boolean;
+}
+
+export interface BrowserBridgeFocusState {
+  active: boolean;
+  remainingSeconds: number;
+  taskTitle: string;
+  blacklistDomains: string[];
+  studyTitleWhitelist: string[];
+}
+
+export interface BrowserNoteCapturePayload {
+  id: string;
+  title: string;
+  sourceUrl: string;
+  videoTimestampSec?: number;
+  videoTimestampLabel?: string;
+  courseId?: string;
+  nodeId?: string;
+  noteText: string;
+  screenshotDataUrl?: string;
+  capturedAt: string;
+}
+
 export interface ExperimentalDesignScenario {
   id: string;
   title: string;
@@ -953,6 +1034,7 @@ export interface StudyAppState {
   localVaultPath?: string;
   localVaultFiles?: LocalVaultFile[];
   localVaultSyncedAt?: string;
+  installedArsenalPacks?: string[];
   lastAiAttribution?: AiRuntimeAttribution;
   lastSyncedAt: string;
 }
@@ -1138,6 +1220,18 @@ export interface DesktopBridgeAPI {
   stopLanSnapSession: (sessionId?: string) => Promise<{ ok: boolean }>;
   onLanSnapPhotoReceived: (
     cb: (payload: LanSnapPhotoPayload) => void
+  ) => () => void;
+  getBrowserBridgeStatus: () => Promise<BrowserBridgeStatus>;
+  regenerateBrowserBridgeToken: () => Promise<BrowserBridgeStatus>;
+  syncBrowserBridgeFocusState: (payload: {
+    active: boolean;
+    remainingSeconds: number;
+    taskTitle: string;
+    blacklistDomains: string[];
+    studyTitleWhitelist: string[];
+  }) => Promise<{ ok: boolean }>;
+  onBrowserNoteCaptured: (
+    cb: (payload: BrowserNoteCapturePayload) => void
   ) => () => void;
 }
 

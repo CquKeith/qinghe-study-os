@@ -7,12 +7,14 @@ import {
   Cards,
   Command,
   DownloadSimple,
+  FileMagnifyingGlass,
   FileText,
   Function as FunctionIcon,
   Headphones,
   LockKey,
   MagnifyingGlass,
   MoonStars,
+  Package,
   Printer,
   Quotes,
   Sun,
@@ -21,7 +23,7 @@ import {
 import { useStudyStore } from '../../store/useStudyStore';
 import { MathText } from './MathText';
 
-type SearchScope = 'all' | 'command' | 'node' | 'formula' | 'vocab' | 'sentence';
+type SearchScope = 'all' | 'rag' | 'command' | 'node' | 'formula' | 'vocab' | 'sentence';
 
 interface PaletteItem {
   id: string;
@@ -36,15 +38,6 @@ interface PaletteItem {
   icon: React.ComponentType<{ size?: number; weight?: 'regular' | 'duotone' }>;
   onSelect: () => void;
 }
-
-const SCOPE_TABS: Array<{ key: SearchScope; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'command', label: '快捷指令' },
-  { key: 'node', label: '知识点 (38)' },
-  { key: 'formula', label: '数二公式 (56)' },
-  { key: 'vocab', label: '英一词汇 (168)' },
-  { key: 'sentence', label: '长难句 (32)' },
-];
 
 export const CommandPalette: React.FC = () => {
   const {
@@ -61,6 +54,9 @@ export const CommandPalette: React.FC = () => {
     exportMistakePaper,
     exportMarkdownNotes,
     dueFlashcardsByDeck,
+    ragStats,
+    searchLocalRag,
+    installedArsenalPacks,
     pushToast,
   } = useStudyStore();
 
@@ -129,11 +125,30 @@ export const CommandPalette: React.FC = () => {
         },
       },
       {
+        id: 'cmd-open-arsenal',
+        scope: 'command',
+        categoryLabel: '快捷指令',
+        title: '打开官方超级内容军火库（5 套扩展包）',
+        subtitle: `英语一 1,200 词（30 Lists 勾选）、20 篇外刊、数二 125 母题、南大生物 500 卡与 20 实验（已装 ${installedArsenalPacks.length}/5）`,
+        badge: `${installedArsenalPacks.length}/5 已装`,
+        icon: Package,
+        onSelect: () => {
+          closePalette();
+          try {
+            sessionStorage.setItem('qh_open_arsenal_modal', '1');
+          } catch {
+            // Ignore restricted storage
+          }
+          setActiveRoute('curriculum');
+          window.dispatchEvent(new CustomEvent('qh:open-arsenal-modal'));
+        },
+      },
+      {
         id: 'cmd-flashcards',
         scope: 'command',
         categoryLabel: '快捷指令',
         title: '开始今日闪卡背词',
-        subtitle: `英语一 168 核心词 · 数二 56 公式 · 南大生物 45 术语（待复习 ${totalDueCards} 张）`,
+        subtitle: `英语一高频词 · 数二公式 · 南大生物术语（待复习 ${totalDueCards} 张）`,
         badge: totalDueCards > 0 ? `${totalDueCards} 待复习` : 'FSRS',
         icon: Cards,
         onSelect: () => {
@@ -217,6 +232,7 @@ export const CommandPalette: React.FC = () => {
   }, [
     theme,
     totalDueCards,
+    installedArsenalPacks.length,
     toggleTheme,
     setActiveRoute,
     setFocusStudioOpen,
@@ -229,6 +245,25 @@ export const CommandPalette: React.FC = () => {
   const englishVocabCards = useMemo(
     () => state.flashcards.filter((c) => c.deck === 'english_vocab'),
     [state.flashcards]
+  );
+
+  const scopeTabs = useMemo<Array<{ key: SearchScope; label: string }>>(
+    () => [
+      { key: 'all', label: '全部' },
+      { key: 'rag', label: `本地讲义 RAG (${ragStats.totalChunks})` },
+      { key: 'command', label: '快捷指令' },
+      { key: 'node', label: `知识点 (${state.nodes.length})` },
+      { key: 'formula', label: `数二公式 (${state.formulas.length})` },
+      { key: 'vocab', label: `英一词汇 (${englishVocabCards.length})` },
+      { key: 'sentence', label: `长难句 (${state.longSentences.length})` },
+    ],
+    [
+      ragStats.totalChunks,
+      state.nodes.length,
+      state.formulas.length,
+      englishVocabCards.length,
+      state.longSentences.length,
+    ]
   );
 
   const results = useMemo<PaletteItem[]>(() => {
@@ -251,6 +286,47 @@ export const CommandPalette: React.FC = () => {
       }
       return best;
     };
+
+    // 0. Pure Offline Local Study RAG (BM25 ranked hits when query length >= 2)
+    if ((scope === 'all' || scope === 'rag') && query.trim().length >= 2) {
+      const ragHits = searchLocalRag(query.trim(), scope === 'rag' ? 12 : 4);
+      for (const hit of ragHits) {
+        out.push({
+          id: `rag-${hit.chunk.id}`,
+          scope: 'rag',
+          categoryLabel: '本地讲义离线检索（Local RAG）',
+          title: hit.citation,
+          subtitle: hit.snippet,
+          badge: `BM25 ${hit.score.toFixed(2)}`,
+          secondaryTag: `${hit.chunk.relativePath || hit.chunk.fileName} · 点击跳转课程资料库`,
+          icon: FileMagnifyingGlass,
+          onSelect: () => {
+            const qText = query.trim();
+            try {
+              sessionStorage.setItem('qh_curriculum_rag_query', qText);
+            } catch {
+              // Ignore restricted storage
+            }
+            setActiveRoute('curriculum');
+            window.dispatchEvent(
+              new CustomEvent('qh:open-curriculum-rag', {
+                detail: {
+                  query: qText,
+                  fileName: hit.chunk.fileName,
+                  relativePath: hit.chunk.relativePath,
+                },
+              })
+            );
+            pushToast({
+              kind: 'info',
+              title: `已定位本地讲义引用 ${hit.citation}`,
+              detail: '已跳转至「课程与资料库 → 本地文件夹」并展开离线 RAG 检索。',
+            });
+            closePalette();
+          },
+        });
+      }
+    }
 
     // 1. Quick Commands
     if (scope === 'all' || scope === 'command') {
@@ -456,6 +532,7 @@ export const CommandPalette: React.FC = () => {
     state.longSentences,
     englishVocabCards,
     courseNameMap,
+    searchLocalRag,
     setSelectedCourseId,
     setActiveRoute,
     pushToast,
@@ -538,7 +615,7 @@ export const CommandPalette: React.FC = () => {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索 38 知识点、56 数二公式、168 英一词汇/熟词僻义、32 长难句或快捷指令..."
+            placeholder="搜索本地讲义 RAG 切片、知识点、数二公式、英一词汇/熟词僻义、长难句或快捷指令..."
             className="flex-1 min-w-0 bg-transparent text-[14.5px] text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:outline-none"
           />
           {query && (
@@ -565,7 +642,7 @@ export const CommandPalette: React.FC = () => {
 
         {/* Scope Filter Pills */}
         <div className="px-4 py-2 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex items-center gap-1.5 overflow-x-auto">
-          {SCOPE_TABS.map((tab) => {
+          {scopeTabs.map((tab) => {
             const active = scope === tab.key;
             return (
               <button
@@ -598,10 +675,14 @@ export const CommandPalette: React.FC = () => {
                 className="mx-auto text-[var(--qh-ink-muted)]"
               />
               <div className="mt-2.5 text-[14px] font-semibold text-[var(--qh-ink)]">
-                未找到与「{query}」匹配的条目
+                {scope === 'rag' && query.trim().length < 2
+                  ? '输入至少 2 个字符启动离线 Local RAG 讲义检索'
+                  : `未找到与「${query}」匹配的条目`}
               </div>
               <p className="mt-1 text-[12px] text-[var(--qh-ink-secondary)]">
-                试试搜索：上手手册、泰勒公式、中值定理、address、长难句、深色主题、自习室、A4 错题卷
+                {scope === 'rag' && query.trim().length < 2
+                  ? `当前离线索引已收录 ${ragStats.totalFiles} 份讲义/笔记 · ${ragStats.totalChunks} 个 BM25 切片，支持中英文关键词与页码引用定位。`
+                  : '试试搜索：泰勒公式、氧化磷酸化、米氏方程、中值定理、address、军火库、上手手册'}
               </p>
             </div>
           ) : (
@@ -660,7 +741,11 @@ export const CommandPalette: React.FC = () => {
                       )}
 
                       {item.subtitle && (
-                        <div className="text-[12px] text-[var(--qh-ink-secondary)] line-clamp-1">
+                        <div
+                          className={`text-[12px] text-[var(--qh-ink-secondary)] ${
+                            item.scope === 'rag' ? 'line-clamp-2 leading-relaxed' : 'line-clamp-1'
+                          }`}
+                        >
                           <MathText text={item.subtitle} />
                         </div>
                       )}
@@ -693,7 +778,7 @@ export const CommandPalette: React.FC = () => {
           </div>
           <div className="font-mono-num">
             已索引 {state.nodes.length} 节点 · {state.formulas.length} 公式 ·{' '}
-            {englishVocabCards.length} 词汇 · {state.longSentences.length} 长难句
+            {englishVocabCards.length} 词汇 · {ragStats.totalChunks} RAG 切片
           </div>
         </div>
       </div>

@@ -4,6 +4,32 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [3.1.0] - 2026-12-26
+
+Official Super Content Arsenal (5 Lazy On-Demand Packs), Pure Offline Bilingual Local Study RAG (BM25 + Citations) & Chrome/Edge Manifest V3 Companion Extension over Strict `127.0.0.1` Loopback: **5 Isolated Lazy Arsenal Packs (`src/data/arsenal/*` + `ArsenalManagerModal.tsx`)**, **Zero-Cloud CJK+English BM25 Local RAG (`localRag.ts` + `⌘K` Command Palette + Feynman Tutor Citations + Local Vault Search)**, **Strict `127.0.0.1` Loopback Browser Bridge (`electron/browserBridge.ts` + `browser-extension/` MV3 Companion + `#browser-extension-settings`)**, and **Automated Release Extension Zip + Expanded `audit:bank` & `test:v31`**.
+
+### Added
+- **官方超级内容军火库 · 5 大独立懒加载内容包 (`src/data/arsenal/*`, `src/components/curriculum/ArsenalManagerModal.tsx`, `src/components/curriculum/CurriculumView.tsx`, `src/components/curriculum/ExperimentalDesignLab.tsx`, `src/components/flashcards/FlashcardView.tsx`, `src/store/useStudyStore.tsx`, `src/services/storage.ts`, `vite.config.ts`)**：
+  - 全 5 套高密度考研扩展包均通过 `src/data/arsenal/index.ts` 动态 `import()` 并由 `vite.config.ts` 严格拆分为 5 个独立懒加载 chunk（`arsenal-eng1-vocab`、`arsenal-eng1-readings`、`arsenal-math2-mother`、`arsenal-nju-bio-cards`、`arsenal-nju-bio-exp`），主入口零预加载、零首屏体积膨胀；已安装状态持久化于 `installedArsenalPacks`，完整保持 P0 正式档零记录起步。
+  - **英语一 1,200 高频核心词库 (`eng1Vocab1200.ts`)**：1,200 个严格去重的真题核心英文学术词，按考频划分为 **30 Lists × 40 词**（List 1–10 核心高频 / List 11–20 进阶高频 / List 21–30 冲刺拔高），100% 配备标准 IPA 音标、真题释义、熟词僻义（701 词）、词根联想与外刊学术例句，支持在军火库弹窗中**按 List 1–30 自由勾选按需装入** FSRS 闪卡库。
+  - **英语一 14 篇全新外刊精读扩展包 (`eng1Readings14.ts`)**：覆盖 CRISPR 作物编辑伦理、AlphaFold 结构局限、土壤微生物组、湿实验可复现性危机、AI 制药专利、表观遗传、细胞衰老、合成生物安全、学术出版付费墙、行为助推、入侵物种治理、神经类器官伦理、垂直农业经济学与开源科研软件维护共 14 篇 Economist/Nature/Science 风格四段长文（与基础 6 篇合计 **20 篇**），配套 60 道精读真题口径题目，**100% 原文 `highlightSentence` 精确逐字子串定位**与长难句解析。
+  - **数学二 45 道一题多解核心母题 (`math2Mother40.ts`)**：覆盖高数 9 讲 + 线代 3 讲全部 12 节点（与基础 80 题合计 **125 题**），每题均内置结构化 **`multiSolution`（考场巧解 + 稳妥通法 + 命题陷阱）** 并在知识树节点与费曼导师中清晰展示，全部 45 题计算经 Python 数值与高精度脚本独立复核（0 算术误差）。
+  - **南大生物学 500 张深度专业闪卡 (`njuBio500Cards.ts`)**：系统覆盖王镜岩生化、朱玉贤分子、翟中和细胞、遗传、免疫、植物/农学桥梁与现代组学八大板块（与基础 45 张合计 **545 张**），500 张标题 100% 互异且与基础库零重复，含 100 条纯 `.latex` 生化热力学/动力学公式（严格遵循 KaTeX Rules A & B）。
+  - **南大生物学 14 套压轴实验设计全案 (`njuBioExp20.ts`)**：补齐 ATAC-seq、scRNA-seq、Cryo-EM、IP-MS、光遗传、FRAP/LLPS、Split-GFP、脉冲追踪、WGBS、CLIP-seq、RNA Pull-down、遗传上位性、农杆菌浸花转基因拟南芥与磷酸化蛋白质组学共 14 套（与基础 6 套无缝合并为 **20 套全案**），在 `ExperimentalDesignLab.tsx` 顶栏支持一键加载并即时展开 `CASE 01`–`CASE 20`。
+- **纯离线本地学习资料 RAG 引擎与全链路引用溯源 (`src/services/localRag.ts`, `src/components/common/CommandPalette.tsx`, `src/components/curriculum/FeynmanTutorModal.tsx`, `src/components/curriculum/CurriculumView.tsx`, `src/store/useStudyStore.tsx`)**：
+  - `localRag.ts` 纯 TypeScript 实现零云端依赖、零向量库二进制的双语 **BM25 (`k1=1.5, b=0.75`)** 倒排检索：支持中文单字/二元组（unigram + bigram）与英文小写词干提取、400–650 字滑动重叠切片（80 字重叠，保护行内 `$...$` 不被截断）、自动提取 PDF 页码（`[文件名 · P.X]`）与 Markdown 章节（`[文件名 · §章节]`）引用标签，并采用配额安全持久化（`qh_local_rag_index_v1`）。
+  - **`⌘K` / `Ctrl+K` 命令面板**：输入 ≥ 2 字符即时展示 **`本地讲义离线检索（Local RAG）`** 命中片段与引用标签，一键直达资料库对应检索位置。
+  - **费曼 AI 导师联动引用**：内置 **`联动本地讲义 RAG 引用`** 开关，自动将 Top-3 本地匹配切片经 `formatRagContextForPrompt` 注入上下文并在 AI 回复下方渲染可展开引用溯源胶囊。
+  - **本地资料文件夹标签页**：新增 **`构建 / 重建离线 RAG 索引`**、`X 文件 · Y 切片` 实时计数徽标与内联即时 BM25 检索栏。
+- **Chrome / Edge Manifest V3 伴侣扩展与严格 `127.0.0.1` 回环桥接 (`electron/browserBridge.ts`, `electron/main.ts`, `electron/preload.ts`, `src/services/desktopBridge.ts`, `browser-extension/`, `src/components/settings/SettingsView.tsx`, `src/components/guide/QuickstartGuideModal.tsx`, `.github/workflows/release-all.yml`)**：
+  - `BrowserBridgeManager` 严格仅监听本机回环 **`127.0.0.1`**（默认端口 `47821`，占用时自动回退临时回环端口，严禁绑定 `0.0.0.0`），使用持久化且可随时重置的 32 位随机 Hex 令牌（`X-QingHe-Token` + `crypto.timingSafeEqual`，非法/缺失返回 `401`），CORS 仅放行 `chrome-extension://` 与 `edge-extension://` 来源（其他来源拒绝 `403`）；`POST /api/capture-note` 实施 8 MB 上限（`413`）与 JPEG/PNG/WebP 魔数校验（`400`），应用退出时自动清理关闭。
+  - `browser-extension/` 提供开箱即用的 Chrome / Edge **Manifest V3** 扩展（含浅/深双主题弹窗、程序化青禾翡翠图标与零 Emoji 界面）：支持 B 站 / 公开课一键截取 `<video>` 视频帧 + 精确 `?t=N` 时间戳直写对应知识点笔记（`[网课时间点截图 MM:SS](url)`），并在专注计时期间执行**免管理员、零 Hosts 修改的标签页级专注护航**（非白名单黑名单标签页温和引导至 `blocked.html`）。
+  - 设置页「资料与云同步」标签新增 **`#browser-extension-settings`** 配对卡片（掩码/明文切换、一键复制与重置 32 位密钥、已捕获网课笔记计数与 30 秒 3 步安装指引）；《3 分钟上手手册》同步新增 3 张 `v3.1.0` 实战导览卡片。
+  - `.github/workflows/release-all.yml` 的 `publish-release` 阶段自动将 `browser-extension/` 打包为 `QingHe-StudyOS-browser-extension-${TAG}.zip`，随 Win11 / macOS 安装包一并计入 `SHA256SUMS.txt` 并挂载至 GitHub Releases。
+- **全量题库与军火库校审升级 & v3.1.0 自动化验证套组 (`scripts/audit-question-bank.mjs`, `scripts/test-v31.mjs`, `scripts/test-v30.mjs`, `package.json`, `src/services/updateChecker.ts`, `AGENTS.md`, `README.md`, `WINDOWS_GUIDE.md`)**：
+  - `npm run audit:bank` 扩展覆盖全部 220 基础+补强题及 5 大军火库扩展包（325 题、1,200 唯一英一词汇、20 篇外刊 100% 精确 `highlightSentence`、125 道数二含 45 道 `multiSolution`、500 唯一南大生物卡、20 套实验设计全案及全部 KaTeX 严格编译）。
+  - 新增 `npm run test:v31`，实测本机 `127.0.0.1` `BrowserBridgeManager` 真实 HTTP 鉴权/CORS/B站时间戳截图回调/关闭回收、MV3 扩展校验与 `release/QingHe-StudyOS-browser-extension-v3.1.0.zip` 打包、`localRag.ts` 中英双语 BM25 检索与持久化，以及 `dist-web/assets/` 全部 5 个懒加载军火库 chunk 隔离与版本对齐。
+
 ## [3.0.0] - 2026-12-26
 
 Interactive 3D Spatial Learning, Blender Matte-Lab Assets, Mechanism Micro-Animations & Power-Safe Chunk Architecture: **Math II 3D Integral & Solid-of-Revolution Lab (`Math3dLab.tsx`)**, **NJU Biology 3D Molecule & Organelle Anatomy Lab (`Bio3dAnatomyLab.tsx` + 4 Blender 5.3.0 `.glb` Models)**, **3D *Arabidopsis* Botanical Terrarium (`Terrarium3dView.tsx` + `arabidopsis_terrarium.glb`)**, **Embedded VP9 Mechanism Micro-Animations (`MechanismVideoCard.tsx` + 3 Looping WebMs + 30s Product Showcase)**, **Global 3D/2D Integrated-GPU Power-Saving Master Switch (`#render-3d-settings`)**, and **Lazy `vendor-three` Bundle Isolation (`vite.config.ts`)**.

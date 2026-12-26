@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowCounterClockwise,
+  ArrowsClockwise,
   BookmarkSimple,
   CheckCircle,
   ClipboardText,
@@ -11,6 +12,7 @@ import {
   Flask,
   ListChecks,
   Microscope,
+  Package,
   Sparkle,
   WarningCircle,
 } from '@phosphor-icons/react';
@@ -258,7 +260,13 @@ function renderEngineAttributionBadge(attr: AiRuntimeAttribution) {
 }
 
 export const ExperimentalDesignLab: React.FC = () => {
-  const { state, saveAiSnippetToFlashcard } = useStudyStore();
+  const {
+    state,
+    installedArsenalPacks,
+    installArsenalPack,
+    extraExperimentalScenarios,
+    saveAiSnippetToFlashcard,
+  } = useStudyStore();
 
   const [categoryFilter, setCategoryFilter] =
     useState<ScenarioCategoryFilter>('all');
@@ -276,22 +284,44 @@ export const ExperimentalDesignLab: React.FC = () => {
   >({});
   const [savedCardIds, setSavedCardIds] = useState<Record<string, boolean>>({});
   const [isGrading, setIsGrading] = useState(false);
+  const [isLoadingFullPack, setIsLoadingFullPack] = useState(false);
+
+  const isExp20Installed = installedArsenalPacks.includes('nju_bio_exp_20');
+
+  const allScenarios = useMemo<ExperimentalDesignScenario[]>(() => {
+    if (!extraExperimentalScenarios || extraExperimentalScenarios.length === 0) {
+      return EXPERIMENTAL_DESIGN_SCENARIOS;
+    }
+    const seenIds = new Set(EXPERIMENTAL_DESIGN_SCENARIOS.map((s) => s.id));
+    const additions = extraExperimentalScenarios.filter((s) => !seenIds.has(s.id));
+    return additions.length > 0
+      ? [...EXPERIMENTAL_DESIGN_SCENARIOS, ...additions]
+      : EXPERIMENTAL_DESIGN_SCENARIOS;
+  }, [extraExperimentalScenarios]);
 
   const filteredScenarios = useMemo(() => {
-    if (categoryFilter === 'all') return EXPERIMENTAL_DESIGN_SCENARIOS;
-    return EXPERIMENTAL_DESIGN_SCENARIOS.filter(
-      (s) => s.category === categoryFilter
-    );
-  }, [categoryFilter]);
+    if (categoryFilter === 'all') return allScenarios;
+    return allScenarios.filter((s) => s.category === categoryFilter);
+  }, [allScenarios, categoryFilter]);
 
   const activeScenario: ExperimentalDesignScenario = useMemo(() => {
     return (
       filteredScenarios.find((s) => s.id === selectedScenarioId) ??
-      EXPERIMENTAL_DESIGN_SCENARIOS.find((s) => s.id === selectedScenarioId) ??
+      allScenarios.find((s) => s.id === selectedScenarioId) ??
       filteredScenarios[0] ??
-      EXPERIMENTAL_DESIGN_SCENARIOS[0]
+      allScenarios[0]
     );
-  }, [filteredScenarios, selectedScenarioId]);
+  }, [filteredScenarios, allScenarios, selectedScenarioId]);
+
+  const handleLoadFullExpPack = async () => {
+    if (isLoadingFullPack) return;
+    setIsLoadingFullPack(true);
+    try {
+      await installArsenalPack('nju_bio_exp_20');
+    } finally {
+      setIsLoadingFullPack(false);
+    }
+  };
 
   const currentDraft: FiveStepDraft =
     draftsByScenario[activeScenario.id] ?? EMPTY_DRAFT;
@@ -467,9 +497,40 @@ export const ExperimentalDesignLab: React.FC = () => {
                 <Microscope size={13} weight="duotone" />
                 <span>南大 634 / 852 压轴实验设计 5 步规范</span>
               </span>
-              <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5 text-[11px] text-[#52665E]">
-                {EXPERIMENTAL_DESIGN_SCENARIOS.length} 大高频考题范式
+              <span
+                data-testid="exp-lab-scenario-count"
+                className="font-mono-num rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5 text-[11px] text-[#52665E]"
+              >
+                {allScenarios.length} 大高频考题范式
               </span>
+              {isExp20Installed && allScenarios.length >= 20 ? (
+                <span
+                  data-testid="exp-lab-full20-badge"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#1B7F5C] px-2.5 py-0.5 text-[10.5px] font-semibold text-white"
+                >
+                  <CheckCircle size={11} weight="fill" />
+                  <span>已解锁全部 20 套实验设计全案</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="exp-lab-load-20-btn"
+                  disabled={isLoadingFullPack}
+                  onClick={() => void handleLoadFullExpPack()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1B7F5C] hover:bg-[#15694B] disabled:opacity-60 px-3 py-0.5 text-[11px] font-semibold text-white shadow-xs transition active:scale-[0.98]"
+                >
+                  {isLoadingFullPack ? (
+                    <ArrowsClockwise size={12} className="animate-spin" />
+                  ) : (
+                    <Package size={12} weight="duotone" />
+                  )}
+                  <span>
+                    {isLoadingFullPack
+                      ? '正在懒加载 14 套扩展全案...'
+                      : '加载全部 20 套实验设计全案'}
+                  </span>
+                </button>
+              )}
             </div>
             <h2 className="text-lg font-semibold tracking-tight text-[#14241E]">
               生物学实验设计 5 步训练舱
@@ -493,10 +554,8 @@ export const ExperimentalDesignLab: React.FC = () => {
                     setCategoryFilter(cat);
                     const nextList =
                       cat === 'all'
-                        ? EXPERIMENTAL_DESIGN_SCENARIOS
-                        : EXPERIMENTAL_DESIGN_SCENARIOS.filter(
-                            (s) => s.category === cat
-                          );
+                        ? allScenarios
+                        : allScenarios.filter((s) => s.category === cat);
                     if (
                       nextList.length > 0 &&
                       !nextList.some((s) => s.id === selectedScenarioId)
@@ -517,8 +576,8 @@ export const ExperimentalDesignLab: React.FC = () => {
           </div>
         </div>
 
-        {/* 6 Case Selector Strip */}
-        <div className="mt-4 grid grid-cols-1 gap-2 border-t border-[#DCE5DF] pt-3.5 sm:grid-cols-2 lg:grid-cols-3">
+        {/* Case Selector Strip (6 Base -> 20 Full Arsenal Cases) */}
+        <div className="mt-4 grid max-h-[340px] grid-cols-1 gap-2 overflow-y-auto border-t border-[#DCE5DF] pt-3.5 pr-1 sm:grid-cols-2 lg:grid-cols-3">
           {filteredScenarios.map((scenario, idx) => {
             const isActive = scenario.id === activeScenario.id;
             const graded = gradingByScenario[scenario.id];
@@ -544,7 +603,7 @@ export const ExperimentalDesignLab: React.FC = () => {
                       <Microscope size={13} weight="duotone" />
                     )}
                     <span className="font-mono-num">
-                      CASE 0{idx + 1} · {CATEGORY_LABELS[scenario.category]}
+                      CASE {String(idx + 1).padStart(2, '0')} · {CATEGORY_LABELS[scenario.category]}
                     </span>
                   </span>
                   <div className="flex items-center gap-1.5">

@@ -1,4 +1,4 @@
-# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v3.0.0`)
+# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v3.1.0`)
 
 This file is the authoritative engineering manual for AI coding assistants (**Antigravity**, **Gemini CLI**, **Codex**, **Claude Code**, etc.) collaborating on `CquKeith/qinghe-study-os`. Read the relevant sections before editing code so every change preserves visual quality, KaTeX correctness, Web/Desktop parity, and Electron OS safety.
 
@@ -6,13 +6,14 @@ This file is the authoritative engineering manual for AI coding assistants (**An
 
 ## 1. Project Identity & Tech Stack
 
-- **Product**: **青禾学律 · QingHe StudyOS (`v3.0.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics).
+- **Product**: **青禾学律 · QingHe StudyOS (`v3.1.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics), plus an optional Chrome / Edge Manifest V3 companion extension over strict `127.0.0.1` loopback.
 - **Live Web Edition**: `https://cqukeith.github.io/qinghe-study-os/`
 - **GitHub Repository**: `https://github.com/CquKeith/qinghe-study-os`
 - **Stack**:
-  - Frontend: React 19, TypeScript 5.7, Vite 6 (lazy `vendor-three` chunk isolation), Tailwind CSS v4 (`@tailwindcss/vite`), Three.js 0.188 (`OrbitControls` + `GLTFLoader`), KaTeX 0.19, `pdfjs-dist`, Recharts, `motion`, `@phosphor-icons/react`
+  - Frontend: React 19, TypeScript 5.7, Vite 6 (lazy `vendor-three` + 5 isolated `arsenal-*` chunk splits), Tailwind CSS v4 (`@tailwindcss/vite`), Three.js 0.188 (`OrbitControls` + `GLTFLoader`), KaTeX 0.19, `pdfjs-dist`, Recharts, `motion`, `@phosphor-icons/react`
   - Desktop Shell: Electron 34, `esbuild` (`dist-electron/main.cjs` + `dist-electron/preload.cjs`), `electron-builder` 25 (`electron-builder.yml` with `publish: null`)
-  - Persistence: Local-First JSON (`qinghe-study-state.json` on Electron, `localStorage` key `qinghe_study_os_state_v4_kaoyan28` on Web with automatic non-destructive migration from `qinghe_study_os_state_v3_kaoyan28`), optional zero-cost Cloud Sync (Jianguoyun WebDAV / GitHub Private Gist).
+  - Browser Companion: Chrome / Edge Manifest V3 (`browser-extension/`) talking exclusively to Electron's strict `127.0.0.1` loopback HTTP bridge (`electron/browserBridge.ts`)
+  - Persistence: Local-First JSON (`qinghe-study-state.json` on Electron, `localStorage` key `qinghe_study_os_state_v4_kaoyan28` on Web with automatic non-destructive migration from `qinghe_study_os_state_v3_kaoyan28`), pure-offline BM25 Local Study RAG cache (`qh_local_rag_index_v1`), optional zero-cost Cloud Sync (Jianguoyun WebDAV / GitHub Private Gist).
 
 ---
 
@@ -20,14 +21,16 @@ This file is the authoritative engineering manual for AI coding assistants (**An
 
 ```text
 qinghe-study-os/
+├── browser-extension/           # Chrome / Edge Manifest V3 companion extension (127.0.0.1 loopback pairing, Bilibili ?t=N frame capture, admin-free focus tab guard)
 ├── electron/
 │   ├── main.ts                  # Main process: BrowserWindow, HUD, 800ms exam-lock watchdog + multi-monitor curtain,
 │   │                            # powerMonitor idle/power IPC, 7-day rolling daily backups + auto-recovery, tray,
-│   │                            # emergency shortcuts, authorizedVaultRoots, webhook/cloud/notify/lan-snap IPC
+│   │                            # emergency shortcuts, authorizedVaultRoots, webhook/cloud/notify/lan-snap/browser-bridge IPC
 │   ├── preload.ts               # contextBridge exposing window.qingheDesktop (DesktopBridgeAPI)
 │   ├── monitor.ts               # Cross-platform foreground monitor (AppleScript / persistent low-CPU Win32 PowerShell daemon),
 │   │                            # studyTitleWhitelist, PROTECTED_PROCESSES, atomic hosts block/restore
-│   └── lanSnapBridge.ts         # Zero-dependency ISO 18004 QR SVG encoder (V1-V8 ECC-M) + ephemeral LAN HTTP phone-snap bridge
+│   ├── lanSnapBridge.ts         # Zero-dependency ISO 18004 QR SVG encoder (V1-V8 ECC-M) + ephemeral LAN HTTP phone-snap bridge
+│   └── browserBridge.ts         # Strict 127.0.0.1-only loopback HTTP bridge (port 47821 / ephemeral fallback), 32-hex timingSafeEqual token, chrome/edge-extension CORS, /api/health|focus-state|capture-note
 ├── src/
 │   ├── types/
 │   │   ├── index.ts             # Single source of truth for ALL shared TS contracts & DesktopBridgeAPI
@@ -39,13 +42,21 @@ qinghe-study-os/
 │   │   ├── math2Bank.ts         # Math II: 12 nodes, 60 base audited questions (with gradingRubric), 56 FormulaItems
 │   │   ├── english1Bank.ts      # English I: 8 nodes, 42 base audited questions (6 passages), 168 vocab, 32 sentences, 8 essays
 │   │   ├── bioPoliticsBank.ts   # NJU Biology (10 nodes / 30 base Q / 45 terms) + Politics (8 nodes / 24 base Q)
-│   │   ├── bioPathwayData.ts    # NJU Bio Lab: 34-node / 40-edge metabolic network, 8 classic perturbations, 12 rate-limiting enzyme quiz slots, 6 experimental design scenarios
+│   │   ├── bioPathwayData.ts    # NJU Bio Lab: 34-node / 40-edge metabolic network, 8 classic perturbations, 12 rate-limiting enzyme quiz slots, 6 base experimental design scenarios
 │   │   ├── lab3dData.ts         # v3.0.0 3D Math II scenes (3), NJU Bio GLB anatomy models (4, 16 hotspots), and embedded mechanism WebM metadata (3 nodes)
-│   │   └── supplementBank.ts    # 64 supplemented high-yield Kaoyan questions (SUPPLEMENT_QUESTIONS -> 220 total)
+│   │   ├── supplementBank.ts    # 64 supplemented high-yield Kaoyan questions (SUPPLEMENT_QUESTIONS -> 220 base total)
+│   │   └── arsenal/             # v3.1.0 Official Super Content Arsenal (5 strictly lazy dynamic-import packs):
+│   │       ├── index.ts         # ARSENAL_PACK_CATALOG + async loadArsenalPack() dynamic import registry
+│   │       ├── eng1Vocab1200.ts # 1,200 unique Kaoyan Eng1 words across 30 Lists (40/list), IPA, roots, examples
+│   │       ├── eng1Readings14.ts# 14 new Economist/Nature/Science passages (-> 20 total), 60 Qs, 100% verbatim highlightSentence
+│   │       ├── math2Mother40.ts # 45 Math II multiSolution mother Qs (-> 125 total) across all 12 nodes
+│   │       ├── njuBio500Cards.ts# 500 unique deep NJU Biology flashcards (0 dupes vs base, KaTeX Rules A & B)
+│   │       └── njuBioExp20.ts   # 14 new NJU Biology experimental design paradigms (-> 20 total)
 │   ├── services/
 │   │   ├── fsrs.ts              # FSRS memory curve, flashcard scheduling, quiz, 4-subject 3h full mock exam assembly & 500pt NJU radar/ROI summary
 │   │   ├── planner.ts           # Stage-aware dynamic daily scheduler (foundation/reinforcement/sprint)
-│   │   ├── aiAgent.ts           # Dynamic Gemini/OpenAI discovery, 12-tier multi-gen Auto-Probe, 503/429 retry + same-gen failover, SSE streaming AI (Feynman), multimodal OCR/grading
+│   │   ├── aiAgent.ts           # Dynamic Gemini/OpenAI discovery, 12-tier multi-gen Auto-Probe, 503/429 retry + same-gen failover, SSE streaming AI (Feynman + RAG context), multimodal OCR/grading
+│   │   ├── localRag.ts          # v3.1.0 Pure-offline bilingual BM25 (k1=1.5, b=0.75) chunker, inverted index, [file · P.X/§Sec] citations & localStorage cache
 │   │   ├── questionBankImport.ts # JSON / Markdown / CSV batch question-bank parser, KaTeX validator & exporter
 │   │   ├── vocabImport.ts       # Pure-JS Anki .apkg ZIP & TSV/CSV/TXT deck parser (HTML strip, phonetics, KaTeX Rule B, dedup)
 │   │   ├── mistakeDna.ts        # 5-dimension Mistake DNA auto-tagger, clustering (0-NaN) & 15-min surgical drill assembler
@@ -54,26 +65,26 @@ qinghe-study-os/
 │   │   ├── exportService.ts     # Printable A4 mistake paper HTML, pre-exam 7-day A4 2-column foldable pocket booklet (KaTeX MathML) & Obsidian Markdown export
 │   │   ├── webhookNotifier.ts   # Feishu / WeCom / DingTalk / Custom JSON social supervision webhook sender
 │   │   ├── cloudSync.ts         # Jianguoyun WebDAV & GitHub Private Gist snapshot push/pull (credential sanitization)
-│   │   ├── updateChecker.ts     # Silent session-cached GitHub Releases checker & semver comparator
-│   │   ├── storage.ts           # v4 local persistence, non-destructive v3->v4 migration, 4-subject mock, botanicalSpecies & render3dEnabled/greenhouseViewMode hydration, pre-switch backup
-│   │   └── desktopBridge.ts     # Renderer-side Electron IPC wrapper + safe Web browser fallbacks
+│   │   ├── updateChecker.ts     # Silent session-cached GitHub Releases checker & semver comparator (classifies desktop + browser-extension zip)
+│   │   ├── storage.ts           # v4 local persistence, non-destructive v3->v4 migration, installedArsenalPacks, 4-subject mock, botanicalSpecies & render3dEnabled/greenhouseViewMode hydration
+│   │   └── desktopBridge.ts     # Renderer-side Electron IPC wrapper (incl. browser-bridge status/token/focus/capture) + safe Web browser fallbacks
 │   ├── store/
-│   │   └── useStudyStore.tsx    # Global React Context state machine, profile switching, batch import, contracts, botanicalSpecies, render3dEnabled/greenhouseViewMode & A4 booklet actions, HUD sync
+│   │   └── useStudyStore.tsx    # Global React Context state machine, lazy Arsenal installer, Local RAG index/search, browser-bridge capture & focus sync, profile switching, contracts, HUD sync
 │   └── components/
 │       ├── layout/              # AppShell.tsx (Demo strip + ? Quickstart Guide host), Sidebar.tsx (6 routes + profile badge + AI status + quickstart ? + update pill)
 │       ├── dashboard/           # DashboardView.tsx (全局作战台 full vs 极简开工 focus_first, A4 foldable booklet CTA, contracts, memory rescue), BotanicalGreenhouseCard.tsx (2D herbarium SVG + lazy 3D Terrarium toggle + vitality engine)
-│       ├── curriculum/          # CurriculumView.tsx (7-tab vault + NJU Bio Lab + lazy 3D Lab + local PC folder), BioPathwayLab.tsx, ExperimentalDesignLab.tsx, MechanismVideoCard.tsx (embedded VP9 loop + 2D power-saving placeholder), FeynmanTutorModal.tsx
+│       ├── curriculum/          # CurriculumView.tsx (7-tab vault + Local RAG search + Arsenal trigger + NJU Bio Lab + lazy 3D Lab + local PC folder), ArsenalManagerModal.tsx (5 lazy packs + 30-List vocab selector), BioPathwayLab.tsx, ExperimentalDesignLab.tsx (6 base -> 20 full cases), MechanismVideoCard.tsx, FeynmanTutorModal.tsx (SSE + Local RAG citations + multiSolution)
 │       ├── lab3d/               # ThreeViewportCore.tsx (shared power-safe WebGL viewport + IntersectionObserver/hidden pause + dispose), Math3dLab.tsx (saddle/polar/solid-of-revolution), Bio3dAnatomyLab.tsx (GLTFLoader + explode slider + hotspots -> FSRS), Terrarium3dView.tsx (lazy 6-stage Arabidopsis/Rice 3D terrarium)
-│       ├── flashcards/          # FlashcardView.tsx (FSRS studio + 拼写默写 spelling diff + audio loop听背 + keyboard flow), VocabImportModal.tsx
+│       ├── flashcards/          # FlashcardView.tsx (FSRS studio + Arsenal trigger + 拼写默写 spelling diff + audio loop听背 + keyboard flow), VocabImportModal.tsx
 │       ├── exam/                # ExamCenterView.tsx (2-day 4-subject full mock timetable + 500pt NJU radar & ROI, Mistake DNA, LAN snap + hotkeys), LanSnapModal.tsx, ScratchpadCanvas.tsx, QuestionBankManagerModal.tsx, FullMockExamModal.tsx (4-subject 3h + scratchpad)
 │       ├── analytics/           # AnalyticsView.tsx (60-day heatmap, growth curves, Mistake DNA 5-cluster diagnosis & CTA, clean zero-states)
-│       ├── settings/            # SettingsView.tsx (5-tab navigation + deep-link auto-tab switch, #render-3d-settings 3D/2D power-saving switch, idle/multi-monitor guard, 7-day rolling time machine, AI/cloud/update)
-│       ├── common/              # MathText.tsx (KaTeX renderer), CommandPalette.tsx (Cmd/Ctrl+K)
+│       ├── settings/            # SettingsView.tsx (5-tab navigation + deep-link auto-tab switch, #browser-extension-settings 127.0.0.1 pairing card, #render-3d-settings 3D/2D power-saving switch, idle/multi-monitor guard, 7-day rolling time machine, AI/cloud/update)
+│       ├── common/              # MathText.tsx (KaTeX renderer), CommandPalette.tsx (Cmd/Ctrl+K + live Local RAG BM25 citations + Arsenal jump)
 │       ├── focus/               # FocusStudioModal.tsx (fullscreen ring timer + Web Audio mixer + zero-GPU Botanical Greenhouse badge)
 │       ├── hud/                 # FloatingHudView.tsx (frameless Electron always-on-top bar at #/hud)
 │       ├── lock/                # ExamLockOverlay.tsx (Lv.3 fullscreen lock + high-friction escape)
 │       ├── onboarding/          # OnboardingWizard.tsx (3-step setup: Formal zero-start default + Demo opt-in + 48-model search/auto-probe + multimodal/webhook notice)
-│       ├── guide/               # QuickstartGuideModal.tsx (interactive《3 分钟上手手册》: dynamic CURRENT_APP_VERSION badge, 6-step live checklist + 17 playbook cards incl. 3D Labs & 2D power-saving + A4 booklet export, ? hotkey)
+│       ├── guide/               # QuickstartGuideModal.tsx (interactive《3 分钟上手手册》: dynamic CURRENT_APP_VERSION badge, 6-step live checklist + 20 playbook cards incl. v3.1.0 Arsenal/RAG/Browser Extension, ? hotkey)
 │       └── web/                 # DownloadModal.tsx (3-platform edition comparison & JSON export)
 ├── public/assets/
 │   ├── 3d/                      # 5 Blender 5.3.0 matte-lab .glb models (dna_helix, atp_synthase, mitochondria_etc, protein_fold, arabidopsis_terrarium; each <= 500 KB)
@@ -87,14 +98,15 @@ qinghe-study-os/
 │   ├── test-v28.mjs             # Automated v2.8.0 live LAN Snap HTTP/QR/security, Anki/vocab parser, Mistake DNA & 12-tier P0 Gemini Auto-Probe test
 │   ├── test-v29.mjs             # Automated v2.9.0 4-subject 500pt full mock & radar, NJU Bio Lab data/KaTeX, Botanical Greenhouse 6-stage growth & A4 foldable booklet test
 │   ├── test-v30.mjs             # Automated v3.0.0 GLB magic/size/mesh audit, WebM/MP4 ffprobe check, packaging hygiene & vendor-three isolation, lab3dData KaTeX & 3D preference hydration test
-│   └── audit-question-bank.mjs  # Automated full question-bank structural, KaTeX & duplicate audit script
+│   ├── test-v31.mjs             # Automated v3.1.0 live 127.0.0.1 BrowserBridgeManager HTTP/CORS/auth/capture test, MV3 manifest & zip packaging, bilingual BM25 Local RAG & lazy Arsenal chunk isolation test
+│   └── audit-question-bank.mjs  # Automated full question-bank + all 5 lazy Arsenal packs structural, KaTeX & deduplication audit script
 ├── docs/
 │   ├── QUESTION_BANK_AUDIT.md   # Full question-bank domain & structural audit report
 │   └── VERIFICATION_MATRIX.md   # Honest matrix: macOS local verified vs Win11 real-hardware unverified checklist
 └── .github/workflows/
     ├── deploy-web.yml           # Auto-deploys dist-web/ to GitHub Pages on push to main/master
     ├── build-windows.yml        # CI artifact check on windows-latest (--publish never, GH_TOKEN unset)
-    └── release-all.yml          # Tag push (v*.*.*) -> parallel Win11 + macOS builds (--publish never) -> GitHub Release
+    └── release-all.yml          # Tag push (v*.*.*) -> parallel Win11 + macOS builds (--publish never) -> packages browser-extension zip + SHA256SUMS.txt -> GitHub Release
 ```
 
 ---
@@ -103,17 +115,19 @@ qinghe-study-os/
 
 Always import and extend shared types from `src/types/index.ts` instead of re-declaring duplicate shapes across files:
 
-- **Top-level state (`StudyAppState`)**: Persisted as a single atomic JSON document (`version: 4`, `profileMode: 'formal' | 'demo'`, `catalogRevision?: number`, `dashboardMode?: DashboardMode`, `botanicalSpecies?: BotanicalSpecies`, `render3dEnabled?: boolean` default `true`, `greenhouseViewMode?: GreenhouseViewMode` default `'2d'`). Includes `studentProfile`, `courses`, `nodes`, `tasks`, `questions`, `mistakes` (with optional `reasonTag?: MistakeReasonTag`), `examReports`, `fullMockReports`, `flashcards`, `formulas`, `longSentences`, `essayTemplates`, `heatmapHistory`, `supervision` (with `idlePauseMinutes?: number` default `5` and `multiMonitorLockMask?: boolean` default `true`), `aiConfig`, `webhookConfig`, `dailyContract`, `cloudSyncConfig`, `focus`, `localVaultPath`, etc.
-- **Curriculum & Assessment**:
+- **Top-level state (`StudyAppState`)**: Persisted as a single atomic JSON document (`version: 4`, `profileMode: 'formal' | 'demo'`, `catalogRevision?: number`, `installedArsenalPacks?: string[]`, `dashboardMode?: DashboardMode`, `botanicalSpecies?: BotanicalSpecies`, `render3dEnabled?: boolean` default `true`, `greenhouseViewMode?: GreenhouseViewMode` default `'2d'`). Includes `studentProfile`, `courses`, `nodes`, `tasks`, `questions`, `mistakes` (with optional `reasonTag?: MistakeReasonTag`), `examReports`, `fullMockReports`, `flashcards`, `formulas`, `longSentences`, `essayTemplates`, `heatmapHistory`, `supervision` (with `idlePauseMinutes?: number` default `5` and `multiMonitorLockMask?: boolean` default `true`), `aiConfig`, `webhookConfig`, `dailyContract`, `cloudSyncConfig`, `focus`, `localVaultPath`, etc.
+- **Curriculum, Assessment & Wave-5 Arsenal/RAG**:
   - `Course` (`id`, `category`, `weight`, `dailyMinutes`, `examDate`)
   - `KnowledgeNode` (`id`, `courseId`, `chapter`, `title`, `summary`, `keyPoints`, `formulasOrTerms`, `notes`, `mastery`, `fsrs: FSRSState`)
-  - `Question` (`type: 'single' | 'multi' | 'short_answer' | 'feynman'`, `prompt`, `options`, `correctAnswer`, `gradingRubric`, `rubricKeywords`, `passage?: QuestionPassage`, `subjectKind`, `source?: 'seed' | 'ai_generated' | 'mistake_variant' | 'imported'`, `sourceTag?: string`, `yearTag?: string`, `addedByUser?: boolean`)
+  - `Question` (`type: 'single' | 'multi' | 'short_answer' | 'feynman'`, `prompt`, `options`, `correctAnswer`, `gradingRubric`, `rubricKeywords`, `multiSolution?: { fastTrick: string; standardMethod: string; examTrap: string }`, `passage?: QuestionPassage`, `subjectKind`, `source?: 'seed' | 'ai_generated' | 'mistake_variant' | 'imported'`, `sourceTag?: string`, `yearTag?: string`, `addedByUser?: boolean`)
+  - `ArsenalPackId` (`'eng1_vocab_1200' | 'eng1_readings_20' | 'math2_mother_120' | 'nju_bio_500_cards' | 'nju_bio_exp_20'`) & `ArsenalVocabEntry`
+  - `RagDocumentChunk`, `RagSearchHit`, `RagIndexStats` (pure-offline bilingual BM25 Local Study RAG contracts)
   - `QuestionBankImportPreview` / `QuestionBankImportValidationError` (typed validation result for JSON / Markdown / CSV batch question-bank imports)
   - `FullMockExamPaper` / `FullMockExamReport` (`politics_100` 100pt/180m, `english1_100` 100pt/180m, `math2_150` 150pt/180m, `nju_bio_150` 150pt/180m + NJU Biology 500pt composite pass/safe lines & 10h ROI radar summary)
-  - `ExperimentalDesignScenario` (6 NJU Biology 5-step experimental design cases), `BotanicalSpecies` / `BotanicalStageId` (`arabidopsis | rice`, `seed`..`silique`), and Wave-4 3D contracts (`Math3dSceneId`, `Bio3dModelId`, `GreenhouseViewMode`).
+  - `ExperimentalDesignScenario` (6 base + 14 Arsenal = 20 NJU Biology 5-step experimental design cases), `BotanicalSpecies` / `BotanicalStageId` (`arabidopsis | rice`, `seed`..`silique`), and Wave-4 3D contracts (`Math3dSceneId`, `Bio3dModelId`, `GreenhouseViewMode`).
 - **Memory & Resources**: `FlashcardItem` (`deck`, `front`, `back`, `latex?`, `phonetic?`, `secondaryMeaning?`, `fsrs`), `VocabImportPreviewItem` / `VocabImportPreview`, `MistakeDnaCluster`, `FormulaItem`, `LongSentenceItem`, `EssayTemplateItem`.
 - **AI Honesty, Streaming & Attribution**: `AiConfig` tracks `connectionStatus: 'untested' | 'connected' | 'error'`. Streaming endpoints accept `AiStreamCallbacks` (`{ onChunk?, signal? }`) and multi-turn `FeynmanTurn` messages (`'student' | 'teacher' | 'user' | 'assistant'`). Every AI result (streaming or non-streaming) carries `AiRuntimeAttribution` (`engine`, `model`, `isLiveExternal`, `fallbackReason`, `latencyMs`) — **never fake a green external AI state when falling back to `builtin`**.
-- **Electron IPC (`DesktopBridgeAPI`)**: Every desktop capability (including `getSystemIdleSeconds`, `onSystemPowerEvent`, `listStateBackups`, `restoreStateBackup`, `startLanSnapSession`, `stopLanSnapSession`, `onLanSnapPhotoReceived` with `LanSnapTargetKind` / `LanSnapSessionInfo` / `LanSnapPhotoPayload`) MUST be declared on `DesktopBridgeAPI`, bridged in `electron/preload.ts`, handled in `electron/main.ts`, AND given a non-crashing Web fallback in `src/services/desktopBridge.ts`.
+- **Electron IPC (`DesktopBridgeAPI`)**: Every desktop capability (including `getSystemIdleSeconds`, `onSystemPowerEvent`, `listStateBackups`, `restoreStateBackup`, `startLanSnapSession`, `stopLanSnapSession`, `onLanSnapPhotoReceived`, and Wave-5 browser bridge methods `getBrowserBridgeStatus`, `regenerateBrowserBridgeToken`, `syncBrowserBridgeFocusState`, `onBrowserNoteCaptured` with `BrowserBridgeStatus` / `BrowserBridgeFocusState` / `BrowserNoteCapturePayload`) MUST be declared on `DesktopBridgeAPI`, bridged in `electron/preload.ts`, handled in `electron/main.ts`, AND given a non-crashing Web fallback in `src/services/desktopBridge.ts`.
 
 ---
 
@@ -184,6 +198,8 @@ Never weaken these hard safety invariants in `electron/main.ts`, `electron/prelo
    - Validate `http(s)://` URLs, enforce timeouts (`10s` webhook / `20s` cloud) and response caps (`15 MB`), allow only explicit HTTP methods (`GET/PUT/POST/PATCH/MKCOL`), and strip local credentials/API keys before uploading cloud sync snapshots (`src/services/cloudSync.ts`).
 8. **LAN Phone-Snap Bridge Sandbox (`electron/lanSnapBridge.ts` & `electron/main.ts`)**:
    - Ephemeral LAN HTTP server binds `0.0.0.0:0` on demand only when the modal opens, generates a 24-hex crypto-random per-session token verified via `crypto.timingSafeEqual` (`403` on mismatch/missing), auto-expires in 15 minutes, enforces a 10 MB body cap (`413`), validates image magic bytes (`JPEG`/`PNG`/`WebP` only, `400` otherwise), performs zero disk writes (memory buffer → base64 dataUrl), and tears down immediately on modal close, window close, `before-quit`, `will-quit`, `SIGINT`, or `SIGTERM`.
+9. **Strict `127.0.0.1` Loopback Browser Companion Bridge (`electron/browserBridge.ts` & `browser-extension/`)**:
+   - Binds strictly to `127.0.0.1` ONLY (default port `47821`, ephemeral `0` fallback if busy — NEVER `0.0.0.0`), rejects any non-loopback `remoteAddress` (`403`), enforces strict CORS allowing ONLY `chrome-extension://` and `edge-extension://` origins (`403` on other `Origin` headers), validates the persisted/regenerable 32-hex `X-QingHe-Token` exclusively via `crypto.timingSafeEqual` (`401` on missing/mismatch), caps `POST /api/capture-note` at 8 MB (`413`) with JPEG/PNG/WebP magic-byte verification (`400`), and tears down cleanly on `before-quit`, `will-quit`, `SIGINT`, or `SIGTERM`.
 
 ---
 
@@ -322,14 +338,14 @@ Before committing, opening a PR, or reporting completion, ALWAYS run:
 
 ```bash
 npm run typecheck && npm run build && npm run build:electron && npm run build:web
-npm run test:p0 && npm run test:v27 && npm run test:v28 && npm run test:v29 && npm run test:v30 && npm run audit:bank
+npm run test:p0 && npm run test:v27 && npm run test:v28 && npm run test:v29 && npm run test:v30 && npm run test:v31 && npm run audit:bank
 ```
 
 Checklist before finishing:
 - [ ] Zero TypeScript errors in both renderer (`tsconfig.json`) and Electron main/preload (`tsconfig.electron.json`).
-- [ ] Both `dist/` (Electron renderer) and `dist-web/` (Web/PWA) build cleanly with `three` isolated into a lazy `vendor-three` chunk (never preloaded in `index.html`).
-- [ ] `npm run test:p0`, `npm run test:v27`, `npm run test:v28`, `npm run test:v29`, and `npm run test:v30` all pass 100% (formal zero-start, v3→v4 migration, Win32 daemon script & whitelist, rolling backup sanitizer/7-day retention, SSE streaming fallback attribution, v2.7 defaults, live LAN Snap HTTP/QR/security/stop, Anki/vocab parser & dedup, Mistake DNA clustering & surgical drill, 4-subject 500pt full mock & radar/ROI + reload hydration, NJU Bio Lab data/KaTeX integrity, Botanical Greenhouse 6-stage growth & vitality, A4 foldable booklet HTML, Blender `.glb` binary magic/size/mesh names, VP9/H.264 media `ffprobe` streams, packaging hygiene & `vendor-three` chunk isolation, `lab3dData.ts` strict KaTeX, and `render3dEnabled`/`greenhouseViewMode` persistence).
-- [ ] `npm run audit:bank` passes with 0 errors across all courses, nodes, and KaTeX expressions.
+- [ ] Both `dist/` (Electron renderer) and `dist-web/` (Web/PWA) build cleanly with `three` isolated into lazy `vendor-three` AND all 5 Arsenal packs isolated into lazy `arsenal-*` chunks (never preloaded in `index.html` or inlined in main entry).
+- [ ] `npm run test:p0`, `npm run test:v27`, `npm run test:v28`, `npm run test:v29`, `npm run test:v30`, and `npm run test:v31` all pass 100% (formal zero-start, v3→v4 migration, Win32 daemon & whitelist, rolling backup sanitizer/7-day retention, SSE streaming fallback, live LAN Snap HTTP/QR/security, Anki/vocab parser, Mistake DNA, 4-subject 500pt full mock & radar, NJU Bio Lab, Botanical Greenhouse, A4 foldable booklet, Blender `.glb` & VP9/H.264 `ffprobe` streams, `vendor-three` & 5 `arsenal-*` chunk isolation, live `127.0.0.1` `BrowserBridgeManager` HTTP/CORS/auth/Bilibili capture/stop, MV3 extension manifest + zip packaging, and bilingual BM25 Local Study RAG ranking/citations/persistence).
+- [ ] `npm run audit:bank` passes with 0 errors across all 220 base+supplement questions AND all 5 Arsenal packs (1,200 unique Eng1 vocab words, 20 Eng1 reading passages with 100% verbatim `highlightSentence`, 125 Math II questions with 45 `multiSolution`, 500 unique NJU Bio flashcards, 20 NJU Bio experimental design cases, 38 nodes, and all KaTeX expressions).
 - [ ] Packaging commands (`dist:mac` / `dist:win`) and CI workflows keep `publish: null` + `--publish never` so CI packaging never crashes requesting `GH_TOKEN`.
 - [ ] Checked UI in **both** Botanical Precision Light and Deep Forest Dark themes.
 - [ ] Zero raw `$...$` leaks, zero double-wrapped `$$$$` in `.latex` fields, and zero raw `**` asterisks in question strings.

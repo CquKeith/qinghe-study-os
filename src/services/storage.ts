@@ -751,6 +751,15 @@ export function migrateAndHydrateState(
       typeof raw.localVaultSyncedAt === 'string'
         ? raw.localVaultSyncedAt
         : undefined,
+    installedArsenalPacks: Array.isArray(raw.installedArsenalPacks)
+      ? Array.from(
+          new Set(
+            raw.installedArsenalPacks
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+              .map((id) => id.trim())
+          )
+        )
+      : [],
     lastAiAttribution:
       raw.lastAiAttribution && typeof raw.lastAiAttribution === 'object'
         ? raw.lastAiAttribution

@@ -9,25 +9,32 @@ import {
   ChatCircleDots,
   CheckCircle,
   Cpu,
+  Database,
   Eye,
   EyeSlash,
+  FileMagnifyingGlass,
   GraduationCap,
   Lightbulb,
+  Lightning,
   NotePencil,
   PaperPlaneTilt,
+  ShieldCheck,
   Sparkle,
   StopCircle,
   Trophy,
+  Warning,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
 import { isAbortError, truncateLatexSafe } from '../../services/aiAgent';
+import { formatRagContextForPrompt } from '../../services/localRag';
 import { useStudyStore } from '../../store/useStudyStore';
 import type {
   AiRuntimeAttribution,
   FeynmanFollowUpResult,
   FeynmanTurn,
   KnowledgeNode,
+  RagSearchHit,
 } from '../../types';
 import { MathText } from '../common/MathText';
 
@@ -49,6 +56,7 @@ interface RichFeynmanMessage {
   promptRef?: string;
   result?: FeynmanFollowUpResult;
   attribution?: AiRuntimeAttribution;
+  ragHits?: RagSearchHit[];
   isStreaming?: boolean;
   stoppedByUser?: boolean;
 }
@@ -205,6 +213,8 @@ export function FeynmanTutorModal({
 }: FeynmanTutorModalProps) {
   const {
     state,
+    ragStats,
+    searchLocalRag,
     feynmanChat,
     feynmanFollowUpStream,
     appendNoteToNode,
@@ -225,6 +235,13 @@ export function FeynmanTutorModal({
   const [initialMastery, setInitialMastery] = useState<number>(0);
   const [savedNoteIds, setSavedNoteIds] = useState<Record<string, boolean>>({});
   const [savedCardIds, setSavedCardIds] = useState<Record<string, boolean>>({});
+  const [useLocalRag, setUseLocalRag] = useState<boolean>(
+    () => ragStats.totalChunks > 0
+  );
+  const [expandedCitationKey, setExpandedCitationKey] = useState<string | null>(
+    null
+  );
+  const [showMultiSolutionTips, setShowMultiSolutionTips] = useState(false);
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -235,6 +252,13 @@ export function FeynmanTutorModal({
     if (!node) return null;
     return state.nodes.find((n) => n.id === node.id) ?? node;
   }, [node, state.nodes]);
+
+  const nodeMultiSolutionQuestions = useMemo(() => {
+    if (!liveNode) return [];
+    return state.questions.filter(
+      (q) => q.nodeId === liveNode.id && Boolean(q.multiSolution)
+    );
+  }, [liveNode, state.questions]);
 
   // Reset conversation state whenever a different node is opened, aborting any in-flight stream
   useEffect(() => {
@@ -253,6 +277,9 @@ export function FeynmanTutorModal({
     setInitialMastery(node.mastery);
     setSavedNoteIds({});
     setSavedCardIds({});
+    setUseLocalRag(ragStats.totalChunks > 0);
+    setExpandedCitationKey(null);
+    setShowMultiSolutionTips(false);
     const focusTimer = setTimeout(() => {
       textareaRef.current?.focus();
     }, 80);
@@ -391,6 +418,19 @@ export function FeynmanTutorModal({
     abortControllerRef.current = controller;
     let streamedAccumulated = '';
 
+    const matchedRagHits: RagSearchHit[] =
+      useLocalRag && ragStats.totalChunks > 0
+        ? (() => {
+            const primary = searchLocalRag(`${liveNode.title} ${trimmed}`, 3);
+            if (primary.length > 0) return primary;
+            return searchLocalRag(liveNode.title, 3);
+          })()
+        : [];
+    const ragContext =
+      matchedRagHits.length > 0
+        ? formatRagContextForPrompt(matchedRagHits, 1800)
+        : undefined;
+
     try {
       const { reply, attribution } = await feynmanFollowUpStream(
         liveNode.id,
@@ -406,7 +446,8 @@ export function FeynmanTutorModal({
               )
             );
           },
-        }
+        },
+        ragContext ? { ragContext } : undefined
       );
 
       const doneIso = new Date().toISOString();
@@ -430,6 +471,7 @@ export function FeynmanTutorModal({
                 content: finalReply,
                 timestamp: doneIso,
                 attribution,
+                ragHits: matchedRagHits.length > 0 ? matchedRagHits : undefined,
                 isStreaming: false,
               }
             : m
@@ -555,18 +597,37 @@ export function FeynmanTutorModal({
     abortControllerRef.current = controller;
     let streamedAccumulated = '';
 
+    const matchedRagHits: RagSearchHit[] =
+      useLocalRag && ragStats.totalChunks > 0
+        ? (() => {
+            const primary = searchLocalRag(`${liveNode.title} ${trimmed}`, 3);
+            if (primary.length > 0) return primary;
+            return searchLocalRag(liveNode.title, 3);
+          })()
+        : [];
+    const ragContext =
+      matchedRagHits.length > 0
+        ? formatRagContextForPrompt(matchedRagHits, 1800)
+        : undefined;
+
     try {
-      const result = await feynmanChat(liveNode.id, priorHistory, trimmed, {
-        signal: controller.signal,
-        onChunk: (_delta, accumulated) => {
-          streamedAccumulated = accumulated;
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === teacherMsgId ? { ...m, content: accumulated } : m
-            )
-          );
+      const result = await feynmanChat(
+        liveNode.id,
+        priorHistory,
+        trimmed,
+        {
+          signal: controller.signal,
+          onChunk: (_delta, accumulated) => {
+            streamedAccumulated = accumulated;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === teacherMsgId ? { ...m, content: accumulated } : m
+              )
+            );
+          },
         },
-      });
+        ragContext ? { ragContext } : undefined
+      );
 
       const teacherIso = new Date().toISOString();
       const teacherTurn: FeynmanTurn = {
@@ -599,6 +660,7 @@ export function FeynmanTutorModal({
                 timestamp: teacherIso,
                 result,
                 attribution: result.attribution,
+                ragHits: matchedRagHits.length > 0 ? matchedRagHits : undefined,
                 isStreaming: false,
               }
             : m
@@ -921,6 +983,68 @@ export function FeynmanTutorModal({
                       ))}
                     </div>
                   )}
+
+                {nodeMultiSolutionQuestions.length > 0 && (
+                  <div className="pt-1.5 border-t border-[#DCE5DF] space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowMultiSolutionTips((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#15694B] hover:underline"
+                    >
+                      <Lightning size={12} weight="fill" />
+                      <span>
+                        本考点一题多解母题锦囊（{nodeMultiSolutionQuestions.length} 题：考场巧解 / 稳妥通法 / 命题陷阱）
+                      </span>
+                      {showMultiSolutionTips ? <CaretUp size={12} /> : <CaretDown size={12} />}
+                    </button>
+
+                    {showMultiSolutionTips && (
+                      <div className="space-y-2">
+                        {nodeMultiSolutionQuestions.slice(0, 2).map((q) =>
+                          q.multiSolution ? (
+                            <div
+                              key={q.id}
+                              className="rounded-[9px] border border-[#B9DEC9] bg-white p-2.5 space-y-1.5 text-[11.5px]"
+                            >
+                              <div className="font-semibold text-[#14241E] line-clamp-2">
+                                <MathText text={q.prompt} />
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                                <div className="rounded-[7px] border border-[#B9DEC9] bg-[#E7F4EE]/60 p-2">
+                                  <div className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#15694B]">
+                                    <Lightning size={11} weight="fill" />
+                                    <span>考场巧解</span>
+                                  </div>
+                                  <div className="mt-0.5 text-[#14241E] leading-relaxed">
+                                    <MathText text={q.multiSolution.fastTrick} />
+                                  </div>
+                                </div>
+                                <div className="rounded-[7px] border border-[#DCE5DF] bg-[#F7F9F7] p-2">
+                                  <div className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#14241E]">
+                                    <ShieldCheck size={11} weight="duotone" className="text-[#1B7F5C]" />
+                                    <span>稳妥通法</span>
+                                  </div>
+                                  <div className="mt-0.5 text-[#52665E] leading-relaxed">
+                                    <MathText text={q.multiSolution.standardMethod} />
+                                  </div>
+                                </div>
+                                <div className="rounded-[7px] border border-[#F2D6A2] bg-[#FEF6E7] p-2">
+                                  <div className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#B4690E]">
+                                    <Warning size={11} weight="fill" />
+                                    <span>命题陷阱</span>
+                                  </div>
+                                  <div className="mt-0.5 text-[#14241E] leading-relaxed">
+                                    <MathText text={q.multiSolution.examTrap} />
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          ) : null
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1102,6 +1226,72 @@ export function FeynmanTutorModal({
                     </div>
                   )}
 
+                  {/* Offline Local RAG Citation Pills */}
+                  {!msg.isStreaming && msg.ragHits && msg.ragHits.length > 0 && (
+                    <div
+                      data-testid="feynman-rag-citations"
+                      className="rounded-[10px] border border-[#B9DEC9] bg-[#FAFDFB] p-3 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#15694B]">
+                          <FileMagnifyingGlass size={13} weight="duotone" />
+                          <span>
+                            已联动本地讲义离线 RAG 引用（Top-{msg.ragHits.length} 命中片段）
+                          </span>
+                        </span>
+                        <span className="font-mono-num text-[10.5px] text-[#7C8F87]">
+                          点击标签展开原文片段
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {msg.ragHits.map((hit, hitIdx) => {
+                          const citKey = `${msg.id}-${hit.chunk.id}-${hitIdx}`;
+                          const isOpen = expandedCitationKey === citKey;
+                          return (
+                            <button
+                              key={citKey}
+                              type="button"
+                              onClick={() =>
+                                setExpandedCitationKey(isOpen ? null : citKey)
+                              }
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                                isOpen
+                                  ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                                  : 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B] hover:border-[#1B7F5C]'
+                              }`}
+                            >
+                              <Database size={11} weight="duotone" />
+                              <span className="max-w-[260px] truncate">{hit.citation}</span>
+                              <span className="font-mono-num text-[10px] opacity-80">
+                                {hit.score.toFixed(1)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {msg.ragHits.map((hit, hitIdx) => {
+                        const citKey = `${msg.id}-${hit.chunk.id}-${hitIdx}`;
+                        if (expandedCitationKey !== citKey) return null;
+                        return (
+                          <div
+                            key={`${citKey}-preview`}
+                            className="rounded-[8px] border border-[#DCE5DF] bg-white px-3 py-2 text-[11.5px] leading-relaxed text-[#52665E]"
+                          >
+                            <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px] font-semibold text-[#15694B]">
+                              <span>{hit.citation}</span>
+                              <span className="font-mono-num text-[#7C8F87]">
+                                BM25 {hit.score.toFixed(2)}
+                              </span>
+                            </div>
+                            <MathText text={hit.snippet} />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {/* 1-Click Knowledge-Capture Actions on Every Completed AI Reply */}
                   {canCapture && (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE5DF] pt-2.5">
@@ -1206,23 +1396,53 @@ export function FeynmanTutorModal({
 
         {/* Bottom Multi-Turn Streaming Socratic Input & 4 Quick Prompt Chips */}
         <div className="shrink-0 border-t border-[#DCE5DF] bg-white px-5 py-3.5 space-y-2.5">
-          {/* 4 Quick Prompt Chips */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-[#7C8F87] mr-0.5 whitespace-nowrap">
-              快捷追问：
-            </span>
-            {QUICK_FOLLOWUP_CHIPS.map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                disabled={isSending}
-                onClick={() => handleQuickChipClick(chip)}
-                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-1 text-[11px] font-medium text-[#52665E] transition hover:border-[#B9DEC9] hover:bg-[#E7F4EE] hover:text-[#15694B] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Sparkle size={11} weight="duotone" className="text-[#1B7F5C] shrink-0" />
-                <span>{chip}</span>
-              </button>
-            ))}
+          {/* 4 Quick Prompt Chips + Local RAG Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-[#7C8F87] mr-0.5 whitespace-nowrap">
+                快捷追问：
+              </span>
+              {QUICK_FOLLOWUP_CHIPS.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  disabled={isSending}
+                  onClick={() => handleQuickChipClick(chip)}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-1 text-[11px] font-medium text-[#52665E] transition hover:border-[#B9DEC9] hover:bg-[#E7F4EE] hover:text-[#15694B] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Sparkle size={11} weight="duotone" className="text-[#1B7F5C] shrink-0" />
+                  <span>{chip}</span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              data-testid="feynman-rag-toggle"
+              aria-pressed={useLocalRag && ragStats.totalChunks > 0}
+              disabled={ragStats.totalChunks === 0}
+              onClick={() => setUseLocalRag((v) => !v)}
+              title={
+                ragStats.totalChunks > 0
+                  ? '开启后将自动检索 Top-3 本地讲义/笔记切片注入上下文并附引用溯源'
+                  : '请先在「课程与资料库 → 本地文件夹」构建离线 RAG 索引'
+              }
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                useLocalRag && ragStats.totalChunks > 0
+                  ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#15694B]'
+                  : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#7C8F87] hover:border-[#B9DEC9] hover:text-[#52665E]'
+              } disabled:cursor-not-allowed disabled:opacity-55`}
+            >
+              <Database size={12} weight="duotone" />
+              <span>联动本地讲义 RAG 引用</span>
+              <span className="font-mono-num rounded-full bg-white px-1.5 py-0.2 text-[10px] font-semibold text-[#15694B]">
+                {ragStats.totalChunks > 0
+                  ? useLocalRag
+                    ? `开 · ${ragStats.totalChunks}`
+                    : `关 · ${ragStats.totalChunks}`
+                  : '未索引'}
+              </span>
+            </button>
           </div>
 
           <form onSubmit={handleSend} className="space-y-2.5">

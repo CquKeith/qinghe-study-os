@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>青禾学律 · 标签页专注护航中</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body class="blocked-page">
+  <section class="blocked-card" role="main" aria-labelledby="blockedHeading">
+    <div class="blocked-head">
+      <div class="blocked-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3L4 6.5V12C4 16.8 7.4 20.6 12 22C16.6 20.6 20 16.8 20 12V6.5L12 3Z" />
+          <path d="M9.5 12.2L11.3 14L15 10" />
+        </svg>
+      </div>
+      <div>
+        <h1 id="blockedHeading" class="blocked-title">青禾学律 · 标签页专注护航已拦截分心访问</h1>
+        <p class="blocked-sub">免管理员权限 · 零系统 Hosts 修改 · 仅在专注计时期间温和隔离</p>
+      </div>
+    </div>
+
+    <div class="blocked-metrics">
+      <div style="min-width: 0;">
+        <div class="field-label">当前专注任务</div>
+        <div id="blockedTaskTitle" class="meta-title" style="font-size: 14px; margin-top: 2px;">深度专注学习</div>
+        <div id="blockedDomainLabel" class="brand-subtitle mono-num" style="margin-top: 4px;">已拦截域名：-</div>
+      </div>
+      <div style="text-align: right;">
+        <div class="field-label">本轮剩余时间</div>
+        <div id="blockedCountdown" class="blocked-countdown mono-num">00:00</div>
+      </div>
+    </div>
+
+    <div id="blockedStatusBar" class="feedback-bar hidden" role="status"></div>
+
+    <div class="blocked-actions">
+      <button id="returnStudyBtn" type="button" class="btn btn-primary">
+        返回学习（关闭当前分心页）
+      </button>
+      <button id="checkResumeBtn" type="button" class="btn btn-secondary">
+        检测专注状态 / 结束后恢复
+      </button>
+    </div>
+
+    <p class="blocked-note">
+      提示：若您正在 B站、YouTube 或知乎观看考研网课，请在青禾桌面端「设置 → 督学与专注」中确认当前课程标题关键词（如高数、武忠祥、生物化学、考研英语、肖秀荣等）已列入学习标题白名单，白名单网课标签页不会被拦截。
+    </p>
+  </section>
+  <script src="blocked.js"></script>
+</body>
+</html>

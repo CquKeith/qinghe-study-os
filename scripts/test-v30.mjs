@@ -12,7 +12,7 @@
  *    - `electron-builder.yml` uses allowlist excluding `scripts/blender` & `scripts/media` and preserves `publish: null`
  *    - Zero Blender/FFmpeg binaries or helper Python scripts exist in `dist/`, `dist-electron/`, or `dist-web/`
  *    - `vite.config.ts` splits `three` into lazy `vendor-three` chunk (verified against `dist/` & `dist-web/` when built)
- *    - `package.json`, `package-lock.json`, and `src/services/updateChecker.ts` align on `3.0.0` with 0 `byted.org` URLs
+ *    - `package.json`, `package-lock.json`, and `src/services/updateChecker.ts` align on semver `>= 3.0.0` with 0 `byted.org` URLs
  * 4. `lab3dData.ts` KaTeX Strict Compilation & `render3dEnabled` / `greenhouseViewMode` Storage Hydration:
  *    - All KaTeX expressions (Rule A prose `$...$`/`$$...$$` + Rule B raw `.latex`) pass `katex.renderToString({ throwOnError: true })`
  *    - Every `Bio3dHotspot.meshKeyword` matches a real sub-mesh node inside its `.glb`
@@ -449,7 +449,7 @@ try {
   // Test 3: Packaging Hygiene, Chunk Isolation, Version Alignment & 0 Leakage
   // -------------------------------------------------------------------------
   await runTest(
-    '3. Packaging hygiene: electron-builder excludes scripts/blender & scripts/media, 0 Blender/FFmpeg in dist*, vendor-three chunk config & 3.0.0 alignment',
+    '3. Packaging hygiene: electron-builder excludes scripts/blender & scripts/media, 0 Blender/FFmpeg in dist*, vendor-three chunk config & semver >= 3.0.0 alignment',
     () => {
       // 3A. electron-builder.yml exclusion check
       const ebPath = path.join(projectRoot, 'electron-builder.yml');
@@ -511,16 +511,31 @@ try {
         }
       }
 
-      // 3D. Version 3.0.0 & 0 byted.org URLs across package.json, package-lock.json, updateChecker.ts
+      // 3D. Version >= 3.0.0 3-way alignment & 0 byted.org URLs across package.json, package-lock.json, updateChecker.ts
       const pkgText = fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8');
       const lockText = fs.readFileSync(path.join(projectRoot, 'package-lock.json'), 'utf8');
       const pkg = JSON.parse(pkgText);
       const lock = JSON.parse(lockText);
-      assert.equal(pkg.version, '3.0.0', 'package.json version must be 3.0.0');
+      assert.ok(
+        updater.compareSemver(pkg.version, '3.0.0') >= 0,
+        `package.json version must be >= 3.0.0 (got ${pkg.version})`
+      );
       assert.equal(pkg.scripts['test:v30'], 'node scripts/test-v30.mjs', 'package.json must register test:v30');
-      assert.equal(lock.version, '3.0.0', 'package-lock.json top-level version must be 3.0.0');
-      assert.equal(lock.packages?.['']?.version, '3.0.0', 'package-lock.json root package version must be 3.0.0');
-      assert.equal(updater.CURRENT_APP_VERSION, '3.0.0', 'CURRENT_APP_VERSION must be 3.0.0');
+      assert.equal(
+        lock.version,
+        pkg.version,
+        `package-lock.json top-level version (${lock.version}) must match package.json (${pkg.version})`
+      );
+      assert.equal(
+        lock.packages?.['']?.version,
+        pkg.version,
+        `package-lock.json root package version (${lock.packages?.['']?.version}) must match package.json (${pkg.version})`
+      );
+      assert.equal(
+        updater.CURRENT_APP_VERSION,
+        pkg.version,
+        `CURRENT_APP_VERSION (${updater.CURRENT_APP_VERSION}) must match package.json (${pkg.version})`
+      );
       assert.ok(!/byted\.org/i.test(pkgText), 'package.json must contain 0 byted.org URLs');
       assert.ok(!/byted\.org/i.test(lockText), 'package-lock.json must contain 0 byted.org URLs');
     }
