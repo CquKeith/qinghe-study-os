@@ -10,6 +10,7 @@ import type {
   MonitorEventPayload,
   StudyAppState,
   SupervisionConfig,
+  SystemPowerEventType,
 } from '../src/types/index';
 
 function subscribe<T>(
@@ -117,6 +118,16 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   cloudSyncRequest: (req: CloudSyncHttpRequest) =>
     ipcRenderer.invoke('cloud:request', req),
+
+  getSystemIdleSeconds: () => ipcRenderer.invoke('system:get-idle-seconds'),
+
+  onSystemPowerEvent: (cb: (event: SystemPowerEventType) => void) =>
+    subscribe<SystemPowerEventType>('system:power-event', cb),
+
+  listStateBackups: () => ipcRenderer.invoke('state:list-backups'),
+
+  restoreStateBackup: (fileName: string) =>
+    ipcRenderer.invoke('state:restore-backup', fileName),
 };
 
 contextBridge.exposeInMainWorld('qingheDesktop', desktopBridgeApi);

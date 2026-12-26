@@ -11,13 +11,198 @@ import type {
   LocalVaultReadResult,
   LocalVaultScanResult,
   MonitorEventPayload,
+  StateBackupSnapshotInfo,
   StudyAppState,
   SupervisionConfig,
+  SystemPowerEventType,
 } from '../types/index';
 
 const STORAGE_KEY = 'qinghe_study_os_state_v2_kaoyan28';
+const V4_STATE_STORAGE_KEY = 'qinghe_study_os_state_v4_kaoyan28';
+const ROLLING_BACKUPS_STORAGE_KEY = 'qinghe_rolling_backups_v1';
+const ROLLING_BACKUP_FILENAME_RE = /^qinghe-backup-\d{4}-\d{2}-\d{2}\.json$/;
+const MAX_ROLLING_BACKUPS = 7;
 const HUD_STORAGE_KEY = 'qinghe_study_os_hud_v2_kaoyan28';
 const HUD_CHANNEL_NAME = 'qinghe-study-os-hud';
+
+interface WebRollingBackupRecord {
+  fileName: string;
+  dateKey: string;
+  savedAt: string;
+  state: StudyAppState;
+}
+
+function getLocalDateKey(date = new Date()): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function estimateUtf8ByteLength(text: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).byteLength;
+  }
+  return text.length * 2;
+}
+
+function isValidWebStateObject(candidate: unknown): candidate is StudyAppState {
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    return false;
+  }
+  const obj = candidate as Partial<StudyAppState>;
+  return (
+    typeof obj.version === 'number' ||
+    Array.isArray(obj.courses) ||
+    Array.isArray(obj.nodes)
+  );
+}
+
+function readWebRollingBackupsMap(): Record<string, WebRollingBackupRecord> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(ROLLING_BACKUPS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: Record<string, WebRollingBackupRecord> = {};
+    for (const [key, entry] of Object.entries(
+      parsed as Record<string, unknown>
+    )) {
+      if (!ROLLING_BACKUP_FILENAME_RE.test(key)) continue;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const rec = entry as Partial<WebRollingBackupRecord>;
+      if (!isValidWebStateObject(rec.state)) continue;
+      const dateMatch = key.match(/^qinghe-backup-(\d{4}-\d{2}-\d{2})\.json$/);
+      if (!dateMatch) continue;
+      result[key] = {
+        fileName: key,
+        dateKey: dateMatch[1],
+        savedAt:
+          typeof rec.savedAt === 'string' && rec.savedAt
+            ? rec.savedAt
+            : typeof rec.state.lastSyncedAt === 'string' && rec.state.lastSyncedAt
+              ? rec.state.lastSyncedAt
+              : new Date().toISOString(),
+        state: rec.state,
+      };
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writeWebRollingBackupsMap(
+  records: Record<string, WebRollingBackupRecord>
+): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const sortedKeys = Object.keys(records)
+    .filter((k) => ROLLING_BACKUP_FILENAME_RE.test(k))
+    .sort((a, b) => b.localeCompare(a));
+
+  let limit = Math.min(MAX_ROLLING_BACKUPS, sortedKeys.length);
+  while (limit >= 1) {
+    const pruned: Record<string, WebRollingBackupRecord> = {};
+    for (const key of sortedKeys.slice(0, limit)) {
+      pruned[key] = records[key];
+    }
+    try {
+      window.localStorage.setItem(
+        ROLLING_BACKUPS_STORAGE_KEY,
+        JSON.stringify(pruned)
+      );
+      return;
+    } catch {
+      // Drop oldest snapshot on localStorage quota pressure and retry
+      limit -= 1;
+    }
+  }
+}
+
+export function upsertWebRollingBackup(state: StudyAppState): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (!isValidWebStateObject(state)) return;
+  const dateKey = getLocalDateKey();
+  const fileName = `qinghe-backup-${dateKey}.json`;
+  const savedAt =
+    typeof state.lastSyncedAt === 'string' && state.lastSyncedAt
+      ? state.lastSyncedAt
+      : new Date().toISOString();
+  const current = readWebRollingBackupsMap();
+  current[fileName] = {
+    fileName,
+    dateKey,
+    savedAt,
+    state,
+  };
+  writeWebRollingBackupsMap(current);
+}
+
+function syncCurrentWebStateIntoRollingBackups(): Record<
+  string,
+  WebRollingBackupRecord
+> {
+  const current = readWebRollingBackupsMap();
+  if (typeof window === 'undefined' || !window.localStorage) return current;
+
+  const todayKey = getLocalDateKey();
+  const todayFile = `qinghe-backup-${todayKey}.json`;
+  try {
+    const rawPrimary =
+      window.localStorage.getItem(V4_STATE_STORAGE_KEY) ||
+      window.localStorage.getItem(STORAGE_KEY);
+    if (rawPrimary) {
+      const parsed: unknown = JSON.parse(rawPrimary);
+      if (isValidWebStateObject(parsed)) {
+        const savedAt =
+          typeof parsed.lastSyncedAt === 'string' && parsed.lastSyncedAt
+            ? parsed.lastSyncedAt
+            : new Date().toISOString();
+        const existing = current[todayFile];
+        if (!existing || existing.savedAt !== savedAt) {
+          current[todayFile] = {
+            fileName: todayFile,
+            dateKey: todayKey,
+            savedAt,
+            state: parsed,
+          };
+          writeWebRollingBackupsMap(current);
+        }
+      }
+    }
+  } catch {
+    // Ignore parse failure on primary key when listing backups
+  }
+  return current;
+}
+
+function buildSnapshotInfoFromRecord(
+  record: WebRollingBackupRecord
+): StateBackupSnapshotInfo {
+  let sizeBytes = 0;
+  try {
+    sizeBytes = estimateUtf8ByteLength(JSON.stringify(record.state));
+  } catch {
+    sizeBytes = 0;
+  }
+  return {
+    fileName: record.fileName,
+    dateKey: record.dateKey,
+    savedAt: record.savedAt,
+    sizeBytes,
+    streakDays: Number(record.state.studentProfile?.streakDays) || 0,
+    mistakesCount: Array.isArray(record.state.mistakes)
+      ? record.state.mistakes.length
+      : 0,
+    questionsCount: Array.isArray(record.state.questions)
+      ? record.state.questions.length
+      : 0,
+    profileMode: record.state.profileMode === 'demo' ? 'demo' : 'formal',
+  };
+}
 
 function hasElectronBridge(): boolean {
   return typeof window !== 'undefined' && Boolean(window.qingheDesktop);
@@ -47,6 +232,49 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
   const hudListeners = new Set<(payload: HudStatePayload) => void>();
   const triggerExamLockListeners = new Set<(payload: ExamLockPayload) => void>();
   const emergencyEscapeListeners = new Set<() => void>();
+  const powerEventListeners = new Set<(event: SystemPowerEventType) => void>();
+
+  let lastUserActivityAt = Date.now();
+  let activityListenersBound = false;
+  const ensureActivityTrackingBound = (): void => {
+    if (activityListenersBound || typeof window === 'undefined') return;
+    activityListenersBound = true;
+    const markActive = (): void => {
+      lastUserActivityAt = Date.now();
+    };
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('pointermove', markActive, { passive: true });
+    window.addEventListener('keydown', markActive, { passive: true });
+    window.addEventListener('wheel', markActive, { passive: true });
+    window.addEventListener('touchstart', markActive, { passive: true });
+    window.addEventListener('focus', markActive, { passive: true });
+  };
+
+  let powerFallbackBound = false;
+  let lastPowerVisibilityHidden =
+    typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  const ensurePowerFallbackBound = (): void => {
+    if (powerFallbackBound || typeof document === 'undefined') return;
+    powerFallbackBound = true;
+    lastPowerVisibilityHidden = document.visibilityState === 'hidden';
+    document.addEventListener('visibilitychange', () => {
+      const hidden = document.visibilityState === 'hidden';
+      if (hidden === lastPowerVisibilityHidden) return;
+      lastPowerVisibilityHidden = hidden;
+      const evt: SystemPowerEventType = hidden ? 'suspend' : 'resume';
+      if (!hidden) {
+        lastUserActivityAt = Date.now();
+      }
+      powerEventListeners.forEach((cb) => {
+        try {
+          cb(evt);
+        } catch {
+          // Ignore listener error
+        }
+      });
+    });
+  };
+  ensureActivityTrackingBound();
 
   let broadcastChannel: BroadcastChannel | null = null;
   if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
@@ -341,6 +569,7 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
       }
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        upsertWebRollingBackup(state);
         return { ok: true };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -1006,6 +1235,51 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
         }
       }
     },
+
+    getSystemIdleSeconds: async (): Promise<number> => {
+      ensureActivityTrackingBound();
+      return Math.max(0, Math.floor((Date.now() - lastUserActivityAt) / 1000));
+    },
+
+    onSystemPowerEvent: (cb: (event: SystemPowerEventType) => void) => {
+      ensurePowerFallbackBound();
+      powerEventListeners.add(cb);
+      return () => {
+        powerEventListeners.delete(cb);
+      };
+    },
+
+    listStateBackups: async (): Promise<StateBackupSnapshotInfo[]> => {
+      const records = syncCurrentWebStateIntoRollingBackups();
+      return Object.values(records)
+        .sort((a, b) => b.fileName.localeCompare(a.fileName))
+        .slice(0, MAX_ROLLING_BACKUPS)
+        .map(buildSnapshotInfoFromRecord);
+    },
+
+    restoreStateBackup: async (
+      fileName: string
+    ): Promise<{ ok: boolean; state?: StudyAppState; error?: string }> => {
+      const cleanName = String(fileName ?? '').trim();
+      if (!ROLLING_BACKUP_FILENAME_RE.test(cleanName)) {
+        return { ok: false, error: '非法快照文件名，已拒绝恢复。' };
+      }
+      const records = syncCurrentWebStateIntoRollingBackups();
+      const target = records[cleanName];
+      if (!target || !isValidWebStateObject(target.state)) {
+        return { ok: false, error: '未找到指定日期的本地备份快照。' };
+      }
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          const serialized = JSON.stringify(target.state);
+          window.localStorage.setItem(V4_STATE_STORAGE_KEY, serialized);
+          window.localStorage.setItem(STORAGE_KEY, serialized);
+        } catch {
+          // Return state even if localStorage write hits quota
+        }
+      }
+      return { ok: true, state: target.state };
+    },
   };
 }
 
@@ -1159,6 +1433,30 @@ export const desktopBridge: DesktopBridgeAPI = {
     typeof window.qingheDesktop!.cloudSyncRequest === 'function'
       ? window.qingheDesktop!.cloudSyncRequest(req)
       : fallbackBridge.cloudSyncRequest(req),
+
+  getSystemIdleSeconds: () =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.getSystemIdleSeconds === 'function'
+      ? window.qingheDesktop!.getSystemIdleSeconds()
+      : fallbackBridge.getSystemIdleSeconds(),
+
+  onSystemPowerEvent: (cb) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.onSystemPowerEvent === 'function'
+      ? window.qingheDesktop!.onSystemPowerEvent(cb)
+      : fallbackBridge.onSystemPowerEvent(cb),
+
+  listStateBackups: () =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.listStateBackups === 'function'
+      ? window.qingheDesktop!.listStateBackups()
+      : fallbackBridge.listStateBackups(),
+
+  restoreStateBackup: (fileName) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.restoreStateBackup === 'function'
+      ? window.qingheDesktop!.restoreStateBackup(fileName)
+      : fallbackBridge.restoreStateBackup(fileName),
 };
 
 export default desktopBridge;

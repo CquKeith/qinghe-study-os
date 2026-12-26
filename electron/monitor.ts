@@ -1,4 +1,8 @@
-import { execFile } from 'node:child_process';
+import {
+  execFile,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+} from 'node:child_process';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -40,8 +44,21 @@ const LEGACY_HOSTS_END_MARKER = '# <<< QINGHE-STUDY-OS-FOCUS-BLOCK-END <<<';
 const VALID_DOMAIN_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
-const WIN32_POLL_INTERVAL_MS = 3000;
+export const WIN32_DAEMON_POLL_INTERVAL_MS = 2000;
 const DEFAULT_POLL_INTERVAL_MS = 3000;
+const WIN32_DAEMON_BACKOFF_INITIAL_MS = 1000;
+const WIN32_DAEMON_BACKOFF_MAX_MS = 15_000;
+const WIN32_DAEMON_STALE_CACHE_MS = 6_000;
+const WIN32_DAEMON_SPAWN_ARGS = [
+  '-NoProfile',
+  '-NonInteractive',
+  '-WindowStyle',
+  'Hidden',
+  '-ExecutionPolicy',
+  'Bypass',
+  '-Command',
+  '-',
+];
 
 export const DEFAULT_WIN11_HOSTS_DOMAINS: string[] = [
   'bilibili.com',
@@ -482,6 +499,285 @@ $obj | ConvertTo-Json -Compress
 
 const WIN32_FOREGROUND_ENCODED = encodePowerShellCommand(WIN32_FOREGROUND_PS);
 
+// Long-lived low-CPU Windows 11 foreground monitor daemon: compiles Win32 P/Invoke ONCE
+// and streams single-line UTF-8 JSON `{ pid, processName, title, processPath }` every 2000ms.
+export const WIN32_PERSISTENT_MONITOR_PS = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = 'SilentlyContinue'
+if (-not ("QingHeWin32Daemon" -as [type])) {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class QingHeWin32Daemon {
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+}
+"@
+}
+while ($true) {
+  try {
+    $hwnd = [QingHeWin32Daemon]::GetForegroundWindow()
+    $title = ''
+    $processName = ''
+    $procPath = ''
+    [uint32]$procId = 0
+    if ($hwnd -ne [IntPtr]::Zero) {
+      $len = [QingHeWin32Daemon]::GetWindowTextLength($hwnd)
+      $sb = New-Object System.Text.StringBuilder ([Math]::Max($len + 2, 256))
+      [void][QingHeWin32Daemon]::GetWindowText($hwnd, $sb, $sb.Capacity)
+      $title = $sb.ToString()
+      [void][QingHeWin32Daemon]::GetWindowThreadProcessId($hwnd, [ref]$procId)
+      if ($procId -gt 0) {
+        $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+        if ($proc) {
+          $processName = $proc.ProcessName
+          try { $procPath = $proc.MainModule.FileName } catch { $procPath = '' }
+        }
+      }
+    }
+    $json = [PSCustomObject]@{
+      pid = [int]$procId
+      processName = $processName
+      title = $title
+      processPath = $procPath
+    } | ConvertTo-Json -Compress
+    [Console]::WriteLine($json)
+    [Console]::Out.Flush()
+  } catch [System.IO.IOException] {
+    break
+  } catch {
+    # Ignore transient Win32 window query errors and keep daemon alive
+  }
+  Start-Sleep -Milliseconds 2000
+}
+`.trim();
+
+export function parseWin32MonitorJsonLine(
+  rawLine: string,
+  now = Date.now()
+): RawActiveWindow | null {
+  const cleaned = rawLine.replace(/^\uFEFF/, '').trim();
+  if (!cleaned || !cleaned.startsWith('{')) return null;
+  let parsed: {
+    pid?: number;
+    processName?: string;
+    title?: string;
+    appName?: string;
+    windowTitle?: string;
+    processPath?: string;
+  };
+  try {
+    parsed = JSON.parse(cleaned) as typeof parsed;
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const appName = String(parsed.processName ?? parsed.appName ?? '').trim();
+  const windowTitle = String(parsed.title ?? parsed.windowTitle ?? '').trim();
+  if (!appName && !windowTitle) return null;
+
+  const pid =
+    typeof parsed.pid === 'number' && Number.isFinite(parsed.pid) && parsed.pid > 0
+      ? Math.floor(parsed.pid)
+      : undefined;
+  const processPath =
+    typeof parsed.processPath === 'string' && parsed.processPath.trim()
+      ? parsed.processPath.trim()
+      : undefined;
+
+  return {
+    appName: appName || 'Unknown',
+    windowTitle,
+    pid,
+    processPath,
+    timestamp: now,
+  };
+}
+
+class Win32PersistentMonitorDaemon {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private running = false;
+  private stdoutBuffer = '';
+  private latestWindow: RawActiveWindow | null = null;
+  private lastSampleAt = 0;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private restartAttempt = 0;
+  private onSample: ((raw: RawActiveWindow | null) => void) | null = null;
+  private onError: ((message: string) => void) | null = null;
+  private exitHookBound = false;
+
+  public start(
+    onSample: (raw: RawActiveWindow | null) => void,
+    onError: (message: string) => void
+  ): void {
+    this.onSample = onSample;
+    this.onError = onError;
+    if (process.platform !== 'win32') return;
+
+    this.running = true;
+    this.bindProcessExitHook();
+
+    if (!this.child && !this.restartTimer) {
+      this.spawnDaemon();
+    }
+  }
+
+  public stop(): void {
+    this.running = false;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+    this.killChild();
+    this.stdoutBuffer = '';
+    this.latestWindow = null;
+    this.lastSampleAt = 0;
+    this.restartAttempt = 0;
+  }
+
+  public isRunning(): boolean {
+    return this.running && this.child !== null && !this.child.killed;
+  }
+
+  public getFreshCachedWindow(
+    maxAgeMs = WIN32_DAEMON_STALE_CACHE_MS
+  ): RawActiveWindow | null {
+    if (!this.latestWindow) return null;
+    if (Date.now() - this.lastSampleAt > maxAgeMs) return null;
+    return { ...this.latestWindow };
+  }
+
+  private bindProcessExitHook(): void {
+    if (this.exitHookBound) return;
+    this.exitHookBound = true;
+    process.once('exit', () => {
+      this.killChild();
+    });
+  }
+
+  private spawnDaemon(): void {
+    if (!this.running || process.platform !== 'win32') return;
+
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn('powershell.exe', WIN32_DAEMON_SPAWN_ARGS, {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.onError?.(message);
+      this.scheduleRestart();
+      return;
+    }
+
+    this.child = child;
+    this.stdoutBuffer = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+
+    child.stdout.on('data', (chunk: string) => {
+      if (this.child !== child || !this.running) return;
+      this.handleStdoutChunk(chunk);
+    });
+
+    child.stderr.on('data', () => {
+      // Non-fatal PowerShell stderr lines are ignored to avoid disrupting polling
+    });
+
+    child.on('error', (error) => {
+      if (this.child === child) {
+        this.child = null;
+      }
+      this.onError?.(error.message);
+      if (this.running) {
+        this.scheduleRestart();
+      }
+    });
+
+    child.on('exit', () => {
+      if (this.child === child) {
+        this.child = null;
+      }
+      if (this.running) {
+        this.scheduleRestart();
+      }
+    });
+
+    try {
+      child.stdin.write(`${WIN32_PERSISTENT_MONITOR_PS}\r\n`, 'utf8');
+      child.stdin.end();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.onError?.(message);
+      this.killChild();
+      if (this.running) {
+        this.scheduleRestart();
+      }
+    }
+  }
+
+  private handleStdoutChunk(chunk: string): void {
+    this.stdoutBuffer += chunk;
+    if (this.stdoutBuffer.length > 65_536) {
+      this.stdoutBuffer = this.stdoutBuffer.slice(-16_384);
+    }
+
+    const lines = this.stdoutBuffer.split(/\r?\n/);
+    this.stdoutBuffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      const trimmed = line.replace(/^\uFEFF/, '').trim();
+      if (!trimmed || !trimmed.startsWith('{')) continue;
+
+      const now = Date.now();
+      const parsed = parseWin32MonitorJsonLine(trimmed, now);
+      this.lastSampleAt = now;
+      this.restartAttempt = 0;
+      this.latestWindow = parsed;
+      this.onSample?.(parsed);
+    }
+  }
+
+  private scheduleRestart(): void {
+    if (!this.running || this.restartTimer) return;
+    const delayMs = Math.min(
+      WIN32_DAEMON_BACKOFF_MAX_MS,
+      WIN32_DAEMON_BACKOFF_INITIAL_MS * Math.pow(2, Math.min(this.restartAttempt, 4))
+    );
+    this.restartAttempt += 1;
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      this.spawnDaemon();
+    }, delayMs);
+  }
+
+  private killChild(): void {
+    const active = this.child;
+    this.child = null;
+    if (!active) return;
+    try {
+      active.removeAllListeners('exit');
+      active.removeAllListeners('error');
+      active.stdin.destroy();
+      active.stdout.destroy();
+      active.stderr.destroy();
+      active.kill();
+    } catch {
+      // Ignore cleanup errors on already exited child process
+    }
+  }
+}
+
 const DARWIN_FOREGROUND_APPLESCRIPT = `
 set appName to ""
 set bundleId to ""
@@ -612,24 +908,7 @@ export async function queryRawActiveWindow(): Promise<RawActiveWindow | null> {
       ],
       3500
     );
-    const trimmed = stdout.trim();
-    if (!trimmed) return null;
-    const parsed = JSON.parse(trimmed) as {
-      appName?: string;
-      windowTitle?: string;
-      pid?: number;
-      processPath?: string;
-    };
-    const appName = (parsed.appName ?? '').trim();
-    const windowTitle = (parsed.windowTitle ?? '').trim();
-    if (!appName && !windowTitle) return null;
-    return {
-      appName: appName || 'Unknown',
-      windowTitle,
-      pid: typeof parsed.pid === 'number' && parsed.pid > 0 ? parsed.pid : undefined,
-      processPath: parsed.processPath ? parsed.processPath.trim() : undefined,
-      timestamp: now,
-    };
+    return parseWin32MonitorJsonLine(stdout, now);
   }
 
   if (process.platform === 'darwin') {
@@ -1571,8 +1850,20 @@ export function restoreHostsFileSync(): boolean {
 }
 
 // ============================================================================
-// Study Monitor Engine (3s Win11 High-Intensity Polling)
+// Study Monitor Engine (Win11 Persistent Low-CPU Daemon + macOS AppleScript)
 // ============================================================================
+
+export async function getActiveWindowInfo(
+  config: SupervisionConfig | null = null
+): Promise<ActiveWindowInfo | null> {
+  try {
+    const raw = await queryRawActiveWindow();
+    if (!raw) return null;
+    return classifyActiveWindow(raw, config);
+  } catch {
+    return null;
+  }
+}
 
 export interface MonitorEngineCallbacks {
   onEvent: (event: MonitorEventPayload) => void;
@@ -1582,6 +1873,7 @@ export interface MonitorEngineCallbacks {
 export class StudyMonitorEngine {
   private config: SupervisionConfig | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly win32Daemon = new Win32PersistentMonitorDaemon();
   private inFlight = false;
   private distractionSeconds = 0;
   private lastTickAt = 0;
@@ -1618,6 +1910,14 @@ export class StudyMonitorEngine {
 
   public async getActiveWindow(): Promise<ActiveWindowInfo | null> {
     try {
+      if (process.platform === 'win32') {
+        const cached = this.win32Daemon.getFreshCachedWindow();
+        if (cached) {
+          const classified = classifyActiveWindow(cached, this.config);
+          this.lastActiveWindow = classified;
+          return classified;
+        }
+      }
       const raw = await queryRawActiveWindow();
       if (!raw) return null;
       const classified = classifyActiveWindow(raw, this.config);
@@ -1628,19 +1928,38 @@ export class StudyMonitorEngine {
     }
   }
 
+  public async getActiveWindowInfo(): Promise<ActiveWindowInfo | null> {
+    return this.getActiveWindow();
+  }
+
   public start(config: SupervisionConfig): { ok: boolean; error?: string } {
     this.config = { ...config };
     this.errorReported = false;
 
+    if (process.platform === 'win32') {
+      if (this.pollTimer) {
+        clearInterval(this.pollTimer);
+        this.pollTimer = null;
+      }
+      if (!this.win32Daemon.isRunning()) {
+        this.lastTickAt = Date.now();
+      }
+      this.win32Daemon.start(
+        (raw) => {
+          void this.handleRawWindowSample(raw);
+        },
+        (message) => {
+          this.reportMonitorError(message);
+        }
+      );
+      return { ok: true };
+    }
+
     if (!this.pollTimer) {
-      const intervalMs =
-        process.platform === 'win32'
-          ? WIN32_POLL_INTERVAL_MS
-          : DEFAULT_POLL_INTERVAL_MS;
       this.lastTickAt = Date.now();
       this.pollTimer = setInterval(() => {
         void this.pollOnce();
-      }, intervalMs);
+      }, DEFAULT_POLL_INTERVAL_MS);
       void this.pollOnce();
     }
 
@@ -1652,6 +1971,7 @@ export class StudyMonitorEngine {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    this.win32Daemon.stop();
     this.distractionSeconds = 0;
     this.wasDistracted = false;
     this.limitTriggeredForStreak = false;
@@ -1660,17 +1980,51 @@ export class StudyMonitorEngine {
     return { ok: true };
   }
 
+  private reportMonitorError(message: string): void {
+    if (this.errorReported) return;
+    this.errorReported = true;
+    const fallbackWindow: ActiveWindowInfo = {
+      appName: 'System',
+      windowTitle: '',
+      timestamp: Date.now(),
+      classification: 'neutral',
+    };
+    this.callbacks.onEvent({
+      type: 'monitor_error',
+      window: fallbackWindow,
+      distractionSeconds: this.distractionSeconds,
+      graceSeconds: this.config?.distractionGraceSeconds ?? 30,
+      message:
+        process.platform === 'darwin'
+          ? `窗口采集降级运行（可在系统设置 → 隐私与安全性 → 辅助功能中授予权限）：${message}`
+          : `活动窗口采集遇到异常，将在下一轮自动重试：${message}`,
+    });
+  }
+
   private async pollOnce(): Promise<void> {
+    if (this.inFlight || !this.config) return;
+    try {
+      const raw = await queryRawActiveWindow();
+      await this.handleRawWindowSample(raw);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.reportMonitorError(message);
+    }
+  }
+
+  private async handleRawWindowSample(
+    raw: RawActiveWindow | null
+  ): Promise<void> {
     if (this.inFlight || !this.config) return;
     this.inFlight = true;
 
     try {
-      const raw = await queryRawActiveWindow();
       const now = Date.now();
+      const defaultStepSeconds = process.platform === 'win32' ? 2 : 3;
       const deltaSeconds =
         this.lastTickAt > 0
           ? Math.max(1, Math.min(6, Math.round((now - this.lastTickAt) / 1000)))
-          : 3;
+          : defaultStepSeconds;
       this.lastTickAt = now;
 
       if (!raw) {
@@ -1791,26 +2145,8 @@ export class StudyMonitorEngine {
         graceSeconds,
       });
     } catch (error) {
-      if (!this.errorReported) {
-        this.errorReported = true;
-        const message = error instanceof Error ? error.message : String(error);
-        const fallbackWindow: ActiveWindowInfo = {
-          appName: 'System',
-          windowTitle: '',
-          timestamp: Date.now(),
-          classification: 'neutral',
-        };
-        this.callbacks.onEvent({
-          type: 'monitor_error',
-          window: fallbackWindow,
-          distractionSeconds: this.distractionSeconds,
-          graceSeconds: this.config?.distractionGraceSeconds ?? 30,
-          message:
-            process.platform === 'darwin'
-              ? `窗口采集降级运行（可在系统设置 → 隐私与安全性 → 辅助功能中授予权限）：${message}`
-              : `活动窗口采集遇到异常，将在下一轮自动重试：${message}`,
-        });
-      }
+      const message = error instanceof Error ? error.message : String(error);
+      this.reportMonitorError(message);
     } finally {
       this.inFlight = false;
     }

@@ -15,6 +15,7 @@ import {
 } from '../data/seedData';
 import {
   DEFAULT_GEMINI_BASE_URL,
+  askFeynmanFollowUpStream,
   decomposeCourseSyllabus,
   fetchAvailableModels,
   generateExamSummaryWithAttribution,
@@ -84,6 +85,7 @@ import {
   hasPreSwitchBackup as hasPreSwitchBackupStorage,
   loadPersistedState,
   loadPreSwitchBackup,
+  migrateAndHydrateState,
   parseImportedStateJson,
   savePersistedState,
   savePreSwitchBackup,
@@ -91,10 +93,12 @@ import {
 import {
   DEFAULT_STUDY_TITLE_WHITELIST,
   type ActiveRoute,
+  type ActiveWindowInfo,
   type AiConfig,
   type AiConnectionTestResult,
   type AiDiagnosticResult,
   type AiRuntimeAttribution,
+  type AiStreamCallbacks,
   type AmbientSoundType,
   type AnswerRecord,
   type BreakageLog,
@@ -106,6 +110,7 @@ import {
   type CourseImportResult,
   type DailyContractConfig,
   type DailyStat,
+  type DashboardMode,
   type DiscoveredModelOption,
   type DistractionLog,
   type ErrorReason,
@@ -138,12 +143,14 @@ import {
   type QuestionSubjectKind,
   type QuizMode,
   type QuizSession,
+  type StateBackupSnapshotInfo,
   type StudentProfile,
   type StudyAppState,
   type StudyStage,
   type StudyTask,
   type SupervisionConfig,
   type SupervisionLevel,
+  type SystemPowerEventType,
   type ThemeMode,
   type ToastMessage,
   type WebhookConfig,
@@ -199,6 +206,11 @@ export interface StudyContextValue {
   // Navigation & UI chrome state
   activeRoute: ActiveRoute;
   setActiveRoute: (route: ActiveRoute) => void;
+  dashboardMode: DashboardMode;
+  setDashboardMode: (mode: DashboardMode) => void;
+  systemIdleSeconds: number;
+  isIdlePaused: boolean;
+  resumeFromIdlePause: () => void;
   examSubTab: ExamSubTab;
   setExamSubTab: (tab: ExamSubTab) => void;
   selectedCourseId: string | null;
@@ -236,8 +248,24 @@ export interface StudyContextValue {
   feynmanChat: (
     nodeId: string,
     history: FeynmanTurn[],
-    studentInput: string
+    studentInput: string,
+    callbacks?: AiStreamCallbacks
   ) => Promise<FeynmanFollowUpResult>;
+  feynmanFollowUpStream: (
+    nodeId: string,
+    history: FeynmanTurn[],
+    userQuestion: string,
+    callbacks?: AiStreamCallbacks
+  ) => Promise<{ reply: string; attribution: AiRuntimeAttribution }>;
+  appendNoteToNode: (nodeId: string, noteBlock: string) => void;
+  saveAiSnippetToFlashcard: (input: {
+    courseId: string;
+    nodeId?: string;
+    front: string;
+    back: string;
+    latex?: string;
+    deck?: FlashcardItem['deck'];
+  }) => FlashcardItem;
   exportMistakePaper: (includeAnswers?: boolean) => MistakePaperExportResult;
   exportMarkdownNotes: () => NotesMarkdownExportResult;
 
@@ -414,6 +442,8 @@ export interface StudyContextValue {
   ) => Promise<{ ok: boolean; message?: string }>;
   exportStateJson: () => string;
   importStateJson: (rawJson: string) => { ok: boolean; error?: string };
+  listRollingBackups: () => Promise<StateBackupSnapshotInfo[]>;
+  restoreRollingBackup: (fileName: string) => Promise<{ ok: boolean; message: string }>;
   resetDemoData: () => void;
 }
 
@@ -427,6 +457,33 @@ const SUPERVISION_RANK: Record<SupervisionLevel, number> = {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function isWhitelistedVideoLecture(win: ActiveWindowInfo | null | undefined): boolean {
+  if (!win || win.classification !== 'whitelist') return false;
+  if (win.matchedStudyKeyword || win.matchedRule?.startsWith('study_title:')) {
+    return true;
+  }
+  const combined = `${win.appName || ''} ${win.windowTitle || ''} ${win.url || ''}`;
+  return /(bilibili|youtube|网课|公开课|视频|讲义|课程|mooc|icourse|哔哩哔哩)/i.test(
+    combined
+  );
+}
+
+function stripOuterLatexDelimiters(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  let s = raw.trim();
+  if (!s) return undefined;
+  if (s.startsWith('$$') && s.endsWith('$$') && s.length > 4) {
+    s = s.slice(2, -2).trim();
+  } else if (s.startsWith('$') && s.endsWith('$') && s.length > 2) {
+    s = s.slice(1, -1).trim();
+  } else if (s.startsWith('\\[') && s.endsWith('\\]') && s.length > 4) {
+    s = s.slice(2, -2).trim();
+  } else if (s.startsWith('\\(') && s.endsWith('\\)') && s.length > 4) {
+    s = s.slice(2, -2).trim();
+  }
+  return s || undefined;
 }
 
 function computeMemoryRescueSummary(
@@ -832,6 +889,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [focusStudioOpen, setFocusStudioOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [systemIdleSeconds, setSystemIdleSeconds] = useState(0);
+  const [isIdlePaused, setIsIdlePaused] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const setActiveRoute = useCallback((route: ActiveRoute) => {
@@ -1157,6 +1216,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const unlockExamLock = useCallback(async () => {
+    setIsIdlePaused(false);
+    setSystemIdleSeconds(0);
     setState((prev) => {
       const updatedLogs = prev.distractionLogs.map((log, idx) =>
         idx === 0 && log.severity === 'exam_lock' && !log.resolved
@@ -1628,6 +1689,115 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => clearInterval(timer);
   }, [isHydrated, pushToast]);
 
+  // Automatic AFK / System Idle & Power Lock Focus Guard (v2.7.0)
+  const pauseFocusForIdleOrLock = useCallback(() => {
+    const current = stateRef.current;
+    if (
+      !current.focus.isActive ||
+      current.focus.isPaused ||
+      current.focus.examLockActive
+    ) {
+      return;
+    }
+    setState((prev) => {
+      if (!prev.focus.isActive || prev.focus.isPaused || prev.focus.examLockActive) {
+        return prev;
+      }
+      return {
+        ...prev,
+        focus: { ...prev.focus, isPaused: true },
+      };
+    });
+    setIsIdlePaused(true);
+    pushToast({
+      kind: 'warning',
+      title: '检测到系统空闲或锁屏，已自动暂停专注计时以保障真实时长',
+      detail: '回到学习状态后可一键恢复计时，真实记录每一分钟。',
+    });
+  }, [pushToast]);
+
+  useEffect(() => {
+    const unsubPower = desktopBridge.onSystemPowerEvent((event: SystemPowerEventType) => {
+      if (event === 'suspend' || event === 'lock-screen') {
+        const current = stateRef.current;
+        const idlePauseMinutes = current.supervision.idlePauseMinutes ?? 5;
+        if (!desktopBridge.isElectron() && idlePauseMinutes === 0) {
+          return;
+        }
+        pauseFocusForIdleOrLock();
+      }
+    });
+    return () => {
+      unsubPower();
+    };
+  }, [pauseFocusForIdleOrLock]);
+
+  useEffect(() => {
+    const isTimerRunning =
+      state.focus.isActive && !state.focus.isPaused && !state.focus.examLockActive;
+    const idlePauseMinutes = state.supervision.idlePauseMinutes ?? 5;
+
+    if (!state.focus.isActive) {
+      setSystemIdleSeconds(0);
+      setIsIdlePaused(false);
+      return;
+    }
+
+    if (!isTimerRunning || idlePauseMinutes === 0) {
+      return;
+    }
+
+    let cancelled = false;
+    const pollIdle = async () => {
+      try {
+        const idleSecs = await desktopBridge.getSystemIdleSeconds();
+        if (cancelled) return;
+        const safeIdle = Number.isFinite(idleSecs) ? Math.max(0, Math.round(idleSecs)) : 0;
+        setSystemIdleSeconds(safeIdle);
+
+        const current = stateRef.current;
+        if (
+          !current.focus.isActive ||
+          current.focus.isPaused ||
+          current.focus.examLockActive
+        ) {
+          return;
+        }
+        const configuredMinutes = current.supervision.idlePauseMinutes ?? 5;
+        if (configuredMinutes === 0) return;
+
+        const onVideoLecture = isWhitelistedVideoLecture(
+          current.focus.lastActiveWindow
+        );
+        const effectiveMinutes = onVideoLecture
+          ? Math.max(20, configuredMinutes)
+          : configuredMinutes;
+
+        if (safeIdle >= effectiveMinutes * 60) {
+          pauseFocusForIdleOrLock();
+        }
+      } catch {
+        // Ignore transient IPC error during idle check
+      }
+    };
+
+    void pollIdle();
+    const timer = setInterval(() => {
+      void pollIdle();
+    }, 15_000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [
+    state.focus.isActive,
+    state.focus.isPaused,
+    state.focus.examLockActive,
+    state.supervision.idlePauseMinutes,
+    pauseFocusForIdleOrLock,
+  ]);
+
   // 1-second focus timer tick
   useEffect(() => {
     if (!state.focus.isActive || state.focus.isPaused || state.focus.examLockActive) {
@@ -2057,6 +2227,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       ambientAudioEngine.stop();
+      setIsIdlePaused(false);
+      setSystemIdleSeconds(0);
       setLastDiagnosticResult(null);
       setActiveFullMock(null);
       setLastFullMockGradedAnswers({});
@@ -2066,6 +2238,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         ...fresh,
         onboardingCompleted: true,
         theme: preserveConfig ? current.theme : fresh.theme,
+        dashboardMode: preserveConfig ? (current.dashboardMode ?? 'full') : 'full',
         studentProfile: preserveConfig
           ? {
               ...fresh.studentProfile,
@@ -2140,6 +2313,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     ambientAudioEngine.stop();
+    setIsIdlePaused(false);
+    setSystemIdleSeconds(0);
     setLastDiagnosticResult(null);
     setActiveFullMock(null);
     setLastFullMockGradedAnswers({});
@@ -2186,6 +2361,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
 
     const current = stateRef.current;
     ambientAudioEngine.stop();
+    setIsIdlePaused(false);
+    setSystemIdleSeconds(0);
     setLastDiagnosticResult(null);
     setActiveFullMock(null);
     setLastFullMockGradedAnswers({});
@@ -2269,6 +2446,31 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, notes } : n)),
     }));
   }, []);
+
+  const appendNoteToNode = useCallback(
+    (nodeId: string, noteBlock: string) => {
+      const trimmed = noteBlock.trim();
+      if (!trimmed) return;
+      const targetNode = stateRef.current.nodes.find((n) => n.id === nodeId);
+      setState((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== nodeId) return n;
+          const existing = (n.notes || '').trim();
+          const nextNotes = existing ? `${existing}\n\n${trimmed}` : trimmed;
+          return { ...n, notes: nextNotes };
+        }),
+      }));
+      pushToast({
+        kind: 'success',
+        title: '已写入知识点笔记',
+        detail: targetNode
+          ? `已追加至「${targetNode.title}」个人笔记区并自动本地保存。`
+          : '已追加至目标知识点笔记区。',
+      });
+    },
+    [pushToast]
+  );
 
   const updateCourse = useCallback((courseId: string, patch: Partial<Course>) => {
     setState((prev) => ({
@@ -2559,6 +2761,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       const current = stateRef.current;
       const task = current.tasks.find((t) => t.id === taskId);
       if (!task) return;
+      setIsIdlePaused(false);
+      setSystemIdleSeconds(0);
 
       setState((prev) => ({
         ...prev,
@@ -2625,6 +2829,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       const fallbackCourse =
         current.courses.find((c) => c.id === courseId) || current.courses[0];
       const fallbackNode = current.nodes.find((n) => n.courseId === fallbackCourse?.id);
+      setIsIdlePaused(false);
+      setSystemIdleSeconds(0);
       setState((prev) => ({
         ...prev,
         focus: {
@@ -2667,14 +2873,37 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const resumeFocus = useCallback(() => {
+    setIsIdlePaused(false);
+    setSystemIdleSeconds(0);
     setState((prev) => ({
       ...prev,
       focus: { ...prev.focus, isPaused: false },
     }));
   }, []);
 
+  const resumeFromIdlePause = useCallback(() => {
+    setIsIdlePaused(false);
+    setSystemIdleSeconds(0);
+    setState((prev) => {
+      if (!prev.focus.isActive || prev.focus.examLockActive) {
+        return prev;
+      }
+      return {
+        ...prev,
+        focus: { ...prev.focus, isPaused: false },
+      };
+    });
+    pushToast({
+      kind: 'success',
+      title: '专注计时已恢复',
+      detail: '欢迎回到学习状态，继续累计真实专注时长。',
+    });
+  }, [pushToast]);
+
   const stopFocus = useCallback(() => {
     const wasHostsActive = stateRef.current.hostsBlockActive;
+    setIsIdlePaused(false);
+    setSystemIdleSeconds(0);
     setState((prev) => ({
       ...prev,
       hostsBlockActive: false,
@@ -3968,6 +4197,13 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         if (sanitizedPatch.enableHostsBlock === false && cur.enableHostsBlock) {
           delete sanitizedPatch.enableHostsBlock;
+          blockedAttempt = true;
+        }
+        if (
+          sanitizedPatch.multiMonitorLockMask === false &&
+          cur.multiMonitorLockMask !== false
+        ) {
+          delete sanitizedPatch.multiMonitorLockMask;
           blockedAttempt = true;
         }
         if (Array.isArray(sanitizedPatch.blacklistApps)) {
@@ -5315,9 +5551,81 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     [pushToast]
   );
 
+  const listRollingBackups = useCallback(async (): Promise<StateBackupSnapshotInfo[]> => {
+    try {
+      const list = await desktopBridge.listStateBackups();
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const restoreRollingBackup = useCallback(
+    async (fileName: string): Promise<{ ok: boolean; message: string }> => {
+      try {
+        const res = await desktopBridge.restoreStateBackup(fileName);
+        if (!res.ok || !res.state) {
+          const errMsg = res.error || '未能读取指定的本地历史快照。';
+          pushToast({
+            kind: 'warning',
+            title: '历史快照恢复失败',
+            detail: errMsg,
+          });
+          return { ok: false, message: errMsg };
+        }
+
+        const hydrated = migrateAndHydrateState(res.state);
+        if (!hydrated) {
+          const errMsg = '快照文件结构校验未通过，已保留当前学习状态。';
+          pushToast({
+            kind: 'danger',
+            title: '历史快照校验失败',
+            detail: errMsg,
+          });
+          return { ok: false, message: errMsg };
+        }
+
+        ambientAudioEngine.stop();
+        setIsIdlePaused(false);
+        setSystemIdleSeconds(0);
+        setLastDiagnosticResult(null);
+        setActiveFullMock(null);
+        setLastFullMockGradedAnswers({});
+
+        setState(hydrated);
+        setSelectedCourseId(hydrated.courses[0]?.id ?? null);
+        ambientAudioEngine.setVolume(hydrated.ambientVolume);
+        await savePersistedState(hydrated);
+
+        const successMsg = `已恢复快照 ${fileName}（${hydrated.courses.length} 门课程 · ${hydrated.mistakes.length} 道错题 · ${hydrated.questions.length} 道题库）`;
+        pushToast({
+          kind: 'success',
+          title: '已从 7 天时间机器恢复存档',
+          detail: successMsg,
+        });
+        return { ok: true, message: successMsg };
+      } catch (err) {
+        const msg = `恢复快照异常：${err instanceof Error ? err.message : String(err)}`;
+        pushToast({
+          kind: 'danger',
+          title: '历史快照恢复异常',
+          detail: msg,
+        });
+        return { ok: false, message: msg };
+      }
+    },
+    [pushToast]
+  );
+
   // ============================================================================
-  // Theme, Ambient Audio, Flashcards, Feynman Tutor & Export Actions
+  // Theme, Dashboard Mode, Ambient Audio, Flashcards, Feynman Tutor & Export Actions
   // ============================================================================
+
+  const setDashboardMode = useCallback((mode: DashboardMode) => {
+    setState((prev) =>
+      prev.dashboardMode === mode ? prev : { ...prev, dashboardMode: mode }
+    );
+  }, []);
 
   const setTheme = useCallback((mode: ThemeMode) => {
     setState((prev) => (prev.theme === mode ? prev : { ...prev, theme: mode }));
@@ -5443,6 +5751,70 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     [pushToast]
   );
 
+  const saveAiSnippetToFlashcard = useCallback(
+    (input: {
+      courseId: string;
+      nodeId?: string;
+      front: string;
+      back: string;
+      latex?: string;
+      deck?: FlashcardItem['deck'];
+    }): FlashcardItem => {
+      const current = stateRef.current;
+      const linkedNode = input.nodeId
+        ? current.nodes.find((n) => n.id === input.nodeId)
+        : undefined;
+      const inferredDeck: FlashcardDeckKind =
+        input.deck ||
+        (input.courseId === 'course-math2'
+          ? 'math_formula'
+          : input.courseId === 'course-eng1'
+            ? 'english_vocab'
+            : input.courseId === 'course-nju-bio'
+              ? 'bio_term'
+              : 'custom');
+
+      const cleanFront =
+        input.front.trim() || linkedNode?.title || '费曼苏格拉底提炼卡';
+      const cleanBack = input.back.trim();
+      const cleanLatex = stripOuterLatexDelimiters(input.latex);
+      const nowIso = new Date().toISOString();
+
+      const created: FlashcardItem = {
+        id: makeId('fc-feynman'),
+        deck: inferredDeck,
+        courseId: input.courseId || linkedNode?.courseId || 'course-math2',
+        front: cleanFront,
+        back: cleanBack,
+        ...(cleanLatex ? { latex: cleanLatex } : {}),
+        tags: linkedNode
+          ? ['费曼提炼', linkedNode.chapter, linkedNode.title].slice(0, 3)
+          : ['费曼提炼', 'AI 闪卡'],
+        fsrs: {
+          stability: 1.0,
+          difficultyScore: 5.2,
+          nextReviewAt: nowIso,
+          reps: 0,
+          lapses: 0,
+          state: 'new',
+        },
+      };
+
+      setState((prev) => ({
+        ...prev,
+        flashcards: [created, ...prev.flashcards],
+      }));
+
+      pushToast({
+        kind: 'success',
+        title: '已转为 FSRS 闪卡',
+        detail: `「${cleanFront.slice(0, 26)}${cleanFront.length > 26 ? '…' : ''}」已加入 FSRS 间隔复习队列。`,
+      });
+      return created;
+    },
+    [pushToast]
+  );
+
   const setDailyVocabGoal = useCallback(
     (goal: number) => {
       const normalized = Math.max(5, Math.min(200, Math.round(goal || 30)));
@@ -5462,7 +5834,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     async (
       nodeId: string,
       history: FeynmanTurn[],
-      studentInput: string
+      studentInput: string,
+      callbacks?: AiStreamCallbacks
     ): Promise<FeynmanFollowUpResult> => {
       const current = stateRef.current;
       const node = current.nodes.find((n) => n.id === nodeId);
@@ -5480,7 +5853,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         node,
         history,
         studentInput,
-        current.aiConfig
+        current.aiConfig,
+        callbacks
       );
 
       if (result.isComplete) {
@@ -5525,6 +5899,47 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       return result;
     },
     [pushToast]
+  );
+
+  const feynmanFollowUpStream = useCallback(
+    async (
+      nodeId: string,
+      history: FeynmanTurn[],
+      userQuestion: string,
+      callbacks?: AiStreamCallbacks
+    ): Promise<{ reply: string; attribution: AiRuntimeAttribution }> => {
+      const current = stateRef.current;
+      const node = current.nodes.find((n) => n.id === nodeId) || current.nodes[0];
+      if (!node) {
+        return {
+          reply: '未找到对应知识点节点，请先在课程目录中选中目标专题后再发起追问。',
+          attribution: {
+            engine: 'builtin',
+            model: '青禾内置 28 考研引擎',
+            isLiveExternal: false,
+            latencyMs: 2,
+            timestamp: new Date().toISOString(),
+          },
+        };
+      }
+
+      const result = await askFeynmanFollowUpStream(
+        node,
+        history,
+        userQuestion,
+        current.aiConfig,
+        callbacks
+      );
+
+      setState((prev) => ({
+        ...prev,
+        aiConfig: applyAiAttributionToConfig(prev.aiConfig, result.attribution),
+        lastAiAttribution: result.attribution,
+      }));
+
+      return result;
+    },
+    []
   );
 
   const exportMistakePaper = useCallback(
@@ -5598,6 +6013,11 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
+      dashboardMode: state.dashboardMode ?? 'full',
+      setDashboardMode,
+      systemIdleSeconds,
+      isIdlePaused,
+      resumeFromIdlePause,
       examSubTab,
       setExamSubTab,
       selectedCourseId,
@@ -5625,6 +6045,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       addCustomFlashcard,
       setDailyVocabGoal,
       feynmanChat,
+      feynmanFollowUpStream,
+      appendNoteToNode,
+      saveAiSnippetToFlashcard,
       exportMistakePaper,
       exportMarkdownNotes,
       todayKey,
@@ -5717,6 +6140,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       openLocalVaultInExplorer,
       exportStateJson,
       importStateJson,
+      listRollingBackups,
+      restoreRollingBackup,
       resetDemoData,
     }),
     [
@@ -5742,6 +6167,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
+      setDashboardMode,
+      systemIdleSeconds,
+      isIdlePaused,
+      resumeFromIdlePause,
       examSubTab,
       selectedCourseId,
       floatingHudOpen,
@@ -5761,6 +6190,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       addCustomFlashcard,
       setDailyVocabGoal,
       feynmanChat,
+      feynmanFollowUpStream,
+      appendNoteToNode,
+      saveAiSnippetToFlashcard,
       exportMistakePaper,
       exportMarkdownNotes,
       todayKey,
@@ -5852,6 +6284,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       openLocalVaultInExplorer,
       exportStateJson,
       importStateJson,
+      listRollingBackups,
+      restoreRollingBackup,
       resetDemoData,
     ]
   );

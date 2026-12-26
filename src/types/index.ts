@@ -34,6 +34,8 @@ export type NavTab = ActiveRoute;
 
 export type ThemeMode = 'light' | 'dark';
 
+export type DashboardMode = 'full' | 'focus_first';
+
 export type AmbientSoundType = 'off' | 'rain' | 'library' | 'forest' | 'alpha';
 
 export type FlashcardDeckKind =
@@ -225,6 +227,13 @@ export type MistakeErrorTag =
   | '推导缺步'
   | '记忆模糊';
 
+export type MistakeReasonTag =
+  | 'concept_gap'
+  | 'calculation_slip'
+  | 'misread_condition'
+  | 'stuck_strategy'
+  | 'memory_lapse';
+
 export interface MistakeItem {
   id: string;
   questionId: string;
@@ -232,12 +241,15 @@ export interface MistakeItem {
   nodeId: string;
   wrongAnswer: string | string[];
   errorTag: MistakeErrorTag;
+  reasonTag?: MistakeReasonTag;
   aiDiagnosis: string;
   wrongCount: number;
   resolved: boolean;
   lastWrongAt: string;
   nextReviewAt: string;
 }
+
+export type MistakeRecord = MistakeItem;
 
 export interface CourseBreakdownItem {
   courseId: string;
@@ -296,6 +308,11 @@ export interface AiDiagnosticResult {
   replyText: string;
   httpStatus?: number;
   errorMessage?: string;
+}
+
+export interface AiStreamCallbacks {
+  onChunk?: (delta: string, accumulated: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface AiConfig {
@@ -362,6 +379,8 @@ export interface SupervisionConfig {
   enableSoundAlerts: boolean;
   pomodoroMinutes: number;
   breakMinutes: number;
+  idlePauseMinutes?: number; // Default 5 (空闲防挂机自动暂停分钟数，0 为关闭)
+  multiMonitorLockMask?: boolean; // Default true (多显示器锁屏副屏深林遮罩)
 }
 
 export interface BreakageLog {
@@ -516,10 +535,12 @@ export interface EssayTemplateItem {
 
 export interface FeynmanTurn {
   id: string;
-  role: 'student' | 'teacher';
+  role: 'student' | 'teacher' | 'user' | 'assistant';
   content: string;
-  timestamp: string;
+  timestamp?: string;
+  createdAt?: string;
   scoreHint?: number;
+  attribution?: AiRuntimeAttribution;
 }
 
 export interface FeynmanFollowUpResult {
@@ -774,6 +795,7 @@ export interface StudyAppState {
   onboardingCompleted: boolean;
   hostsBlockActive?: boolean;
   theme: ThemeMode;
+  dashboardMode?: DashboardMode;
   studentProfile: StudentProfile;
   courses: Course[];
   nodes: KnowledgeNode[];
@@ -876,6 +898,23 @@ export interface GeminiCliResult {
   error?: string;
 }
 
+export interface StateBackupSnapshotInfo {
+  fileName: string;
+  dateKey: string;
+  savedAt: string;
+  sizeBytes: number;
+  streakDays: number;
+  mistakesCount: number;
+  questionsCount: number;
+  profileMode: ProfileMode;
+}
+
+export type SystemPowerEventType =
+  | 'suspend'
+  | 'resume'
+  | 'lock-screen'
+  | 'unlock-screen';
+
 export interface DesktopBridgeAPI {
   isElectron: () => boolean;
   getPlatform: () => Promise<string>;
@@ -937,6 +976,12 @@ export interface DesktopBridgeAPI {
   cloudSyncRequest: (
     req: CloudSyncHttpRequest
   ) => Promise<CloudSyncHttpResponse>;
+  getSystemIdleSeconds: () => Promise<number>;
+  onSystemPowerEvent: (cb: (event: SystemPowerEventType) => void) => () => void;
+  listStateBackups: () => Promise<StateBackupSnapshotInfo[]>;
+  restoreStateBackup: (
+    fileName: string
+  ) => Promise<{ ok: boolean; state?: StudyAppState; error?: string }>;
 }
 
 // ============================================================================

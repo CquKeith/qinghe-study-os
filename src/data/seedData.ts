@@ -182,6 +182,8 @@ export function createDefaultSupervisionConfig(): SupervisionConfig {
     enableSoundAlerts: true,
     pomodoroMinutes: 45,
     breakMinutes: 10,
+    idlePauseMinutes: 5,
+    multiMonitorLockMask: true,
   };
 }
 
@@ -504,6 +506,7 @@ export function createFreshFormalStudyState(now: Date = new Date()): StudyAppSta
     onboardingCompleted: false,
     hostsBlockActive: false,
     theme: 'light',
+    dashboardMode: 'full',
     studentProfile,
     courses: catalog.courses,
     nodes: catalog.nodes,
@@ -1094,6 +1097,7 @@ export function createDemoStudyState(now: Date = new Date()): StudyAppState {
     onboardingCompleted: true,
     hostsBlockActive: false,
     theme: 'light',
+    dashboardMode: 'full',
     studentProfile,
     courses: catalog.courses,
     nodes,

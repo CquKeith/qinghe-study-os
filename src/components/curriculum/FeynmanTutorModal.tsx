@@ -3,6 +3,7 @@ import {
   ArrowsClockwise,
   BookOpen,
   Brain,
+  Cards,
   CaretDown,
   CaretUp,
   ChatCircleDots,
@@ -12,12 +13,15 @@ import {
   EyeSlash,
   GraduationCap,
   Lightbulb,
+  NotePencil,
   PaperPlaneTilt,
   Sparkle,
+  StopCircle,
   Trophy,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import { isAbortError, truncateLatexSafe } from '../../services/aiAgent';
 import { useStudyStore } from '../../store/useStudyStore';
 import type {
   AiRuntimeAttribution,
@@ -33,14 +37,28 @@ export interface FeynmanTutorModalProps {
   onClose: () => void;
 }
 
+type DialogueInputMode = 'evaluate' | 'followup';
+
 interface RichFeynmanMessage {
   id: string;
   role: 'student' | 'teacher';
+  kind: 'evaluation' | 'followup';
   turnNumber: number;
   content: string;
   timestamp: string;
+  promptRef?: string;
   result?: FeynmanFollowUpResult;
+  attribution?: AiRuntimeAttribution;
+  isStreaming?: boolean;
+  stoppedByUser?: boolean;
 }
+
+const QUICK_FOLLOWUP_CHIPS = [
+  '换个直观例子',
+  '这步为什么不能用洛必达/换个思路？',
+  '考场最容易踩什么坑？',
+  '出一道同类陷阱变式',
+] as const;
 
 function formatAttributionLatency(latencyMs?: number): string {
   if (typeof latencyMs !== 'number' || !Number.isFinite(latencyMs) || latencyMs <= 0) {
@@ -133,59 +151,138 @@ function getScoreBadgeMeta(score: number): {
   };
 }
 
+function formatCompactTimestamp(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const min = String(dt.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+}
+
+/**
+ * Extracts raw LaTeX (without outer $ / $$ delimiters, strictly honoring KaTeX Rule B)
+ * from an AI reply or node formula list for clean FSRS flashcard creation.
+ */
+function extractFirstRawLatex(
+  sourceText: string,
+  fallbackFormulas?: string[]
+): string | undefined {
+  const scan = (src: string): string | undefined => {
+    const blockMatch = src.match(/\$\$([^$]+?)\$\$/);
+    if (blockMatch && blockMatch[1]?.trim()) {
+      return blockMatch[1].trim();
+    }
+    const inlineMatch = src.match(/(?<!\\)\$([^$\n]+?)(?<!\\)\$/);
+    if (inlineMatch && inlineMatch[1]?.trim()) {
+      const inner = inlineMatch[1].trim();
+      // Skip plain currency-like numbers without math operators
+      if (/[\\^_{}=<>+\-*/∫∑∏√∞±×÷≤≥≠≈→←↔∂∇a-zA-Z]/.test(inner)) {
+        return inner;
+      }
+    }
+    return undefined;
+  };
+
+  const fromReply = scan(sourceText);
+  if (fromReply) return fromReply;
+
+  if (Array.isArray(fallbackFormulas)) {
+    for (const item of fallbackFormulas) {
+      const found = scan(item);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
 export function FeynmanTutorModal({
   node,
   courseName,
   onClose,
 }: FeynmanTutorModalProps) {
-  const { state, feynmanChat } = useStudyStore();
+  const {
+    state,
+    feynmanChat,
+    feynmanFollowUpStream,
+    appendNoteToNode,
+    saveAiSnippetToFlashcard,
+  } = useStudyStore();
 
   const [messages, setMessages] = useState<RichFeynmanMessage[]>([]);
   const [historyTurns, setHistoryTurns] = useState<FeynmanTurn[]>([]);
+  const [evalTurnCount, setEvalTurnCount] = useState(0);
   const [studentInput, setStudentInput] = useState('');
+  const [inputMode, setInputMode] = useState<DialogueInputMode>('evaluate');
   const [isSending, setIsSending] = useState(false);
   const [latestResult, setLatestResult] =
     useState<FeynmanFollowUpResult | null>(null);
+  const [latestAttribution, setLatestAttribution] =
+    useState<AiRuntimeAttribution | undefined>(undefined);
   const [showReferencePoints, setShowReferencePoints] = useState(true);
   const [initialMastery, setInitialMastery] = useState<number>(0);
+  const [savedNoteIds, setSavedNoteIds] = useState<Record<string, boolean>>({});
+  const [savedCardIds, setSavedCardIds] = useState<Record<string, boolean>>({});
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Read live updated node from store so mastery/FSRS delta updates immediately on completion
+  // Read live updated node from store so mastery/FSRS delta & notes update immediately
   const liveNode = useMemo(() => {
     if (!node) return null;
     return state.nodes.find((n) => n.id === node.id) ?? node;
   }, [node, state.nodes]);
 
-  // Reset conversation state whenever a different node is opened
+  // Reset conversation state whenever a different node is opened, aborting any in-flight stream
   useEffect(() => {
     if (!node) return;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     setMessages([]);
     setHistoryTurns([]);
+    setEvalTurnCount(0);
     setStudentInput('');
+    setInputMode('evaluate');
     setIsSending(false);
     setLatestResult(null);
+    setLatestAttribution(undefined);
     setShowReferencePoints(true);
     setInitialMastery(node.mastery);
+    setSavedNoteIds({});
+    setSavedCardIds({});
     const focusTimer = setTimeout(() => {
       textareaRef.current?.focus();
     }, 80);
-    return () => clearTimeout(focusTimer);
+    return () => {
+      clearTimeout(focusTimer);
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node?.id]);
 
-  // Smooth auto-scroll on new turns
+  // Auto-scroll smoothly as messages and streamed tokens arrive
+  const lastMessageLen = messages[messages.length - 1]?.content.length ?? 0;
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, isSending, latestResult?.isComplete]);
+    scrollEndRef.current?.scrollIntoView({
+      behavior: isSending ? 'auto' : 'smooth',
+      block: 'end',
+    });
+  }, [messages.length, lastMessageLen, isSending, latestResult?.isComplete]);
 
-  // Escape key closes modal when idle
+  // Escape key cancels active stream first, or closes modal when idle
   useEffect(() => {
     if (!node) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSending) {
-        onClose();
+      if (e.key === 'Escape') {
+        if (isSending) {
+          abortControllerRef.current?.abort();
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -196,16 +293,12 @@ export function FeynmanTutorModal({
     return null;
   }
 
-  const studentTurnCount = historyTurns.filter(
-    (t) => t.role === 'student'
-  ).length;
   const isComplete = Boolean(latestResult?.isComplete);
+  const effectiveMode: DialogueInputMode = isComplete ? 'followup' : inputMode;
   const currentScore = latestResult?.understandingScore ?? null;
   const scoreMeta =
     currentScore !== null ? getScoreBadgeMeta(currentScore) : null;
   const masteryDelta = liveNode.mastery - initialMastery;
-
-  const latestAttribution = latestResult?.attribution;
 
   const providerLabel = latestAttribution
     ? latestAttribution.isLiveExternal
@@ -217,7 +310,7 @@ export function FeynmanTutorModal({
       ? state.aiConfig.connectionStatus === 'connected'
         ? `真实 Gemini (${state.aiConfig.lastVerifiedModel || state.aiConfig.geminiModel || 'gemini-flash-latest'}) · 已连通`
         : state.aiConfig.connectionStatus === 'error'
-          ? `Gemini 异常（将自动回退内置离线引擎）`
+          ? 'Gemini 异常（将自动回退内置离线引擎）'
           : `Gemini (${state.aiConfig.geminiModel || 'gemini-flash-latest'}) · 待验证`
       : state.aiConfig.provider === 'gemini_cli'
         ? `本机 Gemini CLI (${state.aiConfig.connectionStatus === 'connected' ? '已连通' : '待验证'})`
@@ -225,96 +318,398 @@ export function FeynmanTutorModal({
           ? `OpenAI 兼容 (${state.aiConfig.openaiModel}) · ${state.aiConfig.connectionStatus === 'connected' ? '已连通' : '待验证'}`
           : '内置离线引擎';
 
+  const handleStopStreaming = () => {
+    abortControllerRef.current?.abort();
+  };
+
   const handleRestartSession = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     setMessages([]);
     setHistoryTurns([]);
+    setEvalTurnCount(0);
     setStudentInput('');
+    setInputMode('evaluate');
+    setIsSending(false);
     setLatestResult(null);
+    setLatestAttribution(undefined);
     setShowReferencePoints(true);
     setInitialMastery(liveNode.mastery);
+    setSavedNoteIds({});
+    setSavedCardIds({});
     setTimeout(() => textareaRef.current?.focus(), 60);
   };
 
-  const handleSend = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const trimmed = studentInput.trim();
-    if (!trimmed || isSending || isComplete) return;
+  const runSocraticFollowUp = async (questionText: string) => {
+    const trimmed = questionText.trim();
+    if (!trimmed || isSending) return;
 
-    const nextTurnNum = studentTurnCount + 1;
-    // Auto-collapse reference key points once Round 1 is submitted so the Socratic thread has generous vertical space
-    if (nextTurnNum === 1) {
+    if (messages.length === 0) {
       setShowReferencePoints(false);
     }
+
     const nowIso = new Date().toISOString();
-    const studentTurn: FeynmanTurn = {
-      id: `ft-s-${Date.now().toString(36)}`,
-      role: 'student',
+    const userMsgId = `ft-q-${Date.now().toString(36)}`;
+    const assistantMsgId = `ft-a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const nextFollowUpNumber =
+      messages.filter((m) => m.role === 'student' && m.kind === 'followup').length + 1;
+
+    const userTurn: FeynmanTurn = {
+      id: userMsgId,
+      role: 'user',
       content: trimmed,
       timestamp: nowIso,
+      createdAt: nowIso,
     };
 
-    // Optimistically show student message
+    const priorHistory = [...historyTurns];
     setMessages((prev) => [
       ...prev,
       {
-        id: studentTurn.id,
+        id: userMsgId,
         role: 'student',
-        turnNumber: nextTurnNum,
+        kind: 'followup',
+        turnNumber: nextFollowUpNumber,
         content: trimmed,
         timestamp: nowIso,
+      },
+      {
+        id: assistantMsgId,
+        role: 'teacher',
+        kind: 'followup',
+        turnNumber: nextFollowUpNumber,
+        content: '',
+        timestamp: nowIso,
+        promptRef: trimmed,
+        isStreaming: true,
       },
     ]);
     setStudentInput('');
     setIsSending(true);
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    let streamedAccumulated = '';
+
     try {
-      // Pass ONLY prior historyTurns so aiAgent calculates turnNumber accurately
-      const result = await feynmanChat(liveNode.id, historyTurns, trimmed);
+      const { reply, attribution } = await feynmanFollowUpStream(
+        liveNode.id,
+        priorHistory,
+        trimmed,
+        {
+          signal: controller.signal,
+          onChunk: (_delta, accumulated) => {
+            streamedAccumulated = accumulated;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId ? { ...m, content: accumulated } : m
+              )
+            );
+          },
+        }
+      );
+
+      const doneIso = new Date().toISOString();
+      const finalReply = reply || streamedAccumulated;
+      const assistantTurn: FeynmanTurn = {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: finalReply,
+        timestamp: doneIso,
+        createdAt: doneIso,
+        attribution,
+      };
+
+      setHistoryTurns((prev) => [...prev, userTurn, assistantTurn]);
+      setLatestAttribution(attribution);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId
+            ? {
+                ...m,
+                content: finalReply,
+                timestamp: doneIso,
+                attribution,
+                isStreaming: false,
+              }
+            : m
+        )
+      );
+    } catch (err) {
+      const doneIso = new Date().toISOString();
+      if (isAbortError(err) && controller.signal.aborted) {
+        const partial =
+          streamedAccumulated.trim() || '已停止本次生成，你可以随时补充问题或继续追问。';
+        const stoppedAttr: AiRuntimeAttribution = {
+          engine: state.aiConfig.provider === 'builtin' ? 'builtin' : state.aiConfig.provider,
+          model:
+            state.aiConfig.provider === 'gemini_api'
+              ? state.aiConfig.geminiModel
+              : state.aiConfig.provider === 'openai_compatible'
+                ? state.aiConfig.openaiModel
+                : state.aiConfig.provider === 'gemini_cli'
+                  ? state.aiConfig.geminiCliCommand
+                  : '青禾内置 28 考研引擎',
+          isLiveExternal: state.aiConfig.provider !== 'builtin',
+          timestamp: doneIso,
+        };
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  content: partial,
+                  timestamp: doneIso,
+                  attribution: stoppedAttr,
+                  isStreaming: false,
+                  stoppedByUser: true,
+                }
+              : m
+          )
+        );
+        if (streamedAccumulated.trim()) {
+          setHistoryTurns((prev) => [
+            ...prev,
+            userTurn,
+            {
+              id: assistantMsgId,
+              role: 'assistant',
+              content: streamedAccumulated.trim(),
+              timestamp: doneIso,
+              createdAt: doneIso,
+              attribution: stoppedAttr,
+            },
+          ]);
+        }
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  content:
+                    streamedAccumulated.trim() ||
+                    '导师流式连线稍有波动，请稍后重试，或在设置中检查 AI 引擎配置。',
+                  timestamp: doneIso,
+                  isStreaming: false,
+                }
+              : m
+          )
+        );
+      }
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      setIsSending(false);
+    }
+  };
+
+  const runFeynmanEvaluation = async (explanationText: string) => {
+    const trimmed = explanationText.trim();
+    if (!trimmed || isSending || isComplete) return;
+
+    const nextTurnNum = evalTurnCount + 1;
+    if (nextTurnNum === 1) {
+      setShowReferencePoints(false);
+    }
+
+    const nowIso = new Date().toISOString();
+    const studentMsgId = `ft-s-${Date.now().toString(36)}`;
+    const teacherMsgId = `ft-t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+
+    const studentTurn: FeynmanTurn = {
+      id: studentMsgId,
+      role: 'student',
+      content: trimmed,
+      timestamp: nowIso,
+      createdAt: nowIso,
+    };
+
+    const priorHistory = [...historyTurns];
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: studentMsgId,
+        role: 'student',
+        kind: 'evaluation',
+        turnNumber: nextTurnNum,
+        content: trimmed,
+        timestamp: nowIso,
+      },
+      {
+        id: teacherMsgId,
+        role: 'teacher',
+        kind: 'evaluation',
+        turnNumber: nextTurnNum,
+        content: '',
+        timestamp: nowIso,
+        promptRef: trimmed,
+        isStreaming: true,
+      },
+    ]);
+    setStudentInput('');
+    setIsSending(true);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    let streamedAccumulated = '';
+
+    try {
+      const result = await feynmanChat(liveNode.id, priorHistory, trimmed, {
+        signal: controller.signal,
+        onChunk: (_delta, accumulated) => {
+          streamedAccumulated = accumulated;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === teacherMsgId ? { ...m, content: accumulated } : m
+            )
+          );
+        },
+      });
+
       const teacherIso = new Date().toISOString();
       const teacherTurn: FeynmanTurn = {
-        id: `ft-t-${Date.now().toString(36)}`,
+        id: teacherMsgId,
         role: 'teacher',
         content: result.probingQuestion
           ? `${result.teacherReply}\n追问：${result.probingQuestion}`
           : result.teacherReply,
         timestamp: teacherIso,
+        createdAt: teacherIso,
         scoreHint: result.understandingScore,
+        attribution: result.attribution,
       };
 
+      setEvalTurnCount(nextTurnNum);
       setHistoryTurns((prev) => [...prev, studentTurn, teacherTurn]);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: teacherTurn.id,
-          role: 'teacher',
-          turnNumber: nextTurnNum,
-          content: result.teacherReply,
-          timestamp: teacherIso,
-          result,
-        },
-      ]);
       setLatestResult(result);
-    } catch {
+      if (result.attribution) {
+        setLatestAttribution(result.attribution);
+      }
+      if (result.isComplete) {
+        setInputMode('followup');
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === teacherMsgId
+            ? {
+                ...m,
+                content: result.teacherReply,
+                timestamp: teacherIso,
+                result,
+                attribution: result.attribution,
+                isStreaming: false,
+              }
+            : m
+        )
+      );
+    } catch (err) {
       const fallbackIso = new Date().toISOString();
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `ft-err-${Date.now().toString(36)}`,
-          role: 'teacher',
-          turnNumber: nextTurnNum,
-          content:
-            '导师连线稍有波动，请稍后重试提交你的理解，或在设置中检查 AI 引擎配置。',
-          timestamp: fallbackIso,
-        },
-      ]);
+      if (isAbortError(err) && controller.signal.aborted) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === teacherMsgId
+              ? {
+                  ...m,
+                  content:
+                    streamedAccumulated.trim() ||
+                    '已停止本次点评生成，你可以修改讲解后重新提交或直接发起追问。',
+                  timestamp: fallbackIso,
+                  isStreaming: false,
+                  stoppedByUser: true,
+                }
+              : m
+          )
+        );
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === teacherMsgId
+              ? {
+                  ...m,
+                  content:
+                    streamedAccumulated.trim() ||
+                    '导师连线稍有波动，请稍后重试提交你的理解，或在设置中检查 AI 引擎配置。',
+                  timestamp: fallbackIso,
+                  isStreaming: false,
+                }
+              : m
+          )
+        );
+      }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setIsSending(false);
     }
+  };
+
+  const handleSend = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmed = studentInput.trim();
+    if (!trimmed || isSending) return;
+
+    if (effectiveMode === 'followup') {
+      await runSocraticFollowUp(trimmed);
+    } else {
+      await runFeynmanEvaluation(trimmed);
+    }
+  };
+
+  const handleQuickChipClick = (chip: string) => {
+    if (isSending) return;
+    void runSocraticFollowUp(chip);
   };
 
   const handleQuickStarter = (template: string) => {
     setStudentInput((prev) => (prev.trim() ? `${prev}\n${template}` : template));
     textareaRef.current?.focus();
+  };
+
+  const handleCaptureToNote = (msg: RichFeynmanMessage) => {
+    const mainText = (msg.result?.teacherReply || msg.content).trim();
+    if (!mainText) return;
+    const stamp = formatCompactTimestamp(msg.timestamp);
+    const header =
+      msg.kind === 'followup' && msg.promptRef
+        ? `[费曼追问笔记 · ${stamp}] 主题：${truncateLatexSafe(msg.promptRef, 42)}`
+        : `[费曼复述提炼 · ${stamp}] 第 ${msg.turnNumber} 轮点评`;
+    const parts = [header, mainText];
+    if (msg.result?.masterTip) {
+      parts.push(`考场锦囊：${msg.result.masterTip}`);
+    }
+    appendNoteToNode(liveNode.id, parts.join('\n'));
+    setSavedNoteIds((prev) => ({ ...prev, [msg.id]: true }));
+  };
+
+  const handleCaptureToFlashcard = (msg: RichFeynmanMessage) => {
+    const mainText = (msg.result?.teacherReply || msg.content).trim();
+    if (!mainText) return;
+
+    const frontText =
+      msg.kind === 'followup' && msg.promptRef
+        ? `${liveNode.title}：${truncateLatexSafe(msg.promptRef, 46)}`
+        : `${liveNode.title}（核心辨析与考场避坑）`;
+
+    const combinedBack = msg.result?.masterTip
+      ? `${truncateLatexSafe(mainText, 240)}\n考场锦囊：${msg.result.masterTip}`
+      : truncateLatexSafe(mainText, 300);
+
+    const rawLatex = extractFirstRawLatex(
+      `${mainText}\n${msg.result?.masterTip || ''}`,
+      liveNode.formulasOrTerms
+    );
+
+    saveAiSnippetToFlashcard({
+      courseId: liveNode.courseId,
+      nodeId: liveNode.id,
+      front: frontText,
+      back: combinedBack,
+      latex: rawLatex,
+    });
+    setSavedCardIds((prev) => ({ ...prev, [msg.id]: true }));
   };
 
   return (
@@ -329,22 +724,22 @@ export function FeynmanTutorModal({
         }
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[16px] border border-[#DCE5DF] bg-white shadow-2xl">
+      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-[16px] border border-[#DCE5DF] bg-white shadow-2xl">
         {/* Top Header */}
         <div className="shrink-0 border-b border-[#DCE5DF] bg-[#F7F9F7] px-5 py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-semibold text-[#1B7F5C]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-semibold text-[#1B7F5C] whitespace-nowrap">
                   <Brain size={14} weight="duotone" />
-                  <span>费曼学习法 · AI 苏格拉底追问</span>
+                  <span>费曼学习法 · AI 流式苏格拉底导师</span>
                 </span>
                 {courseName && (
-                  <span className="rounded-full border border-[#DCE5DF] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#52665E]">
+                  <span className="rounded-full border border-[#DCE5DF] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#52665E] whitespace-nowrap">
                     {courseName}
                   </span>
                 )}
-                <span className="rounded-full border border-[#DCE5DF] bg-white px-2.5 py-0.5 text-[11px] text-[#7C8F87]">
+                <span className="rounded-full border border-[#DCE5DF] bg-white px-2.5 py-0.5 text-[11px] text-[#7C8F87] whitespace-nowrap">
                   {liveNode.chapter}
                 </span>
                 {latestAttribution ? (
@@ -406,9 +801,9 @@ export function FeynmanTutorModal({
             <div className="flex shrink-0 items-center gap-2">
               <div className="flex items-center gap-2 rounded-[10px] border border-[#DCE5DF] bg-white px-3 py-1.5">
                 <span className="font-mono-num text-[11px] text-[#52665E]">
-                  回合{' '}
+                  验真{' '}
                   <strong className="text-[#14241E]">
-                    {Math.min(3, Math.max(1, studentTurnCount + (isComplete ? 0 : 1)))}
+                    {Math.min(3, Math.max(1, evalTurnCount + (isComplete ? 0 : 1)))}
                     /3
                   </strong>
                 </span>
@@ -428,10 +823,14 @@ export function FeynmanTutorModal({
 
               <button
                 type="button"
-                disabled={isSending}
-                onClick={onClose}
+                onClick={() => {
+                  if (isSending) {
+                    handleStopStreaming();
+                  }
+                  onClose();
+                }}
                 aria-label="关闭费曼追问弹窗"
-                className="rounded-[10px] p-2 text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E] disabled:opacity-50"
+                className="rounded-[10px] p-2 text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E]"
               >
                 <X size={18} />
               </button>
@@ -540,7 +939,7 @@ export function FeynmanTutorModal({
                   青禾费曼导师 · 第 1 轮开场任务
                 </span>
                 <span className="text-[11px] text-[#7C8F87]">
-                  2~3 轮追问完成深度验真
+                  支持流式公式输出 · 随时追问与一键沉淀
                 </span>
               </div>
               <p className="mt-2 text-sm leading-relaxed text-[#14241E]">
@@ -548,7 +947,7 @@ export function FeynmanTutorModal({
                 <strong className="font-semibold text-[#1B7F5C]">
                   <MathText text={`「${liveNode.title}」`} />
                 </strong>
-                。试着用自己的大白话讲清：
+                。试着用自己的大白话讲清，或直接点击下方快捷芯片发起多轮追问：
               </p>
               <ul className="mt-2 space-y-1 text-xs leading-relaxed text-[#52665E]">
                 <li>1. 这个知识点的核心直觉 / 本质规律是什么？</li>
@@ -586,7 +985,9 @@ export function FeynmanTutorModal({
                   <div className="max-w-[85%] rounded-[14px] border border-[#B9DEC9] bg-[#E7F4EE] px-4 py-3 text-sm leading-relaxed text-[#14241E]">
                     <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-[#1B7F5C]">
                       <span className="font-semibold">
-                        我的费曼讲解 · 第 {msg.turnNumber} 轮
+                        {msg.kind === 'followup'
+                          ? `我的苏格拉底追问 · #${msg.turnNumber}`
+                          : `我的费曼讲解 · 第 ${msg.turnNumber} 轮`}
                       </span>
                     </div>
                     <div className="whitespace-pre-wrap">
@@ -601,11 +1002,22 @@ export function FeynmanTutorModal({
             const turnBadge = res
               ? getScoreBadgeMeta(res.understandingScore)
               : null;
+            const effectiveAttr = msg.attribution || res?.attribution;
+            const displayBody = msg.isStreaming
+              ? msg.content
+              : res?.teacherReply || msg.content;
+            const canCapture = !msg.isStreaming && displayBody.trim().length > 0;
+            const noteSaved = Boolean(savedNoteIds[msg.id]);
+            const cardSaved = Boolean(savedCardIds[msg.id]);
 
             return (
               <div key={msg.id} className="flex items-start gap-3">
                 <div className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]">
-                  <Sparkle size={16} weight="duotone" />
+                  {msg.isStreaming ? (
+                    <ArrowsClockwise size={16} className="animate-spin" />
+                  ) : (
+                    <Sparkle size={16} weight="duotone" />
+                  )}
                 </div>
                 <div className="min-w-0 flex-1 space-y-3 rounded-[14px] border border-[#DCE5DF] bg-white p-4 shadow-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -617,12 +1029,26 @@ export function FeynmanTutorModal({
                           className="text-[#1B7F5C]"
                         />
                         <span>
-                          导师点评 · 第 {msg.turnNumber} 轮反馈
+                          {msg.kind === 'followup'
+                            ? `导师深度解答 · 追问 #${msg.turnNumber}`
+                            : `导师点评 · 第 ${msg.turnNumber} 轮反馈`}
                         </span>
                       </span>
-                      {renderFeynmanAttributionPill(res?.attribution)}
+                      {msg.isStreaming ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE5DF] bg-[#EFF4F0] px-2.5 py-0.5 text-[11px] font-medium text-[#52665E] whitespace-nowrap">
+                          <ArrowsClockwise size={11} className="animate-spin shrink-0" />
+                          <span>流式输出中</span>
+                        </span>
+                      ) : (
+                        renderFeynmanAttributionPill(effectiveAttr)
+                      )}
+                      {msg.stoppedByUser && (
+                        <span className="rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2 py-0.5 text-[10px] font-medium text-[#B4690E] whitespace-nowrap">
+                          已手动停止
+                        </span>
+                      )}
                     </div>
-                    {res && turnBadge && (
+                    {res && turnBadge && !msg.isStreaming && (
                       <span
                         className={`font-mono-num rounded-full border px-2 py-0.5 text-[11px] font-semibold shrink-0 ${turnBadge.classes}`}
                       >
@@ -631,13 +1057,27 @@ export function FeynmanTutorModal({
                     )}
                   </div>
 
-                  {/* Teacher Socratic Commentary */}
+                  {/* Live Streaming or Final KaTeX Commentary */}
                   <div className="text-sm leading-relaxed text-[#14241E]">
-                    <MathText text={res?.teacherReply || msg.content} />
+                    {displayBody ? (
+                      <>
+                        <MathText text={displayBody} />
+                        {msg.isStreaming && (
+                          <span
+                            aria-hidden="true"
+                            className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-[2px] bg-[#1B7F5C] align-middle"
+                          />
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-xs text-[#7C8F87]">
+                        青禾费曼导师正在梳理公式链路与考场边界，准备流式输出...
+                      </span>
+                    )}
                   </div>
 
-                  {/* Probing Question */}
-                  {res && !res.isComplete && res.probingQuestion && (
+                  {/* Probing Question (for evaluation turns) */}
+                  {!msg.isStreaming && res && !res.isComplete && res.probingQuestion && (
                     <div className="rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE]/70 p-3">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1B7F5C]">
                         <Brain size={14} weight="fill" />
@@ -650,7 +1090,7 @@ export function FeynmanTutorModal({
                   )}
 
                   {/* Exam Master Tip */}
-                  {res?.masterTip && (
+                  {!msg.isStreaming && res?.masterTip && (
                     <div className="rounded-[10px] border border-[#F2D6A2] bg-[#FEF6E7] p-3">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-[#B4690E]">
                         <Lightbulb size={14} weight="fill" />
@@ -661,51 +1101,102 @@ export function FeynmanTutorModal({
                       </div>
                     </div>
                   )}
+
+                  {/* 1-Click Knowledge-Capture Actions on Every Completed AI Reply */}
+                  {canCapture && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE5DF] pt-2.5">
+                      <span className="text-[11px] text-[#7C8F87]">
+                        一键沉淀为长期记忆资产
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleCaptureToNote(msg)}
+                          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                            noteSaved
+                              ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                              : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#14241E] hover:border-[#B9DEC9] hover:bg-[#E7F4EE] hover:text-[#15694B]'
+                          }`}
+                        >
+                          {noteSaved ? (
+                            <CheckCircle size={13} weight="fill" />
+                          ) : (
+                            <NotePencil size={13} weight="duotone" />
+                          )}
+                          <span>{noteSaved ? '已写入知识点笔记' : '写入知识点笔记'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleCaptureToFlashcard(msg)}
+                          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                            cardSaved
+                              ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                              : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#14241E] hover:border-[#B9DEC9] hover:bg-[#E7F4EE] hover:text-[#15694B]'
+                          }`}
+                        >
+                          {cardSaved ? (
+                            <CheckCircle size={13} weight="fill" />
+                          ) : (
+                            <Cards size={13} weight="duotone" />
+                          )}
+                          <span>{cardSaved ? '已转为 FSRS 闪卡' : '转为 FSRS 闪卡'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             );
           })}
 
-          {/* Pending Thinking Indicator */}
-          {isSending && (
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]">
-                <ArrowsClockwise size={16} className="animate-spin" />
-              </div>
-              <div className="rounded-[14px] border border-[#DCE5DF] bg-white px-4 py-3 text-xs text-[#52665E]">
-                青禾费曼导师正在核对概念链条与易错边界，准备下一轮苏格拉底追问...
-              </div>
-            </div>
-          )}
-
-          {/* Completion Celebration Card */}
+          {/* Completion Celebration Card (inline so user can keep asking follow-ups below) */}
           {isComplete && latestResult && (
-            <div className="rounded-[14px] border border-[#B9DEC9] bg-[#E7F4EE] p-5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="rounded-[14px] border border-[#B9DEC9] bg-[#E7F4EE] p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1B7F5C] text-white">
-                    <Trophy size={20} weight="fill" />
+                  <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1B7F5C] text-white">
+                    <Trophy size={18} weight="fill" />
                   </div>
                   <div className="space-y-1">
-                    <h3 className="text-base font-semibold text-[#1B7F5C]">
+                    <h3 className="text-sm font-semibold text-[#1B7F5C]">
                       费曼验真闭环达成 · 理解度 {latestResult.understandingScore} 分
                     </h3>
                     <p className="text-xs leading-relaxed text-[#14241E]">
-                      该知识点已自动完成掌握度校准与 FSRS 间隔记忆重算，并计入今日学习热力图。
+                      掌握度与 FSRS 记忆稳定度已自动校准。你仍可在下方继续多轮追问或点击快捷芯片深化易错点。
                     </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono-num inline-flex items-center gap-1 rounded-full border border-[#B9DEC9] bg-white px-3 py-1 text-xs font-semibold text-[#1B7F5C]">
-                    <CheckCircle size={14} weight="fill" />
+                  <span className="font-mono-num inline-flex items-center gap-1 rounded-full border border-[#B9DEC9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1B7F5C]">
+                    <CheckCircle size={13} weight="fill" />
                     掌握度 {initialMastery}% → {liveNode.mastery}%
                     {masteryDelta > 0 ? ` (+${masteryDelta}%)` : ''}
                   </span>
-                  <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-white px-3 py-1 text-xs font-medium text-[#14241E]">
-                    FSRS 稳定度 S={liveNode.fsrs.stability.toFixed(1)}d
+                  <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-white px-2.5 py-1 text-[11px] font-medium text-[#14241E]">
+                    FSRS S={liveNode.fsrs.stability.toFixed(1)}d
                   </span>
                 </div>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-[#B9DEC9]/70 pt-2.5">
+                <button
+                  type="button"
+                  onClick={handleRestartSession}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[#DCE5DF] bg-white px-3 py-1.5 text-xs font-medium text-[#14241E] transition hover:bg-[#EFF4F0]"
+                >
+                  <ArrowsClockwise size={13} />
+                  <span>再练一轮验真</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[#1B7F5C] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#15694B]"
+                >
+                  <CheckCircle size={14} weight="fill" />
+                  <span>完成并返回知识树</span>
+                </button>
               </div>
             </div>
           )}
@@ -713,86 +1204,118 @@ export function FeynmanTutorModal({
           <div ref={scrollEndRef} />
         </div>
 
-        {/* Bottom Input / Completion Footer */}
-        <div className="shrink-0 border-t border-[#DCE5DF] bg-white px-5 py-4">
-          {isComplete ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-xs text-[#52665E]">
-                建议稍后配合「去随堂练习」用真题再次验证输出精度。
-              </span>
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleRestartSession}
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3.5 py-2 text-xs font-medium text-[#14241E] transition hover:bg-[#EFF4F0]"
-                >
-                  <ArrowsClockwise size={14} />
-                  <span>再练一轮深化</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#15694B] active:scale-[0.98]"
-                >
-                  <CheckCircle size={15} weight="fill" />
-                  <span>完成并返回知识树</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleSend} className="space-y-2.5">
-              <textarea
-                ref={textareaRef}
-                rows={3}
-                value={studentInput}
+        {/* Bottom Multi-Turn Streaming Socratic Input & 4 Quick Prompt Chips */}
+        <div className="shrink-0 border-t border-[#DCE5DF] bg-white px-5 py-3.5 space-y-2.5">
+          {/* 4 Quick Prompt Chips */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-[#7C8F87] mr-0.5 whitespace-nowrap">
+              快捷追问：
+            </span>
+            {QUICK_FOLLOWUP_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
                 disabled={isSending}
-                onChange={(e) => setStudentInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleSend();
-                  }
-                }}
-                placeholder={
-                  studentTurnCount === 0
+                onClick={() => handleQuickChipClick(chip)}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-1 text-[11px] font-medium text-[#52665E] transition hover:border-[#B9DEC9] hover:bg-[#E7F4EE] hover:text-[#15694B] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Sparkle size={11} weight="duotone" className="text-[#1B7F5C] shrink-0" />
+                <span>{chip}</span>
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={handleSend} className="space-y-2.5">
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              value={studentInput}
+              disabled={isSending}
+              onChange={(e) => setStudentInput(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder={
+                effectiveMode === 'followup'
+                  ? '输入任意苏格拉底追问（如：为什么这一步要展开到 $x^3$ 阶？或点击上方快捷芯片）...'
+                  : evalTurnCount === 0
                     ? '用你自己的话讲清这个知识点的核心直觉、适用条件或推导逻辑（支持 $...$ LaTeX 公式）...'
                     : '回应导师的苏格拉底追问，补全关键边界条件或举一个具体例子...'
-                }
-                className="qh-focus-ring w-full resize-none rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] p-3 text-sm leading-relaxed text-[#14241E] placeholder:text-[#7C8F87] focus:bg-white"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              }
+              className="qh-focus-ring w-full resize-none rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] p-3 text-sm leading-relaxed text-[#14241E] placeholder:text-[#7C8F87] focus:bg-white"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {!isComplete && (
+                  <div className="inline-flex rounded-[8px] border border-[#DCE5DF] bg-[#F7F9F7] p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => setInputMode('evaluate')}
+                      className={`rounded-[6px] px-2 py-0.5 font-medium transition whitespace-nowrap ${
+                        inputMode === 'evaluate'
+                          ? 'bg-white text-[#1B7F5C] shadow-xs'
+                          : 'text-[#52665E] hover:text-[#14241E]'
+                      }`}
+                    >
+                      复述验真
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => setInputMode('followup')}
+                      className={`rounded-[6px] px-2 py-0.5 font-medium transition whitespace-nowrap ${
+                        inputMode === 'followup'
+                          ? 'bg-white text-[#1B7F5C] shadow-xs'
+                          : 'text-[#52665E] hover:text-[#14241E]'
+                      }`}
+                    >
+                      多轮追问
+                    </button>
+                  </div>
+                )}
+
                 <span className="text-[11px] text-[#7C8F87]">
-                  引擎：{providerLabel} · 按{' '}
+                  引擎：{providerLabel} ·{' '}
                   <kbd className="font-mono-num rounded border border-[#DCE5DF] bg-[#F7F9F7] px-1.5 py-0.5 text-[10px] text-[#52665E]">
                     Ctrl/⌘ + Enter
-                  </kbd>{' '}
-                  快捷提交
+                  </kbd>
                 </span>
-
-                <button
-                  type="submit"
-                  disabled={isSending || studentInput.trim().length < 2}
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#15694B] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55"
-                >
-                  {isSending ? (
-                    <>
-                      <ArrowsClockwise size={14} className="animate-spin" />
-                      <span>导师思考中...</span>
-                    </>
-                  ) : (
-                    <>
-                      <PaperPlaneTilt size={14} weight="fill" />
-                      <span>
-                        {studentTurnCount === 0
-                          ? '提交我的费曼讲解'
-                          : `回复第 ${studentTurnCount + 1} 轮追问`}
-                      </span>
-                    </>
-                  )}
-                </button>
               </div>
-            </form>
-          )}
+
+              <div className="flex items-center gap-2">
+                {isSending ? (
+                  <button
+                    type="button"
+                    onClick={handleStopStreaming}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#F3BEBE] bg-[#FCECEC] px-3.5 py-2 text-xs font-semibold text-[#C43131] transition hover:bg-[#F9DADA] active:scale-[0.98]"
+                  >
+                    <StopCircle size={15} weight="fill" />
+                    <span>停止生成</span>
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={studentInput.trim().length < 2}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#15694B] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    <PaperPlaneTilt size={14} weight="fill" />
+                    <span>
+                      {effectiveMode === 'followup'
+                        ? '流式发送追问'
+                        : evalTurnCount === 0
+                          ? '提交我的费曼讲解'
+                          : `回复第 ${evalTurnCount + 1} 轮追问`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
         </div>
       </div>
     </div>

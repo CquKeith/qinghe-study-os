@@ -1,4 +1,4 @@
-# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v2.6.0`)
+# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v2.7.0`)
 
 This file is the authoritative engineering manual for AI coding assistants (**Antigravity**, **Gemini CLI**, **Codex**, **Claude Code**, etc.) collaborating on `CquKeith/qinghe-study-os`. Read the relevant sections before editing code so every change preserves visual quality, KaTeX correctness, Web/Desktop parity, and Electron OS safety.
 
@@ -6,7 +6,7 @@ This file is the authoritative engineering manual for AI coding assistants (**An
 
 ## 1. Project Identity & Tech Stack
 
-- **Product**: **青禾学律 · QingHe StudyOS (`v2.6.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics).
+- **Product**: **青禾学律 · QingHe StudyOS (`v2.7.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics).
 - **Live Web Edition**: `https://cqukeith.github.io/qinghe-study-os/`
 - **GitHub Repository**: `https://github.com/CquKeith/qinghe-study-os`
 - **Stack**:
@@ -21,10 +21,11 @@ This file is the authoritative engineering manual for AI coding assistants (**An
 ```text
 qinghe-study-os/
 ├── electron/
-│   ├── main.ts                  # Main process: BrowserWindow, HUD, 800ms exam-lock watchdog,
-│   │                            # tray, emergency shortcuts, authorizedVaultRoots, webhook/cloud/notify IPC
+│   ├── main.ts                  # Main process: BrowserWindow, HUD, 800ms exam-lock watchdog + multi-monitor curtain,
+│   │                            # powerMonitor idle/power IPC, 7-day rolling daily backups + auto-recovery, tray,
+│   │                            # emergency shortcuts, authorizedVaultRoots, webhook/cloud/notify IPC
 │   ├── preload.ts               # contextBridge exposing window.qingheDesktop (DesktopBridgeAPI)
-│   └── monitor.ts               # Cross-platform foreground monitor (AppleScript / Win32 PowerShell),
+│   └── monitor.ts               # Cross-platform foreground monitor (AppleScript / persistent low-CPU Win32 PowerShell daemon),
 │                                # studyTitleWhitelist, PROTECTED_PROCESSES, atomic hosts block/restore
 ├── src/
 │   ├── types/
@@ -41,7 +42,7 @@ qinghe-study-os/
 │   ├── services/
 │   │   ├── fsrs.ts              # FSRS memory curve, flashcard scheduling, quiz & 3h full mock exam assembly
 │   │   ├── planner.ts           # Stage-aware dynamic daily scheduler (foundation/reinforcement/sprint)
-│   │   ├── aiAgent.ts           # Dynamic Gemini/OpenAI model discovery, diagnostics, multimodal OCR/grading, Feynman AI
+│   │   ├── aiAgent.ts           # Dynamic Gemini/OpenAI discovery, true SSE streaming AI (Feynman), diagnostics, multimodal OCR/grading
 │   │   ├── questionBankImport.ts # JSON / Markdown / CSV batch question-bank parser, KaTeX validator & exporter
 │   │   ├── documentParser.ts    # Offline pdfjs-dist PDF (up to 120 pages) / MD / TXT parser + chapter extraction
 │   │   ├── ambientAudio.ts      # Offline Web Audio procedural soundscape synthesizer (rain/library/forest/alpha)
@@ -55,12 +56,12 @@ qinghe-study-os/
 │   │   └── useStudyStore.tsx    # Global React Context state machine, profile switching, batch import, contracts, HUD sync
 │   └── components/
 │       ├── layout/              # AppShell.tsx (Demo strip), Sidebar.tsx (6 routes + profile badge + AI status + update pill)
-│       ├── dashboard/           # DashboardView.tsx (daily plan, focus timer, contracts, memory rescue, clean zero-states)
-│       ├── curriculum/          # CurriculumView.tsx (5-tab vault + local PC folder), FeynmanTutorModal.tsx
-│       ├── flashcards/          # FlashcardView.tsx (FSRS studio + hands-free audio loop听背模式)
-│       ├── exam/                # ExamCenterView.tsx, QuestionBankManagerModal.tsx (batch import/export), FullMockExamModal.tsx (3h)
+│       ├── dashboard/           # DashboardView.tsx (全局作战台 full vs 极简开工 focus_first Next-Best-Action hero, AFK idle banner, contracts, memory rescue)
+│       ├── curriculum/          # CurriculumView.tsx (5-tab vault + local PC folder), FeynmanTutorModal.tsx (SSE streaming multi-turn + 1-click note/FSRS capture)
+│       ├── flashcards/          # FlashcardView.tsx (FSRS studio + hands-free audio loop听背模式 + full keyboard flow & <kbd> ribbon)
+│       ├── exam/                # ExamCenterView.tsx (+ keyboard flow), ScratchpadCanvas.tsx (HiDPI canvas + white-paper OCR PNG), QuestionBankManagerModal.tsx, FullMockExamModal.tsx (3h)
 │       ├── analytics/           # AnalyticsView.tsx (60-day heatmap, growth curves, error distribution, clean zero-states)
-│       ├── settings/            # SettingsView.tsx (formal/demo profile controls, AI multimodal notice, webhook, cloud sync, #app-update-settings)
+│       ├── settings/            # SettingsView.tsx (5-tab navigation + deep-link auto-tab switch, idle/multi-monitor guard, 7-day rolling time machine, AI/cloud/update)
 │       ├── common/              # MathText.tsx (KaTeX renderer), CommandPalette.tsx (Cmd/Ctrl+K)
 │       ├── focus/               # FocusStudioModal.tsx (fullscreen ring timer + Web Audio mixer)
 │       ├── hud/                 # FloatingHudView.tsx (frameless Electron always-on-top bar at #/hud)
@@ -70,6 +71,7 @@ qinghe-study-os/
 ├── scripts/
 │   ├── build-win.bat            # Windows 11 local packaging script
 │   ├── test-p0-migration.mjs    # Automated P0 formal/demo isolation & v3->v4 non-destructive migration test
+│   ├── test-v27.mjs             # Automated v2.7.0 monitor daemon, rolling backups, SSE streaming fallback & defaults test
 │   └── audit-question-bank.mjs  # Automated full question-bank structural, KaTeX & duplicate audit script
 ├── docs/
 │   ├── QUESTION_BANK_AUDIT.md   # Full question-bank domain & structural audit report
@@ -86,7 +88,7 @@ qinghe-study-os/
 
 Always import and extend shared types from `src/types/index.ts` instead of re-declaring duplicate shapes across files:
 
-- **Top-level state (`StudyAppState`)**: Persisted as a single atomic JSON document (`version: 4`, `profileMode: 'formal' | 'demo'`, `catalogRevision?: number`). Includes `studentProfile`, `courses`, `nodes`, `tasks`, `questions`, `mistakes`, `examReports`, `fullMockReports`, `flashcards`, `formulas`, `longSentences`, `essayTemplates`, `heatmapHistory`, `supervision`, `aiConfig`, `webhookConfig`, `dailyContract`, `cloudSyncConfig`, `focus`, `localVaultPath`, etc.
+- **Top-level state (`StudyAppState`)**: Persisted as a single atomic JSON document (`version: 4`, `profileMode: 'formal' | 'demo'`, `catalogRevision?: number`, `dashboardMode?: DashboardMode`). Includes `studentProfile`, `courses`, `nodes`, `tasks`, `questions`, `mistakes` (with optional `reasonTag?: MistakeReasonTag`), `examReports`, `fullMockReports`, `flashcards`, `formulas`, `longSentences`, `essayTemplates`, `heatmapHistory`, `supervision` (with `idlePauseMinutes?: number` default `5` and `multiMonitorLockMask?: boolean` default `true`), `aiConfig`, `webhookConfig`, `dailyContract`, `cloudSyncConfig`, `focus`, `localVaultPath`, etc.
 - **Curriculum & Assessment**:
   - `Course` (`id`, `category`, `weight`, `dailyMinutes`, `examDate`)
   - `KnowledgeNode` (`id`, `courseId`, `chapter`, `title`, `summary`, `keyPoints`, `formulasOrTerms`, `notes`, `mastery`, `fsrs: FSRSState`)
@@ -94,8 +96,8 @@ Always import and extend shared types from `src/types/index.ts` instead of re-de
   - `QuestionBankImportPreview` / `QuestionBankImportValidationError` (typed validation result for JSON / Markdown / CSV batch question-bank imports)
   - `FullMockExamPaper` / `FullMockExamReport` (`math2_150` 150pt/180m & `english1_100` 100pt/180m + NJU Biology pass/safe lines)
 - **Memory & Resources**: `FlashcardItem` (`deck`, `front`, `back`, `latex?`, `phonetic?`, `secondaryMeaning?`, `fsrs`), `FormulaItem`, `LongSentenceItem`, `EssayTemplateItem`.
-- **AI Honesty & Attribution**: `AiConfig` tracks `connectionStatus: 'untested' | 'connected' | 'error'`. Every AI result carries `AiRuntimeAttribution` (`engine`, `model`, `isLiveExternal`, `fallbackReason`, `latencyMs`) — **never fake a green external AI state when falling back to `builtin`**.
-- **Electron IPC (`DesktopBridgeAPI`)**: Every desktop capability MUST be declared on `DesktopBridgeAPI`, bridged in `electron/preload.ts`, handled in `electron/main.ts`, AND given a non-crashing Web fallback in `src/services/desktopBridge.ts`.
+- **AI Honesty, Streaming & Attribution**: `AiConfig` tracks `connectionStatus: 'untested' | 'connected' | 'error'`. Streaming endpoints accept `AiStreamCallbacks` (`{ onChunk?, signal? }`) and multi-turn `FeynmanTurn` messages (`'student' | 'teacher' | 'user' | 'assistant'`). Every AI result (streaming or non-streaming) carries `AiRuntimeAttribution` (`engine`, `model`, `isLiveExternal`, `fallbackReason`, `latencyMs`) — **never fake a green external AI state when falling back to `builtin`**.
+- **Electron IPC (`DesktopBridgeAPI`)**: Every desktop capability (including `getSystemIdleSeconds`, `onSystemPowerEvent`, `listStateBackups`, `restoreStateBackup`) MUST be declared on `DesktopBridgeAPI`, bridged in `electron/preload.ts`, handled in `electron/main.ts`, AND given a non-crashing Web fallback in `src/services/desktopBridge.ts`.
 
 ---
 
@@ -158,9 +160,11 @@ Never weaken these hard safety invariants in `electron/main.ts`, `electron/prelo
 4. **System Hosts Crash-Recovery (`electron/main.ts` + `electron/monitor.ts`)**:
    - Hosts blocking MUST stay fenced between `# >>> QINGHE_STUDY_OS_BLOCK_START` and `# <<< QINGHE_STUDY_OS_BLOCK_END`.
    - `restoreHostsFile()` / `restoreHostsFileSync()` MUST remain wired to `app.whenReady()` (crash recovery), `before-quit`, `will-quit`, `SIGINT`, and `SIGTERM` so users are never stranded with a broken hosts file.
-5. **Emergency Escape Invariant (`Ctrl+Shift+Alt+E` / `Cmd+Shift+Alt+E`)**:
-   - Registered via `globalShortcut` AND exposed in the tray menu. Triggering it ALWAYS clears `isExamLocked`, stops the 800ms focus watchdog, exits fullscreen/kiosk/alwaysOnTop, and notifies the renderer. **NEVER disable or hide this escape hatch.**
-6. **Network Proxy Guards (`webhook:send` & `cloud:request`)**:
+5. **Emergency Escape & Multi-Monitor Lock Curtain Invariant (`Ctrl+Shift+Alt+E` / `Cmd+Shift+Alt+E`)**:
+   - Registered via `globalShortcut` AND exposed in the tray menu. Triggering it ALWAYS clears `isExamLocked`, stops the 800ms focus watchdog, destroys all secondary-display Deep Forest lock curtain windows (`destroyExamLockCurtains`), exits fullscreen/kiosk/alwaysOnTop, and notifies the renderer. **NEVER disable or hide this escape hatch.**
+6. **Rolling Daily Backup Path Sandbox (`electron/main.ts`)**:
+   - Daily rolling snapshots live strictly under `userData/backups/qinghe-backup-YYYY-MM-DD.json` (max 7 daily files, auto-pruned). `state:restore-backup` MUST validate filenames against `/^qinghe-backup-\d{4}-\d{2}-\d{2}\.json$/`, check `isPathInsideRoot`, and verify canonical `fs.realpath` containment before reading.
+7. **Network Proxy Guards (`webhook:send` & `cloud:request`)**:
    - Validate `http(s)://` URLs, enforce timeouts (`10s` webhook / `20s` cloud) and response caps (`15 MB`), allow only explicit HTTP methods (`GET/PUT/POST/PATCH/MKCOL`), and strip local credentials/API keys before uploading cloud sync snapshots (`src/services/cloudSync.ts`).
 
 ---
@@ -300,13 +304,13 @@ Before committing, opening a PR, or reporting completion, ALWAYS run:
 
 ```bash
 npm run typecheck && npm run build && npm run build:electron && npm run build:web
-npm run test:p0 && npm run audit:bank
+npm run test:p0 && npm run test:v27 && npm run audit:bank
 ```
 
 Checklist before finishing:
 - [ ] Zero TypeScript errors in both renderer (`tsconfig.json`) and Electron main/preload (`tsconfig.electron.json`).
 - [ ] Both `dist/` (Electron renderer) and `dist-web/` (Web/PWA) build cleanly.
-- [ ] `npm run test:p0` passes 100% (formal zero-start, explicit demo separation, v3→v4 non-destructive migration, pre-switch backup restore).
+- [ ] `npm run test:p0` and `npm run test:v27` both pass 100% (formal zero-start, v3→v4 migration, Win32 daemon script & whitelist, rolling backup sanitizer/7-day retention, SSE streaming fallback attribution, v2.7 defaults).
 - [ ] `npm run audit:bank` passes with 0 errors across all courses, nodes, and KaTeX expressions.
 - [ ] Packaging commands (`dist:mac` / `dist:win`) and CI workflows keep `publish: null` + `--publish never` so CI packaging never crashes requesting `GH_TOKEN`.
 - [ ] Checked UI in **both** Botanical Precision Light and Deep Forest Dark themes.

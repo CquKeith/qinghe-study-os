@@ -21,11 +21,13 @@ import {
   GearSix,
   GraduationCap,
   Image,
+  Keyboard,
   Lightbulb,
   Lightning,
   ListChecks,
   MagnifyingGlass,
   MathOperations,
+  NotePencil,
   Notebook,
   Plus,
   Printer,
@@ -85,6 +87,7 @@ import type {
 import { MathText } from '../common/MathText';
 import { FullMockExamModal } from './FullMockExamModal';
 import { QuestionBankManagerModal } from './QuestionBankManagerModal';
+import { ScratchpadCanvas } from './ScratchpadCanvas';
 
 export interface ExamCenterViewProps {
   initialTab?: ExamSubTab;
@@ -183,6 +186,14 @@ function extractOptionLetter(optionText: string, index: number): string {
   const match = optionText.trim().match(/^([A-F])[.、\s]/i);
   if (match) return match[1].toUpperCase();
   return String.fromCharCode(65 + index);
+}
+
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest('[contenteditable="true"]'));
 }
 
 function stripOptionPrefix(optionText: string): string {
@@ -526,6 +537,10 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     isGrading,
     isIngestingPaperMistake,
     activeFullMock,
+    focusStudioOpen,
+    commandPaletteOpen,
+    downloadModalOpen,
+    examLock,
     unresolvedMistakes,
     startAfterClassQuiz,
     startExam,
@@ -780,10 +795,15 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
   const [draftImages, setDraftImages] = useState<
     Record<
       string,
-      { dataUrl: string; fileName: string; source?: 'upload' | 'paste' }
+      {
+        dataUrl: string;
+        fileName: string;
+        source?: 'upload' | 'paste' | 'scratchpad';
+      }
     >
   >({});
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [justSubmittedReport, setJustSubmittedReport] =
     useState<ExamReport | null>(null);
@@ -791,6 +811,28 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
   const imageInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const draftAnswersRef = useRef<Record<string, string | string[]>>({});
   draftAnswersRef.current = draftAnswers;
+  const draftImagesRef = useRef(draftImages);
+  draftImagesRef.current = draftImages;
+  const pasteNoticeTimerRef = useRef<number | null>(null);
+
+  const flashAttachNotice = useCallback((message: string, durationMs = 4200) => {
+    setPasteNotice(message);
+    if (pasteNoticeTimerRef.current !== null) {
+      window.clearTimeout(pasteNoticeTimerRef.current);
+    }
+    pasteNoticeTimerRef.current = window.setTimeout(() => {
+      setPasteNotice((cur) => (cur === message ? null : cur));
+      pasteNoticeTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pasteNoticeTimerRef.current !== null) {
+        window.clearTimeout(pasteNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Reset local runner state whenever a new quiz session starts
   useEffect(() => {
@@ -798,6 +840,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
       setDraftAnswers({});
       setDraftImages({});
       setPasteNotice(null);
+      setScratchpadOpen(false);
       setActiveQuestionIdx(0);
       setElapsedSec(0);
       setJustSubmittedReport(null);
@@ -806,7 +849,11 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     const initAnswers: Record<string, string | string[]> = {};
     const initImages: Record<
       string,
-      { dataUrl: string; fileName: string; source?: 'upload' | 'paste' }
+      {
+        dataUrl: string;
+        fileName: string;
+        source?: 'upload' | 'paste' | 'scratchpad';
+      }
     > = {};
     for (const q of activeQuiz.questions) {
       const existing = activeQuiz.answers[q.id];
@@ -889,19 +936,40 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
           false
         );
         if (source === 'paste') {
-          setPasteNotice(
+          flashAttachNotice(
             `已通过 ${pasteShortcut} 粘贴演草纸截图，交卷后自动按步骤分批改`
           );
-          setTimeout(() => {
-            setPasteNotice((cur) =>
-              cur?.includes(pasteShortcut) ? null : cur
-            );
-          }, 4000);
         }
       };
       reader.readAsDataURL(file);
     },
-    [saveDraftAnswer, pasteShortcut]
+    [saveDraftAnswer, pasteShortcut, flashAttachNotice]
+  );
+
+  const handleAttachScratchpadImage = useCallback(
+    (questionId: string, dataUrl: string) => {
+      if (!dataUrl) return;
+      const now = new Date();
+      const stamp = `${String(now.getHours()).padStart(2, '0')}${String(
+        now.getMinutes()
+      ).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+      const displayName = `数字演草纸_${stamp}.png`;
+
+      setDraftImages((prev) => ({
+        ...prev,
+        [questionId]: { dataUrl, fileName: displayName, source: 'scratchpad' },
+      }));
+      saveDraftAnswer(
+        questionId,
+        draftAnswersRef.current[questionId] ?? '',
+        dataUrl,
+        false
+      );
+      flashAttachNotice(
+        '已将演草纸画板白底 PNG 附入本题答卷，交卷后自动按考研步骤分批改'
+      );
+    },
+    [saveDraftAnswer, flashAttachNotice]
   );
 
   // Real window-level Ctrl+V clipboard image paste listener for subjective questions
@@ -1089,26 +1157,134 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     return Math.round(sum / state.examReports.length);
   }, [state.examReports]);
 
-  const handleSelectSingle = (questionId: string, letter: string) => {
-    setDraftAnswers((prev) => ({ ...prev, [questionId]: letter }));
-    saveDraftAnswer(questionId, letter, draftImages[questionId]?.dataUrl, false);
-  };
+  const handleSelectSingle = useCallback(
+    (questionId: string, letter: string) => {
+      setDraftAnswers((prev) => ({ ...prev, [questionId]: letter }));
+      saveDraftAnswer(
+        questionId,
+        letter,
+        draftImagesRef.current[questionId]?.dataUrl,
+        false
+      );
+    },
+    [saveDraftAnswer]
+  );
 
-  const handleToggleMulti = (questionId: string, letter: string) => {
-    const current = Array.isArray(draftAnswers[questionId])
-      ? (draftAnswers[questionId] as string[])
-      : [];
-    const next = current.includes(letter)
-      ? current.filter((x) => x !== letter)
-      : [...current, letter].sort();
-    setDraftAnswers((prev) => ({ ...prev, [questionId]: next }));
-    saveDraftAnswer(questionId, next, draftImages[questionId]?.dataUrl, false);
-  };
+  const handleToggleMulti = useCallback(
+    (questionId: string, letter: string) => {
+      const current = Array.isArray(draftAnswersRef.current[questionId])
+        ? (draftAnswersRef.current[questionId] as string[])
+        : [];
+      const next = current.includes(letter)
+        ? current.filter((x) => x !== letter)
+        : [...current, letter].sort();
+      setDraftAnswers((prev) => ({ ...prev, [questionId]: next }));
+      saveDraftAnswer(
+        questionId,
+        next,
+        draftImagesRef.current[questionId]?.dataUrl,
+        false
+      );
+    },
+    [saveDraftAnswer]
+  );
 
   const handleTextChange = (questionId: string, text: string) => {
     setDraftAnswers((prev) => ({ ...prev, [questionId]: text }));
     saveDraftAnswer(questionId, text, draftImages[questionId]?.dataUrl, false);
   };
+
+  // Close scratchpad cleanly when quiz finishes grading
+  useEffect(() => {
+    if (activeQuiz?.status === 'completed') {
+      setScratchpadOpen(false);
+    }
+  }, [activeQuiz?.status]);
+
+  // Clear transient attachment notice when navigating to another question
+  useEffect(() => {
+    setPasteNotice(null);
+  }, [activeQuestionIdx]);
+
+  const hasBlockingModalOpen =
+    bankModalOpen ||
+    paperModalOpen ||
+    focusStudioOpen ||
+    commandPaletteOpen ||
+    downloadModalOpen ||
+    examLock.active ||
+    Boolean(activeFullMock);
+
+  // Active quiz keyboard flow: 1-4 select A-D, Left/Right navigate, S toggle scratchpad
+  useEffect(() => {
+    if (!activeQuiz || activeQuiz.status !== 'in_progress' || isGrading) {
+      return;
+    }
+
+    const handleRunnerKeyDown = (e: KeyboardEvent) => {
+      if (hasBlockingModalOpen) return;
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        isEditableEventTarget(e.target) ||
+        isEditableEventTarget(document.activeElement)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        return;
+      }
+
+      if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        setScratchpadOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveQuestionIdx((prev) => Math.max(0, prev - 1));
+        return;
+      }
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActiveQuestionIdx((prev) =>
+          Math.min(activeQuiz.questions.length - 1, prev + 1)
+        );
+        return;
+      }
+
+      if (
+        (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') &&
+        activeCurrentQuestion &&
+        (activeCurrentQuestion.type === 'single' ||
+          activeCurrentQuestion.type === 'multi') &&
+        activeCurrentQuestion.options &&
+        activeCurrentQuestion.options.length > 0
+      ) {
+        const optionIndex = Number(e.key) - 1;
+        const targetOption = activeCurrentQuestion.options[optionIndex];
+        if (!targetOption) return;
+        e.preventDefault();
+        const letter = extractOptionLetter(targetOption, optionIndex);
+        if (activeCurrentQuestion.type === 'single') {
+          handleSelectSingle(activeCurrentQuestion.id, letter);
+        } else {
+          handleToggleMulti(activeCurrentQuestion.id, letter);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleRunnerKeyDown);
+    return () => window.removeEventListener('keydown', handleRunnerKeyDown);
+  }, [
+    activeQuiz,
+    isGrading,
+    hasBlockingModalOpen,
+    activeCurrentQuestion,
+    handleSelectSingle,
+    handleToggleMulti,
+  ]);
 
   const handleUploadImage = (
     questionId: string,
@@ -2062,7 +2238,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                     </div>
                   </div>
 
-                  <div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <input
                       ref={(el) => {
                         imageInputRefs.current[q.id] = el;
@@ -2072,6 +2248,18 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                       onChange={(e) => handleUploadImage(q.id, e)}
                       className="hidden"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setScratchpadOpen((prev) => !prev)}
+                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 py-1.5 text-xs font-medium transition active:scale-[0.98] ${
+                        scratchpadOpen
+                          ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                          : 'border-[var(--qh-border-strong)] bg-[var(--qh-surface)] text-[var(--qh-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)]'
+                      }`}
+                    >
+                      <NotePencil size={14} weight="duotone" />
+                      <span>{scratchpadOpen ? '收起演草纸画板' : '打开演草纸画板'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => imageInputRefs.current[q.id]?.click()}
@@ -2109,9 +2297,11 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                           {draftImages[q.id].fileName}
                         </p>
                         <span className="rounded-full bg-[#E7F4EE] px-2 py-0.5 text-[10px] font-semibold text-[#1B7F5C]">
-                          {draftImages[q.id].source === 'paste'
-                            ? `${pasteShortcut} 剪贴板粘贴`
-                            : '本地上传'}
+                          {draftImages[q.id].source === 'scratchpad'
+                            ? '演草纸画板附入'
+                            : draftImages[q.id].source === 'paste'
+                              ? `${pasteShortcut} 剪贴板粘贴`
+                              : '本地上传'}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-[#52665E]">
@@ -2214,7 +2404,35 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!isCompleted && (
+              <button
+                type="button"
+                aria-pressed={scratchpadOpen}
+                onClick={() => setScratchpadOpen((prev) => !prev)}
+                className={`qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 py-1.5 text-xs font-semibold transition active:scale-[0.98] ${
+                  scratchpadOpen
+                    ? 'border-[var(--qh-accent)] bg-[var(--qh-accent)] text-white shadow-xs hover:bg-[var(--qh-accent-hover)]'
+                    : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)]'
+                }`}
+              >
+                <NotePencil
+                  size={15}
+                  weight={scratchpadOpen ? 'fill' : 'duotone'}
+                  className={scratchpadOpen ? 'text-white' : 'text-[var(--qh-accent)]'}
+                />
+                <span>演草纸画板</span>
+                <kbd
+                  className={`font-mono-num rounded-[5px] border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
+                    scratchpadOpen
+                      ? 'border-white/30 bg-white/15 text-white'
+                      : 'border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)]'
+                  }`}
+                >
+                  S
+                </kbd>
+              </button>
+            )}
             <div className="font-mono-num flex items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs font-semibold text-[#14241E]">
               <Timer size={15} className="text-[#1B7F5C]" />
               <span>{formatDuration(elapsedSec)}</span>
@@ -2517,30 +2735,88 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
           </div>
         ) : hasSplitPassage && currentQuestion?.passage ? (
           /* English I Split-View Reading Comprehension Layout (lg:grid-cols-12, 7 + 5) */
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {/* Left 7 Cols: Scrollable English Passage Card */}
-            <div className="lg:col-span-7">
-              <PassageReaderCard
-                passage={currentQuestion.passage}
-                onLookupWord={lookupReadingWord}
-                onSaveToFlashcards={saveWordLookupToFlashcards}
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              {/* Left 7 Cols: Scrollable English Passage Card */}
+              <div className="min-w-0 lg:col-span-7">
+                <PassageReaderCard
+                  passage={currentQuestion.passage}
+                  onLookupWord={lookupReadingWord}
+                  onSaveToFlashcards={saveWordLookupToFlashcards}
+                />
+              </div>
+
+              {/* Right 5 Cols: Question & Choices + Compact Answer Sheet */}
+              <div className="min-w-0 space-y-4 lg:col-span-5">
+                {renderActiveQuestionCard(currentQuestion)}
+                {renderAnswerSheetCard(true)}
+              </div>
+            </div>
+
+            {scratchpadOpen && (
+              <ScratchpadCanvas
+                theme={theme}
+                isMac={isMac}
+                sheetKey={`${activeQuiz.id}:${currentQuestion.id}`}
+                subtitle={`第 ${activeQuestionIdx + 1} 题 · ${
+                  courseMap.get(currentQuestion.courseId)?.shortName || '演草纸'
+                }`}
+                onCaptureImage={
+                  currentQuestion.type === 'short_answer' ||
+                  currentQuestion.type === 'feynman'
+                    ? (dataUrl) =>
+                        handleAttachScratchpadImage(currentQuestion.id, dataUrl)
+                    : undefined
+                }
+                isAttached={
+                  draftImages[currentQuestion.id]?.source === 'scratchpad'
+                }
+                onClose={() => setScratchpadOpen(false)}
+                canvasHeightClassName="h-[340px] sm:h-[380px]"
+              />
+            )}
+          </div>
+        ) : scratchpadOpen && currentQuestion ? (
+          /* Side-by-Side Scratchpad Layout on wide screens (xl: 7 + 5), neatly docked below question on narrow screens */
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 xl:grid-rows-[auto_1fr] xl:items-start">
+            <div className="min-w-0 xl:col-span-7">
+              {renderActiveQuestionCard(currentQuestion)}
+            </div>
+
+            <div className="min-w-0 xl:col-span-5 xl:row-span-2 xl:sticky xl:top-4">
+              <ScratchpadCanvas
+                theme={theme}
+                isMac={isMac}
+                sheetKey={`${activeQuiz.id}:${currentQuestion.id}`}
+                subtitle={`第 ${activeQuestionIdx + 1} 题 · ${
+                  courseMap.get(currentQuestion.courseId)?.shortName || '演草纸'
+                }`}
+                onCaptureImage={
+                  currentQuestion.type === 'short_answer' ||
+                  currentQuestion.type === 'feynman'
+                    ? (dataUrl) =>
+                        handleAttachScratchpadImage(currentQuestion.id, dataUrl)
+                    : undefined
+                }
+                isAttached={
+                  draftImages[currentQuestion.id]?.source === 'scratchpad'
+                }
+                onClose={() => setScratchpadOpen(false)}
               />
             </div>
 
-            {/* Right 5 Cols: Question & Choices + Compact Answer Sheet */}
-            <div className="space-y-4 lg:col-span-5">
-              {renderActiveQuestionCard(currentQuestion)}
+            <div className="min-w-0 xl:col-span-7">
               {renderAnswerSheetCard(true)}
             </div>
           </div>
         ) : (
           /* Standard Active Quiz Layout (8 + 4) */
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <div className="space-y-4 lg:col-span-8">
+            <div className="min-w-0 space-y-4 lg:col-span-8">
               {currentQuestion && renderActiveQuestionCard(currentQuestion)}
             </div>
 
-            <div className="space-y-4 lg:col-span-4">
+            <div className="min-w-0 space-y-4 lg:col-span-4">
               {renderAnswerSheetCard(false)}
 
               <div className="rounded-[14px] border border-[#DCE5DF] bg-[#F7F9F7] p-4 text-xs text-[#52665E]">
@@ -2557,6 +2833,74 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                 </p>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Compact Keyboard Shortcut Hint Strip inside Active Runner */}
+        {!isCompleted && (
+          <div
+            data-exam-keyboard-hints="true"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 py-2.5 text-[11.5px] text-[var(--qh-ink-secondary)]"
+          >
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--qh-ink)]">
+                <Keyboard
+                  size={14}
+                  weight="duotone"
+                  className="text-[var(--qh-accent)]"
+                />
+                <span>键盘流快捷键</span>
+              </span>
+
+              <span
+                className={`inline-flex items-center gap-1.5 ${
+                  currentQuestion &&
+                  (currentQuestion.type === 'single' ||
+                    currentQuestion.type === 'multi')
+                    ? 'text-[var(--qh-ink)]'
+                    : 'opacity-55'
+                }`}
+              >
+                <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)]">
+                  1
+                </kbd>
+                <span className="text-[var(--qh-ink-muted)]">–</span>
+                <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)]">
+                  4
+                </kbd>
+                <span>选择 A–D 选项</span>
+              </span>
+
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)]">
+                  ←
+                </kbd>
+                <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)]">
+                  →
+                </kbd>
+                <span>切题</span>
+              </span>
+
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)]">
+                  S
+                </kbd>
+                <span>{scratchpadOpen ? '收起演草纸' : '打开演草纸'}</span>
+              </span>
+
+              {scratchpadOpen && (
+                <span className="inline-flex items-center gap-1.5">
+                  <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)]">
+                    {isMac ? '⌘Z' : 'Ctrl+Z'}
+                  </kbd>
+                  <span>撤销演草笔画</span>
+                </span>
+              )}
+            </div>
+
+            <span className="text-[11px] text-[var(--qh-ink-muted)]">
+              输入框打字或弹窗打开时自动暂停单键快捷键
+            </span>
           </div>
         )}
       </div>

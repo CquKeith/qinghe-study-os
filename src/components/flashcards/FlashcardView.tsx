@@ -260,6 +260,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     reviewFlashcardCard,
     addCustomFlashcard,
     setDailyVocabGoal,
+    commandPaletteOpen,
+    focusStudioOpen,
+    downloadModalOpen,
+    examLock,
     pushToast,
   } = useStudyStore();
 
@@ -442,7 +446,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
 
   // Speech Synthesis helper
   const speakText = useCallback(
-    (text: string, customAccent?: SpeechAccent) => {
+    (text: string, customAccent?: SpeechAccent | 'zh-CN') => {
       const cleaned = text.trim();
       if (!cleaned) return;
       if (!speechSupported) {
@@ -463,7 +467,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         const utterance = new SpeechSynthesisUtterance(cleaned);
         const targetLang = customAccent ?? accent;
         utterance.lang = targetLang;
-        utterance.rate = cleaned.includes(' ') ? 0.96 : 0.9;
+        utterance.rate = targetLang === 'zh-CN' ? 1.0 : cleaned.includes(' ') ? 0.96 : 0.9;
         utterance.pitch = 1.0;
 
         const voices = window.speechSynthesis.getVoices();
@@ -983,8 +987,40 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     }
   }, [activeDeck, activeDeckCards, dueFlashcardsByDeck, earModeActive, flashFeedback, stopEarMode, stopSpeaking]);
 
-  // Global keyboard shortcuts (Space flip, 1-4 rate, R speak, Esc closes modal)
+  const speakCurrentCard = useCallback(() => {
+    if (!currentCard) return;
+    if (currentCard.deck === 'english_vocab') {
+      speakText(currentCard.front, accent);
+      return;
+    }
+    if (currentCard.deck === 'bio_term') {
+      const raw = isFlipped ? currentCard.back : currentCard.front;
+      speakText(cleanTextForSpeech(raw), 'zh-CN');
+      return;
+    }
+    if (currentCard.deck === 'math_formula') {
+      const promptTitle = parseMathPrompt(currentCard.front).title;
+      speakText(cleanTextForSpeech(promptTitle), 'zh-CN');
+      return;
+    }
+    const cleanedFront = cleanTextForSpeech(currentCard.front);
+    const isPureEnglish = /^[A-Za-z0-9\s,'"-]+$/.test(cleanedFront);
+    speakText(cleanedFront, isPureEnglish ? accent : 'zh-CN');
+  }, [accent, currentCard, isFlipped, speakText]);
+
+  // Global keyboard shortcuts (Space flip, 1-4 / A-S-D-F rate, R speak, ArrowLeft/ArrowRight navigate)
   useEffect(() => {
+    const RATING_KEY_MAP: Record<string, FSRSRating> = {
+      '1': 1,
+      '2': 2,
+      '3': 3,
+      '4': 4,
+      a: 1,
+      s: 2,
+      d: 3,
+      f: 4,
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (createModalOpen) {
         if (event.key === 'Escape') {
@@ -993,30 +1029,48 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         return;
       }
 
+      // Strictly ignore when any modal, palette, onboarding wizard, or lock overlay is open
+      if (
+        commandPaletteOpen ||
+        focusStudioOpen ||
+        downloadModalOpen ||
+        examLock.active ||
+        !state.onboardingCompleted
+      ) {
+        return;
+      }
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
+        return;
+      }
+
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableElement(event.target)) return;
       if (!currentCard) return;
 
       if (event.code === 'Space' || event.key === ' ') {
+        if (event.repeat) return;
         event.preventDefault();
         setIsFlipped((prev) => !prev);
         return;
       }
 
-      if (event.key === 'r' || event.key === 'R') {
-        if (currentCard.deck === 'english_vocab') {
-          event.preventDefault();
-          speakText(currentCard.front);
-        } else if (currentCard.example) {
-          event.preventDefault();
-          speakText(currentCard.example);
-        }
+      const lowerKey = event.key.toLowerCase();
+
+      if (lowerKey === 'r') {
+        if (event.repeat) return;
+        event.preventDefault();
+        speakCurrentCard();
         return;
       }
 
-      if (isFlipped && (event.key === '1' || event.key === '2' || event.key === '3' || event.key === '4')) {
+      const mappedRating = RATING_KEY_MAP[lowerKey];
+      if (isFlipped && mappedRating) {
+        if (event.repeat) return;
         event.preventDefault();
-        handleRate(Number(event.key) as FSRSRating);
+        handleRate(mappedRating);
         return;
       }
 
@@ -1031,7 +1085,19 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [createModalOpen, currentCard, handleRate, handleStepQueue, isFlipped, speakText]);
+  }, [
+    commandPaletteOpen,
+    createModalOpen,
+    currentCard,
+    downloadModalOpen,
+    examLock.active,
+    focusStudioOpen,
+    handleRate,
+    handleStepQueue,
+    isFlipped,
+    speakCurrentCard,
+    state.onboardingCompleted,
+  ]);
 
   // Explorer counts & filtered cards
   const explorerStats = useMemo(() => {
@@ -2056,80 +2122,100 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                     <div className="flex items-center justify-between text-[11.5px] text-[var(--qh-ink-secondary)]">
                       <span className="font-medium">根据回忆流畅度选择 FSRS 评分（自动调度下次复习间隔）：</span>
                       <span className="font-mono-num hidden text-[var(--qh-ink-muted)] sm:inline">
-                        快捷键 1 / 2 / 3 / 4
+                        快捷键 1-4 或 A / S / D / F
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                      {/* [1] Again */}
+                      {/* [1 / A] Again */}
                       <button
                         type="button"
                         onClick={() => handleRate(1)}
                         className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-danger)] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                       >
-                        <div className="flex w-full items-center justify-between">
+                        <div className="flex w-full items-center justify-between gap-1">
                           <span className="text-[13px] font-bold text-[var(--qh-danger)]">
                             忘记重来
                           </span>
-                          <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-danger-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--qh-danger)]">
-                            1
-                          </kbd>
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-danger-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--qh-danger)]">
+                              1
+                            </kbd>
+                            <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-danger-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--qh-danger)] opacity-85">
+                              A
+                            </kbd>
+                          </span>
                         </div>
                         <span className="font-mono-num text-[11px] text-[var(--qh-danger)] opacity-90">
                           {predictedIntervals?.[1] ?? '12 小时'} · 本轮复测
                         </span>
                       </button>
 
-                      {/* [2] Hard */}
+                      {/* [2 / S] Hard */}
                       <button
                         type="button"
                         onClick={() => handleRate(2)}
                         className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-warn)] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                       >
-                        <div className="flex w-full items-center justify-between">
+                        <div className="flex w-full items-center justify-between gap-1">
                           <span className="text-[13px] font-bold text-[var(--qh-warn)]">
                             模糊困难
                           </span>
-                          <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-warning-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--qh-warn)]">
-                            2
-                          </kbd>
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-warning-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--qh-warn)]">
+                              2
+                            </kbd>
+                            <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-warning-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--qh-warn)] opacity-85">
+                              S
+                            </kbd>
+                          </span>
                         </div>
                         <span className="font-mono-num text-[11px] text-[var(--qh-warn)] opacity-90">
                           下次：{predictedIntervals?.[2] ?? '1 天'}
                         </span>
                       </button>
 
-                      {/* [3] Good */}
+                      {/* [3 / D] Good */}
                       <button
                         type="button"
                         onClick={() => handleRate(3)}
                         className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-accent)] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                       >
-                        <div className="flex w-full items-center justify-between">
+                        <div className="flex w-full items-center justify-between gap-1">
                           <span className="text-[13px] font-bold text-[var(--qh-accent-ink)]">
                             记得良好
                           </span>
-                          <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--qh-accent-ink)]">
-                            3
-                          </kbd>
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--qh-accent-ink)]">
+                              3
+                            </kbd>
+                            <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--qh-accent-ink)] opacity-85">
+                              D
+                            </kbd>
+                          </span>
                         </div>
                         <span className="font-mono-num text-[11px] text-[var(--qh-accent-ink)] opacity-90">
                           下次：{predictedIntervals?.[3] ?? '3 天'}
                         </span>
                       </button>
 
-                      {/* [4] Easy */}
+                      {/* [4 / F] Easy */}
                       <button
                         type="button"
                         onClick={() => handleRate(4)}
                         className="group flex flex-col items-start gap-1 rounded-[11px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface)] px-3.5 py-2.5 text-left transition hover:border-[var(--qh-accent)] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
                       >
-                        <div className="flex w-full items-center justify-between">
+                        <div className="flex w-full items-center justify-between gap-1">
                           <span className="text-[13px] font-bold text-[var(--qh-ink)]">
                             秒答简单
                           </span>
-                          <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--qh-ink-secondary)]">
-                            4
-                          </kbd>
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--qh-ink)]">
+                              4
+                            </kbd>
+                            <kbd className="font-mono-num rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--qh-ink-secondary)]">
+                              F
+                            </kbd>
+                          </span>
                         </div>
                         <span className="font-mono-num text-[11px] text-[var(--qh-ink-secondary)]">
                           下次：{predictedIntervals?.[4] ?? '6 天'}
@@ -2234,30 +2320,58 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
             </motion.div>
           )}
 
-          {/* Compact Keyboard Shortcut & Feedback Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 py-2.5 text-[11.5px]">
-            <div className="flex flex-wrap items-center gap-3 text-[var(--qh-ink-muted)]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--qh-ink-secondary)]">
+          {/* Compact Keyboard Shortcut Legend Ribbon & Feedback Strip */}
+          <div
+            aria-label="闪卡键盘快捷键说明"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 py-2.5 text-[11.5px]"
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[var(--qh-ink-secondary)]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--qh-ink)]">
                 <Keyboard size={14} weight="duotone" className="text-[var(--qh-accent)]" />
                 键盘速背
               </span>
-              <span className="inline-flex items-center gap-1">
-                <kbd className="font-mono-num rounded border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--qh-ink)]">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 transition ${
+                  currentCard && !isFlipped
+                    ? 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                    : 'text-[var(--qh-ink-secondary)]'
+                }`}
+              >
+                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
                   Space
                 </kbd>
-                翻面
+                <span>翻面</span>
               </span>
-              <span className="inline-flex items-center gap-1">
-                <kbd className="font-mono-num rounded border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--qh-ink)]">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 transition ${
+                  currentCard && isFlipped
+                    ? 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                    : 'text-[var(--qh-ink-secondary)]'
+                }`}
+              >
+                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
                   1-4
                 </kbd>
-                FSRS 评分
+                <span className="text-[10px] text-[var(--qh-ink-muted)]">/</span>
+                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                  A S D F
+                </kbd>
+                <span>FSRS 评分</span>
               </span>
-              <span className="inline-flex items-center gap-1">
-                <kbd className="font-mono-num rounded border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--qh-ink)]">
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
                   R
                 </kbd>
-                朗读发音
+                <span>朗读发音</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                  ←
+                </kbd>
+                <kbd className="font-mono-num inline-flex min-w-[20px] items-center justify-center rounded-[5px] border border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)] shadow-[0_1px_0_var(--qh-border)]">
+                  →
+                </kbd>
+                <span>切卡</span>
               </span>
             </div>
 

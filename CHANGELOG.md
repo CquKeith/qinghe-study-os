@@ -4,6 +4,29 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.7.0] - 2026-12-26
+
+Deep Study Ergonomics, OS-Level Discipline Hardening & Streaming AI Tutor Upgrade: **Win11 Persistent Low-CPU Foreground Monitor + Multi-Monitor Deep Forest Lock Curtain + AFK Idle Auto-Pause + 7-Day Rolling Local Time Machine**, **True SSE Streaming Multi-Turn Feynman Tutor + 1-Click Note/Flashcard Capture**, **Built-in HiDPI Digital Scratchpad Canvas (`ScratchpadCanvas.tsx`) + Exam/Flashcard Keyboard Flow**, and **5-Tab Settings Architecture + Dashboard `极简开工` Focus-First Mode**.
+
+### Added
+- **Win11 常驻低功耗前景监听守护进程、多屏深林锁屏遮罩、空闲防挂机暂停与 7 天本地时间机器 (`src/types/index.ts`, `electron/monitor.ts`, `electron/main.ts`, `electron/preload.ts`, `src/services/desktopBridge.ts`, `src/store/useStudyStore.tsx`)**：
+  - `electron/monitor.ts` 将 Windows 11 每 3 秒冷启动 `powershell.exe` 升级为常驻隐藏守护进程（`Win32PersistentMonitorDaemon` + `WIN32_PERSISTENT_MONITOR_PS`），一次性编译 C# Win32 `Add-Type` 并每 2000ms 流式输出单行 UTF-8 JSON `{ pid, processName, title, processPath }`，支持缓存读取、指数退避自动拉起、干净退出回收及单次查询兜底；完整保留 macOS AppleScript、21 项网课学习标题白名单、`PROTECTED_PROCESSES` 与 Hosts 原子封锁/崩溃恢复。
+  - `electron/main.ts` 在进入 Lv.3 随堂考锁屏（`multiMonitorLockMask !== false`）时自动枚举 `screen.getAllDisplays()`，在全部副屏创建无边框置顶深林绿遮罩窗口（`#0D1512`，`sandbox: true`、`nodeIntegration: false`，展示解锁与 `Ctrl+Shift+Alt+E` 紧急逃生提示），并在解锁、紧急逃生及退出钩子中保证彻底销毁。
+  - 新增系统空闲与电源事件 IPC（`system:get-idle-seconds`、`system:power-event`）及 Web 端键鼠活动 / `visibilitychange` 降级实现；专注计时运行期间每 15 秒巡检空闲时长（默认 5 分钟，白名单网课自动放宽至 ≥ 20 分钟；支持设 `0` 关闭），检测到挂机、休眠或锁屏时自动暂停专注并展示恢复横幅，保障学习时长真实可信。
+  - 新增 **7 天本地滚动每日快照时间机器**：桌面端在 `userData/backups/qinghe-backup-YYYY-MM-DD.json` 原子写入并自动保留最近 7 天（主存档损坏时自动从最新有效快照恢复），Web 端同步落盘至 `localStorage` (`qinghe_rolling_backups_v1`)；恢复接口受严格文件名正则 `/^qinghe-backup-\d{4}-\d{2}-\d{2}\.json$/` 与 `fs.realpath` 沙盒保护。
+- **真 SSE 流式多轮费曼 AI 导师与一键知识沉淀 (`src/services/aiAgent.ts`, `src/components/curriculum/FeynmanTutorModal.tsx`, `src/store/useStudyStore.tsx`)**：
+  - `aiAgent.ts` 新增 Gemini (`:streamGenerateContent?alt=sse`) 与 OpenAI 兼容 (`stream: true`) 真增量 SSE 流式调用、`AbortSignal` 实时中断以及 `askFeynmanFollowUpStream` / `evaluateFeynmanExplanation` 流式回调；离线回退至内置引擎时分片平滑流式输出，并严格保持诚实归因（`engine: 'builtin'`、`isLiveExternal: false` 与显式 `fallbackReason`）。
+  - `FeynmanTutorModal.tsx` 支持边流式输出边渲染 `<MathText>` KaTeX 公式与「停止生成」按钮，内置多轮苏格拉底追问输入框与 4 个高频快捷芯片（`换个直观例子`、`这步为什么不能用洛必达/换个思路？`、`考场最容易踩什么坑？`、`出一道同类陷阱变式`），每条 AI 回复均附带引擎归因徽标与一键 **`写入知识点笔记`** / **`转为 FSRS 闪卡`**（自动遵守 KaTeX Rule B 去除外层 `$`）。
+- **内置 HiDPI 数字演草纸画板与测评/闪卡全键盘流 (`src/components/exam/ScratchpadCanvas.tsx`, `src/components/exam/ExamCenterView.tsx`, `src/components/flashcards/FlashcardView.tsx`)**：
+  - 新增 `ScratchpadCanvas.tsx`：基于 HiDPI (`devicePixelRatio`) Canvas 与 Pointer Events（支持鼠标/触控板/数位笔、`touch-action: none`、二次贝塞尔平滑插值与按题缓存），点阵纸背景自适应浅色与深林暗色双主题，导出时统一生成 2x 高对比度白底黑字 PNG 以最大化多模态视觉 OCR 识别率；工具栏支持笔/橡皮、墨黑/青禾绿/批注红、细/中/粗三档笔宽、撤销/重做（`Ctrl+Z`/`⌘Z`）、清空、下载 PNG 与 **`截图附入演草纸批改`**。
+  - `ExamCenterView.tsx` 答题流接入 `演草纸画板`（宽屏双栏、窄屏自动停靠、快捷键 `S` 切换，主观题一键将画板白底 PNG 附入答卷等待批改）以及全键盘快捷键（`1-4` 选 A–D、左右方向键切题、`S` 开关演草纸，输入框及弹窗打开时自动禁用）与底部 `<kbd>` 提示条。
+  - `FlashcardView.tsx` 新增全键盘流操作（`Space` 翻面、`1-4` 或 `A/S/D/F` 提交 FSRS 评分、`R` 朗读发音、左右方向键切卡，弹窗或输入框聚焦时自动暂停）及浅/深双主题高对比度 `<kbd>` 快捷键指引带。
+- **首页「极简开工」单任务聚焦模式与设置页 5 大分类标签重构 (`src/components/dashboard/DashboardView.tsx`, `src/components/settings/SettingsView.tsx`, `src/data/seedData.ts`, `src/services/storage.ts`)**：
+  - 首页顶栏新增 **`全局作战台` (`full`) / `极简开工` (`focus_first`)** 切换开关并持久化；`focus_first` 模式自动计算当前唯一最高优先级 **Next Best Action**（进行中专注 → FSRS 遗忘抢救 → 未履约早读背词 → 待办计划 → 推荐科目刷题），以单主按钮 **`立即开始 45 分钟沉浸专注`** 消除决策疲劳，并兼容空闲暂停恢复横幅与 P0 零记录纯净空态。
+  - `SettingsView.tsx` 由长滚动墙重构为 5 大分类标签（`外观与专注` / `自律与督学` / `AI 与识图` / `资料与云同步` / `档案与版本`），保留全部原有卡片与全站深链锚点自动切页滚动能力，并在 `自律与督学` 新增空闲自动暂停与多屏深林遮罩开关、在 `档案与版本` 新增「7 天本地时间机器」内联两步确认安全恢复卡片。
+- **v2.7.0 自动化验证套组 (`scripts/test-v27.mjs`, `package.json`, `src/services/updateChecker.ts`, `AGENTS.md`)**：
+  - 新增 `npm run test:v27`，覆盖 Win32 常驻监听脚本结构与网课白名单不变量、滚动备份文件名防穿越与 7 天保留策略、费曼流式回退增量 `onChunk` 与诚实 `builtin` 归因，以及新档默认 `idlePauseMinutes: 5` / `multiMonitorLockMask: true` / `dashboardMode: 'full'` 与迁移兼容校验。
+
 ## [2.6.0] - 2026-12-26
 
 Production Reliability, Honesty & Sustainable 357-Day Study Upgrade: **P0 Formal Zero-Start Profile vs Demo Separation + Non-Destructive v3→v4 Migration + Honest Multimodal OCR Disclosure**, **P1 GitHub Actions Auto-Packaging Fix (Runs `51908191397` & `51908155124`) + Honest Verification Matrix**, and **P2 Full Question-Bank Audit & Supplementation + Sustainable Batch Import/Export Pipeline (JSON / Markdown / CSV)**.

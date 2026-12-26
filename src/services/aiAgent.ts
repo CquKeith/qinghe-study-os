@@ -5,6 +5,7 @@ import type {
   AiDiagnosticResult,
   AiProvider,
   AiRuntimeAttribution,
+  AiStreamCallbacks,
   AnswerRecord,
   Course,
   CourseImportInput,
@@ -136,10 +137,15 @@ function formatActionableAiError(err: unknown, config: AiConfig): {
     };
   }
 
-  if (err instanceof DOMException && err.name === 'AbortError') {
+  if (
+    (typeof DOMException !== 'undefined' &&
+      err instanceof DOMException &&
+      err.name === 'AbortError') ||
+    (err instanceof Error && err.name === 'AbortError')
+  ) {
     return {
       httpStatus,
-      message: '请求超时（超过 28 秒），请检查网络连接或配置自定义 API Base URL 代理地址。',
+      message: '请求超时或已中止，请检查网络连接或配置自定义 API Base URL 代理地址。',
     };
   }
 
@@ -439,6 +445,533 @@ async function invokeConfiguredProvider(
   }
   if (config.provider === 'gemini_cli') {
     const res = await callGeminiCli(config, prompt);
+    return {
+      text: res.text,
+      provider: 'gemini_cli',
+      model: res.model,
+      httpStatus: res.httpStatus,
+      latencyMs: Date.now() - started,
+    };
+  }
+  throw new Error('builtin');
+}
+
+// ============================================================================
+// v2.7.0 True Incremental SSE Streaming Helpers (Gemini SSE + OpenAI SSE + Builtin)
+// ============================================================================
+
+function createAbortError(message = '已停止生成'): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException(message, 'AbortError');
+  }
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+export function isAbortError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException) {
+    return err.name === 'AbortError';
+  }
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+function createLinkedAbortSignal(
+  externalSignal?: AbortSignal,
+  timeoutMs = 55000
+): {
+  signal: AbortSignal;
+  cleanup: () => void;
+  isUserAborted: () => boolean;
+} {
+  const controller = new AbortController();
+
+  const onExternalAbort = () => {
+    controller.abort();
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+    isUserAborted: () => Boolean(externalSignal?.aborted),
+  };
+}
+
+function splitIntoStreamingChunks(text: string): string[] {
+  if (!text) return [];
+  const chunks: string[] = [];
+  let i = 0;
+  const len = text.length;
+
+  while (i < len) {
+    // Keep concise inline/display KaTeX spans atomic so live <MathText> renders smoothly
+    if (text[i] === '$' && (i === 0 || text[i - 1] !== '\\')) {
+      const isBlock = i + 1 < len && text[i + 1] === '$';
+      const delim = isBlock ? '$$' : '$';
+      let closeIdx = -1;
+      let search = i + delim.length;
+      while (search < len) {
+        if (isBlock) {
+          if (
+            search + 1 < len &&
+            text[search] === '$' &&
+            text[search + 1] === '$' &&
+            text[search - 1] !== '\\'
+          ) {
+            closeIdx = search + 2;
+            break;
+          }
+        } else if (text[search] === '$' && text[search - 1] !== '\\') {
+          closeIdx = search + 1;
+          break;
+        }
+        search += 1;
+      }
+      if (closeIdx > i + delim.length && closeIdx - i <= 64) {
+        chunks.push(text.slice(i, closeIdx));
+        i = closeIdx;
+        continue;
+      }
+    }
+
+    let end = i;
+    const isAsciiWord = /[A-Za-z0-9]/.test(text[i]);
+    const maxStep = isAsciiWord ? 12 : 6;
+    while (end < len && end - i < maxStep) {
+      const ch = text[end];
+      if (end > i && ch === '$' && text[end - 1] !== '\\') {
+        break;
+      }
+      end += 1;
+      if (/[，。！？；：、\n]/.test(ch)) {
+        break;
+      }
+      if (isAsciiWord && /\s/.test(ch)) {
+        break;
+      }
+    }
+    if (end === i) end = Math.min(len, i + 1);
+    chunks.push(text.slice(i, end));
+    i = end;
+  }
+
+  return chunks;
+}
+
+async function streamTextProgressively(
+  text: string,
+  callbacks?: AiStreamCallbacks,
+  chunkDelayMs = 12
+): Promise<string> {
+  if (callbacks?.signal?.aborted) {
+    throw createAbortError();
+  }
+  if (!callbacks?.onChunk) {
+    return text;
+  }
+
+  const chunks = splitIntoStreamingChunks(text);
+  let accumulated = '';
+  for (let idx = 0; idx < chunks.length; idx += 1) {
+    if (callbacks.signal?.aborted) {
+      throw createAbortError();
+    }
+    const delta = chunks[idx];
+    accumulated += delta;
+    callbacks.onChunk(delta, accumulated);
+
+    if (chunkDelayMs > 0 && idx < chunks.length - 1) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (callbacks.signal) {
+            callbacks.signal.removeEventListener('abort', onAbort);
+          }
+          resolve();
+        }, chunkDelayMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(createAbortError());
+        };
+        if (callbacks.signal) {
+          if (callbacks.signal.aborted) {
+            clearTimeout(timer);
+            reject(createAbortError());
+            return;
+          }
+          callbacks.signal.addEventListener('abort', onAbort, { once: true });
+        }
+      });
+    }
+  }
+  return accumulated;
+}
+
+interface StreamChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+interface ProviderStreamOptions {
+  imageDataUrl?: string;
+  maxOutputTokens?: number;
+  temperature?: number;
+  messages?: StreamChatMessage[];
+}
+
+async function callGeminiApiStream(
+  config: AiConfig,
+  prompt: string,
+  callbacks?: AiStreamCallbacks,
+  options?: ProviderStreamOptions
+): Promise<{ text: string; httpStatus: number; model: string }> {
+  const apiKey = config.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('未填写 Gemini API Key');
+  }
+  if (callbacks?.signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const model = config.geminiModel?.trim() || 'gemini-flash-latest';
+  const baseUrl = normalizeGeminiBaseUrl(config.geminiBaseUrl);
+  const url = `${baseUrl}/v1beta/models/${encodeURIComponent(
+    model
+  )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  if (options?.imageDataUrl && config.enableMultimodalGrading) {
+    const parsed = parseDataUrl(options.imageDataUrl);
+    if (parsed) {
+      parts.push({
+        inlineData: {
+          mimeType: parsed.mimeType,
+          data: parsed.data,
+        },
+      });
+    }
+  }
+
+  const linked = createLinkedAbortSignal(callbacks?.signal, 55000);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+      },
+      signal: linked.signal,
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: options?.temperature ?? 0.35,
+          maxOutputTokens: options?.maxOutputTokens ?? 2048,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new AiProviderHttpError(
+        `Gemini 流式 API 请求失败 (${res.status}): ${errText.slice(0, 200)}`,
+        res.status,
+        errText
+      );
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    // Graceful fallback if a custom proxy returns plain JSON instead of SSE
+    if (!res.body || (contentType.includes('application/json') && !contentType.includes('event-stream'))) {
+      const rawJson = (await res.json()) as
+        | { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }
+        | Array<{ candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }>;
+      const list = Array.isArray(rawJson) ? rawJson : [rawJson];
+      const fullText = list
+        .flatMap((entry) => entry.candidates?.[0]?.content?.parts || [])
+        .map((p) => p.text || '')
+        .join('')
+        .trim();
+      if (!fullText) {
+        throw new AiProviderHttpError('Gemini 流式 API 返回空内容', res.status);
+      }
+      await streamTextProgressively(fullText, callbacks, 6);
+      return { text: fullText, httpStatus: res.status, model };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let lineBuffer = '';
+    let accumulated = '';
+
+    const handleSseLine = (rawLine: string) => {
+      const line = rawLine.replace(/\r$/, '');
+      if (!line.startsWith('data:')) return;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(dataStr) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const chunkParts = parsed.candidates?.[0]?.content?.parts;
+        if (!Array.isArray(chunkParts)) return;
+        const delta = chunkParts.map((p) => p.text || '').join('');
+        if (delta) {
+          accumulated += delta;
+          callbacks?.onChunk?.(delta, accumulated);
+        }
+      } catch {
+        // Ignore keep-alive or partial non-JSON SSE lines
+      }
+    };
+
+    try {
+      while (true) {
+        if (linked.isUserAborted()) {
+          await reader.cancel().catch(() => undefined);
+          throw createAbortError();
+        }
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          lineBuffer += decoder.decode(value, { stream: true });
+          const lines = lineBuffer.split('\n');
+          lineBuffer = lines.pop() ?? '';
+          for (const line of lines) {
+            handleSseLine(line);
+          }
+        }
+      }
+      lineBuffer += decoder.decode();
+      if (lineBuffer.trim()) {
+        for (const line of lineBuffer.split('\n')) {
+          handleSseLine(line);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const finalText = accumulated.trim();
+    if (!finalText) {
+      throw new AiProviderHttpError('Gemini 流式 API 返回空内容', res.status);
+    }
+    return { text: finalText, httpStatus: res.status, model };
+  } catch (err) {
+    if (linked.isUserAborted()) {
+      throw createAbortError();
+    }
+    throw err;
+  } finally {
+    linked.cleanup();
+  }
+}
+
+async function callOpenAiCompatibleStream(
+  config: AiConfig,
+  prompt: string,
+  callbacks?: AiStreamCallbacks,
+  options?: ProviderStreamOptions
+): Promise<{ text: string; httpStatus: number; model: string }> {
+  const apiKey = config.openaiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('未填写 OpenAI 兼容接口 API Key');
+  }
+  if (callbacks?.signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const baseUrl = (config.openaiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const model = config.openaiModel?.trim() || 'gpt-4o-mini';
+
+  const defaultSystemMsg: StreamChatMessage = {
+    role: 'system',
+    content:
+      '你是青禾学律（QingHe StudyOS）的 28 考研严师，专注南京大学生物学目标考生的考研数学二、考研英语一、生物化学/分子生物学及考研政治精准督学。所有数学公式请严格使用 $...$ 或 $$...$$。',
+  };
+
+  let messagesPayload: Array<Record<string, unknown>>;
+  if (options?.messages && options.messages.length > 0) {
+    messagesPayload = options.messages.map((m) => ({ role: m.role, content: m.content }));
+  } else {
+    const userContent: unknown =
+      options?.imageDataUrl && config.enableMultimodalGrading
+        ? [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: options.imageDataUrl } },
+          ]
+        : prompt;
+    messagesPayload = [defaultSystemMsg, { role: 'user', content: userContent }];
+  }
+
+  const linked = createLinkedAbortSignal(callbacks?.signal, 55000);
+  try {
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: linked.signal,
+      body: JSON.stringify({
+        model,
+        temperature: options?.temperature ?? 0.35,
+        stream: true,
+        ...(options?.maxOutputTokens ? { max_tokens: options.maxOutputTokens } : {}),
+        messages: messagesPayload,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new AiProviderHttpError(
+        `OpenAI 兼容流式接口失败 (${res.status}): ${errText.slice(0, 200)}`,
+        res.status,
+        errText
+      );
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.body || (contentType.includes('application/json') && !contentType.includes('event-stream'))) {
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const fullText = data.choices?.[0]?.message?.content?.trim();
+      if (!fullText) {
+        throw new AiProviderHttpError('OpenAI 兼容接口返回空内容', res.status);
+      }
+      await streamTextProgressively(fullText, callbacks, 6);
+      return { text: fullText, httpStatus: res.status, model };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let lineBuffer = '';
+    let accumulated = '';
+
+    const handleSseLine = (rawLine: string) => {
+      const line = rawLine.replace(/\r$/, '');
+      if (!line.startsWith('data:')) return;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(dataStr) as {
+          choices?: Array<{
+            delta?: { content?: string | null };
+            message?: { content?: string | null };
+          }>;
+        };
+        const delta = parsed.choices?.[0]?.delta?.content ?? '';
+        if (typeof delta === 'string' && delta.length > 0) {
+          accumulated += delta;
+          callbacks?.onChunk?.(delta, accumulated);
+        }
+      } catch {
+        // Ignore keep-alive or partial SSE lines
+      }
+    };
+
+    try {
+      while (true) {
+        if (linked.isUserAborted()) {
+          await reader.cancel().catch(() => undefined);
+          throw createAbortError();
+        }
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          lineBuffer += decoder.decode(value, { stream: true });
+          const lines = lineBuffer.split('\n');
+          lineBuffer = lines.pop() ?? '';
+          for (const line of lines) {
+            handleSseLine(line);
+          }
+        }
+      }
+      lineBuffer += decoder.decode();
+      if (lineBuffer.trim()) {
+        for (const line of lineBuffer.split('\n')) {
+          handleSseLine(line);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const finalText = accumulated.trim();
+    if (!finalText) {
+      throw new AiProviderHttpError('OpenAI 兼容流式接口返回空内容', res.status);
+    }
+    return { text: finalText, httpStatus: res.status, model };
+  } catch (err) {
+    if (linked.isUserAborted()) {
+      throw createAbortError();
+    }
+    throw err;
+  } finally {
+    linked.cleanup();
+  }
+}
+
+async function invokeConfiguredProviderStream(
+  config: AiConfig,
+  prompt: string,
+  callbacks?: AiStreamCallbacks,
+  options?: ProviderStreamOptions
+): Promise<{
+  text: string;
+  provider: AiProvider;
+  model: string;
+  httpStatus?: number;
+  latencyMs: number;
+}> {
+  const started = Date.now();
+  if (config.provider === 'gemini_api') {
+    const res = await callGeminiApiStream(config, prompt, callbacks, options);
+    return {
+      text: res.text,
+      provider: 'gemini_api',
+      model: res.model,
+      httpStatus: res.httpStatus,
+      latencyMs: Date.now() - started,
+    };
+  }
+  if (config.provider === 'openai_compatible') {
+    const res = await callOpenAiCompatibleStream(config, prompt, callbacks, options);
+    return {
+      text: res.text,
+      provider: 'openai_compatible',
+      model: res.model,
+      httpStatus: res.httpStatus,
+      latencyMs: Date.now() - started,
+    };
+  }
+  if (config.provider === 'gemini_cli') {
+    if (callbacks?.signal?.aborted) {
+      throw createAbortError();
+    }
+    const res = await callGeminiCli(config, prompt);
+    if (callbacks?.signal?.aborted) {
+      throw createAbortError();
+    }
+    await streamTextProgressively(res.text, callbacks, 8);
     return {
       text: res.text,
       provider: 'gemini_cli',
@@ -2392,7 +2925,7 @@ function extractPointTokens(text: string): string[] {
   return Array.from(tokens).slice(0, 14);
 }
 
-function truncateLatexSafe(text: string, maxLen: number): string {
+export function truncateLatexSafe(text: string, maxLen: number): string {
   const trimmed = text.trim();
   if (trimmed.length <= maxLen) return trimmed;
 
@@ -2467,6 +3000,56 @@ function truncateLatexSafe(text: string, maxLen: number): string {
   return truncated ? `${cleaned}…` : cleaned;
 }
 
+function isFeynmanUserTurn(turn: FeynmanTurn): boolean {
+  const role = String(turn.role);
+  return role === 'student' || role === 'user';
+}
+
+function extractStreamingJsonStringField(raw: string, fieldName: string): string {
+  const pattern = new RegExp(`"${fieldName}"\\s*:\\s*"`);
+  const match = pattern.exec(raw);
+  if (!match) return '';
+  let idx = match.index + match[0].length;
+  let out = '';
+  while (idx < raw.length) {
+    const ch = raw[idx];
+    if (ch === '"') {
+      break;
+    }
+    if (ch === '\\') {
+      if (idx + 1 >= raw.length) break;
+      const next = raw[idx + 1];
+      if (next === 'n') {
+        out += '\n';
+        idx += 2;
+      } else if (next === 'r') {
+        out += '\r';
+        idx += 2;
+      } else if (next === 't') {
+        out += '\t';
+        idx += 2;
+      } else if (next === '"' || next === '\\' || next === '/') {
+        out += next;
+        idx += 2;
+      } else if (next === 'u' && idx + 5 < raw.length) {
+        const hex = raw.slice(idx + 2, idx + 6);
+        const code = parseInt(hex, 16);
+        if (!Number.isNaN(code)) {
+          out += String.fromCharCode(code);
+        }
+        idx += 6;
+      } else {
+        out += next;
+        idx += 2;
+      }
+      continue;
+    }
+    out += ch;
+    idx += 1;
+  }
+  return out;
+}
+
 function evaluateFeynmanBuiltin(
   node: KnowledgeNode,
   history: FeynmanTurn[],
@@ -2474,7 +3057,7 @@ function evaluateFeynmanBuiltin(
 ): FeynmanFollowUpResult {
   const domain = inferNodeDomain(node);
   const prevStudentTexts = history
-    .filter((t) => t.role === 'student')
+    .filter((t) => isFeynmanUserTurn(t))
     .map((t) => t.content.trim())
     .filter(Boolean);
   const turnNumber = prevStudentTexts.length + 1;
@@ -2669,26 +3252,39 @@ function evaluateFeynmanBuiltin(
 
 /**
  * Multi-turn (2-3 turn) Socratic Feynman tutor conversation for a KnowledgeNode.
- * Uses real configured Gemini / OpenAI / Gemini CLI when available, with rich
- * domain-aware Socratic fallback for Math II / English I / NJU Biology / Politics.
+ * Uses real configured Gemini / OpenAI / Gemini CLI when available (with incremental
+ * SSE streaming when `callbacks` is provided), with rich domain-aware Socratic
+ * fallback for Math II / English I / NJU Biology / Politics.
  */
 export async function generateFeynmanFollowUp(
   node: KnowledgeNode,
   history: FeynmanTurn[],
   studentInput: string,
-  aiConfig: AiConfig
+  aiConfig: AiConfig,
+  callbacks?: AiStreamCallbacks
 ): Promise<FeynmanFollowUpResult> {
   const started = Date.now();
   const builtinResult = evaluateFeynmanBuiltin(node, history, studentInput);
+
+  if (callbacks?.signal?.aborted) {
+    throw createAbortError();
+  }
+
   if (aiConfig.provider === 'builtin') {
+    if (callbacks?.onChunk) {
+      const streamPreview = builtinResult.probingQuestion
+        ? `${builtinResult.teacherReply}\n\n追问：${builtinResult.probingQuestion}`
+        : builtinResult.teacherReply;
+      await streamTextProgressively(streamPreview, callbacks, 11);
+    }
     return {
       ...builtinResult,
-      attribution: makeBuiltinAttribution(undefined, Math.max(3, Date.now() - started)),
+      attribution: makeBuiltinAttribution(undefined, Math.max(4, Date.now() - started)),
     };
   }
 
   const domain = inferNodeDomain(node);
-  const turnNumber = history.filter((t) => t.role === 'student').length + 1;
+  const turnNumber = history.filter((t) => isFeynmanUserTurn(t)).length + 1;
   const domainHint: Record<QuestionSubjectKind, string> = {
     math2: '考研数学二（注重定理前提条件、泰勒阶数、积分换元边界、矩阵秩与步骤分严谨性）',
     english1: '考研英语一（注重长难句主干剥离、熟词僻义、同义替换与作者态度逻辑）',
@@ -2698,7 +3294,7 @@ export async function generateFeynmanFollowUp(
   };
 
   const transcript = [
-    ...history.map((t) => `${t.role === 'student' ? '学生' : '导师'}：${t.content}`),
+    ...history.map((t) => `${isFeynmanUserTurn(t) ? '学生' : '导师'}：${t.content}`),
     `学生（第 ${turnNumber} 轮）：${studentInput}`,
   ].join('\n');
 
@@ -2721,9 +3317,72 @@ ${transcript}
   "isComplete": ${turnNumber >= 3 ? 'true' : 'false（仅当第2轮已极完整>=88分时可为true）'}
 }`;
 
+  let emittedReadable = '';
+
   try {
-    const { text, provider, model, latencyMs } = await invokeConfiguredProvider(aiConfig, prompt);
-    const parsed = JSON.parse(stripJsonFence(text)) as Partial<FeynmanFollowUpResult>;
+    const providerResult = callbacks
+      ? await invokeConfiguredProviderStream(
+          aiConfig,
+          prompt,
+          {
+            signal: callbacks.signal,
+            onChunk: (rawDelta, rawAccumulated) => {
+              if (!callbacks.onChunk) return;
+              const trimmedStart = rawAccumulated.trimStart();
+              const looksJson =
+                trimmedStart.startsWith('{') ||
+                trimmedStart.startsWith('```') ||
+                rawAccumulated.includes('"teacherReply"');
+              if (looksJson) {
+                const replyPart = extractStreamingJsonStringField(
+                  rawAccumulated,
+                  'teacherReply'
+                );
+                const probePart = extractStreamingJsonStringField(
+                  rawAccumulated,
+                  'probingQuestion'
+                );
+                const combined = probePart
+                  ? `${replyPart}\n\n追问：${probePart}`
+                  : replyPart;
+                if (combined.length > emittedReadable.length) {
+                  const delta = combined.slice(emittedReadable.length);
+                  emittedReadable = combined;
+                  callbacks.onChunk(delta, emittedReadable);
+                }
+              } else {
+                emittedReadable += rawDelta;
+                callbacks.onChunk(rawDelta, emittedReadable);
+              }
+            },
+          },
+          { maxOutputTokens: 1600, temperature: 0.25 }
+        )
+      : await invokeConfiguredProvider(aiConfig, prompt);
+
+    const { text, provider, model, latencyMs } = providerResult;
+    let parsed: Partial<FeynmanFollowUpResult> | null = null;
+    try {
+      parsed = JSON.parse(stripJsonFence(text)) as Partial<FeynmanFollowUpResult>;
+    } catch {
+      parsed = null;
+    }
+
+    if (!parsed) {
+      const plainReply = text.trim() || builtinResult.teacherReply;
+      return {
+        ...builtinResult,
+        teacherReply: plainReply,
+        attribution: {
+          engine: provider,
+          model,
+          isLiveExternal: true,
+          latencyMs,
+          timestamp: new Date().toISOString(),
+        },
+      };
+    }
+
     const score = Math.max(
       10,
       Math.min(100, Math.round(Number(parsed.understandingScore) || builtinResult.understandingScore))
@@ -2752,9 +3411,221 @@ ${transcript}
       },
     };
   } catch (err) {
+    if (isAbortError(err) && callbacks?.signal?.aborted) {
+      throw err;
+    }
     const { message: reason } = formatActionableAiError(err, aiConfig);
+    if (callbacks?.onChunk && !emittedReadable) {
+      const streamPreview = builtinResult.probingQuestion
+        ? `${builtinResult.teacherReply}\n\n追问：${builtinResult.probingQuestion}`
+        : builtinResult.teacherReply;
+      await streamTextProgressively(streamPreview, callbacks, 10);
+    }
     return {
       ...builtinResult,
+      attribution: makeBuiltinAttribution(reason, Date.now() - started),
+    };
+  }
+}
+
+/**
+ * Alias for `generateFeynmanFollowUp` with optional streaming callbacks (`AiStreamCallbacks`).
+ */
+export const evaluateFeynmanExplanation = generateFeynmanFollowUp;
+
+function buildBuiltinFeynmanFollowUpReply(
+  node: KnowledgeNode,
+  history: FeynmanTurn[],
+  userQuestion: string
+): string {
+  const domain = inferNodeDomain(node);
+  const q = userQuestion.trim();
+  const primaryPoint = node.keyPoints[0] || node.summary || node.title;
+  const secondaryPoint = node.keyPoints[1] || node.keyPoints[0] || node.title;
+  const formulaSample = node.formulasOrTerms?.[0];
+  const formulaLine = formulaSample ? `\n核心式 / 术语锚点：${formulaSample}` : '';
+  const historyRounds = history.filter((t) => isFeynmanUserTurn(t)).length;
+
+  // Intent 1: Intuitive example / analogy
+  if (/(直观|例子|比喻|类比|通俗|形象|举个例)/.test(q)) {
+    if (domain === 'math2') {
+      return `换一个直观画面来理解「${node.title}」：\n\n1. 核心直觉：把原式看成“主项 + 高阶误差尾项”的显微镜。做题时不是盲目背结论，而是看在趋近点附近到底谁决定主导量级。比如面对差式极限 $\\lim_{x \\to 0} \\frac{\\tan x - \\sin x}{x^3}$，把 $\\tan x$ 与 $\\sin x$ 都只看成 $x$ 就像用低倍镜看两枚重叠的硬币，相减后主部抵消只剩噪声；换成泰勒展开 $\\tan x = x + \\frac{1}{3}x^3 + o(x^3)$ 与 $\\sin x = x - \\frac{1}{6}x^3 + o(x^3)$，放大到 $x^3$ 阶瞬间看出净差值为 $\\frac{1}{2}x^3$，极限立刻得出 $\\frac{1}{2}$。\n2. 回到本节考点：聚焦「${truncateLatexSafe(primaryPoint, 56)}」，每次动笔先问“哪一项是主导项、前提条件（连续/可导/可逆）是否满足”。${formulaLine}\n\n小追问：如果把上例分母改成 $x^2$，展开到几阶就足够判断结果了？`;
+    }
+    if (domain === 'english1') {
+      return `用“搭骨架再挂装饰”的直觉理解「${node.title}」：\n\n1. 直观类比：考研英语一长难句就像一棵挂满灯笼的树——定语从句、插入语、分词短语都是灯笼，真正撑起语义的树干只有主语 + 谓语 + 宾语（或表语）。先圈出所有限定动词与引导词，剥掉修饰层，就能一眼看清作者是在赞同、让步还是反驳。\n2. 对应本节要点：「${truncateLatexSafe(primaryPoint, 56)}」。${formulaLine}\n\n小追问：当你看到句首出现 "What makes ... is not A, but B" 时，命题人最常在哪个半句设正确选项的同义替换？`;
+    }
+    if (domain === 'biology') {
+      return `用一个细胞工厂流水线的比喻来打通「${node.title}」：\n\n1. 直观画面：把「${node.title}」看作细胞内的精密调控阀门——上游信号或底物浓度是“订单”，限速酶 / 关键调控蛋白是“总闸”，产物反馈或共价修饰（如磷酸化）则是“质检回传”。只要抓住“触发信号 → 关键执行分子 → 构象或活性改变 → 下游生理结果”四步链条，就不再靠死记硬背。\n2. 结合南大考纲：「${truncateLatexSafe(primaryPoint, 56)}」。${formulaLine}\n\n小追问：如果用特异性抑制剂卡住这条通路里最关键的限速环节，上游底物与下游产物浓度会分别怎么变？`;
+    }
+    return `用一个可迁移的直观案例来看「${node.title}」：\n\n1. 本质画面：先剥离繁杂外壳，抓住最核心的因果主线——「${truncateLatexSafe(primaryPoint, 58)}」。\n2. 场景落地：把它和「${truncateLatexSafe(secondaryPoint, 52)}」放在一起对照，问自己“缺少哪一个前提，这个结论就会立刻翻转”。${formulaLine}\n\n小追问：试着用 1 句大白话说明，这个知识点最核心的“成立前提”是什么？`;
+  }
+
+  // Intent 2: Why not L'Hopital / alternative strategy comparison
+  if (/(洛必达|换个思路|为什么不能|另一种|方法对比|别的方法|泰勒|替代)/.test(q)) {
+    if (domain === 'math2') {
+      return `围绕「${node.title}」，为什么不能机械套用洛必达法则（以及更稳的替代思路）：\n\n1. 洛必达三大失效雷区：\n- 条件不满足：若不是 $\\frac{0}{0}$ 或 $\\frac{\\infty}{\\infty}$ 型，强行求导直接全错；\n- 导数比极限不存在：经典反例 $\\lim_{x \\to \\infty} \\frac{x + \\sin x}{x} = 1$，求导后变成 $1 + \\cos x$ 震荡不存在，但原极限明明存在；\n- 越求越繁琐：含 $\\tan x - \\sin x$、复合指数 $(1 + u(x))^{v(x)}$ 或高阶导数时，反复洛必达极易漏掉链式法则系数。\n2. 考研数学二首选替代思路：\n- 优先顺序：先化简非零因子 → 幂指函数改写为 $e^{v\\ln u}$ → 乘除项用等价无穷小 → 加减差式统一用泰勒展开（对齐分母阶数）。\n- 对应本节要点：「${truncateLatexSafe(primaryPoint, 56)}」。${formulaLine}\n\n小追问：面对 $\\lim_{x \\to 0} \\frac{e^x - 1 - x - \\frac{1}{2}x^2}{x^3}$，用泰勒展开相比连用三次洛必达省掉了哪些易错步骤？`;
+    }
+    if (domain === 'english1') {
+      return `为什么「${node.title}」不能靠“逐词直译”硬扛，以及更高效的破题思路：\n\n1. 逐词硬译的三大隐患：遇到熟词僻义会瞬间偏航；忽略转折/让步信号（yet / while / concede）会看反作者立场；长修饰语会让大脑工作记忆超载。\n2. 更稳的替代路径：先找主句谓语锁主干 → 用括号隔离定语/状语从句 → 带着题干关键词回原文做“同义改写核对”，重点防偷换主语与过度推理。\n3. 关联本节考点：「${truncateLatexSafe(primaryPoint, 56)}」。\n\n小追问：如果原文用 "contest" 或 "temper" 评价某项研究，你会如何排除语气过于极端的干扰项？`;
+    }
+    if (domain === 'biology') {
+      return `在南京大学生物学专业课中，解答「${node.title}」为什么不能只背名词结论，而要换“机理 + 实验扰动”思路：\n\n1. 死背结论的短板：南大 634 / 852 真题极爱改写实验条件（如突变结合位点、加入抑制剂或解偶联剂），只背标准定义无法推出表型变化。\n2. 推荐替代思维框架：\n- 结构决定功能：先看关键结构域 / 活性中心 / 膜定位；\n- 能量与信号流：追踪 $\\text{ATP}$、$\\text{NADH}$ 或第二信使去向；\n- 正反对照验证：问“敲除 / 过表达后会出现什么可观测指标”。\n3. 聚焦本节要点：「${truncateLatexSafe(primaryPoint, 56)}」。${formulaLine}\n\n小追问：如果要设计一个对照实验证明该机制的必要性，你至少需要哪两组对照？`;
+    }
+    return `针对「${node.title}」换一种更稳的解题视角：\n\n1. 为什么常规直觉容易卡壳：当题目隐含边界条件或跨章节联动时，单一套路会漏掉关键约束。\n2. 替代破题路线：先从「${truncateLatexSafe(primaryPoint, 54)}」拆出已知与目标，再反向对照「${truncateLatexSafe(secondaryPoint, 54)}」补全中间桥梁。${formulaLine}\n\n小追问：把这两种思路对比一下，题目出现什么特征信号时你应该果断切换方法？`;
+  }
+
+  // Intent 3: Exam pitfalls & scoring traps
+  if (/(坑|易错|失分|扣分|陷阱|雷区|注意|避坑)/.test(q)) {
+    if (domain === 'math2') {
+      return `「${node.title}」在 28 考研数学二考场最容易踩的 3 个隐蔽大坑：\n\n1. 加减项误用等价无穷小：只允许在乘除因子中直接替换；一旦出现相消（如 $\\tan x - \\sin x$），必须泰勒展开到首个非零系数阶数。\n2. 忽略定理前置条件丢步骤分：闭区间连续、开区间可导、单侧极限区分（$x \\to 0^+$ 与 $x \\to 0^-$）、积分换元未同步换上下限，均会导致解答题被扣 2~4 分。\n3. 符号与退化情形漏讨论：如二阶微分方程特征根重数 $k$ 判定、矩阵求逆/伴随特征值公式 $\\lambda(A^*) = \\frac{|A|}{\\lambda_i}$ 忘带 $|A|$ 符号或分母为零特例。\n- 本节重点复查：「${truncateLatexSafe(primaryPoint, 56)}」。${formulaLine}\n\n小追问：回顾你最近做题的习惯，上述 3 个坑里哪一个你最容易在赶时间时漏查？`;
+    }
+    if (domain === 'english1') {
+      return `「${node.title}」在考研英语一考场最常见的 3 个失分陷阱：\n\n1. 熟词僻义陷阱：按中学常用义理解高频词（如 flag 表“衰退”、compound 表“加剧”、margin 表“幅度”），导致整句逻辑判反。\n2. 偷换范围与因果倒置：选项保留原文词汇却把“部分/可能”改成“全部/必然”，或把原因与结果互换。\n3. 翻译漏译隐含指代：英译汉中未还原代词（it / such / this）所指具体对象，直接丢采分点。\n- 本节核心提示：「${truncateLatexSafe(primaryPoint, 56)}」。\n\n小追问：下次遇到长得像原文原词的选项时，你会先核对它的哪两个成分？`;
+    }
+    if (domain === 'biology') {
+      return `「${node.title}」在南京大学生物学真题里最容易失分的 3 个踩坑点：\n\n1. 定位与方向写反：如混淆原核与真核调控元件、写错核酸合成方向（$5' \\to 3'$）或线粒体基质与膜间隙质子梯度方向。\n2. 只写名词不写因果链：简答题只甩出关键词却缺少“调控因子如何改变酶活/构象 → 导致何种代谢通量变化”的逻辑连接，难以拿满步骤分。\n3. 动力学参数张冠李戴：如把竞争性抑制（表观 $K_m$ 增大、$V_{\\max}$ 不变）与非竞争性抑制（$K_m$ 不变、$V_{\\max}$ 下降）混淆。\n- 本节要点复查：「${truncateLatexSafe(primaryPoint, 56)}」。${formulaLine}\n\n小追问：面对简答题，你能试着按“位置 → 关键分子 → 调控效应”三步复述一遍吗？`;
+    }
+    return `「${node.title}」在考研考场最易踩的 3 类陷阱：\n\n1. 前提条件遗漏：未核验适用范围就直接套结论。\n2. 概念边界混淆：将本节核心「${truncateLatexSafe(primaryPoint, 48)}」与相近知识点混为一谈。\n3. 答题踩分点残缺：结论正确但缺少关键过渡推导或方法论落脚点。\n${formulaLine}\n\n小追问：你会给自己的演草/答题流程加上哪一条“交卷前 10 秒检查项”？`;
+  }
+
+  // Intent 4: Generate a trap variant question
+  if (/(变式|出.*题|练习|举一反三|测一测|考题|真题模拟)/.test(q)) {
+    if (domain === 'math2') {
+      return `围绕「${node.title}」给你出一道 28 考研数二高频陷阱变式题：\n\n【陷阱变式】设当 $x \\to 0$ 时，$\\ln(1 + ax^2) - (1 - \\cos x)$ 与 $x^4$ 为同阶无穷小（非零常数倍），求常数 $a$ 的值及对应极限 $\\lim_{x \\to 0} \\frac{\\ln(1 + ax^2) - (1 - \\cos x)}{x^4}$。\n\n【防坑拆解】\n1. 先对两项统一展开至 $x^4$ 阶：\n$$\\ln(1 + ax^2) = ax^2 - \\frac{a^2}{2}x^4 + o(x^4), \\quad 1 - \\cos x = \\frac{1}{2}x^2 - \\frac{1}{24}x^4 + o(x^4)$$\n2. 要使差式与 $x^4$ 同阶，必须先令 $x^2$ 项系数相消：$a - \\frac{1}{2} = 0 \\Rightarrow a = \\frac{1}{2}$。\n3. 代回求 $x^4$ 项系数：$-\\frac{a^2}{2} + \\frac{1}{24} = -\\frac{1}{8} + \\frac{1}{24} = -\\frac{1}{12} \\neq 0$，故极限为 $-\\frac{1}{12}$。\n\n小追问：如果题目把分母改成 $x^2$，为什么这里就不能随意把 $\\ln(1 + ax^2)$ 直接写成 $ax^2$ 后去算 $x^4$ 阶？`;
+    }
+    if (domain === 'english1') {
+      return `围绕「${node.title}」为你设计一道英语一高频陷阱变式辨析：\n\n【语境变式句】"While automated scoring tools routinely outpace human graders in speed, post-deployment audits temper early enthusiasm by revealing how subtle shifts in essay prompts can quietly erode calibration."\n\n【易错选项设坑】\n- 干扰项：Audits confirm that automated graders completely fail across all prompt types.（犯“绝对化 + 扩大范围”错误）\n- 正确思路：抓住让步结构 While ... + 核心动词 temper（缓和/冲淡）与 erode calibration（削弱校准精度），准确提炼“审慎提醒部署后偏差”的作者态度。\n\n小追问：句中的 "temper" 在这里为什么不能翻译成“脾气”？它的考研熟词僻义是什么？`;
+    }
+    if (domain === 'biology') {
+      return `围绕「${node.title}」为你出一道南大生物学实验扰动变式题：\n\n【陷阱变式】在体外酶促反应体系中加入某未知小分子抑制剂 $I$ 后，测得 Lineweaver-Burk 双倒数曲线在纵轴（$1/v$ 轴）截距上移，而横轴（$1/[S]$ 轴）截距保持不变。试判断 $I$ 的抑制类型，并分析大幅提高底物浓度 $[S]$ 能否逆转其抑制效应。\n\n【踩分解析】\n1. 纵轴截距 $1/V_{\\max}$ 增大 $\\Rightarrow V_{\\max}$ 下降；横轴截距 $-1/K_m$ 不变 $\\Rightarrow K_m$ 不变。\n2. 判定为纯非竞争性抑制剂（结合活性中心以外的别构位点，降低有效酶量而不影响底物亲和力）。\n3. 结论：提高 $[S]$ 无法逆转非竞争性抑制。\n\n小追问：若改测出纵轴截距不变、横轴截距向右靠近原点，对应的抑制类型和生理逆转策略又是什么？`;
+    }
+    return `围绕「${node.title}」出一道概念边界变式思考题：\n\n【变式情境】某同学在复述「${node.title}」时只记住了「${truncateLatexSafe(primaryPoint, 48)}」，但在综合大题中把前提条件放宽了，结果推导出与真题标准答案相反的结论。\n【破题拆解】检查两点：① 题干隐含约束是否满足本节适用条件；② 是否漏掉了「${truncateLatexSafe(secondaryPoint, 48)}」这一关键衔接环节。${formulaLine}\n\n小追问：如果让你把这道题浓缩成 1 张正反面 FSRS 闪卡，正面提问你会怎么写？`;
+  }
+
+  // General Socratic follow-up
+  const lowerQ = q.toLowerCase();
+  const matchedPoint =
+    node.keyPoints.find((kp) =>
+      extractPointTokens(kp).some((tok) => lowerQ.includes(tok))
+    ) || primaryPoint;
+
+  return `顺着你的追问「${truncateLatexSafe(q, 42)}」，我们把「${node.title}」这一环拆细讲透：\n\n1. 核心锚点：本问题的关键落点在于「${truncateLatexSafe(matchedPoint, 64)}」。在理解时先抓“前提条件 → 推导/机制主线 → 结论边界”三段结构，而不是孤立背诵单条结论。\n2. 考场衔接：结合你${historyRounds > 0 ? `前 ${historyRounds} 轮的思考` : '当前切入点'}，下一步把「${truncateLatexSafe(secondaryPoint, 56)}」与本节总述串联起来，尤其注意题目更换条件后哪一步最先失效。${formulaLine}\n\n小追问：按刚才这条思路，你能用自己的话复述一遍“为什么这一步必须这样处理”吗？`;
+}
+
+/**
+ * Multi-turn streaming Socratic follow-up dialogue for a KnowledgeNode.
+ * Supports true SSE streaming for Gemini (`streamGenerateContent?alt=sse`) and
+ * OpenAI-compatible (`stream: true`) APIs, with incremental word/phrase streaming
+ * and honest `builtin` attribution when offline or falling back.
+ */
+export async function askFeynmanFollowUpStream(
+  node: KnowledgeNode,
+  history: FeynmanTurn[],
+  userQuestion: string,
+  aiConfig: AiConfig,
+  callbacks?: AiStreamCallbacks
+): Promise<{ reply: string; attribution: AiRuntimeAttribution }> {
+  const started = Date.now();
+  const cleanQuestion = userQuestion.trim();
+
+  if (callbacks?.signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const builtinReply = buildBuiltinFeynmanFollowUpReply(node, history, cleanQuestion);
+
+  if (aiConfig.provider === 'builtin') {
+    const streamed = await streamTextProgressively(builtinReply, callbacks, 12);
+    return {
+      reply: streamed,
+      attribution: makeBuiltinAttribution(undefined, Math.max(4, Date.now() - started)),
+    };
+  }
+
+  const domain = inferNodeDomain(node);
+  const domainHint: Record<QuestionSubjectKind, string> = {
+    math2: '考研数学二（高数/线代严密推导、泰勒展开与步骤分规范）',
+    english1: '考研英语一（长难句主干拆解、熟词僻义、同义替换与逻辑态度）',
+    biology: '南京大学生物学专业课（生化/分子生物学因果链条、关键酶调控与实验扰动）',
+    politics: '考研政治（原理精准表述、方法论落脚与干扰项辨析）',
+    general: '28 考研深度费曼理解与举一反三',
+  };
+
+  const recentHistory = history.slice(-8);
+  const historyTranscript =
+    recentHistory.length > 0
+      ? recentHistory
+          .map((t) => `${isFeynmanUserTurn(t) ? '学生' : '导师'}：${t.content}`)
+          .join('\n')
+      : '（本轮为直接追问）';
+
+  const systemPrompt = `你是青禾学律（QingHe StudyOS）的 28 考研苏格拉底费曼导师，当前辅导学科：${domainHint[domain]}。
+知识点：${node.chapter} · ${node.title}
+核心摘要：${node.summary}
+核心要点：${node.keyPoints.join('；')}
+核心公式/术语：${(node.formulasOrTerms || []).join('；') || '无'}
+
+回答要求：
+1. 直接用清晰凝练的中文分点回答（约 150~320 字），不要输出 JSON，不要使用多余的 ** 加粗星号或 Emoji；
+2. 所有数学公式与符号严格使用行内 $...$ 或块级 $$...$$ LaTeX 格式；
+3. 精准回应学生的具体追问，必要时给出具体反例、步骤对比或考场避坑点；
+4. 结尾附 1 句简短的“小追问：...”启发学生主动思考。`;
+
+  const userPrompt = `近期对话记录：
+${historyTranscript}
+
+学生的新追问：${cleanQuestion}`;
+
+  const messages: StreamChatMessage[] = [
+    { role: 'system', content: systemPrompt },
+    ...recentHistory.map<StreamChatMessage>((t) => ({
+      role: isFeynmanUserTurn(t) ? 'user' : 'assistant',
+      content: t.content,
+    })),
+    { role: 'user', content: cleanQuestion },
+  ];
+
+  let emittedAnyChunk = false;
+  const wrappedCallbacks: AiStreamCallbacks = {
+    signal: callbacks?.signal,
+    onChunk: (delta, accumulated) => {
+      emittedAnyChunk = true;
+      callbacks?.onChunk?.(delta, accumulated);
+    },
+  };
+
+  try {
+    const res = await invokeConfiguredProviderStream(
+      aiConfig,
+      `${systemPrompt}\n\n${userPrompt}`,
+      wrappedCallbacks,
+      {
+        messages,
+        maxOutputTokens: 1600,
+        temperature: 0.35,
+      }
+    );
+
+    return {
+      reply: res.text,
+      attribution: {
+        engine: res.provider,
+        model: res.model,
+        isLiveExternal: true,
+        latencyMs: res.latencyMs,
+        timestamp: new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    if (isAbortError(err) && callbacks?.signal?.aborted) {
+      throw err;
+    }
+    const { message: reason } = formatActionableAiError(err, aiConfig);
+    if (!emittedAnyChunk) {
+      await streamTextProgressively(builtinReply, callbacks, 11);
+    }
+    return {
+      reply: builtinReply,
       attribution: makeBuiltinAttribution(reason, Date.now() - started),
     };
   }

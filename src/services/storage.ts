@@ -16,6 +16,7 @@ import {
   type CloudSyncConfig,
   type CloudSyncProvider,
   type DailyContractConfig,
+  type DashboardMode,
   type FullMockExamReport,
   type ProfileMode,
   type Question,
@@ -595,6 +596,10 @@ export function migrateAndHydrateState(
 
   const validTheme =
     raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : baseFormal.theme;
+  const validDashboardMode: DashboardMode =
+    raw.dashboardMode === 'focus_first' || raw.dashboardMode === 'full'
+      ? raw.dashboardMode
+      : 'full';
   const validAmbient =
     raw.ambientSound === 'off' ||
     raw.ambientSound === 'rain' ||
@@ -652,6 +657,7 @@ export function migrateAndHydrateState(
     profileMode,
     catalogRevision: OFFICIAL_CATALOG_REVISION,
     theme: validTheme,
+    dashboardMode: validDashboardMode,
     onboardingCompleted:
       typeof raw.onboardingCompleted === 'boolean'
         ? raw.onboardingCompleted
@@ -665,6 +671,16 @@ export function migrateAndHydrateState(
     supervision: {
       ...createDefaultSupervisionConfig(),
       ...(raw.supervision || {}),
+      idlePauseMinutes:
+        typeof raw.supervision?.idlePauseMinutes === 'number' &&
+        Number.isFinite(raw.supervision.idlePauseMinutes) &&
+        raw.supervision.idlePauseMinutes >= 0
+          ? Math.min(120, Math.round(raw.supervision.idlePauseMinutes))
+          : 5,
+      multiMonitorLockMask:
+        typeof raw.supervision?.multiMonitorLockMask === 'boolean'
+          ? raw.supervision.multiMonitorLockMask
+          : true,
       studyTitleWhitelist: Array.isArray(raw.supervision?.studyTitleWhitelist)
         ? raw.supervision.studyTitleWhitelist
             .filter(

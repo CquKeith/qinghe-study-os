@@ -7,6 +7,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  powerMonitor,
   screen,
   shell,
   Tray,
@@ -38,12 +39,17 @@ import type {
   LocalVaultReadResult,
   LocalVaultScanResult,
   MonitorEventPayload,
+  StateBackupSnapshotInfo,
   StudyAppState,
   SupervisionConfig,
+  SystemPowerEventType,
 } from '../src/types/index';
 
 const DEV_SERVER_URL = process.env.ELECTRON_START_URL?.trim() || '';
 const STATE_FILENAME = 'qinghe-study-state.json';
+const ROLLING_BACKUPS_DIRNAME = 'backups';
+const ROLLING_BACKUP_FILENAME_RE = /^qinghe-backup-\d{4}-\d{2}-\d{2}\.json$/;
+const MAX_ROLLING_BACKUPS = 7;
 const EMERGENCY_SHORTCUT_PRIMARY = 'Control+Shift+Alt+E';
 const EMERGENCY_SHORTCUT_MAC = 'Command+Shift+Alt+E';
 const EXAM_LOCK_WATCHDOG_MS = 800;
@@ -61,6 +67,7 @@ const CLOUD_SYNC_ALLOWED_METHODS = new Set<CloudSyncHttpRequest['method']>([
 let mainWindow: BrowserWindow | null = null;
 let hudWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+const examLockCurtainWindows = new Set<BrowserWindow>();
 const activeNotifications = new Set<Notification>();
 const activeTaggedNotifications = new Map<string, Notification>();
 
@@ -68,6 +75,8 @@ let isExamLocked = false;
 let isForceQuitting = false;
 let hudWasOpenBeforeLock = false;
 let hostsBlockCurrentlyActive = false;
+let lastKnownMultiMonitorLockMask = true;
+let powerMonitorRegistered = false;
 let lastHudState: HudStatePayload | null = null;
 let activeExamLockPayload: ExamLockPayload | null = null;
 
@@ -111,6 +120,17 @@ function getDistIndexPath(): string {
 
 function getStateFilePath(): string {
   return path.join(app.getPath('userData'), STATE_FILENAME);
+}
+
+function getRollingBackupsDir(): string {
+  return path.join(app.getPath('userData'), ROLLING_BACKUPS_DIRNAME);
+}
+
+function getLocalDateKey(date = new Date()): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 function sendToMain(channel: string, ...args: unknown[]): void {
@@ -280,6 +300,11 @@ function reclaimExamLockFocus(): void {
     }
     mainWindow.moveTop();
     mainWindow.focus();
+    for (const curtain of examLockCurtainWindows) {
+      if (!curtain.isDestroyed()) {
+        curtain.setAlwaysOnTop(true, 'screen-saver');
+      }
+    }
   } catch {
     // Ignore transient window-state transition errors
   }
@@ -396,6 +421,7 @@ function createMainWindow(): BrowserWindow {
 
   win.on('closed', () => {
     stopExamLockWatchdog();
+    destroyExamLockCurtains();
     mainWindow = null;
     if (hudWindow && !hudWindow.isDestroyed()) {
       hudWindow.close();
@@ -528,6 +554,190 @@ function toggleFloatingHudInternal(desiredOpen?: boolean): { ok: boolean; open: 
   return { ok: true, open: false };
 }
 
+function buildExamLockCurtainDataUrl(): string {
+  const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>青禾学律 · 副屏专注锁屏保护</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0D1512;
+    color: #EBF3EF;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .panel {
+    max-width: 640px;
+    padding: 36px 44px;
+    border-radius: 18px;
+    background: #14201B;
+    border: 1px solid #273C33;
+    text-align: center;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: #1B2B24;
+    border: 1px solid #273C33;
+    color: #2EA87B;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    margin-bottom: 18px;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #2EA87B;
+  }
+  .title {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.65;
+    color: #EBF3EF;
+  }
+  .hint {
+    margin-top: 12px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #A6BDB2;
+  }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <div class="badge"><span class="dot"></span><span>QINGHE STUDYOS · FOCUS SHIELD</span></div>
+    <p class="title">青禾学律 · 专注锁屏保护中 · 请在主屏完成随堂解锁（紧急逃生 Ctrl+Shift+Alt+E）</p>
+    <p class="hint">已开启多显示器深林遮罩，副屏已暂时隔离干扰；主屏完成随堂测评后将自动恢复。</p>
+  </div>
+</body>
+</html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+function destroyExamLockCurtains(): void {
+  const curtains = Array.from(examLockCurtainWindows);
+  examLockCurtainWindows.clear();
+  for (const curtain of curtains) {
+    try {
+      if (!curtain.isDestroyed()) {
+        curtain.setClosable(true);
+        curtain.setAlwaysOnTop(false);
+        curtain.destroy();
+      }
+    } catch {
+      // Ignore cleanup errors during window teardown
+    }
+  }
+}
+
+function createExamLockCurtains(): void {
+  destroyExamLockCurtains();
+
+  const cfg = monitorEngine.getConfig();
+  const maskEnabled =
+    cfg?.multiMonitorLockMask !== undefined
+      ? cfg.multiMonitorLockMask !== false
+      : lastKnownMultiMonitorLockMask !== false;
+  if (!maskEnabled) {
+    return;
+  }
+
+  let allDisplays: Electron.Display[];
+  try {
+    allDisplays = screen.getAllDisplays();
+  } catch {
+    return;
+  }
+  if (allDisplays.length <= 1) {
+    return;
+  }
+
+  const hostDisplay =
+    mainWindow && !mainWindow.isDestroyed()
+      ? screen.getDisplayMatching(mainWindow.getBounds())
+      : screen.getPrimaryDisplay();
+  const secondaryDisplays = allDisplays.filter((d) => d.id !== hostDisplay.id);
+  if (secondaryDisplays.length === 0) {
+    return;
+  }
+
+  const curtainDataUrl = buildExamLockCurtainDataUrl();
+  for (const display of secondaryDisplays) {
+    try {
+      const { x, y, width, height } = display.bounds;
+      const curtain = new BrowserWindow({
+        x,
+        y,
+        width,
+        height,
+        frame: false,
+        transparent: false,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        closable: false,
+        focusable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        hasShadow: false,
+        backgroundColor: '#0D1512',
+        show: false,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+
+      curtain.setAlwaysOnTop(true, 'screen-saver');
+      if (process.platform === 'darwin') {
+        curtain.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      }
+      curtain.setBounds({ x, y, width, height });
+
+      curtain.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+      curtain.on('close', (event) => {
+        if (isExamLocked && !isForceQuitting) {
+          event.preventDefault();
+        }
+      });
+
+      curtain.on('closed', () => {
+        examLockCurtainWindows.delete(curtain);
+      });
+
+      curtain.once('ready-to-show', () => {
+        if (!curtain.isDestroyed() && isExamLocked) {
+          curtain.setBounds({ x, y, width, height });
+          curtain.showInactive();
+        }
+      });
+
+      void curtain.loadURL(curtainDataUrl);
+      examLockCurtainWindows.add(curtain);
+    } catch {
+      // Never block primary exam lock if a secondary display fails to spawn a curtain
+    }
+  }
+}
+
 function enterExamLockInternal(payload: ExamLockPayload): { ok: boolean } {
   const alreadyLocked = isExamLocked;
   isExamLocked = true;
@@ -564,6 +774,7 @@ function enterExamLockInternal(payload: ExamLockPayload): { ok: boolean } {
         mainWindow.setFullScreen(true);
       }
     }
+    createExamLockCurtains();
     mainWindow.moveTop();
     mainWindow.focus();
     startExamLockWatchdog();
@@ -577,6 +788,7 @@ function exitExamLockInternal(): { ok: boolean } {
   isExamLocked = false;
   activeExamLockPayload = null;
   stopExamLockWatchdog();
+  destroyExamLockCurtains();
   monitorEngine.setExamLockActive(false);
 
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -837,16 +1049,248 @@ function setupTray(): void {
 }
 
 // ============================================================================
-// Atomic JSON State Persistence
+// Atomic JSON State Persistence & 7-Day Rolling Daily Backups
 // ============================================================================
+
+function isValidStudyAppStateObject(
+  candidate: unknown
+): candidate is StudyAppState {
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    return false;
+  }
+  const obj = candidate as Partial<StudyAppState>;
+  return (
+    typeof obj.version === 'number' ||
+    Array.isArray(obj.courses) ||
+    Array.isArray(obj.nodes)
+  );
+}
+
+async function writeFileAtomically(
+  filePath: string,
+  content: string
+): Promise<void> {
+  const dir = path.dirname(filePath);
+  const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  await fs.mkdir(dir, { recursive: true });
+  try {
+    await fs.writeFile(tempPath, content, 'utf8');
+    try {
+      await fs.rename(tempPath, filePath);
+    } catch {
+      // Fallback for Windows transient AV lock during atomic replace
+      await fs.copyFile(tempPath, filePath);
+      await fs.unlink(tempPath).catch(() => undefined);
+    }
+  } catch (error) {
+    await fs.unlink(tempPath).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function writeRollingDailyBackup(serializedState: string): Promise<void> {
+  const backupsDir = getRollingBackupsDir();
+  const todayFile = `qinghe-backup-${getLocalDateKey()}.json`;
+  const targetPath = path.join(backupsDir, todayFile);
+
+  await writeFileAtomically(targetPath, serializedState);
+
+  const entries = await fs.readdir(backupsDir);
+  const backupFiles = entries
+    .filter((name) => ROLLING_BACKUP_FILENAME_RE.test(name))
+    .sort((a, b) => b.localeCompare(a));
+
+  if (backupFiles.length > MAX_ROLLING_BACKUPS) {
+    const toDelete = backupFiles.slice(MAX_ROLLING_BACKUPS);
+    for (const staleFile of toDelete) {
+      await fs.unlink(path.join(backupsDir, staleFile)).catch(() => undefined);
+    }
+  }
+}
+
+async function recoverFromNewestRollingBackup(
+  primaryFilePath: string
+): Promise<StudyAppState | null> {
+  const backupsDir = getRollingBackupsDir();
+  let entries: string[];
+  try {
+    entries = await fs.readdir(backupsDir);
+  } catch {
+    return null;
+  }
+
+  const backupFiles = entries
+    .filter((name) => ROLLING_BACKUP_FILENAME_RE.test(name))
+    .sort((a, b) => b.localeCompare(a));
+
+  for (const fileName of backupFiles) {
+    const candidatePath = path.join(backupsDir, fileName);
+    try {
+      const content = await fs.readFile(candidatePath, 'utf8');
+      const parsed: unknown = JSON.parse(content);
+      if (!isValidStudyAppStateObject(parsed)) continue;
+
+      await writeFileAtomically(primaryFilePath, content).catch(() => undefined);
+      if (typeof parsed.supervision?.multiMonitorLockMask === 'boolean') {
+        lastKnownMultiMonitorLockMask = parsed.supervision.multiMonitorLockMask;
+      }
+      if (
+        typeof parsed.localVaultPath === 'string' &&
+        parsed.localVaultPath.trim()
+      ) {
+        await registerAuthorizedVaultRoot(parsed.localVaultPath);
+      }
+      return parsed;
+    } catch {
+      // Skip corrupt backup and continue to next newest snapshot
+    }
+  }
+
+  return null;
+}
+
+async function handleListStateBackups(): Promise<StateBackupSnapshotInfo[]> {
+  const backupsDir = getRollingBackupsDir();
+  let entries: string[];
+  try {
+    entries = await fs.readdir(backupsDir);
+  } catch {
+    return [];
+  }
+
+  const backupFiles = entries
+    .filter((name) => ROLLING_BACKUP_FILENAME_RE.test(name))
+    .sort((a, b) => b.localeCompare(a))
+    .slice(0, MAX_ROLLING_BACKUPS);
+
+  const snapshots: StateBackupSnapshotInfo[] = [];
+  for (const fileName of backupFiles) {
+    const match = fileName.match(/^qinghe-backup-(\d{4}-\d{2}-\d{2})\.json$/);
+    if (!match) continue;
+    const fullPath = path.join(backupsDir, fileName);
+    try {
+      const [stat, content] = await Promise.all([
+        fs.stat(fullPath),
+        fs.readFile(fullPath, 'utf8'),
+      ]);
+      if (!stat.isFile()) continue;
+      const parsed: unknown = JSON.parse(content);
+      if (!isValidStudyAppStateObject(parsed)) continue;
+
+      snapshots.push({
+        fileName,
+        dateKey: match[1],
+        savedAt:
+          typeof parsed.lastSyncedAt === 'string' && parsed.lastSyncedAt
+            ? parsed.lastSyncedAt
+            : stat.mtime.toISOString(),
+        sizeBytes: stat.size,
+        streakDays: Number(parsed.studentProfile?.streakDays) || 0,
+        mistakesCount: Array.isArray(parsed.mistakes)
+          ? parsed.mistakes.length
+          : 0,
+        questionsCount: Array.isArray(parsed.questions)
+          ? parsed.questions.length
+          : 0,
+        profileMode: parsed.profileMode === 'demo' ? 'demo' : 'formal',
+      });
+    } catch {
+      // Skip unreadable or malformed backup files
+    }
+  }
+
+  return snapshots;
+}
+
+async function handleRestoreStateBackup(
+  fileName: string
+): Promise<{ ok: boolean; state?: StudyAppState; error?: string }> {
+  const cleanName = String(fileName ?? '').trim();
+  if (!ROLLING_BACKUP_FILENAME_RE.test(cleanName)) {
+    return {
+      ok: false,
+      error: '非法快照文件名，已拒绝恢复请求。',
+    };
+  }
+
+  const backupsDir = getRollingBackupsDir();
+  const candidatePath = path.join(backupsDir, cleanName);
+  if (!isPathInsideRoot(candidatePath, backupsDir)) {
+    return {
+      ok: false,
+      error: '安全策略拦截：快照路径超出备份目录范围。',
+    };
+  }
+
+  let canonicalBackupsDir: string;
+  let canonicalTarget: string;
+  try {
+    canonicalBackupsDir = await fs.realpath(backupsDir);
+    canonicalTarget = await fs.realpath(candidatePath);
+  } catch {
+    return {
+      ok: false,
+      error: '指定的本地快照文件不存在或已被移除。',
+    };
+  }
+
+  if (!isPathInsideRoot(canonicalTarget, canonicalBackupsDir)) {
+    return {
+      ok: false,
+      error: '安全策略拦截：快照符号链接指向备份目录之外。',
+    };
+  }
+
+  try {
+    const content = await fs.readFile(canonicalTarget, 'utf8');
+    const parsed: unknown = JSON.parse(content);
+    if (!isValidStudyAppStateObject(parsed)) {
+      return {
+        ok: false,
+        error: '该快照文件内容不完整或已损坏，无法恢复。',
+      };
+    }
+
+    await writeFileAtomically(getStateFilePath(), content);
+    if (typeof parsed.supervision?.multiMonitorLockMask === 'boolean') {
+      lastKnownMultiMonitorLockMask = parsed.supervision.multiMonitorLockMask;
+    }
+    if (
+      typeof parsed.localVaultPath === 'string' &&
+      parsed.localVaultPath.trim()
+    ) {
+      await registerAuthorizedVaultRoot(parsed.localVaultPath);
+    }
+    return { ok: true, state: parsed };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: `读取或恢复本地快照失败：${message}`,
+    };
+  }
+}
 
 async function loadStateFromDisk(): Promise<StudyAppState | null> {
   const filePath = getStateFilePath();
+  let content: string;
   try {
-    const content = await fs.readFile(filePath, 'utf8');
-    const parsed = JSON.parse(content) as StudyAppState;
-    if (!parsed || typeof parsed !== 'object') {
+    content = await fs.readFile(filePath, 'utf8');
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (err.code === 'ENOENT') {
       return null;
+    }
+    return recoverFromNewestRollingBackup(filePath);
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (!isValidStudyAppStateObject(parsed)) {
+      throw new Error('Primary state JSON does not match expected schema');
+    }
+    if (typeof parsed.supervision?.multiMonitorLockMask === 'boolean') {
+      lastKnownMultiMonitorLockMask = parsed.supervision.multiMonitorLockMask;
     }
     if (
       typeof parsed.localVaultPath === 'string' &&
@@ -855,19 +1299,15 @@ async function loadStateFromDisk(): Promise<StudyAppState | null> {
       await registerAuthorizedVaultRoot(parsed.localVaultPath);
     }
     return parsed;
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
-      return null;
-    }
-    // Backup corrupted state file rather than crashing startup
+  } catch {
+    // Backup corrupted state file rather than crashing startup, then auto-recover from newest rolling backup
     try {
       const backupPath = `${filePath}.corrupt.${Date.now()}.bak`;
       await fs.rename(filePath, backupPath);
     } catch {
-      // ignore backup failure
+      // ignore backup rename failure
     }
-    return null;
+    return recoverFromNewestRollingBackup(filePath);
   }
 }
 
@@ -875,23 +1315,16 @@ async function saveStateToDisk(
   state: StudyAppState
 ): Promise<{ ok: boolean; error?: string }> {
   const filePath = getStateFilePath();
-  const dir = path.dirname(filePath);
-  const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-
   try {
-    await fs.mkdir(dir, { recursive: true });
-    const serialized = JSON.stringify(state, null, 2);
-    await fs.writeFile(tempPath, serialized, 'utf8');
-    try {
-      await fs.rename(tempPath, filePath);
-    } catch {
-      // Fallback for Windows transient AV lock during atomic replace
-      await fs.copyFile(tempPath, filePath);
-      await fs.unlink(tempPath).catch(() => undefined);
+    if (typeof state.supervision?.multiMonitorLockMask === 'boolean') {
+      lastKnownMultiMonitorLockMask = state.supervision.multiMonitorLockMask;
     }
+    const serialized = JSON.stringify(state, null, 2);
+    await writeFileAtomically(filePath, serialized);
+    // Maintain 7-day rolling daily backup snapshots in userData/backups/
+    await writeRollingDailyBackup(serialized).catch(() => undefined);
     return { ok: true };
   } catch (error) {
-    await fs.unlink(tempPath).catch(() => undefined);
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, error: message };
   }
@@ -2344,6 +2777,9 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('monitor:start', (_event, config: SupervisionConfig) => {
+    if (typeof config?.multiMonitorLockMask === 'boolean') {
+      lastKnownMultiMonitorLockMask = config.multiMonitorLockMask;
+    }
     return monitorEngine.start(config);
   });
 
@@ -2452,6 +2888,39 @@ function registerIpcHandlers(): void {
   ipcMain.handle('cloud:request', async (_event, req: CloudSyncHttpRequest) => {
     return handleCloudSyncRequest(req);
   });
+
+  ipcMain.handle('system:get-idle-seconds', () => {
+    try {
+      const idle = powerMonitor.getSystemIdleTime();
+      return typeof idle === 'number' && Number.isFinite(idle) && idle >= 0
+        ? Math.floor(idle)
+        : 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  ipcMain.handle('state:list-backups', async () => {
+    return handleListStateBackups();
+  });
+
+  ipcMain.handle('state:restore-backup', async (_event, fileName: string) => {
+    return handleRestoreStateBackup(fileName);
+  });
+}
+
+function registerPowerMonitorEvents(): void {
+  if (powerMonitorRegistered) return;
+  powerMonitorRegistered = true;
+
+  const emitPowerEvent = (eventType: SystemPowerEventType): void => {
+    sendToMain('system:power-event', eventType);
+  };
+
+  powerMonitor.on('suspend', () => emitPowerEvent('suspend'));
+  powerMonitor.on('resume', () => emitPowerEvent('resume'));
+  powerMonitor.on('lock-screen', () => emitPowerEvent('lock-screen'));
+  powerMonitor.on('unlock-screen', () => emitPowerEvent('unlock-screen'));
 }
 
 // ============================================================================
@@ -2508,6 +2977,7 @@ if (!gotSingleInstanceLock) {
     }
 
     registerIpcHandlers();
+    registerPowerMonitorEvents();
     setupTray();
     registerEmergencyShortcuts();
     mainWindow = createMainWindow();
@@ -2529,6 +2999,7 @@ if (!gotSingleInstanceLock) {
     }
     isForceQuitting = true;
     stopExamLockWatchdog();
+    destroyExamLockCurtains();
     monitorEngine.stop();
     restoreHostsFileSync();
     void restoreHostsFile().catch(() => undefined);
@@ -2537,6 +3008,7 @@ if (!gotSingleInstanceLock) {
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
     stopExamLockWatchdog();
+    destroyExamLockCurtains();
     monitorEngine.stop();
     restoreHostsFileSync();
   });
@@ -2551,6 +3023,7 @@ if (!gotSingleInstanceLock) {
     isExamLocked = false;
     isForceQuitting = true;
     stopExamLockWatchdog();
+    destroyExamLockCurtains();
     monitorEngine.stop();
     restoreHostsFileSync();
     app.quit();

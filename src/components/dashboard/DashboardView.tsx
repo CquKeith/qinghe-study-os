@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  ArrowsClockwise,
   BellRinging,
   BookOpen,
   Brain,
@@ -13,7 +14,9 @@ import {
   ChartLineUp,
   CheckCircle,
   Clock,
+  ClockCountdown,
   CornersOut,
+  Crosshair,
   Desktop,
   Exam,
   Fire,
@@ -30,6 +33,9 @@ import {
   Repeat,
   ShieldCheck,
   ShieldWarning,
+  SkipForward,
+  Sparkle,
+  SquaresFour,
   Star,
   Stop,
   Sun,
@@ -52,7 +58,14 @@ import { useStudyStore } from '../../store/useStudyStore';
 import {
   DEFAULT_STUDY_TITLE_WHITELIST,
   type ActiveRoute,
+  type Course,
+  type DailyContractConfig,
+  type DashboardMode,
+  type FocusSessionState,
+  type KnowledgeNode,
+  type MemoryRescueSummary,
   type StudyStage,
+  type StudyTask,
   type SupervisionLevel,
   type TaskCategory,
   type WindowClassification,
@@ -201,6 +214,217 @@ function getClassificationBadge(cls: WindowClassification): {
   };
 }
 
+type NextBestActionKind =
+  | 'active_focus'
+  | 'memory_rescue'
+  | 'morning_vocab'
+  | 'pending_task'
+  | 'recommended_drill';
+
+interface NextBestActionItem {
+  id: string;
+  kind: NextBestActionKind;
+  priorityBadge: string;
+  subject: string;
+  subjectColor?: string;
+  title: string;
+  goal: string;
+  estimatedMinutes: number;
+  rationale: string;
+  taskId?: string;
+  courseId?: string;
+  nodeId?: string;
+}
+
+function formatIdleDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  if (mins <= 0) return `${secs} 秒`;
+  return secs > 0 ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`;
+}
+
+function computeNextBestActions(params: {
+  focus: FocusSessionState;
+  memoryRescueItems: MemoryRescueSummary;
+  dailyContract: DailyContractConfig;
+  morningContractDone: boolean;
+  vocabReviewedToday: number;
+  todayTasks: StudyTask[];
+  courses: Course[];
+  nodes: KnowledgeNode[];
+  courseMap: Map<string, Course>;
+  nodeMap: Map<string, KnowledgeNode>;
+  pomodoroMinutes: number;
+}): NextBestActionItem[] {
+  const {
+    focus,
+    memoryRescueItems,
+    dailyContract,
+    morningContractDone,
+    vocabReviewedToday,
+    todayTasks,
+    courses,
+    nodes,
+    courseMap,
+    nodeMap,
+    pomodoroMinutes,
+  } = params;
+
+  const defaultMins = Math.max(15, Math.round(pomodoroMinutes || 45));
+  const candidates: NextBestActionItem[] = [];
+
+  // 1. Active running focus task (highest priority)
+  if (focus.isActive) {
+    const course = focus.courseId ? courseMap.get(focus.courseId) : undefined;
+    const node = focus.nodeId ? nodeMap.get(focus.nodeId) : undefined;
+    const remainMins = Math.max(
+      1,
+      Math.ceil(Math.max(0, focus.targetMinutes * 60 - focus.elapsedSeconds) / 60)
+    );
+    candidates.push({
+      id: `active-${focus.taskId || focus.nodeId || 'session'}`,
+      kind: 'active_focus',
+      priorityBadge: focus.isPaused ? '专注已暂停 · 优先续接' : '正在沉浸专注',
+      subject: course?.shortName || '28 考研专注',
+      subjectColor: course?.color,
+      title: focus.taskTitle || '当前专注任务',
+      goal: node ? `${node.chapter} · ${node.title}` : `本节目标 ${focus.targetMinutes} 分钟番茄专注`,
+      estimatedMinutes: remainMins,
+      rationale: focus.isPaused
+        ? `当前任务已专注 ${formatMMSS(focus.elapsedSeconds)}，继续完成剩余 ${remainMins} 分钟即可无缝衔接随堂检验。`
+        : `专注计时进行中（已专注 ${formatMMSS(focus.elapsedSeconds)} / ${focus.targetMinutes} 分钟），保持连续心流直至本节达标。`,
+      taskId: focus.taskId ?? undefined,
+      courseId: focus.courseId ?? undefined,
+      nodeId: focus.nodeId ?? undefined,
+    });
+  }
+
+  // 2. FSRS critical memory rescue
+  if (memoryRescueItems.totalCount > 0) {
+    const topNode = memoryRescueItems.nodes[0];
+    const topCard = memoryRescueItems.flashcards[0];
+    const rescueCourse = topNode
+      ? courseMap.get(topNode.courseId)
+      : topCard
+        ? courseMap.get(topCard.courseId)
+        : undefined;
+    const lowestPct = Number.isFinite(memoryRescueItems.lowestRetention)
+      ? Math.max(0, Math.min(100, Math.round(memoryRescueItems.lowestRetention)))
+      : 0;
+    const thresholdPct = Math.max(40, Math.min(95, dailyContract.memoryRescueThreshold || 70));
+
+    candidates.push({
+      id: `rescue-${topNode?.id || topCard?.id || 'fsrs'}`,
+      kind: 'memory_rescue',
+      priorityBadge: 'FSRS 临界遗忘抢救',
+      subject: rescueCourse?.shortName || 'FSRS 记忆曲线',
+      subjectColor: rescueCourse?.color,
+      title: topNode
+        ? topNode.title
+        : `抢救 ${memoryRescueItems.totalCount} 项临界遗忘记忆单元`,
+      goal: topNode
+        ? `${topNode.chapter} · 另有 ${Math.max(0, memoryRescueItems.totalCount - 1)} 项待抢救`
+        : `${memoryRescueItems.nodes.length} 个知识点 · ${memoryRescueItems.flashcards.length} 张闪卡跌破警戒线`,
+      estimatedMinutes: Math.max(10, Math.min(30, topNode?.estimatedMinutes ?? 15)),
+      rationale: `当前最低记忆保持率已降至 ${lowestPct}%（低于 ${thresholdPct}% 警戒线），此刻抢救比遗忘后重学节省 3 倍时间。`,
+      courseId: rescueCourse?.id,
+      nodeId: topNode?.id,
+    });
+  }
+
+  // 3. Unfulfilled morning vocab contract
+  if (dailyContract.enableMorningVocab && !morningContractDone) {
+    const targetWords = Math.max(1, dailyContract.morningVocabTarget || 15);
+    const remainingWords = Math.max(1, targetWords - Math.max(0, vocabReviewedToday));
+    const engCourse =
+      courses.find((c) => c.category === 'kaoyan_english') ||
+      courseMap.get('course-eng1');
+
+    candidates.push({
+      id: 'morning-vocab-contract',
+      kind: 'morning_vocab',
+      priorityBadge: '早读背词契约',
+      subject: engCourse?.shortName || '考研英语一',
+      subjectColor: engCourse?.color,
+      title: `完成今日早读背词契约（还差 ${remainingWords} 词）`,
+      goal: `今日目标 ${vocabReviewedToday} / ${targetWords} 词 · 高频词群与真题熟词僻义`,
+      estimatedMinutes: Math.max(10, Math.min(25, Math.ceil(remainingWords * 0.8))),
+      rationale: `先用短平快的 FSRS 英语一闪卡热身履约，激活记忆状态后再进入数学大块推导更稳妥。`,
+      courseId: engCourse?.id,
+    });
+  }
+
+  // 4. Top pending scheduled tasks (in_progress -> pending, sorted by priority)
+  const pendingTasks = todayTasks
+    .filter(
+      (t) =>
+        (t.status === 'pending' || t.status === 'in_progress') &&
+        !(focus.isActive && focus.taskId === t.id)
+    )
+    .sort((a, b) => {
+      const rank = (s: string) => (s === 'in_progress' ? 0 : 1);
+      if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status);
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return b.plannedMinutes - a.plannedMinutes;
+    });
+
+  for (const task of pendingTasks.slice(0, 3)) {
+    const course = courseMap.get(task.courseId);
+    const node = nodeMap.get(task.nodeId);
+    const catLabel = CATEGORY_META[task.category]?.label || '核心任务';
+    const masteryText = node ? `当前掌握度 ${node.mastery}%` : '按今日排期推进';
+    candidates.push({
+      id: `task-${task.id}`,
+      kind: 'pending_task',
+      priorityBadge: `今日首选 · ${catLabel}`,
+      subject: course?.shortName || '28 考研',
+      subjectColor: course?.color,
+      title: task.title,
+      goal: node
+        ? `${node.chapter} · ${node.title}`
+        : task.description || `计划投入 ${task.plannedMinutes || defaultMins} 分钟`,
+      estimatedMinutes: Math.max(15, Math.round(task.plannedMinutes || defaultMins)),
+      rationale: `按今日排期优先级位列前列（${catLabel} · ${masteryText}），专注完成后可直接进入随堂验收闭环。`,
+      taskId: task.id,
+      courseId: task.courseId,
+      nodeId: task.nodeId,
+    });
+  }
+
+  // 5. Recommended subject drill (guaranteed fallback)
+  const prioritizedCourses = [...courses].sort((a, b) => (b.weight || 1) - (a.weight || 1));
+  const fallbackCourse = prioritizedCourses[0];
+  const fallbackNodes = fallbackCourse
+    ? nodes
+        .filter((n) => n.courseId === fallbackCourse.id)
+        .sort((a, b) => a.mastery - b.mastery)
+    : [...nodes].sort((a, b) => a.mastery - b.mastery);
+  const fallbackNode = fallbackNodes[0];
+
+  candidates.push({
+    id: `drill-${fallbackNode?.id || fallbackCourse?.id || 'default'}`,
+    kind: 'recommended_drill',
+    priorityBadge: '推荐专题精练',
+    subject: fallbackCourse?.shortName || '考研数学二',
+    subjectColor: fallbackCourse?.color,
+    title: fallbackNode
+      ? `精练「${fallbackNode.title}」`
+      : `${fallbackCourse?.shortName || '考研核心科目'} 沉浸专题训练`,
+    goal: fallbackNode
+      ? `${fallbackNode.chapter} · 当前掌握度 ${fallbackNode.mastery}%`
+      : '高权重核心考点突破与真题巩固',
+    estimatedMinutes: Math.max(20, Math.round(fallbackNode?.estimatedMinutes || defaultMins)),
+    rationale: fallbackNode
+      ? `「${fallbackCourse?.shortName || '主攻科目'}」是当前阶段高权重学科，优先攻克薄弱节点（掌握度 ${fallbackNode.mastery}%）可稳定拉升模考上限。`
+      : `当前待办已清空，开启一轮 ${defaultMins} 分钟深度番茄专注，巩固核心题型与笔记复盘。`,
+    courseId: fallbackCourse?.id,
+    nodeId: fallbackNode?.id,
+  });
+
+  return candidates;
+}
+
 export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigate,
   floatingHudOpen,
@@ -224,6 +448,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     eveningContractDone,
     memoryRescueItems,
     theme,
+    dashboardMode,
+    setDashboardMode,
+    systemIdleSeconds,
+    isIdlePaused,
+    resumeFromIdlePause,
     setFocusStudioOpen,
     setCommandPaletteOpen,
     setStudyStage,
@@ -233,6 +462,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     resumeFocus,
     stopFocus,
     toggleTaskComplete,
+    skipTask,
     completeTaskAndStartQuiz,
     startMemoryRescueDrill,
     simulateDistraction,
@@ -244,6 +474,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const [now, setNow] = useState<Date>(() => new Date());
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('all');
+  const [actionCycleIndex, setActionCycleIndex] = useState(0);
+  const activeDashboardMode: DashboardMode =
+    dashboardMode ?? state.dashboardMode ?? 'full';
+  const focusBlockMinutes = Math.max(
+    15,
+    Math.round(state.supervision.pomodoroMinutes || 45)
+  );
   const isMac =
     platform === 'darwin' ||
     (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform));
@@ -472,13 +709,95 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const webhookArmed = state.webhookConfig.enabled && webhookHasUrl;
   const topRescueNodeTitle = memoryRescueItems.nodes[0]?.title;
 
-  const handleJumpToWebhookSettings = () => {
+  const handleJumpToSettingsSection = (sectionId: string) => {
     try {
-      sessionStorage.setItem('qh_settings_scroll_target', 'webhook-settings');
+      sessionStorage.setItem('qh_settings_scroll_target', sectionId);
     } catch {
       // Ignore storage access errors in restricted environments
     }
     onNavigate('settings');
+    window.dispatchEvent(
+      new CustomEvent('qh:scroll-to-settings-section', {
+        detail: { id: sectionId },
+      })
+    );
+  };
+
+  const handleJumpToWebhookSettings = () => {
+    handleJumpToSettingsSection('webhook-settings');
+  };
+
+  // Ordered Next Best Action candidates (Active focus -> FSRS rescue -> Morning vocab -> Top pending task -> Recommended drill)
+  const nextBestActions = useMemo(
+    () =>
+      computeNextBestActions({
+        focus: state.focus,
+        memoryRescueItems,
+        dailyContract,
+        morningContractDone,
+        vocabReviewedToday,
+        todayTasks,
+        courses: state.courses,
+        nodes: state.nodes,
+        courseMap,
+        nodeMap,
+        pomodoroMinutes: focusBlockMinutes,
+      }),
+    [
+      state.focus,
+      memoryRescueItems,
+      dailyContract,
+      morningContractDone,
+      vocabReviewedToday,
+      todayTasks,
+      state.courses,
+      state.nodes,
+      courseMap,
+      nodeMap,
+      focusBlockMinutes,
+    ]
+  );
+
+  const safeActionIndex =
+    nextBestActions.length > 0 ? actionCycleIndex % nextBestActions.length : 0;
+  const primaryNextAction = nextBestActions[safeActionIndex] ?? nextBestActions[0];
+
+  const handleLaunchNextBestFocus = () => {
+    if (!primaryNextAction) {
+      startQuickFocus();
+      setFocusStudioOpen(true);
+      return;
+    }
+    if (primaryNextAction.kind === 'active_focus') {
+      if (isIdlePaused) {
+        resumeFromIdlePause();
+      } else if (state.focus.isPaused) {
+        resumeFocus();
+      }
+      setFocusStudioOpen(true);
+      return;
+    }
+    if (primaryNextAction.taskId) {
+      startFocusTask(primaryNextAction.taskId);
+      setFocusStudioOpen(true);
+      return;
+    }
+    startQuickFocus(primaryNextAction.courseId);
+    setFocusStudioOpen(true);
+  };
+
+  const handleCycleNextAction = () => {
+    if (nextBestActions.length <= 1) return;
+    setActionCycleIndex((prev) => (prev + 1) % nextBestActions.length);
+  };
+
+  const handleSkipCurrentAction = () => {
+    if (primaryNextAction?.taskId && primaryNextAction.kind === 'pending_task') {
+      skipTask(primaryNextAction.taskId);
+      setActionCycleIndex(0);
+    } else {
+      handleCycleNextAction();
+    }
   };
 
   // Compact 14-day study heatmap strip
@@ -575,7 +894,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const examCohort = state.studentProfile.examCohort || '28 考研';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-dashboard-mode={activeDashboardMode}>
       {/* Top Header Row */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
@@ -611,53 +930,404 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Segmented Dashboard Mode Switch: 全局作战台 vs 极简开工 */}
+          <div
+            role="radiogroup"
+            aria-label="今日督学视图模式切换"
+            className="inline-flex items-center gap-1 rounded-[11px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-1"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={activeDashboardMode === 'full'}
+              onClick={() => setDashboardMode('full')}
+              className={`inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12.5px] font-semibold whitespace-nowrap transition qh-focus-ring ${
+                activeDashboardMode === 'full'
+                  ? 'bg-[var(--qh-surface)] text-[var(--qh-ink)] shadow-[0_1px_2px_rgba(20,36,30,0.08)]'
+                  : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+              }`}
+            >
+              <SquaresFour
+                size={14}
+                weight={activeDashboardMode === 'full' ? 'fill' : 'duotone'}
+                className={
+                  activeDashboardMode === 'full' ? 'text-[var(--qh-accent)]' : ''
+                }
+              />
+              <span>全局作战台</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={activeDashboardMode === 'focus_first'}
+              onClick={() => setDashboardMode('focus_first')}
+              className={`inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12.5px] font-semibold whitespace-nowrap transition qh-focus-ring ${
+                activeDashboardMode === 'focus_first'
+                  ? 'bg-[var(--qh-accent)] text-white shadow-[0_1px_2px_rgba(27,127,92,0.22)]'
+                  : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+              }`}
+            >
+              <Crosshair
+                size={14}
+                weight={activeDashboardMode === 'focus_first' ? 'bold' : 'duotone'}
+              />
+              <span>极简开工</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-[10px] bg-white hover:bg-[#EFF4F0] text-[#14241E] border border-[#DCE5DF] text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] text-[#14241E] border border-[#DCE5DF] text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
           >
             <MagnifyingGlass size={15} weight="bold" className="text-[#1B7F5C]" />
             <span className="font-mono-num">{cmdShortcutLabel}</span>
             <span>速查</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setFocusStudioOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-[10px] bg-[#E7F4EE] hover:bg-[#D9EFE4] text-[#15694B] border border-[#B9DEC9] text-[13px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
-          >
-            <Headphones size={16} weight="duotone" />
-            <span>沉浸自习室</span>
-          </button>
+          {activeDashboardMode === 'full' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setFocusStudioOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#E7F4EE] hover:bg-[#D9EFE4] text-[#15694B] border border-[#B9DEC9] text-[13px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+              >
+                <Headphones size={16} weight="duotone" />
+                <span>沉浸自习室</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={handlePrimaryFocusCta}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[13.5px] font-medium whitespace-nowrap shadow-[0_1px_2px_rgba(27,127,92,0.24)] transition active:scale-[0.98] qh-focus-ring"
-          >
-            {state.focus.isActive && !state.focus.isPaused ? (
-              <>
-                <Pause size={16} weight="fill" />
-                <span>暂停专注</span>
-              </>
-            ) : (
-              <>
-                <Play size={16} weight="fill" />
-                <span>{state.focus.isActive ? '继续专注' : '开启专注'}</span>
-              </>
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={handlePrimaryFocusCta}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[13.5px] font-medium whitespace-nowrap shadow-[0_1px_2px_rgba(27,127,92,0.24)] transition active:scale-[0.98] qh-focus-ring"
+              >
+                {state.focus.isActive && !state.focus.isPaused ? (
+                  <>
+                    <Pause size={16} weight="fill" />
+                    <span>暂停专注</span>
+                  </>
+                ) : (
+                  <>
+                    <Play size={16} weight="fill" />
+                    <span>{state.focus.isActive ? '继续专注' : '开启专注'}</span>
+                  </>
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={onToggleFloatingHud}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[10px] bg-white hover:bg-[#EFF4F0] text-[#14241E] border border-[#DCE5DF] text-[13.5px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
-          >
-            <PictureInPicture size={16} weight="duotone" className="text-[#1B7F5C]" />
-            <span>{floatingHudOpen ? '收起悬浮督学条' : '呼出悬浮督学条'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={onToggleFloatingHud}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] text-[#14241E] border border-[#DCE5DF] text-[13.5px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+              >
+                <PictureInPicture size={16} weight="duotone" className="text-[#1B7F5C]" />
+                <span>{floatingHudOpen ? '收起悬浮督学条' : '呼出悬浮督学条'}</span>
+              </button>
+            </>
+          )}
         </div>
       </header>
+
+      {/* Live AFK / System Idle Auto-Pause Banner (shown in both modes when triggered) */}
+      {isIdlePaused && (
+        <section
+          role="alert"
+          aria-label="空闲防挂机自动暂停提醒"
+          className="rounded-[14px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-[0_2px_8px_rgba(180,105,14,0.08)]"
+        >
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#B4690E] text-white mt-0.5">
+              <ClockCountdown size={19} weight="duotone" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[14px] font-semibold text-[#7A4406]">
+                  检测到系统空闲或锁屏，已自动暂停专注计时
+                </span>
+                <span className="font-mono-num rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[11px] font-semibold text-[#9A5507]">
+                  空闲 {formatIdleDuration(systemIdleSeconds)}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[12px] text-[#8C5514] leading-relaxed">
+                空闲防挂机阈值（{state.supervision.idlePauseMinutes ?? 5} 分钟）已生效，自动暂停以保障真实有效学习时长。回到座位后点击右侧按钮即可无缝续计。
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={resumeFromIdlePause}
+            className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] px-4 py-2 text-[13px] font-semibold text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring shrink-0"
+          >
+            <Play size={14} weight="fill" />
+            <span>回到座位 · 恢复计时</span>
+          </button>
+        </section>
+      )}
+
+      {activeDashboardMode === 'focus_first' ? (
+        /* ===================================================================
+           ONE-THING FOCUS-FIRST MODE (极简开工)
+           Calm, spacious botanical hero card with ONE clear Next Best Action
+           =================================================================== */
+        <section
+          aria-label="极简开工唯一优先行动"
+          className="mx-auto max-w-[820px] pt-2 pb-6"
+        >
+          <div className="qh-card relative overflow-hidden p-7 sm:p-10">
+            {/* Subtle top botanical accent rule */}
+            <div
+              className="absolute inset-x-0 top-0 h-[3px] bg-[var(--qh-accent)]"
+              aria-hidden="true"
+            />
+
+            {/* Live Countdown Pill Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-1 text-[12px] font-semibold text-[var(--qh-accent-ink)]">
+                  <Target size={14} weight="duotone" className="text-[var(--qh-accent)]" />
+                  <span>28 考研倒计时</span>
+                  <strong className="font-mono-num text-[13px]">{examCountdownDays}</strong>
+                  <span>天</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-1 font-mono-num text-[12px] font-medium text-[var(--qh-ink-secondary)]">
+                  <Clock size={13} weight="duotone" className="text-[var(--qh-accent)]" />
+                  <span>今日剩余 {formatHMS(remainingTodaySeconds)}</span>
+                </span>
+              </div>
+
+              <span className="font-mono-num text-[11.5px] font-medium text-[var(--qh-ink-muted)]">
+                {targetUniv} · {targetMajor} ·{' '}
+                {STAGE_OPTIONS.find((s) => s.key === currentStage)?.label ?? '基础'}阶段
+              </span>
+            </div>
+
+            {/* Single Next Best Action Content */}
+            {primaryNextAction && (
+              <div className="mt-8 space-y-6">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--qh-accent)] px-2.5 py-0.5 text-[11.5px] font-semibold text-white">
+                      <Sparkle size={12} weight="fill" />
+                      <span>{primaryNextAction.priorityBadge}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--qh-ink)]">
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: primaryNextAction.subjectColor || '#1B7F5C',
+                        }}
+                      />
+                      <span>{primaryNextAction.subject}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--qh-ink-secondary)]">
+                      <Timer size={12} weight="duotone" className="text-[var(--qh-accent)]" />
+                      <span>预计 {primaryNextAction.estimatedMinutes} 分钟</span>
+                    </span>
+                  </div>
+
+                  <h2 className="text-[24px] sm:text-[28px] font-semibold leading-snug tracking-tight text-[var(--qh-ink)]">
+                    <MathText text={primaryNextAction.title} />
+                  </h2>
+
+                  <p className="text-[14px] font-medium text-[var(--qh-ink-secondary)]">
+                    <MathText text={primaryNextAction.goal} />
+                  </p>
+                </div>
+
+                {/* Rationale Callout */}
+                <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                  <span className="font-semibold text-[var(--qh-ink)]">为什么此刻先做这件事：</span>
+                  <MathText text={primaryNextAction.rationale} />
+                </div>
+
+                {/* Live Focus Progress Bar if a focus timer is already active */}
+                {state.focus.isActive && (
+                  <div className="rounded-[12px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-4 py-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--qh-accent-ink)]">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            state.focus.isPaused
+                              ? 'bg-[#B4690E]'
+                              : 'bg-[var(--qh-accent)] qh-pulse-dot'
+                          }`}
+                        />
+                        <span>
+                          {state.focus.isPaused ? '专注计时已暂停' : '当前专注计时中'}
+                        </span>
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--qh-ink)]">
+                        剩余 {formatMMSS(focusRemainingSeconds)} · 已专注{' '}
+                        {formatMMSS(state.focus.elapsedSeconds)} / {state.focus.targetMinutes}m
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--qh-surface)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--qh-accent)] transition-all duration-300"
+                        style={{ width: `${Math.max(3, focusProgressPct)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* ONE Primary CTA */}
+                <div className="pt-2 flex flex-col items-stretch sm:items-start gap-4">
+                  <button
+                    type="button"
+                    onClick={handleLaunchNextBestFocus}
+                    className="inline-flex items-center justify-center gap-2.5 rounded-[12px] bg-[#1B7F5C] hover:bg-[#15694B] px-7 py-3.5 text-[15px] font-semibold text-white shadow-[0_6px_20px_-6px_rgba(27,127,92,0.45)] transition active:scale-[0.985] qh-focus-ring"
+                  >
+                    <Headphones size={19} weight="duotone" />
+                    <span>
+                      {primaryNextAction.kind === 'active_focus'
+                        ? state.focus.isPaused
+                          ? `继续 ${focusBlockMinutes} 分钟沉浸专注`
+                          : '进入沉浸自习室（计时中）'
+                        : `立即开始 ${focusBlockMinutes} 分钟沉浸专注`}
+                    </span>
+                    <ArrowRight size={16} weight="bold" />
+                  </button>
+
+                  {/* Subtle Secondary Controls */}
+                  <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                    {primaryNextAction.kind === 'memory_rescue' && (
+                      <button
+                        type="button"
+                        onClick={() => startMemoryRescueDrill()}
+                        className="inline-flex items-center gap-1.5 rounded-[9px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3 py-1.5 font-semibold text-[#9A5507] transition hover:opacity-90 qh-focus-ring"
+                      >
+                        <Brain size={14} weight="duotone" />
+                        <span>直接 3 分钟遗忘抢救</span>
+                      </button>
+                    )}
+
+                    {primaryNextAction.kind === 'morning_vocab' && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('flashcards')}
+                        className="inline-flex items-center gap-1.5 rounded-[9px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-1.5 font-semibold text-[var(--qh-accent-ink)] transition hover:opacity-90 qh-focus-ring"
+                      >
+                        <Cards size={14} weight="duotone" />
+                        <span>直接前往闪卡背词台</span>
+                      </button>
+                    )}
+
+                    {primaryNextAction.kind === 'pending_task' && primaryNextAction.taskId && (
+                      <button
+                        type="button"
+                        onClick={() => handleCompleteAndQuiz(primaryNextAction.taskId)}
+                        className="inline-flex items-center gap-1.5 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-1.5 font-medium text-[var(--qh-ink-secondary)] transition hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-ink)] qh-focus-ring"
+                      >
+                        <Exam size={14} weight="duotone" />
+                        <span>直接随堂验收</span>
+                      </button>
+                    )}
+
+                    {nextBestActions.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleCycleNextAction}
+                        className="inline-flex items-center gap-1.5 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-1.5 font-medium text-[var(--qh-ink-secondary)] transition hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)] qh-focus-ring"
+                      >
+                        <ArrowsClockwise size={13} />
+                        <span>
+                          换一个建议（{safeActionIndex + 1}/{nextBestActions.length}）
+                        </span>
+                      </button>
+                    )}
+
+                    {primaryNextAction.kind === 'pending_task' && (
+                      <button
+                        type="button"
+                        onClick={handleSkipCurrentAction}
+                        className="inline-flex items-center gap-1.5 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-1.5 font-medium text-[var(--qh-ink-muted)] transition hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)] qh-focus-ring"
+                      >
+                        <SkipForward size={13} />
+                        <span>暂时跳过此任务</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setDashboardMode('full')}
+                      className="inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1.5 font-medium text-[var(--qh-ink-muted)] transition hover:text-[var(--qh-accent-ink)] qh-focus-ring"
+                    >
+                      <span>查看全局作战台</span>
+                      <CaretRight size={13} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      ) : (
+        <>
+          {/* Compact Top Action Strip in Full Mode: 此刻优先开工 */}
+          {primaryNextAction && (
+            <section
+              aria-label="此刻优先开工建议条"
+              className="qh-card border-l-[3px] border-l-[#1B7F5C] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--qh-accent-ink)] whitespace-nowrap shrink-0">
+                  <Sparkle size={12} weight="fill" className="text-[var(--qh-accent)]" />
+                  <span>此刻优先开工</span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)] whitespace-nowrap shrink-0">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: primaryNextAction.subjectColor || '#1B7F5C',
+                    }}
+                  />
+                  <span>{primaryNextAction.subject}</span>
+                </span>
+                <span className="truncate text-[13.5px] font-semibold text-[var(--qh-ink)] min-w-0">
+                  <MathText text={primaryNextAction.title} />
+                </span>
+                <span className="hidden xl:inline truncate text-[12px] text-[var(--qh-ink-muted)] max-w-[320px]">
+                  · {primaryNextAction.priorityBadge} · 预计{' '}
+                  <span className="font-mono-num">{primaryNextAction.estimatedMinutes}</span>m
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setDashboardMode('focus_first')}
+                  className="inline-flex items-center gap-1 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] hover:bg-[var(--qh-surface-subtle)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--qh-ink-secondary)] whitespace-nowrap transition qh-focus-ring"
+                >
+                  <Crosshair size={13} weight="duotone" className="text-[var(--qh-accent)]" />
+                  <span>极简开工</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (primaryNextAction.kind === 'memory_rescue') {
+                      startMemoryRescueDrill();
+                    } else if (primaryNextAction.kind === 'morning_vocab') {
+                      onNavigate('flashcards');
+                    } else {
+                      handleLaunchNextBestFocus();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-[9px] bg-[#1B7F5C] hover:bg-[#15694B] px-3.5 py-1.5 text-[12.5px] font-semibold text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+                >
+                  <Play size={12} weight="fill" />
+                  <span>
+                    {primaryNextAction.kind === 'memory_rescue'
+                      ? '3 分钟抢救'
+                      : primaryNextAction.kind === 'morning_vocab'
+                        ? '去早读背词'
+                        : primaryNextAction.kind === 'active_focus'
+                          ? '进入自习室'
+                          : '立即开工'}
+                  </span>
+                </button>
+              </div>
+            </section>
+          )}
 
       {/* Top Key Telemetry Cards: 28 Kaoyan Hero Countdown + Live Remaining Time + Discipline Progress */}
       <section
@@ -1707,7 +2377,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => onNavigate('settings')}
+                  onClick={() => handleJumpToSettingsSection('supervision-settings')}
                   className="text-[#15694B] hover:underline font-medium whitespace-nowrap"
                 >
                   规则设置
@@ -2196,6 +2866,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </section>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

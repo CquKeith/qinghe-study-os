@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alarm,
   AppleLogo,
   ArrowCounterClockwise,
+  ArrowRight,
   ArrowsClockwise,
   ArrowSquareOut,
   Bell,
@@ -15,6 +16,7 @@ import {
   Check,
   CheckCircle,
   ClockCountdown,
+  ClockCounterClockwise,
   CloudArrowDown,
   CloudArrowUp,
   CloudCheck,
@@ -22,6 +24,8 @@ import {
   CloudSlash,
   Copy,
   Cpu,
+  Crosshair,
+  Desktop,
   DownloadSimple,
   Eye,
   EyeSlash,
@@ -53,6 +57,7 @@ import {
   SpeakerHigh,
   SpeakerLow,
   SpeakerSlash,
+  SquaresFour,
   Sun,
   TerminalWindow,
   Timer,
@@ -90,6 +95,8 @@ import {
   type AiProvider,
   type AmbientSoundType,
   type CloudSyncProvider,
+  type DashboardMode,
+  type StateBackupSnapshotInfo,
   type SupervisionLevel,
   type WebhookEventType,
   type WebhookProvider,
@@ -98,6 +105,95 @@ import { MathText } from '../common/MathText';
 
 export interface SettingsViewProps {
   onNavigate?: (route: ActiveRoute) => void;
+  pendingSettingsSection?: string | null;
+}
+
+type SettingsTabId =
+  | 'appearance'
+  | 'supervision'
+  | 'ai'
+  | 'vault_sync'
+  | 'profile_version';
+
+const SETTINGS_TABS: Array<{
+  id: SettingsTabId;
+  label: string;
+  subtitle: string;
+  icon: React.ComponentType<{
+    size?: number;
+    weight?: 'regular' | 'duotone' | 'bold' | 'fill';
+    className?: string;
+  }>;
+}> = [
+  {
+    id: 'appearance',
+    label: '外观与专注',
+    subtitle: '双主题 · 白噪音 · 默认视图',
+    icon: Palette,
+  },
+  {
+    id: 'supervision',
+    label: '自律与督学',
+    subtitle: '强接管 · 防挂机 · 契约与名单',
+    icon: ShieldCheck,
+  },
+  {
+    id: 'ai',
+    label: 'AI 与识图',
+    subtitle: 'Gemini · 多模态批改 · 实测',
+    icon: Cpu,
+  },
+  {
+    id: 'vault_sync',
+    label: '资料与云同步',
+    subtitle: '本地目录 · WebDAV · Gist',
+    icon: CloudCheck,
+  },
+  {
+    id: 'profile_version',
+    label: '档案与版本',
+    subtitle: '7 天时间机器 · 正式档 · 更新',
+    icon: Package,
+  },
+];
+
+const SECTION_TO_TAB: Record<string, SettingsTabId> = {
+  'appearance-settings': 'appearance',
+  'supervision-settings': 'supervision',
+  'daily-contract-settings': 'supervision',
+  'webhook-settings': 'supervision',
+  'ai-engine-settings': 'ai',
+  'vault-settings': 'vault_sync',
+  'cloud-sync-settings': 'vault_sync',
+  'profile-backup-settings': 'profile_version',
+  'rolling-backups-settings': 'profile_version',
+  'app-update-settings': 'profile_version',
+};
+
+const IDLE_PAUSE_OPTIONS: Array<{ minutes: number; label: string }> = [
+  { minutes: 3, label: '3 分钟' },
+  { minutes: 5, label: '5 分钟' },
+  { minutes: 10, label: '10 分钟' },
+  { minutes: 15, label: '15 分钟' },
+  { minutes: 0, label: '关闭' },
+];
+
+function normalizeSectionId(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^#/, '');
+  return cleaned || null;
+}
+
+function getTabForSection(sectionId: string | null): SettingsTabId | null {
+  if (!sectionId) return null;
+  return SECTION_TO_TAB[sectionId] ?? null;
+}
+
+function formatByteSize(bytes: number): string {
+  const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
+  if (safe < 1024) return `${safe} B`;
+  if (safe < 1024 * 1024) return `${(safe / 1024).toFixed(1)} KB`;
+  return `${(safe / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 const WEEKDAY_OPTIONS = [
@@ -357,12 +453,16 @@ const TagListEditor: React.FC<TagEditorProps> = ({
   );
 };
 
-export const SettingsView: React.FC<SettingsViewProps> = () => {
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  onNavigate,
+  pendingSettingsSection,
+}) => {
   const {
     state,
     isElectron,
     platform,
     isSettingsLocked,
+    isScanningVault,
     isFetchingModels,
     isRunningDiagnostic,
     lastDiagnosticResult,
@@ -373,6 +473,8 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     memoryRescueItems,
     theme,
     setTheme,
+    dashboardMode,
+    setDashboardMode,
     ambientSound,
     ambientVolume,
     setAmbientSound,
@@ -396,8 +498,15 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     reopenOnboarding,
     fetchAvailableAiModels,
     runAiDiagnostic,
+    selectAndMountLocalFolder,
+    rescanLocalFolder,
+    disconnectLocalFolder,
+    syncNotesToLocalFolder,
+    openLocalVaultInExplorer,
     exportStateJson,
     importStateJson,
+    listRollingBackups,
+    restoreRollingBackup,
     profileMode,
     hasPreSwitchBackup,
     hasRealStudyProgress,
@@ -416,6 +525,46 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     cloudSyncConfig,
   } = state;
 
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() => {
+    const propTarget = normalizeSectionId(pendingSettingsSection);
+    const propTab = getTabForSection(propTarget);
+    if (propTab) return propTab;
+    try {
+      const storedTarget = normalizeSectionId(
+        sessionStorage.getItem('qh_settings_scroll_target')
+      );
+      const storedTab = getTabForSection(storedTarget);
+      if (storedTab) return storedTab;
+    } catch {
+      // Ignore restricted storage access
+    }
+    if (typeof window !== 'undefined') {
+      const hashTab = getTabForSection(normalizeSectionId(window.location.hash));
+      if (hashTab) return hashTab;
+    }
+    return 'appearance';
+  });
+
+  const [pendingScrollTarget, setPendingScrollTarget] = useState<string | null>(
+    null
+  );
+  const [pulsingSectionId, setPulsingSectionId] = useState<string | null>(null);
+  const [rollingBackups, setRollingBackups] = useState<StateBackupSnapshotInfo[]>(
+    []
+  );
+  const [isLoadingBackups, setIsLoadingBackups] = useState(false);
+  const [confirmRestoreFile, setConfirmRestoreFile] = useState<string | null>(
+    null
+  );
+  const [restoringBackupFile, setRestoringBackupFile] = useState<string | null>(
+    null
+  );
+  const [backupActionStatus, setBackupActionStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [isSyncingVaultNotes, setIsSyncingVaultNotes] = useState(false);
+
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showOpenaiKey, setShowOpenaiKey] = useState(false);
   const [showWebhookUrl, setShowWebhookUrl] = useState(false);
@@ -424,9 +573,6 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
   const [confirmCloudPull, setConfirmCloudPull] = useState(false);
   const [copiedGistId, setCopiedGistId] = useState(false);
   const [sendingRescueNotify, setSendingRescueNotify] = useState(false);
-  const [webhookSectionPulse, setWebhookSectionPulse] = useState(false);
-  const [cloudSectionPulse, setCloudSectionPulse] = useState(false);
-  const [updateSectionPulse, setUpdateSectionPulse] = useState(false);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseUpdateInfo | null>(() =>
     getCachedReleaseUpdate()
   );
@@ -445,63 +591,176 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
   const [togglingHosts, setTogglingHosts] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    const scrollToSection = (sectionId: string) => {
-      const el = document.getElementById(sectionId);
-      if (!el) return;
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      if (sectionId === 'webhook-settings') {
-        setWebhookSectionPulse(true);
-        window.setTimeout(() => setWebhookSectionPulse(false), 1800);
-      } else if (sectionId === 'cloud-sync-settings') {
-        setCloudSectionPulse(true);
-        window.setTimeout(() => setCloudSectionPulse(false), 1800);
-      } else if (sectionId === 'app-update-settings') {
-        setUpdateSectionPulse(true);
-        window.setTimeout(() => setUpdateSectionPulse(false), 1800);
-      }
-    };
+  const routeToSection = useCallback((rawSectionId?: string | null) => {
+    const normalized = normalizeSectionId(rawSectionId);
+    if (!normalized) return;
+    const matchedTab = getTabForSection(normalized);
+    if (matchedTab) {
+      setActiveTab(matchedTab);
+    }
+    setPendingScrollTarget(normalized);
+  }, []);
 
+  // Respond to prop deep-link updates
+  useEffect(() => {
+    if (pendingSettingsSection) {
+      routeToSection(pendingSettingsSection);
+    }
+  }, [pendingSettingsSection, routeToSection]);
+
+  // Deep-link listeners: CustomEvent, sessionStorage handoff, and window.location.hash
+  useEffect(() => {
     const onScrollEvent = (event: Event) => {
       const target = (event as CustomEvent<{ id?: string }>).detail?.id;
       if (target) {
-        window.requestAnimationFrame(() => scrollToSection(target));
+        routeToSection(target);
       }
     };
-    window.addEventListener('qh:scroll-to-settings-section', onScrollEvent);
 
-    let targetId: string | null = null;
+    const onHashChange = () => {
+      if (typeof window === 'undefined') return;
+      const hashTarget = normalizeSectionId(window.location.hash);
+      if (hashTarget && getTabForSection(hashTarget)) {
+        routeToSection(hashTarget);
+      }
+    };
+
+    window.addEventListener('qh:scroll-to-settings-section', onScrollEvent);
+    window.addEventListener('hashchange', onHashChange);
+
+    let initialTarget: string | null = null;
     try {
-      targetId = sessionStorage.getItem('qh_settings_scroll_target');
-      if (targetId) {
+      initialTarget = normalizeSectionId(
+        sessionStorage.getItem('qh_settings_scroll_target')
+      );
+      if (initialTarget) {
         sessionStorage.removeItem('qh_settings_scroll_target');
       }
     } catch {
-      targetId = null;
+      initialTarget = null;
     }
-    if (!targetId && typeof window !== 'undefined') {
-      if (window.location.hash === '#webhook-settings') {
-        targetId = 'webhook-settings';
-      } else if (window.location.hash === '#cloud-sync-settings') {
-        targetId = 'cloud-sync-settings';
-      } else if (window.location.hash === '#app-update-settings') {
-        targetId = 'app-update-settings';
+
+    if (!initialTarget && typeof window !== 'undefined') {
+      const hashTarget = normalizeSectionId(window.location.hash);
+      if (hashTarget && getTabForSection(hashTarget)) {
+        initialTarget = hashTarget;
       }
     }
 
-    let rafId: number | null = null;
-    if (targetId) {
-      const resolvedId = targetId;
-      rafId = window.requestAnimationFrame(() => scrollToSection(resolvedId));
+    if (initialTarget) {
+      routeToSection(initialTarget);
     }
 
     return () => {
       window.removeEventListener('qh:scroll-to-settings-section', onScrollEvent);
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
+      window.removeEventListener('hashchange', onHashChange);
     };
-  }, []);
+  }, [routeToSection]);
+
+  // Execute smooth scroll + pulse highlight after the target tab finishes rendering
+  useEffect(() => {
+    if (!pendingScrollTarget) return;
+    const targetId = pendingScrollTarget;
+    const expectedTab = getTabForSection(targetId);
+    if (expectedTab && activeTab !== expectedTab) {
+      setActiveTab(expectedTab);
+      return;
+    }
+
+    let pulseTimer: number | null = null;
+    let fallbackTimer: number | null = null;
+    let settled = false;
+
+    const tryScroll = () => {
+      if (settled) return;
+      const el = document.getElementById(targetId);
+      if (!el) return;
+      settled = true;
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setPulsingSectionId(targetId);
+      setPendingScrollTarget(null);
+      pulseTimer = window.setTimeout(() => {
+        setPulsingSectionId((curr) => (curr === targetId ? null : curr));
+      }, 1800);
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      tryScroll();
+      if (!settled) {
+        fallbackTimer = window.setTimeout(() => {
+          tryScroll();
+          if (!settled) {
+            setPendingScrollTarget(null);
+          }
+        }, 80);
+      }
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      if (pulseTimer !== null) window.clearTimeout(pulseTimer);
+    };
+  }, [activeTab, pendingScrollTarget]);
+
+  // Load 7-day rolling local backups whenever Profile & Version tab is opened
+  const refreshRollingBackups = useCallback(async () => {
+    setIsLoadingBackups(true);
+    try {
+      const list = await listRollingBackups();
+      setRollingBackups(Array.isArray(list) ? list : []);
+    } catch {
+      setRollingBackups([]);
+    } finally {
+      setIsLoadingBackups(false);
+    }
+  }, [listRollingBackups]);
+
+  useEffect(() => {
+    if (activeTab === 'profile_version') {
+      void refreshRollingBackups();
+    }
+  }, [activeTab, refreshRollingBackups]);
+
+  const handleConfirmRestoreRollingBackup = async (fileName: string) => {
+    setRestoringBackupFile(fileName);
+    setBackupActionStatus(null);
+    try {
+      const res = await restoreRollingBackup(fileName);
+      setBackupActionStatus({ ok: res.ok, message: res.message });
+      setConfirmRestoreFile(null);
+      if (res.ok) {
+        await refreshRollingBackups();
+      }
+    } finally {
+      setRestoringBackupFile(null);
+    }
+  };
+
+  const handleSyncVaultNotes = async () => {
+    if (isSyncingVaultNotes) return;
+    setIsSyncingVaultNotes(true);
+    try {
+      await syncNotesToLocalFolder();
+    } finally {
+      setIsSyncingVaultNotes(false);
+    }
+  };
+
+  const activeDashboardMode: DashboardMode =
+    dashboardMode ?? state.dashboardMode ?? 'full';
+  const idlePauseMinutes =
+    typeof supervision.idlePauseMinutes === 'number'
+      ? supervision.idlePauseMinutes
+      : 5;
+  const multiMonitorLockMask = supervision.multiMonitorLockMask !== false;
+  const webhookSectionPulse = pulsingSectionId === 'webhook-settings';
+  const dailyContractSectionPulse =
+    pulsingSectionId === 'daily-contract-settings';
+  const aiSectionPulse = pulsingSectionId === 'ai-engine-settings';
+  const cloudSectionPulse = pulsingSectionId === 'cloud-sync-settings';
+  const profileSectionPulse = pulsingSectionId === 'profile-backup-settings';
+  const updateSectionPulse = pulsingSectionId === 'app-update-settings';
 
   useEffect(() => {
     let cancelled = false;
@@ -766,7 +1025,7 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     : 'Ctrl + Shift + Alt + E';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-active-settings-tab={activeTab}>
       {/* Page Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -774,7 +1033,7 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
             督学与 AI 智能体设置
           </h1>
           <p className="mt-1 text-[13px] text-[#52665E]">
-            管理 {osShortLabel} 强自律接管强度、防放水锁、防摸鱼黑名单、Gemini 大模型接口与本地学习档案
+            按五大分类管理外观主题、{osShortLabel} 强自律守卫、Gemini 多模态识图、云同步与本地 7 天时间机器
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -820,8 +1079,104 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
         </section>
       )}
 
+      {/* 5-Tab Clean Categorized Settings Navigation Bar */}
+      <nav
+        role="tablist"
+        aria-label="设置分类导航"
+        className="qh-card p-1.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5"
+      >
+        {SETTINGS_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          const badgeText =
+            tab.id === 'appearance'
+              ? theme === 'dark'
+                ? '深林夜'
+                : '浅色'
+              : tab.id === 'supervision'
+                ? supervision.level === 'exam_lock'
+                  ? 'Lv.3'
+                  : supervision.level === 'focus'
+                    ? 'Lv.2'
+                    : 'Lv.1'
+                : tab.id === 'ai'
+                  ? aiConfig.provider === 'builtin'
+                    ? '离线'
+                    : aiConfig.connectionStatus === 'connected'
+                      ? '已连通'
+                      : aiConfig.connectionStatus === 'error'
+                        ? '异常'
+                        : '待验证'
+                  : tab.id === 'vault_sync'
+                    ? cloudSyncConfig.provider === 'none'
+                      ? '本机'
+                      : '云同步'
+                    : releaseInfo?.hasUpdate
+                      ? '新版本'
+                      : `v${CURRENT_APP_VERSION}`;
+
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              data-settings-tab={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`group flex flex-col justify-between gap-1.5 rounded-[11px] px-3.5 py-2.5 text-left transition active:scale-[0.99] qh-focus-ring ${
+                isActive
+                  ? 'bg-[var(--qh-accent)] text-white shadow-[0_3px_10px_-3px_rgba(27,127,92,0.42)]'
+                  : 'bg-transparent text-[var(--qh-ink-secondary)] hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Icon
+                    size={16}
+                    weight={isActive ? 'fill' : 'duotone'}
+                    className={
+                      isActive ? 'text-white shrink-0' : 'text-[var(--qh-accent)] shrink-0'
+                    }
+                  />
+                  <span
+                    className={`truncate text-[13px] font-semibold ${
+                      isActive ? 'text-white' : 'text-[var(--qh-ink)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </span>
+                </span>
+                <span
+                  className={`font-mono-num shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                    isActive
+                      ? 'bg-white/20 text-white'
+                      : tab.id === 'profile_version' && releaseInfo?.hasUpdate
+                        ? 'border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                        : 'border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] text-[var(--qh-ink-muted)]'
+                  }`}
+                >
+                  {badgeText}
+                </span>
+              </div>
+              <div
+                className={`truncate text-[11px] ${
+                  isActive ? 'text-white/85' : 'text-[var(--qh-ink-muted)]'
+                }`}
+              >
+                {tab.subtitle}
+              </div>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* =====================================================================
+          TAB 1: 外观与专注 (appearance)
+         ===================================================================== */}
+      {activeTab === 'appearance' && (
+        <div className="space-y-6" role="tabpanel" aria-label="外观与专注设置">
       {/* Section 0: Theme Appearance, Default Ambient Sound & Quick Academic Exports */}
-      <section className="qh-card p-6 space-y-5">
+      <section id="appearance-settings" className="qh-card p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Palette size={20} weight="duotone" className="text-[#1B7F5C]" />
@@ -1060,8 +1415,128 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
         </div>
       </section>
 
-      {/* Section 1: Computer Takeover Intensity (3-Tier Radio Cards, Default Lv.3) */}
+      {/* Section 0.5: Default Dashboard Mode & Pomodoro Focus Rhythm */}
       <section className="qh-card p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Timer size={20} weight="duotone" className="text-[#1B7F5C]" />
+            <div>
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                默认工作台视角与番茄专注时长
+              </h2>
+              <p className="text-[12.5px] text-[#52665E]">
+                自由选择打开今日督学时的默认视图（全局作战台 / 极简开工），以及单轮沉浸专注默认分钟数
+              </p>
+            </div>
+          </div>
+          <span className="font-mono-num text-[11.5px] font-semibold px-2.5 py-1 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]">
+            单轮 {supervision.pomodoroMinutes || 45}m · 休息 {supervision.breakMinutes || 10}m
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
+            <div className="text-[13px] font-semibold text-[#14241E]">
+              今日督学默认启动模式
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="今日督学默认启动模式"
+              className="grid grid-cols-2 gap-2"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeDashboardMode === 'full'}
+                onClick={() => setDashboardMode('full')}
+                className={`flex items-center gap-2 rounded-[10px] border px-3 py-2.5 text-left transition qh-focus-ring ${
+                  activeDashboardMode === 'full'
+                    ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#15694B]'
+                    : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                }`}
+              >
+                <SquaresFour size={16} weight="duotone" className="shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-semibold text-[#14241E]">
+                    全局作战台
+                  </div>
+                  <div className="text-[10.5px] text-[#7C8F87] truncate">
+                    任务、热力条与监护全览
+                  </div>
+                </div>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeDashboardMode === 'focus_first'}
+                onClick={() => setDashboardMode('focus_first')}
+                className={`flex items-center gap-2 rounded-[10px] border px-3 py-2.5 text-left transition qh-focus-ring ${
+                  activeDashboardMode === 'focus_first'
+                    ? 'border-[#1B7F5C] bg-[#E7F4EE] text-[#15694B]'
+                    : 'border-[#DCE5DF] bg-white text-[#52665E] hover:bg-[#EFF4F0]'
+                }`}
+              >
+                <Crosshair size={16} weight="duotone" className="shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-semibold text-[#14241E]">
+                    极简开工
+                  </div>
+                  <div className="text-[10.5px] text-[#7C8F87] truncate">
+                    仅展示唯一最高优先行动
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-[#14241E]">
+                默认单轮番茄专注时长
+              </span>
+              <span className="font-mono-num text-[12px] font-semibold text-[#15694B]">
+                {supervision.pomodoroMinutes || 45} 分钟
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[25, 35, 45, 50, 60].map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => updateSettings({ pomodoroMinutes: mins })}
+                  className={`px-3 py-1.5 rounded-[8px] font-mono-num text-[12px] font-medium border transition qh-focus-ring ${
+                    (supervision.pomodoroMinutes || 45) === mins
+                      ? 'bg-[#1B7F5C] text-white border-[#1B7F5C]'
+                      : 'bg-white text-[#52665E] border-[#DCE5DF] hover:bg-[#EFF4F0]'
+                  }`}
+                >
+                  {mins} 分钟
+                </button>
+              ))}
+            </div>
+            <p className="text-[11.5px] text-[#52665E]">
+              推荐 45 分钟贴合考研单题群深度推导节律，开启快速专注或极简开工时自动套用。
+            </p>
+          </div>
+        </div>
+      </section>
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 2: 自律与督学 (supervision)
+         ===================================================================== */}
+      {activeTab === 'supervision' && (
+        <div className="space-y-6" role="tabpanel" aria-label="自律与督学设置">
+      {/* Section 1: Computer Takeover Intensity (3-Tier Radio Cards, Default Lv.3) */}
+      <section
+        id="supervision-settings"
+        className={`qh-card p-6 space-y-4 transition ${
+          pulsingSectionId === 'supervision-settings'
+            ? 'border-[#1B7F5C] ring-2 ring-[#1B7F5C]/25'
+            : ''
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShieldCheck size={20} weight="duotone" className="text-[#1B7F5C]" />
@@ -1365,6 +1840,110 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                 className="px-2.5 py-1.5 rounded-[9px] bg-white border border-[#DCE5DF] font-mono-num text-[13px] font-semibold text-[#14241E] focus:outline-none focus:border-[#1B7F5C] disabled:opacity-50"
               />
             </div>
+          </div>
+
+          {/* 5. AFK / System Idle Auto-Pause Guard */}
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <ClockCountdown
+                  size={18}
+                  weight="duotone"
+                  className="text-[#1B7F5C] shrink-0 mt-0.5"
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[13.5px] font-semibold text-[#14241E]">
+                      空闲防挂机自动暂停
+                    </span>
+                    <span
+                      className={`font-mono-num text-[10.5px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                        idlePauseMinutes > 0
+                          ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                          : 'bg-white text-[#52665E] border-[#DCE5DF]'
+                      }`}
+                    >
+                      {idlePauseMinutes > 0 ? `${idlePauseMinutes} 分钟` : '已关闭'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[12px] text-[#52665E] leading-relaxed">
+                    专注中无键鼠操作超过阈值或系统锁屏/休眠时自动暂停计时，杜绝虚报时长（观看白名单网课视频时自动放宽至 ≥20 分钟）。
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="空闲防挂机自动暂停时长"
+              className="flex flex-wrap items-center gap-1.5 pt-1"
+            >
+              {IDLE_PAUSE_OPTIONS.map((opt) => {
+                const selected = idlePauseMinutes === opt.minutes;
+                return (
+                  <button
+                    key={opt.minutes}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => updateSettings({ idlePauseMinutes: opt.minutes })}
+                    className={`px-2.5 py-1.5 rounded-[8px] font-mono-num text-[12px] font-medium border transition qh-focus-ring ${
+                      selected
+                        ? 'bg-[#1B7F5C] text-white border-[#1B7F5C]'
+                        : 'bg-white text-[#52665E] border-[#DCE5DF] hover:bg-[#EFF4F0] hover:text-[#14241E]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 6. Multi-Monitor Secondary Screen Deep Forest Lock Mask */}
+          <div
+            className={`rounded-[12px] border p-4 flex items-start justify-between gap-3 ${
+              multiMonitorLockMask
+                ? 'border-[#B9DEC9] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-[#FAFDFB]'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Desktop
+                size={18}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0 mt-0.5"
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13.5px] font-semibold text-[#14241E]">
+                    多显示器锁屏副屏深林遮罩
+                  </span>
+                  <span
+                    className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                      multiMonitorLockMask
+                        ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                        : 'bg-white text-[#52665E] border-[#DCE5DF]'
+                    }`}
+                  >
+                    {multiMonitorLockMask ? '已启用' : '仅锁主屏'}
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] text-[#52665E] leading-relaxed">
+                  Lv.3 随堂考全屏锁屏期间自动检测外接显示器，并在全部副屏覆上护眼深林遮罩（#0D1512），防止外接副屏看视频分心；解锁或紧急逃生时同步释放。
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              aria-label="多显示器锁屏副屏深林遮罩"
+              checked={multiMonitorLockMask}
+              disabled={isSettingsLocked && multiMonitorLockMask}
+              onChange={(e) =>
+                updateSettings({ multiMonitorLockMask: e.target.checked })
+              }
+              className="w-4 h-4 mt-1 accent-[#1B7F5C] rounded shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+            />
           </div>
         </div>
       </section>
@@ -1818,7 +2397,12 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
       </section>
 
       {/* Section 2.6: Morning / Evening Daily Study Contracts & FSRS Memory Rescue Alerts */}
-      <section id="daily-contract-settings" className="qh-card p-6 space-y-5">
+      <section
+        id="daily-contract-settings"
+        className={`qh-card p-6 space-y-5 transition ${
+          dailyContractSectionPulse ? 'border-[#1B7F5C] ring-2 ring-[#1B7F5C]/25' : ''
+        }`}
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <BellRinging
@@ -2537,9 +3121,21 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
           />
         </div>
       </section>
+        </div>
+      )}
 
+      {/* =====================================================================
+          TAB 3: AI 与识图 (ai)
+         ===================================================================== */}
+      {activeTab === 'ai' && (
+        <div className="space-y-6" role="tabpanel" aria-label="AI 与识图设置">
       {/* Section 4: AI Agent Configuration (Native Gemini Support) */}
-      <section id="ai-engine-settings" className="qh-card p-6 space-y-5">
+      <section
+        id="ai-engine-settings"
+        className={`qh-card p-6 space-y-5 transition ${
+          aiSectionPulse ? 'border-[#1B7F5C] ring-2 ring-[#1B7F5C]/25' : ''
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cpu size={20} weight="duotone" className="text-[#1B7F5C]" />
@@ -3128,6 +3724,137 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
           </div>
         </div>
       </section>
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 4: 资料与云同步 (vault_sync)
+         ===================================================================== */}
+      {activeTab === 'vault_sync' && (
+        <div className="space-y-6" role="tabpanel" aria-label="资料与云同步设置">
+      {/* Local Study Folder Vault Summary Card */}
+      <section id="vault-settings" className="qh-card p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <FolderSimple
+              size={20}
+              weight="duotone"
+              className="text-[#1B7F5C] shrink-0 mt-0.5"
+            />
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                本地考研资料文件夹挂载（PDF / Markdown / 错题图）
+              </h2>
+              <p className="text-[12.5px] text-[#52665E] mt-0.5 leading-relaxed">
+                挂载电脑本地备考目录后，可直接扫描讲义拆解大纲并把复盘笔记同步回写至目录内的{' '}
+                <code className="font-mono-num text-[11.5px] px-1 py-0.5 rounded bg-[#EFF4F0] text-[#15694B]">
+                  青禾同步笔记/
+                </code>
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`font-mono-num inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-1 rounded-full border whitespace-nowrap shrink-0 ${
+              state.localVaultPath
+                ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                : 'bg-[#EFF4F0] text-[#52665E] border-[#DCE5DF]'
+            }`}
+          >
+            {state.localVaultPath
+              ? `已挂载 · ${state.localVaultFiles?.length ?? 0} 个文件`
+              : '未挂载目录'}
+          </span>
+        </div>
+
+        {state.localVaultPath ? (
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="font-mono-num text-[12.5px] font-semibold text-[#14241E] break-all">
+                {state.localVaultPath}
+              </div>
+              <div className="font-mono-num text-[11.5px] text-[#52665E]">
+                共索引 {state.localVaultFiles?.length ?? 0} 份学习文件
+                {state.localVaultSyncedAt
+                  ? ` · 最近同步 ${formatWebhookTime(state.localVaultSyncedAt)}`
+                  : ''}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isScanningVault}
+                onClick={() => void rescanLocalFolder()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12px] font-medium text-[#14241E] whitespace-nowrap transition disabled:opacity-50"
+              >
+                <ArrowsClockwise
+                  size={13}
+                  className={isScanningVault ? 'animate-spin' : ''}
+                />
+                <span>重新扫描</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSyncingVaultNotes}
+                onClick={() => void handleSyncVaultNotes()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-[#E7F4EE] hover:bg-[#D9EFE4] border border-[#B9DEC9] text-[12px] font-semibold text-[#15694B] whitespace-nowrap transition disabled:opacity-50"
+              >
+                <FileText size={13} weight="duotone" />
+                <span>{isSyncingVaultNotes ? '写入中...' : '同步笔记到目录'}</span>
+              </button>
+              {isElectron && (
+                <button
+                  type="button"
+                  onClick={() => void openLocalVaultInExplorer()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12px] font-medium text-[#14241E] whitespace-nowrap transition"
+                >
+                  <ArrowSquareOut size={13} />
+                  <span>打开目录</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={disconnectLocalFolder}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[9px] bg-[#FCECEC] hover:bg-[#F9DADA] border border-[#F3BEBE] text-[12px] font-medium text-[#B32626] whitespace-nowrap transition"
+              >
+                <span>解除挂载</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-[12px] border border-dashed border-[#DCE5DF] bg-[#F7F9F7] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[12.5px] text-[#52665E]">
+              {isElectron
+                ? '可随时选择本机考研资料目录，所有路径均受安全沙盒白名单保护。'
+                : '当前为浏览器模式，可在「课程与资料」页导入本地学习文件夹或单份讲义 PDF/MD。'}
+            </span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isElectron && (
+                <button
+                  type="button"
+                  disabled={isScanningVault}
+                  onClick={() => void selectAndMountLocalFolder()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[9px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12.5px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                >
+                  <FolderSimple size={14} weight="duotone" />
+                  <span>挂载本地资料目录</span>
+                </button>
+              )}
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('curriculum')}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12px] font-medium text-[#15694B] whitespace-nowrap transition"
+                >
+                  <span>前往课程资料库</span>
+                  <ArrowRight size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Section 4.5: Zero-Cost Cross-Device Cloud Sync (WebDAV Jianguoyun / GitHub Private Gist) */}
       <section
@@ -3600,13 +4327,205 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
           </div>
         </div>
       </section>
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 5: 档案与版本 (profile_version)
+         ===================================================================== */}
+      {activeTab === 'profile_version' && (
+        <div className="space-y-6" role="tabpanel" aria-label="档案与版本设置">
+      {/* Section 4.9: 7-Day Local Time Machine (Daily Auto-Rolling Snapshots) */}
+      <section
+        id="rolling-backups-settings"
+        className={`qh-card p-6 space-y-4 transition ${
+          pulsingSectionId === 'rolling-backups-settings'
+            ? 'border-[#1B7F5C] ring-2 ring-[#1B7F5C]/25'
+            : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <ClockCounterClockwise
+              size={20}
+              weight="duotone"
+              className="text-[#1B7F5C] shrink-0 mt-0.5"
+            />
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                7 天本地时间机器（每日自动滚动快照）
+              </h2>
+              <p className="text-[12.5px] text-[#52665E] mt-0.5 leading-relaxed">
+                每次持久化自动按日生成滚动备份并保留最近 7 天；若发生误操作或异常断电损坏，可一键时光倒流至任意历史快照
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="font-mono-num text-[11.5px] font-semibold px-2.5 py-1 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9] whitespace-nowrap">
+              已保留 {rollingBackups.length} / 7 天
+            </span>
+            <button
+              type="button"
+              disabled={isLoadingBackups}
+              onClick={() => void refreshRollingBackups()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[12px] font-medium text-[#14241E] whitespace-nowrap transition disabled:opacity-50 qh-focus-ring"
+            >
+              <ArrowsClockwise
+                size={13}
+                className={isLoadingBackups ? 'animate-spin' : ''}
+              />
+              <span>刷新快照</span>
+            </button>
+          </div>
+        </div>
+
+        {backupActionStatus && (
+          <div
+            role="status"
+            className={`rounded-[10px] border px-3.5 py-2.5 text-[12px] flex items-center gap-2 ${
+              backupActionStatus.ok
+                ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                : 'border-[#F3BEBE] bg-[#FCECEC] text-[#B32626]'
+            }`}
+          >
+            {backupActionStatus.ok ? (
+              <CheckCircle size={15} weight="fill" className="shrink-0" />
+            ) : (
+              <WarningCircle size={15} weight="fill" className="shrink-0" />
+            )}
+            <span>{backupActionStatus.message}</span>
+          </div>
+        )}
+
+        {isLoadingBackups ? (
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] px-4 py-6 text-center text-[12.5px] text-[#52665E]">
+            正在读取本地 7 天滚动快照目录...
+          </div>
+        ) : rollingBackups.length === 0 ? (
+          <div className="rounded-[12px] border border-dashed border-[#DCE5DF] bg-[#F7F9F7] px-4 py-6 text-center space-y-1.5">
+            <div className="text-[13.5px] font-semibold text-[#14241E]">
+              暂无可回溯的每日滚动快照
+            </div>
+            <p className="text-[12px] text-[#52665E]">
+              当你完成任意学习操作或修改设置触发本地保存后，系统将自动在此归档今日快照（最多保留最近 7 天）。
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {rollingBackups.map((snap) => {
+              const isConfirming = confirmRestoreFile === snap.fileName;
+              const isRestoring = restoringBackupFile === snap.fileName;
+              return (
+                <div
+                  key={snap.fileName}
+                  className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-3.5 space-y-2.5 transition hover:border-[#B9DEC9]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-num text-[13.5px] font-bold text-[#14241E]">
+                          {snap.dateKey}
+                        </span>
+                        <span
+                          className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                            snap.profileMode === 'demo'
+                              ? 'bg-[#FEF6E7] text-[#9A5507] border-[#F2D6A2]'
+                              : 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                          }`}
+                        >
+                          {snap.profileMode === 'demo' ? '演示档' : '正式档'}
+                        </span>
+                        <span className="font-mono-num text-[11px] text-[#7C8F87]">
+                          {formatByteSize(snap.sizeBytes)} · 保存于{' '}
+                          {formatWebhookTime(snap.savedAt)}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 font-mono-num text-[12px] text-[#52665E]">
+                        <span>
+                          连续打卡{' '}
+                          <strong className="text-[#14241E]">{snap.streakDays}</strong> 天
+                        </span>
+                        <span>
+                          错题记录{' '}
+                          <strong className="text-[#14241E]">{snap.mistakesCount}</strong> 道
+                        </span>
+                        <span>
+                          题库总量{' '}
+                          <strong className="text-[#14241E]">{snap.questionsCount}</strong> 题
+                        </span>
+                      </div>
+                    </div>
+
+                    {!isConfirming && (
+                      <button
+                        type="button"
+                        disabled={Boolean(restoringBackupFile)}
+                        onClick={() => {
+                          setBackupActionStatus(null);
+                          setConfirmRestoreFile(snap.fileName);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-white hover:bg-[#E7F4EE] border border-[#DCE5DF] hover:border-[#B9DEC9] text-[12px] font-semibold text-[#15694B] whitespace-nowrap transition active:scale-[0.98] disabled:opacity-50 qh-focus-ring shrink-0"
+                      >
+                        <ArrowCounterClockwise size={13} weight="bold" />
+                        <span>安全恢复</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Inline 2-Step Confirmation (No window.confirm) */}
+                  {isConfirming && (
+                    <div className="rounded-[9px] border border-[#F2D6A2] bg-[#FEF6E7] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                      <span className="text-[12px] font-medium text-[#8C5514]">
+                        确认回滚至{' '}
+                        <strong className="font-mono-num text-[#7A4406]">
+                          {snap.dateKey}
+                        </strong>{' '}
+                        快照？当前未备份改动将被覆盖（本机密钥与环境配置自动保护）。
+                      </span>
+                      <div className="inline-flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isRestoring}
+                          onClick={() =>
+                            void handleConfirmRestoreRollingBackup(snap.fileName)
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12px] font-semibold whitespace-nowrap transition disabled:opacity-60"
+                        >
+                          {isRestoring ? (
+                            <ArrowsClockwise size={12} className="animate-spin" />
+                          ) : (
+                            <Check size={12} weight="bold" />
+                          )}
+                          <span>{isRestoring ? '正在恢复...' : '确认回滚此快照'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRestoring}
+                          onClick={() => setConfirmRestoreFile(null)}
+                          className="px-3 py-1.5 rounded-[8px] bg-white border border-[#DCE5DF] text-[12px] font-medium text-[#52665E] whitespace-nowrap"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Section 5: Data Backup + Windows 11 .exe Quick Reference */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Data Backup & Formal/Demo Profile Controls */}
         <section
           id="profile-backup-settings"
-          className="qh-card p-6 flex flex-col justify-between space-y-4"
+          className={`qh-card p-6 flex flex-col justify-between space-y-4 transition ${
+            profileSectionPulse ? 'border-[#1B7F5C] ring-2 ring-[#1B7F5C]/25' : ''
+          }`}
         >
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4279,6 +5198,8 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
           </div>
         )}
       </section>
+        </div>
+      )}
     </div>
   );
 };
