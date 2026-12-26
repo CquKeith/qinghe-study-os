@@ -901,6 +901,51 @@ export interface BrowserNoteCapturePayload {
   capturedAt: string;
 }
 
+// ============================================================================
+// v3.2.0 NJU Biology AI Voice Re-Exam Interview Simulator Contracts
+// ============================================================================
+
+export type InterviewTrackId =
+  | 'en_intro'
+  | 'nature_abstract'
+  | 'agronomy_pressure';
+
+export interface InterviewTurn {
+  id: string;
+  role: 'professor' | 'candidate';
+  content: string;
+  createdAt: string;
+  attribution?: AiRuntimeAttribution;
+}
+
+export interface InterviewPolishTip {
+  original: string;
+  improved: string;
+  reason: string;
+}
+
+export interface InterviewScorecard {
+  fluencyScore: number;
+  depthScore: number;
+  logicScore: number;
+  overallScore: number;
+  grade: 'A+' | 'A' | 'B+' | 'B' | 'C';
+  strengths: string[];
+  weaknesses: string[];
+  polishTips: InterviewPolishTip[];
+  summary: string;
+  attribution: AiRuntimeAttribution;
+}
+
+export interface InterviewSessionRecord {
+  id: string;
+  trackId: InterviewTrackId;
+  trackTitle: string;
+  createdAt: string;
+  turns: InterviewTurn[];
+  scorecard: InterviewScorecard;
+}
+
 export interface ExperimentalDesignScenario {
   id: string;
   title: string;
@@ -1035,6 +1080,7 @@ export interface StudyAppState {
   localVaultFiles?: LocalVaultFile[];
   localVaultSyncedAt?: string;
   installedArsenalPacks?: string[];
+  interviewRecords?: InterviewSessionRecord[];
   lastAiAttribution?: AiRuntimeAttribution;
   lastSyncedAt: string;
 }

@@ -1,6 +1,6 @@
-# 青禾学律 · QingHe StudyOS `v2.6.0` 验证矩阵（本地构建验证 vs Windows 11 真机验收）
+# 青禾学律 · QingHe StudyOS `v3.2.0` 验证矩阵（本地构建验证 vs Windows 11 真机验收）
 
-> **诚实口径声明**：本文档严格区分 **「macOS 本机可复现与已验证的构建/逻辑/打包检查」** 与 **「必须在 Windows 11 实体机及远端 GitHub Actions 环境下完成、当前尚未实测的验证项」**。跨平台 `electron-builder` 在 macOS 上产出的 Windows `.exe` 仅能验证打包流程、PE32+ 文件头与 `app.asar` 内容完整性，**绝不等价于 Windows 11 真机运行通过**。
+> **诚实口径声明**：本文档严格区分 **「macOS 本机可复现与已验证的构建/逻辑/单测/E2E 检查」** 与 **「必须在 Windows 11 实体机及远端 GitHub Actions 环境下完成、当前尚未实测的验证项」**。macOS 本地构建验证与跨平台静态打包**绝不等价于 Windows 11 真机运行通过**。
 
 ---
 
@@ -23,16 +23,15 @@
 
 以下所有项目均已在当前 macOS Apple Silicon 开发机本地执行并由 `qa-e2e-verifier` 留存实测证据（**严格本地执行，绝不推送远端、绝不修改宿主机真实学习存档**）：
 
-| 编号 | 验证维度 | 复现命令 / 方法 | 验收通过标准 | 环境覆盖说明 | 本机实测结果（2026-12-26） |
+| 编号 | 验证维度 | 复现命令 / 方法 | 验收通过标准 | 环境覆盖说明 | 本机实测结果（`v3.2.0` · 2026-12-26） |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **A1** | TypeScript 与四端编译 | `npm run typecheck && npm run build && npm run build:electron && npm run build:web` | 0 TypeScript 错误、0 打包错误；`dist/`、`dist-electron/`、`dist-web/` 全部生成 | macOS 本机实测 | **PASS**（4 项目标全部 0 TypeScript / 构建错误） |
-| **A2** | P0 正式档/演示档隔离与 v3→v4 无损迁移 | `npm run test:p0`（`node scripts/test-p0-migration.mjs`） | 100% 通过：全新正式档零假记录 + 完整资料库、`webhookConfig.enabled === false`；演示档显式隔离；v3 老用户真实进度/自定义课/错题/API Key 升级 v4 零丢失且自动合入新官题；切换前备份与一键恢复通过 | macOS 本机实测 | **PASS**（4/4 自动化断言全通过；v3 真实用户数据 100% 保留 + 64 题补强自动合入 + 切换前备份与 Web v3 兼容通过） |
-| **A3** | P2 全量题库结构、KaTeX 与覆盖度校审 | `npm run audit:bank`（`node scripts/audit-question-bank.mjs`） | 0 报错：220 题（数二 80 / 英一 58 / 南大生物 46 / 政治 36）无重复 ID/题干、38 节点全覆盖且均 ≥ 4 题、单选/多选答案合法、主观题具备 `gradingRubric`、2,965 处 KaTeX 与 119 处纯 `.latex` 字段编译 0 错、零裸露 `**` 标记 | macOS 本机实测 | **PASS**（0 错误：220 题、38/38 节点均 ≥ 4 题、119 处纯 `.latex` 字段、2,965 处 KaTeX `throwOnError: true` 全通过、0 重复、0 裸露 `**`） |
-| **A4** | 隐私、内网源与安全默认项审计 | 全仓 `git grep` 扫描内网镜像域名、个人标识与本机绝对路径；核查 `package-lock.json` 与默认配置 | 0 匹配；`package-lock.json` 100% 仅使用公网 npm 源、无任何内网源；`webhookConfig.enabled` 默认严格 `false` | macOS 本机实测 | **PASS**（全仓 0 隐私/内网源泄露；`webhookConfig.enabled` 严格默认 `false`） |
-| **A5** | P1 CI Tag 环境模拟打包（双平台） | `CI=true GITHUB_ACTIONS=true GITHUB_REF=refs/tags/v2.6.0 GH_TOKEN="" CSC_IDENTITY_AUTO_DISCOVERY=false npm run dist:mac` 与 `npm run dist:win`（可配国内 Electron 镜像） | 双命令均以 `exit 0` 正常结束，全程不请求 `GH_TOKEN`、不触发外发发布 | macOS 本机模拟 CI 实测（含 Win 交叉打包） | **PASS**（`dist:mac` 与 `dist:win` 在 `CI=true GITHUB_ACTIONS=true GITHUB_REF=refs/tags/v2.6.0 GH_TOKEN=""` 下双双 `exit 0`，未索要 `GH_TOKEN`） |
-| **A6** | 安装包结构、架构与 SHA-256 完整性 | `hdiutil verify`、`file`、`asar` / `package.json` 版本检视、`shasum -a 256` | macOS `.dmg` VALID / `.zip` / `Mach-O arm64` `.app`（`2.6.0`）；Win `portable.exe` / `nsis.exe` / `.zip` / `PE32+ x86-64`（`app.asar` 内嵌 `2.6.0`）；Web 静态 `.zip`；全部输出 SHA-256 | macOS 本机实测（Win 为静态文件结构验证） | **PASS**（`.dmg` `hdiutil verify` VALID；`Mach-O arm64` `.app` 与 `PE32+ x86-64` `.exe` 内嵌 `app.asar` 版本均为 `2.6.0`；6 项成品 SHA-256 详见下文） |
-| **A7** | 打包版 macOS `.app` 独立隔离冷启动与重启持久化 | `release/mac-arm64/青禾学律 QingHe StudyOS.app/Contents/MacOS/青禾学律 QingHe StudyOS --user-data-dir=/tmp/qh-v26-persist-test` | 首次启动写入干净正式档（`profileMode: "formal"`、0 打卡、0 错题、`webhookConfig.enabled: false`、全量官题）；写入真实学习记录后二次启动完整保留且正常退出（`code 0`，0 崩溃）；测后删除临时目录 | macOS 实机实测（隔离临时目录） | **PASS**（Launch 1 & Launch 2 均 `code 0` 零崩溃；首启生成零记录正式档 `version=4` / `220` 题，写入真实进度重启后 100% 保留；临时目录 `/tmp/qh-v26-persist-test` 已彻底清除） |
-| **A8** | Playwright 真实学习全链路 E2E & 双主题截图 | `1440×900` Light（Botanical Precision）+ Dark（Deep Forest） | 0 console error / 0 page error：零记录向导与多模态须知、零记录仪表盘与学情无 `NaN`/无假数据、背词+随堂考刷新持久化、多模态 OCR 诚实提示、JSON/Markdown/CSV 批量补题预览与导入开练、演示档横幅与切换前正式存档 100% 恢复 | macOS 本机浏览器实测 | **PASS**（0 console error / 0 warning / 0 page error；`v2.6.0` Light + Deep Forest Dark 全链路 6 阶段与 8 张截图全部验收通过） |
+| **A1** | TypeScript 与三端多页编译 | `npm run typecheck && npm run build && npm run build:electron && npm run build:web` | 0 TypeScript 错误（含 `src/__tests__/*`、`src/landing/*`、`src/services/ai/*`、`src/store/slices/*`、`electron/`）；`dist/`、`dist-electron/`、`dist-web/index.html`、`dist-web/landing.html` 及 6 个懒加载 chunk（`vendor-three` + 5 个 `arsenal-*`）全部生成且零首屏预加载 | macOS 本机实测 | **PASS**（renderer + Electron 0 TS 错误；`dist/`、`dist-electron/`、`dist-web/` 双页 + 6 懒加载分片全部零报错产出） |
+| **A2** | Vitest 5 核心单元测试套组（`v3.2.0` 新增） | `npm run test:unit`（`vitest run`，4 套 `src/__tests__/*.test.ts`） | 100% 通过、零外网依赖：覆盖 FSRS/四科 500 分雷达/阶段排程、P0 隔离/v3→v4 无损迁移/扩展字段与复试记录持久化、JSON/MD/CSV 题库导入 + Anki 词表 + Mistake DNA + 离线 BM25 RAG、Gemini 12 梯队 48 模型探通/429·503/LAN QR/`127.0.0.1` 回环桥接与南大复试模拟引擎 | macOS 本机实测 | **PASS**（4 文件 / 28 用例 / 352 处真实断言全通过，耗时 < 1 秒，0 外网请求） |
+| **A3** | P0 + v2.7–v3.1 全历史回归验证套组 | `npm run test:p0 && npm run test:v27 && npm run test:v28 && npm run test:v29 && npm run test:v30 && npm run test:v31` | 全套 6 组集成脚本 100% 通过：正式/演示隔离与 v3→v4 迁移、Win32 常驻守护脚本与 7 天备份、LAN Snap 真实端口与 P0 Gemini 探通、四科 500 分模考与南大生物代谢/温室/A4 口袋小册、5 套 `.glb` + VP9/H.264 `ffprobe`、实测 `127.0.0.1` `BrowserBridgeManager` + MV3 扩展包 `QingHe-StudyOS-browser-extension-v3.2.0.zip` 与版本 4 处对齐 | macOS 本机实测 | **PASS**（`test:p0` 4/4、`test:v27` 4/4、`test:v28` 4/4、`test:v29` 4/4、`test:v30` 4/4、`test:v31` 4/4 全部通过） |
+| **A4** | 全量题库 + 5 大官方军火库结构与 KaTeX 校审 | `npm run audit:bank`（`node scripts/audit-question-bank.mjs`） | 0 报错：325 题（220 基础补强 + 105 军火库，38 节点全覆盖）、1,200 唯一英一词汇（30 Lists）、20 篇外刊 100% 原文精确高亮、125 道数二（含 45 道 `multiSolution`）、500 唯一南大生物闪卡（100 纯 `.latex`）、20 套实验设计全案、7,263 处 KaTeX 严格编译 0 错 | macOS 本机实测 | **PASS**（0 错误：325 题、1,200 词、500 生物卡、20 套实验设计、38 节点、7,263 处 KaTeX `throwOnError: true` 全通过） |
+| **A5** | 隐私、内网源、零循环依赖与安全默认项审计 | 全仓扫描内网镜像域名与 `package-lock.json`；检查五大重构目录依赖图与 `webhookConfig.enabled` 默认值 | `package-lock.json` 与源码 0 私有内网源；`services/ai/*`、`store/slices/*`、`settings/tabs/*`、`exam/panels/*`、`curriculum/panels/*` 0 循环依赖；`webhookConfig.enabled` 严格默认 `false` | macOS 本机实测 | **PASS**（0 内网源、0 循环依赖、0 Emoji、`webhookConfig.enabled === false`） |
+| **A6** | `v3.2.0` Playwright 全链路 E2E & 双主题截图验收 | `1440×900` Light（Botanical Precision）+ Dark（Deep Forest）实测 `dist-web/index.html` 与 `dist-web/landing.html` | 0 console error / 0 warning / 0 page error / 0 失败请求：冷启动零懒加载泄漏、南大复试模拟舱 Light 实时对话 + Dark 3 维评分单与逐句润色归档、`landing.html` Light Hero（30s VP9 视频 `960×540` 解码就绪）+ Dark 三端下载与 Bento 矩阵、重构后 5 标签设置页与答题交卷后 `multiSolution`（考场巧解/稳妥通法/命题陷阱） | macOS 本机浏览器实测 | **PASS**（0 console error / 0 warning / 0 page error / 0 failed requests；5 张 `v3.2.0` 双主题实机截图全部视觉复核通过） |
+| **A7** | 历史基线：CI Tag 模拟打包与 macOS `.app` 冷启动持久化（`v2.6.0`） | `CI=true GITHUB_ACTIONS=true GH_TOKEN="" npm run dist:mac / dist:win`；隔离 `--user-data-dir` 双次冷启动 | 双平台模拟 CI `exit 0` 不索要 `GH_TOKEN`；`.dmg` `hdiutil verify` VALID；隔离重启持久化 100% 保留 | macOS 本机实测（`v2.6.0` 基线；`v3.2.0` 桌面安装包由云端 `release-all.yml` 产出） | **PASS（基线已验）**（`v3.2.0` 仅在本地验证 `build:electron` + `browser-extension-v3.2.0.zip`，完整 `.exe`/`.dmg` 安装包待推送 Tag 由 GitHub Actions 构建） |
 
 ### 本地打包产物 SHA-256 实测清单（`v2.6.0` 本机 CI 模拟构建）
 
@@ -52,14 +51,14 @@
 ## B. Windows 11 真机验证清单（当前状态：`未实测`）
 
 > **阻塞条件（诚实说明）**：
-> 1. **无 Windows 11 实机环境**：当前开发与构建机为 macOS Apple Silicon，无法在本地执行原生 Win32 API（`GetForegroundWindow` 轮询、窗口最小化、焦点看门狗）、NSIS 安装向导、SmartScreen 提示流或 `%APPDATA%` 真实落盘测试。
-> 2. **远端 GitHub Actions 云端流水线**：推送 `main` 与 `v2.6.0` 标签后将自动触发 `build-windows.yml`、`deploy-web.yml` 与 `release-all.yml`（详见下方 B5）。
+> 1. **无 Windows 11 实机环境**：当前开发与构建机为 macOS Apple Silicon，无法在本地执行原生 Win32 API（`GetForegroundWindow` 常驻守护进程轮询、窗口最小化、多屏深林锁屏遮罩与焦点看门狗）、NSIS 安装向导、SmartScreen 提示流、`127.0.0.1` Chrome/Edge 伴侣扩展实机联调、系统麦克风语音识别或 `%APPDATA%` 真实落盘测试。
+> 2. **远端 GitHub Actions 云端流水线**：推送 `main` 与 `v3.2.0` 标签后将自动触发 `ci-quality.yml`、`build-windows.yml`、`deploy-web.yml`（含 `index.html` + `landing.html`）与 `release-all.yml`（详见下方 B5）。
 
-在将 `v2.6.0` 交付给 Windows 11 主力机长期备考前，请在 **Windows 11 x64 实体机** 上逐项完成以下验收：
+在将 `v3.2.0` 交付给 Windows 11 主力机长期备考前，请在 **Windows 11 x64 实体机** 上逐项完成以下验收：
 
 ### B1. 安装包运行与 Windows SmartScreen 放行
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
-- [ ] 分别测试绿色单文件版 `QingHe-StudyOS-2.6.0-win-x64-portable.exe`（放入含中文路径如 `D:\28考研\`）与标准安装器 `QingHe-StudyOS-2.6.0-win-x64-nsis.exe`。
+- [ ] 分别测试绿色单文件版 `QingHe-StudyOS-3.2.0-win-x64-portable.exe`（放入含中文路径如 `D:\28考研\`）与标准安装器 `QingHe-StudyOS-3.2.0-win-x64-nsis.exe`。
 - [ ] 确认首次运行弹出 Windows Defender SmartScreen 蓝框时，点击 **「更多信息 → 仍要运行」** 可顺利进入主窗口，后续启动不再拦截。
 - [ ] 确认 NSIS 安装器支持自定义目录，并正确创建桌面与开始菜单快捷方式 **「青禾学律 28考研」**；系统托盘图标与右键菜单（显示主窗口、悬浮 HUD、紧急逃生解锁、退出）响应正常。
 
@@ -84,7 +83,9 @@
 - [ ] 重新双击打开应用，确认所有进度 100% 持久化恢复；若在已使用 `v2.5.0` 的 Win11 电脑上直接覆盖安装 `v2.6.0`，确认原有学习数据、笔记、错题与 AI Key **无损保留**，且新版官方补强题库已自动追加合并。
 
 ### B5. 远端 GitHub Actions 云端流水线跑绿验证
-- [ ] **状态：`随 v2.6.0 推送触发，待云端流水线跑绿核验`**
+- [ ] **状态：`随 v3.2.0 推送触发，待云端流水线跑绿核验`**
 - [ ] 人工核验本地变更无误并执行推送后，在 GitHub Actions 检查：
-  1. `.github/workflows/build-windows.yml`（`windows-latest`）：打包成功无 `GH_TOKEN` 报错，正确上传 `qinghe-study-os-win11-x64` 构件。
-  2. `.github/workflows/release-all.yml`（推送 `v2.6.0` Tag 或 `workflow_dispatch`）：`Build Windows 11 (x64)` 与 `Build macOS Apple Silicon (arm64)` 均无 `GH_TOKEN` 报错通过，`Publish GitHub Release` 成功生成 `SHA256SUMS.txt` 并挂载全部 `.exe` / `.dmg` / `.zip` 成品。
+  1. `.github/workflows/ci-quality.yml`（`ubuntu-latest`, Node 24）：`typecheck`、`test:unit`、`test:p0`、`audit:bank`、`build:web` 全部跑绿。
+  2. `.github/workflows/deploy-web.yml`（GitHub Pages）：确认 `https://cqukeith.github.io/qinghe-study-os/` 与 `https://cqukeith.github.io/qinghe-study-os/landing.html`（含 30s VP9 宣传片）均正常访问。
+  3. `.github/workflows/build-windows.yml`（`windows-latest`）：打包成功无 `GH_TOKEN` 报错，正确上传 `qinghe-study-os-win11-x64` 构件。
+  4. `.github/workflows/release-all.yml`（推送 `v3.2.0` Tag 或 `workflow_dispatch`）：`Build Windows 11 (x64)` 与 `Build macOS Apple Silicon (arm64)` 均无 `GH_TOKEN` 报错通过，`Publish GitHub Release` 成功打包 `QingHe-StudyOS-browser-extension-v3.2.0.zip`、生成 `SHA256SUMS.txt` 并挂载全部 `.exe` / `.dmg` / `.zip` 成品。

@@ -17,9 +17,11 @@ import {
   FirstAidKit,
   Flask,
   FolderSimple,
+  GlobeHemisphereWest,
   Keyboard,
   LockKey,
   MagnifyingGlass,
+  MicrophoneStage,
   MonitorPlay,
   Package,
   Plant,
@@ -90,6 +92,10 @@ interface PlaybookCardItem {
   shortcuts?: ShortcutChip[];
   route: AppRoute;
   settingsAnchor?: string;
+  actionEvent?: string;
+  externalHref?: string;
+  desktopFallbackHref?: string;
+  ctaLabel?: string;
 }
 
 const MANUAL_CHECKS_STORAGE_KEY = 'qh_quickstart_manual_checks_v1';
@@ -138,7 +144,8 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
   onClose,
   onNavigateToRoute,
 }) => {
-  const { state, todayWorkload, platform, exportPreExamBooklet } = useStudyStore();
+  const { state, isElectron, todayWorkload, platform, exportPreExamBooklet } =
+    useStudyStore();
   const [activeCategory, setActiveCategory] = useState<GuideCategory>('all');
   const [manualChecks, setManualChecks] = useState<Record<string, boolean>>(() =>
     loadManualChecks()
@@ -361,6 +368,20 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         settingsAnchor: '#render-3d-settings',
       },
       {
+        id: 'v32-landing-showcase',
+        category: 'daily',
+        categoryLabel: '每日必用',
+        title: '独立开源产品展示页 (landing.html)',
+        description:
+          'v3.2.0 新增面向分享与 GitHub Pages 展示的独立植物精密风介绍页，内嵌 30 秒实机演示视频、8 大核心能力矩阵及 Windows 11 / macOS / 网页版 / 伴侣插件四端获取入口，不影响原工作台书签直达。',
+        icon: GlobeHemisphereWest,
+        shortcuts: [{ label: 'landing.html 独立入口 · 亮/暗深林双主题 · 三端直达' }],
+        route: 'dashboard',
+        externalHref: './landing.html',
+        desktopFallbackHref: 'https://cqukeith.github.io/qinghe-study-os/landing.html',
+        ctaLabel: '打开展示页',
+      },
+      {
         id: 'discipline-bilibili-whitelist',
         category: 'discipline',
         categoryLabel: '防摸鱼与救命',
@@ -520,6 +541,19 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         route: 'exam',
       },
       {
+        id: 'v32-interview-simulator',
+        category: 'exam_mistake',
+        categoryLabel: '刷题与错题',
+        title: '南大生物 AI 语音复试模拟考官舱',
+        description:
+          'v3.2.0 新增「3 分钟英文自我介绍与科研追问」「Nature / Cell 摘要现场朗读与机理深挖」「西南大学农学跨考南大压力面」3 套真实南大复试剧本。支持麦克风语音识别与键盘双模作答、考官自动朗读提问、三轴量化评分单与逐句润色归档。',
+        icon: MicrophoneStage,
+        shortcuts: [{ label: '3 套南大复试剧本 · 语音/键盘双模 · 三轴评分与逐句润色' }],
+        route: 'exam',
+        actionEvent: 'qh:open-interview-sim',
+        ctaLabel: '进入复试舱',
+      },
+      {
         id: 'backup-profile-timemachine',
         category: 'backup_sync',
         categoryLabel: '备份与云同步',
@@ -572,6 +606,24 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
   const handleJump = (route: AppRoute, settingsAnchor?: string) => {
     onClose();
     onNavigateToRoute(route, settingsAnchor);
+  };
+
+  const handleCardAction = (card: PlaybookCardItem) => {
+    if (card.actionEvent) {
+      onClose();
+      window.dispatchEvent(new CustomEvent(card.actionEvent));
+      return;
+    }
+    if (card.externalHref) {
+      const targetUrl =
+        isElectron && card.desktopFallbackHref
+          ? card.desktopFallbackHref
+          : card.externalHref;
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      onClose();
+      return;
+    }
+    handleJump(card.route, card.settingsAnchor);
   };
 
   return (
@@ -905,10 +957,11 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => handleJump(card.route, card.settingsAnchor)}
+                        onClick={() => handleCardAction(card)}
+                        data-testid={`quickstart-card-cta-${card.id}`}
                         className="ml-auto shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[var(--qh-accent-tint)] hover:bg-[#1B7F5C] border border-[var(--qh-accent-border)] hover:border-[#1B7F5C] text-[12px] font-semibold text-[var(--qh-accent-ink)] hover:text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
                       >
-                        <span>立即前往</span>
+                        <span>{card.ctaLabel || '立即前往'}</span>
                         <ArrowRight size={13} weight="bold" />
                       </button>
                     </div>

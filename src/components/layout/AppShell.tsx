@@ -9,6 +9,7 @@ import {
 } from '@phosphor-icons/react';
 import { useStudyStore } from '../../store/useStudyStore';
 import type { ActiveRoute } from '../../types';
+import { InterviewSimulatorModal } from '../exam/InterviewSimulatorModal';
 import { QuickstartGuideModal } from '../guide/QuickstartGuideModal';
 import { Sidebar } from './Sidebar';
 
@@ -42,16 +43,24 @@ export const AppShell: React.FC<AppShellProps> = ({
   } = useStudyStore();
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [quickstartOpen, setQuickstartOpen] = useState(false);
+  const [interviewSimOpen, setInterviewSimOpen] = useState(false);
 
-  // Listen for custom open event from Sidebar / CommandPalette / external triggers
+  // Listen for custom open events from Sidebar / QuickstartGuide / CommandPalette / external triggers
   useEffect(() => {
     const onOpenQuickstart = () => {
       if (examLock.active) return;
       setQuickstartOpen(true);
     };
+    const onOpenInterviewSim = () => {
+      if (examLock.active) return;
+      setQuickstartOpen(false);
+      setInterviewSimOpen(true);
+    };
     window.addEventListener('qh:open-quickstart-guide', onOpenQuickstart);
+    window.addEventListener('qh:open-interview-sim', onOpenInterviewSim);
     return () => {
       window.removeEventListener('qh:open-quickstart-guide', onOpenQuickstart);
+      window.removeEventListener('qh:open-interview-sim', onOpenInterviewSim);
     };
   }, [examLock.active]);
 
@@ -81,7 +90,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         !state.onboardingCompleted ||
         commandPaletteOpen ||
         focusStudioOpen ||
-        downloadModalOpen
+        downloadModalOpen ||
+        interviewSimOpen
       ) {
         return;
       }
@@ -108,6 +118,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     commandPaletteOpen,
     focusStudioOpen,
     downloadModalOpen,
+    interviewSimOpen,
     quickstartOpen,
   ]);
 
@@ -265,6 +276,12 @@ export const AppShell: React.FC<AppShellProps> = ({
         open={quickstartOpen && !examLock.active}
         onClose={() => setQuickstartOpen(false)}
         onNavigateToRoute={handleQuickstartNavigate}
+      />
+
+      {/* NJU Biology AI Voice Re-Exam Interview Simulator Cabin (Triggered by Sidebar / QuickstartGuide) */}
+      <InterviewSimulatorModal
+        open={interviewSimOpen && !examLock.active}
+        onClose={() => setInterviewSimOpen(false)}
       />
     </div>
   );

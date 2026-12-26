@@ -1,4 +1,4 @@
-import path from 'node:path';
+import path, { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -15,7 +15,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    entries: ['index.html'],
+    entries: ['index.html', 'landing.html'],
   },
   server: {
     port: 5173,
@@ -26,6 +26,10 @@ export default defineConfig({
     emptyOutDir: true,
     chunkSizeWarningLimit: 750,
     rollupOptions: {
+      input: {
+        index: resolve(__dirname, 'index.html'),
+        landing: resolve(__dirname, 'landing.html'),
+      },
       output: {
         manualChunks(id) {
           const normalized = id.replace(/\\/g, '/');

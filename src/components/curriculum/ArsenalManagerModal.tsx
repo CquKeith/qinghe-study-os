@@ -119,6 +119,17 @@ function getListTierMeta(listNum: number): {
   return { label: '冲刺拔高', dotClass: 'bg-[#B4690E]' };
 }
 
+function renderPackHeading(title: string): React.ReactNode {
+  const match = title.match(/^(.*?)(（→\s*[^）]+）)$/);
+  if (!match) return title;
+  return (
+    <>
+      {match[1]}
+      <span className="whitespace-nowrap">{match[2]}</span>
+    </>
+  );
+}
+
 export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
   open,
   onClose,
@@ -485,7 +496,7 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
                             {pack.subjectLabel}
                           </div>
                           <h3 className="text-[14px] font-semibold leading-snug text-[#14241E]">
-                            {pack.title}
+                            {renderPackHeading(pack.title)}
                           </h3>
                         </div>
                       </div>

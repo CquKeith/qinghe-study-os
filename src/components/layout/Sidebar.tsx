@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowSquareOut,
   Bell,
   BookOpenText,
   Books,
@@ -10,8 +11,10 @@ import {
   Exam,
   Fire,
   GitBranch,
+  GlobeHemisphereWest,
   LockKey,
   MagnifyingGlass,
+  MicrophoneStage,
   MoonStars,
   PictureInPicture,
   ShieldWarning,
@@ -184,6 +187,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const {
     state,
+    isElectron,
     profileMode,
     platform,
     todayKey,
@@ -287,6 +291,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return;
     }
     window.dispatchEvent(new CustomEvent('qh:open-quickstart-guide'));
+  };
+
+  const handleOpenInterviewSim = () => {
+    window.dispatchEvent(new CustomEvent('qh:open-interview-sim'));
   };
 
   const handleJumpToUpdateSettings = () => {
@@ -661,26 +669,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>{floatingHudOpen ? '收起悬浮督学条' : '呼出悬浮督学条'}</span>
         </button>
 
-        {/* Always-Accessible 3-Minute Quickstart Guide Trigger */}
-        <button
-          type="button"
-          onClick={handleOpenQuickstartGuide}
-          title="打开 3 分钟上手手册与 6 步通关打卡（快捷键 ?）"
-          data-testid="sidebar-quickstart-guide-btn"
-          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[11.5px] font-medium text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] transition active:scale-[0.98] qh-focus-ring"
-        >
-          <span className="flex items-center gap-1.5 min-w-0">
-            <BookOpenText
+        {/* Utility Row: NJU Interview Simulator Cabin + 3-Minute Quickstart Guide */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={handleOpenInterviewSim}
+            title="打开南大生物学 AI 语音复试模拟考官舱"
+            data-testid="sidebar-interview-sim-btn"
+            className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-[9px] bg-[var(--qh-accent-tint)] hover:bg-[#1B7F5C] border border-[var(--qh-accent-border)] hover:border-[#1B7F5C] text-[11.5px] font-semibold text-[var(--qh-accent-ink)] hover:text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring group"
+          >
+            <MicrophoneStage
               size={14}
               weight="duotone"
-              className="text-[var(--qh-accent)] shrink-0"
+              className="text-[var(--qh-accent)] group-hover:text-white shrink-0 transition"
             />
-            <span className="truncate">上手手册</span>
-          </span>
-          <kbd className="font-mono-num text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[6px] bg-[var(--qh-canvas)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)] leading-none shrink-0">
-            ?
-          </kbd>
-        </button>
+            <span>南大复试舱</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenQuickstartGuide}
+            title="打开 3 分钟上手手册与 6 步通关打卡（快捷键 ?）"
+            data-testid="sidebar-quickstart-guide-btn"
+            className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-[9px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[11.5px] font-medium text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+          >
+            <span className="flex items-center gap-1 min-w-0">
+              <BookOpenText
+                size={14}
+                weight="duotone"
+                className="text-[var(--qh-accent)] shrink-0"
+              />
+              <span>上手手册</span>
+            </span>
+            <kbd className="font-mono-num text-[10px] font-semibold px-1 py-0.5 rounded-[5px] bg-[var(--qh-canvas)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)] leading-none shrink-0">
+              ?
+            </kbd>
+          </button>
+        </div>
+
+        {/* Subtle Standalone Product Showcase Link (Web Edition Only) */}
+        {!isElectron && (
+          <a
+            href="./landing.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="sidebar-landing-link"
+            title="在新标签页打开青禾学律独立开源产品展示页 (landing.html)"
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-[8px] border border-transparent hover:border-[var(--qh-border)] hover:bg-[var(--qh-surface)] text-[11px] font-medium text-[var(--qh-ink-muted)] hover:text-[var(--qh-accent-ink)] transition qh-focus-ring"
+          >
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <GlobeHemisphereWest
+                size={13}
+                weight="duotone"
+                className="text-[var(--qh-accent)] shrink-0"
+              />
+              <span className="truncate">产品展示页</span>
+            </span>
+            <ArrowSquareOut size={12} weight="regular" className="shrink-0 opacity-75" />
+          </a>
+        )}
 
         {/* Version Label & Silent GitHub Release Update Pill */}
         <button

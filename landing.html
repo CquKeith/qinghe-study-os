@@ -1,0 +1,1121 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#1B7F5C" />
+    <meta
+      name="description"
+      content="青禾学律 · QingHe StudyOS v3.2.0 — 为 28 考研与南京大学生物学打造的 100% 本地化强自律学习工作台，覆盖三端融合、3D 数学与分子解剖台、纯离线本地讲义 RAG、四科 500 分全真模考与 AI 语音复试模拟考官舱。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="青禾学律 · QingHe StudyOS v3.2.0 — 开源产品展示" />
+    <meta
+      property="og:description"
+      content="325 精编题 + 1,200 高频词 + 500 生物卡，Win11 / macOS / Web + Chrome/Edge 网课伴侣插件，100% 纯本地隐私优先。"
+    />
+    <meta property="og:locale" content="zh_CN" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231B7F5C'/%3E%3Cpath d='M9 22c0-7.5 5.2-12.5 14-13-0.5 8.8-5.5 14-13 14h-1v-1z' fill='%23FFFFFF' fill-opacity='0.95'/%3E%3Cpath d='M9.5 22.5L19.5 12.5' stroke='%231B7F5C' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <title>青禾学律 · QingHe StudyOS v3.2.0 — 28 考研本地化强自律学习工作台</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('qh_landing_theme_v1');
+          var theme = saved === 'dark' || saved === 'light' ? saved : null;
+          if (!theme) {
+            var raw =
+              localStorage.getItem('qinghe_study_os_state_v4_kaoyan28') ||
+              localStorage.getItem('qinghe_study_os_state_v3_kaoyan28');
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              if (parsed && parsed.theme === 'dark') {
+                theme = 'dark';
+              }
+            }
+          }
+          var resolved = theme === 'dark' ? 'dark' : 'light';
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.style.colorScheme = resolved;
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳至主要内容</a>
+
+    <!-- Top Sticky Navigation -->
+    <header class="qh-nav" id="top-nav">
+      <div class="qh-container qh-nav-inner">
+        <a class="qh-brand" href="#top" aria-label="青禾学律 · QingHe StudyOS 首页">
+          <span class="qh-brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+              <path
+                d="M5.5 17.5C5.5 10.6 10.2 6.2 18.5 5.5C18 13.8 13.4 18.5 6.5 18.5H5.5V17.5Z"
+                fill="currentColor"
+                fill-opacity="0.96"
+              />
+              <path
+                d="M6.2 17.8L15.2 8.8"
+                stroke="var(--qh-brand-vein)"
+                stroke-width="1.9"
+                stroke-linecap="round"
+              />
+            </svg>
+          </span>
+          <span class="qh-brand-copy">
+            <span class="qh-brand-title">青禾学律</span>
+            <span class="qh-brand-sep" aria-hidden="true">/</span>
+            <span class="qh-brand-sub">QingHe StudyOS</span>
+          </span>
+          <span class="qh-version-pill mono-num">v3.2.0</span>
+        </a>
+
+        <nav class="qh-nav-links" aria-label="主导航">
+          <a class="qh-nav-link" href="#features" data-nav-target="features">核心亮点</a>
+          <a class="qh-nav-link" href="#lab-showcase" data-nav-target="lab-showcase">3D 与生物实验室</a>
+          <a class="qh-nav-link" href="#download" data-nav-target="download">三端下载</a>
+          <a class="qh-nav-link" href="#ai-collab" data-nav-target="ai-collab">AI 协作</a>
+        </nav>
+
+        <div class="qh-nav-actions">
+          <button
+            type="button"
+            class="qh-theme-btn"
+            id="theme-toggle"
+            data-theme-toggle
+            aria-label="切换浅色学术或深林夜间主题"
+            aria-pressed="false"
+          >
+            <span class="qh-theme-icon qh-icon-moon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+                <path
+                  d="M16.2 12.1A6.8 6.8 0 0 1 7.9 3.8a6.9 6.9 0 1 0 8.3 8.3Z"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <span class="qh-theme-icon qh-icon-sun" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+                <circle cx="10" cy="10" r="3.4" stroke="currentColor" stroke-width="1.6" />
+                <path
+                  d="M10 2.5V4.3M10 15.7V17.5M2.5 10H4.3M15.7 10H17.5M4.7 4.7L6 6M14 14L15.3 15.3M15.3 4.7L14 6M6 14L4.7 15.3"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </span>
+            <span class="qh-theme-label" data-theme-label>深林夜间</span>
+          </button>
+
+          <a class="qh-btn-primary qh-nav-cta" href="./index.html">
+            <span>立即进入工作台</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path
+                d="M3.2 8H12.8M8.8 4L12.8 8L8.8 12"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </a>
+
+          <button
+            type="button"
+            class="qh-mobile-menu-btn"
+            id="mobile-menu-toggle"
+            aria-label="展开导航菜单"
+            aria-expanded="false"
+            aria-controls="mobile-nav-drawer"
+          >
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+              <path
+                d="M3.5 5.5H16.5M3.5 10H16.5M3.5 14.5H16.5"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="qh-mobile-drawer" id="mobile-nav-drawer" hidden>
+        <div class="qh-container qh-mobile-drawer-inner">
+          <a class="qh-mobile-link" href="#features">核心亮点</a>
+          <a class="qh-mobile-link" href="#lab-showcase">3D 与生物实验室</a>
+          <a class="qh-mobile-link" href="#download">三端下载</a>
+          <a class="qh-mobile-link" href="#ai-collab">AI 协作</a>
+          <a class="qh-btn-primary qh-mobile-cta" href="./index.html">立即进入工作台 →</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main-content">
+      <!-- Editorial Split Hero -->
+      <section class="qh-hero" id="top">
+        <div class="qh-hero-grid-bg" aria-hidden="true"></div>
+        <div class="qh-container qh-hero-layout">
+          <!-- Left Editorial Column -->
+          <div class="qh-hero-editorial">
+            <div class="qh-eyebrow-pill">
+              <span class="qh-live-dot" aria-hidden="true"></span>
+              <span class="mono-num">OPEN SOURCE · RELEASE v3.2.0</span>
+              <span class="qh-eyebrow-divider" aria-hidden="true"></span>
+              <span>2028 考研开源工作台</span>
+            </div>
+
+            <h1 class="qh-hero-title">
+              为 <span class="mono-num">28</span> 考研与南大生物学打造的<br class="qh-hero-br" /><span class="qh-title-accent"
+                >本地化强自律学习工作台</span
+              >
+            </h1>
+
+            <p class="qh-hero-lead">
+              集系统级防摸鱼守护、FSRS 记忆调度、Three.js 3D 数理与 Blender
+              分子解剖台、纯离线本地讲义 RAG、四科 500 分全真模考与南大生物 AI
+              语音复试模拟考官舱于一体。零账号、零订阅，所有学习轨迹 100% 留在本机。
+            </p>
+
+            <!-- Quantitative Proof Pills -->
+            <div class="qh-proof-pills" role="list" aria-label="核心量化规格">
+              <div class="qh-proof-pill" role="listitem">
+                <span class="qh-proof-icon" aria-hidden="true">
+                  <svg viewBox="0 0 18 18" width="15" height="15" fill="none">
+                    <path
+                      d="M3.2 4.5C3.2 3.8 3.8 3.2 4.5 3.2H13.5C14.2 3.2 14.8 3.8 14.8 4.5V13.5C14.8 14.2 14.2 14.8 13.5 14.8H4.5C3.8 14.8 3.2 14.2 3.2 13.5V4.5Z"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                    />
+                    <path
+                      d="M6 6.8H12M6 9.5H12M6 12.2H9.5"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </span>
+                <span class="qh-proof-text mono-num">325 精编题 + 1,200 词 + 500 生物卡</span>
+              </div>
+
+              <div class="qh-proof-pill" role="listitem">
+                <span class="qh-proof-icon" aria-hidden="true">
+                  <svg viewBox="0 0 18 18" width="15" height="15" fill="none">
+                    <path
+                      d="M9 2.4L14.5 4.6V8.8C14.5 12.3 12.1 14.9 9 16C5.9 14.9 3.5 12.3 3.5 8.8V4.6L9 2.4Z"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M6.6 9.1L8.2 10.7L11.6 7.3"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </span>
+                <span class="qh-proof-text mono-num">100% 纯本地隐私</span>
+              </div>
+
+              <div class="qh-proof-pill" role="listitem">
+                <span class="qh-proof-icon" aria-hidden="true">
+                  <svg viewBox="0 0 18 18" width="15" height="15" fill="none">
+                    <rect x="2.5" y="3.5" width="13" height="9" rx="1.6" stroke="currentColor" stroke-width="1.5" />
+                    <path d="M6.2 15H11.8M9 12.5V15" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  </svg>
+                </span>
+                <span class="qh-proof-text">Win11 / Mac / Web + 插件</span>
+              </div>
+            </div>
+
+            <!-- Dual CTAs -->
+            <div class="qh-hero-ctas">
+              <a class="qh-btn-primary qh-btn-lg" href="./index.html">
+                <span>立即免费在线使用</span>
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+                  <path
+                    d="M3.2 8H12.8M8.8 4L12.8 8L8.8 12"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </a>
+
+              <a
+                class="qh-btn-secondary qh-btn-lg"
+                href="https://github.com/CquKeith/qinghe-study-os/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 2.6V10.4M4.8 7.4L8 10.6L11.2 7.4M3 13.2H13"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>下载 Win11 / Mac 安装包</span>
+              </a>
+            </div>
+
+            <div class="qh-hero-footnotes">
+              <span>首次默认零记录正式档</span>
+              <span class="qh-dot-sep" aria-hidden="true"></span>
+              <span>支持坚果云 / Gist 免费云同步</span>
+              <span class="qh-dot-sep" aria-hidden="true"></span>
+              <span class="mono-num">Ctrl+Shift+Alt+E 永不锁死逃生</span>
+            </div>
+          </div>
+
+          <!-- Right Showcase Stage: Real 30s VP9 Video -->
+          <div class="qh-hero-stage">
+            <div class="qh-window-frame">
+              <div class="qh-window-chrome">
+                <div class="qh-window-dots" aria-hidden="true">
+                  <span></span>
+                  <span></span>
+                  <span></span>
+                </div>
+                <div class="qh-window-bar">
+                  <span class="qh-window-lock-icon" aria-hidden="true">
+                    <svg viewBox="0 0 14 14" width="11" height="11" fill="none">
+                      <rect x="3" y="6.2" width="8" height="5.6" rx="1.2" stroke="currentColor" stroke-width="1.3" />
+                      <path
+                        d="M4.8 6.2V4.6A2.2 2.2 0 0 1 9.2 4.6V6.2"
+                        stroke="currentColor"
+                        stroke-width="1.3"
+                        stroke-linecap="round"
+                      />
+                    </svg>
+                  </span>
+                  <span class="mono-num">QingHe StudyOS · 30s 全景实录</span>
+                </div>
+                <span class="qh-window-badge mono-num">VP9 · 960×540</span>
+              </div>
+
+              <div class="qh-video-viewport">
+                <video
+                  id="showcase-video"
+                  class="qh-showcase-video"
+                  autoplay
+                  loop
+                  muted
+                  playsinline
+                  preload="metadata"
+                  aria-label="青禾学律 QingHe StudyOS 30 秒产品核心功能演示视频"
+                >
+                  <source src="./assets/media/qinghe-showcase.webm" type="video/webm" />
+                </video>
+                <div class="qh-video-fallback" id="showcase-fallback" hidden>
+                  <p class="qh-video-fallback-title">演示视频加载受限</p>
+                  <p class="qh-video-fallback-sub">请直接进入在线工作台体验完整 3D 实验室与四科模考。</p>
+                  <a class="qh-btn-primary" href="./index.html">进入工作台</a>
+                </div>
+              </div>
+
+              <!-- Crisp Video Controls Deck -->
+              <div class="qh-video-deck">
+                <div class="qh-video-controls-row">
+                  <div class="qh-video-btn-group">
+                    <button
+                      type="button"
+                      class="qh-media-btn"
+                      id="video-toggle"
+                      aria-label="暂停或继续播放演示视频"
+                      aria-pressed="true"
+                    >
+                      <span class="qh-media-icon-pause" aria-hidden="true">
+                        <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                          <rect x="3.5" y="3" width="3" height="10" rx="0.8" fill="currentColor" />
+                          <rect x="9.5" y="3" width="3" height="10" rx="0.8" fill="currentColor" />
+                        </svg>
+                      </span>
+                      <span class="qh-media-icon-play" aria-hidden="true">
+                        <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                          <path d="M4.2 3.1L12.6 8L4.2 12.9V3.1Z" fill="currentColor" />
+                        </svg>
+                      </span>
+                      <span data-video-toggle-label>暂停</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="qh-media-btn"
+                      id="video-restart"
+                      aria-label="从头重播演示视频"
+                    >
+                      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+                        <path
+                          d="M3.2 8A4.8 4.8 0 1 1 4.6 11.4M3.2 8V4.6M3.2 8H6.6"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                      <span>重播</span>
+                    </button>
+                  </div>
+
+                  <div class="qh-scrubber-wrap">
+                    <input
+                      type="range"
+                      id="video-scrubber"
+                      class="qh-scrubber"
+                      min="0"
+                      max="30"
+                      step="0.1"
+                      value="0"
+                      aria-label="拖动演示视频进度"
+                    />
+                  </div>
+
+                  <span class="qh-video-time mono-num" id="video-time">00:00 / 00:30</span>
+                </div>
+
+                <div class="qh-chapter-strip" role="group" aria-label="演示视频章节跳转">
+                  <button type="button" class="qh-chapter-chip is-active" data-seek="0">
+                    <span class="mono-num">00s</span>
+                    <span>温室与自律舱</span>
+                  </button>
+                  <button type="button" class="qh-chapter-chip" data-seek="7.5">
+                    <span class="mono-num">08s</span>
+                    <span>3D 数理与分子</span>
+                  </button>
+                  <button type="button" class="qh-chapter-chip" data-seek="15">
+                    <span class="mono-num">15s</span>
+                    <span>代谢与全真模考</span>
+                  </button>
+                  <button type="button" class="qh-chapter-chip" data-seek="22.5">
+                    <span class="mono-num">23s</span>
+                    <span>离线 RAG 与 AI</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Specimen Quantitative Ledger Strip -->
+      <section class="qh-ledger" aria-label="内置学科资产与工程量化指标">
+        <div class="qh-container">
+          <div class="qh-ledger-grid">
+            <div class="qh-ledger-cell">
+              <span class="qh-ledger-value mono-num">325</span>
+              <span class="qh-ledger-label">全量校审考研题库</span>
+              <span class="qh-ledger-sub mono-num">220 基础 + 105 军火库</span>
+            </div>
+            <div class="qh-ledger-cell">
+              <span class="qh-ledger-value mono-num">1,368</span>
+              <span class="qh-ledger-label">英语一核心高频词</span>
+              <span class="qh-ledger-sub mono-num">30 Lists × 40 词懒加载</span>
+            </div>
+            <div class="qh-ledger-cell">
+              <span class="qh-ledger-value mono-num">545</span>
+              <span class="qh-ledger-label">南大生物深度 FSRS 卡</span>
+              <span class="qh-ledger-sub mono-num">含 100 条 KaTeX 生化公式</span>
+            </div>
+            <div class="qh-ledger-cell">
+              <span class="qh-ledger-value mono-num">500</span>
+              <span class="qh-ledger-label">四科两天全真模考制</span>
+              <span class="qh-ledger-sub mono-num">政治 · 英一 · 数二 · 南大生物</span>
+            </div>
+            <div class="qh-ledger-cell">
+              <span class="qh-ledger-value mono-num">5 + 3</span>
+              <span class="qh-ledger-label">3D 分子模型与微动画</span>
+              <span class="qh-ledger-sub mono-num">Blender GLB + VP9 循环</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 01: Feature Architecture Bento Grid (8 Cards) -->
+      <section class="qh-section" id="features">
+        <div class="qh-container">
+          <div class="qh-section-head">
+            <div class="qh-section-kicker mono-num">01 · ARCHITECTURE BENTO</div>
+            <h2 class="qh-section-title">八大工程核心，支撑 357 天全周期闭环</h2>
+            <p class="qh-section-desc">
+              从系统底层防摸鱼守护到考前 AI 语音复试模拟，每一项能力均经过严格类型契约、自动化校验与双主题对比度精调。
+            </p>
+          </div>
+
+          <div class="qh-bento-grid">
+            <!-- Card 01 -->
+            <article class="qh-bento-card qh-span-7">
+              <div class="qh-card-top">
+                <span class="qh-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <path
+                      d="M12 3L19.5 6V11.8C19.5 16.4 16.3 19.9 12 21.2C7.7 19.9 4.5 16.4 4.5 11.8V6L12 3Z"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M8.8 12.1L10.9 14.2L15.4 9.7"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </span>
+                <div class="qh-card-meta">
+                  <span class="qh-card-tag">桌面守护</span>
+                  <span class="qh-card-index mono-num">01</span>
+                </div>
+              </div>
+              <h3 class="qh-card-title">Win11 常驻低耗监控 &amp; B站网课白名单</h3>
+              <p class="qh-card-body">
+                内置常驻低 CPU Win32 PowerShell 前景守护进程与 macOS AppleScript 采集器；支持 B 站 / YouTube 21 词网课标题白名单精准放行，同时拦截游戏与摸鱼分心。配合 Lv.3 随堂考全屏锁屏、多屏深林绿遮罩、5 分钟挂机暂停与永不锁死逃生快捷键。
+              </p>
+              <div class="qh-spec-row mono-num">
+                <span>Win32 常驻守护</span>
+                <span>21 词网课白名单</span>
+                <span>多屏深林遮罩</span>
+                <span>Ctrl+Shift+Alt+E</span>
+              </div>
+            </article>
+
+            <!-- Card 02 -->
+            <article class="qh-bento-card qh-span-5">
+              <div class="qh-card-top">
+                <span class="qh-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <circle cx="12" cy="12" r="7.5" stroke="currentColor" stroke-width="1.7" />
+                    <path
+                      d="M12 4.5V8M12 16V19.5M4.5 12H8M16 12H19.5"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                    />
+                    <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+                  </svg>
+                </span>
+                <div class="qh-card-meta">
+                  <span class="qh-card-tag">AI 引擎</span>
+                  <span class="qh-card-index mono-num">02</span>
+                </div>
+              </div>
+              <h3 class="qh-card-title">12 梯队多代际 Gemini 自动探通</h3>
+              <p class="qh-card-body">
+                覆盖 48 款模型搜索与一键 12 槽位跨代际探通（优先 4.x &gt; 3.x &gt; 2.x），遇 503/429 自动同代容灾切换；真 SSE 流式多轮苏格拉底费曼追问并坚持诚实引擎归因，绝不伪装离线兜底。
+              </p>
+              <div class="qh-spec-row mono-num">
+                <span>12 梯队探通</span>
+                <span>503/429 容灾</span>
+                <span>真 SSE 流式</span>
+              </div>
+            </article>
+
+            <!-- Card 03 -->
+            <article class="qh-bento-card qh-span-4">
+              <div class="qh-card-top">
+                <span class="qh-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <rect x="4" y="4" width="6.5" height="6.5" rx="1.2" stroke="currentColor" stroke-width="1.7" />
+                    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2" stroke="currentColor" stroke-width="1.7" />
+                    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2" stroke="currentColor" stroke-width="1.7" />
+                    <path
+                      d="M14 14H16.5V16.5H14V14ZM18.5 14H20V20H14V18.5"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </span>
+                <div class="qh-card-meta">
+                  <span class="qh-card-tag">跨端拍题</span>
+                  <span class="qh-card-index mono-num">03</span>
+                </div>
+              </div>
+              <h3 class="qh-card-title">局域网手机扫码秒传拍题 &amp; 演草纸画板</h3>
+              <p class="qh-card-body">
+                零依赖 ISO 18004 二维码同 Wi-Fi 内存直传纸质题与手写草稿，24 位随机会话 Token 且 15 分钟自动销毁不落盘；联动内置 HiDPI 数字演草纸画板与多模态批改。
+              </p>
+              <div class="qh-spec-row mono-num">
+                <span>ISO 18004 QR</span>
+                <span>零写盘内存直传</span>
+                <span>HiDPI 演草纸</span>
+              </div>
+            </article>
+
+            <!-- Card 04 -->
+            <article class="qh-bento-card qh-span-4">
+              <div class="qh-card-top">
+                <span class="qh-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <path
+                      d="M12 3.2L19.6 7.6V16.4L12 20.8L4.4 16.4V7.6L12 3.2Z"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M12 12L19.6 7.6M12 12L4.4 7.6M12 12V20.8"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </span>
+                <div class="qh-card-meta">
+                  <span class="qh-card-tag">3D 实验室</span>
+                  <span class="qh-card-index mono-num">04</span>
+                </div>
+              </div>
+              <h3 class="qh-card-title">Three.js 3D 数学积分 + Blender 分子解剖台</h3>
+              <p class="qh-card-body">
+                数学二鞍面、极坐标二重积分与旋转体实时调参；5 套 Blender 5.3.0 哑光实验室 .glb 分子与生态模型支持分层爆炸解剖与热点转 FSRS 闪卡，配备全局 3D/2D 集显省电开关。
+              </p>
+              <div class="qh-spec-row mono-num">
+                <span>vendor-three 懒加载</span>
+                <span>5 套 GLB 模型</span>
+                <span>集显省电开关</span>
+              </div>
+            </article>
+
+            <!-- Card 05 -->
+            <article class="qh-bento-card qh-span-4">
+              <div class="qh-card-top">
+                <span class="qh-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <circle cx="6.5" cy="7" r="2.4" stroke="currentColor" stroke-width="1.7" />
+                    <circle cx="17.5" cy="7" r="2.4" stroke="currentColor" stroke-width="1.7" />
+                    <circle cx="12" cy="17.5" r="2.4" stroke="currentColor" stroke-width="1.7" />
+                    <path
+                      d="M8.9 7H15.1M7.7 9.1L10.8 15.3M16.3 9.1L13.2 15.3"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </span>
+                <div class="qh-card-meta">
+                  <span class="qh-card-tag">南大生物</span>
+                  <span class="qh-card-index mono-num">05</span>
+                </div>
+              </div>
+              <h3 class="qh-card-title">南大生物代谢通路模拟器 &amp; 20 套实验设计</h3>
+              <p class="qh-card-body">
+                34 节点 / 40 路径生化代谢网络支持 8 种经典抑制剂断路仿真与 12 处限速酶挖空默写；内置 20 套南大压轴 5 步实验设计全案（ATAC-seq、scRNA-seq、Cryo-EM 等）。
+              </p>
+              <div class="qh-spec-row mono-num">
+                <span>34 节点代谢网</span>
+                <span>8 种抑制剂微扰</span>
+                <span>20 套实验全案</span>
+              </div>
+            </article>
+
+            <!-- Card 06 -->
+            <article class="qh-bento-card qh-span-4">
+              <div class="qh-card-top">
+                <span class="qh-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <path
+                      d="M12 3.5L19.5 8.8L16.6 17.8H7.4L4.5 8.8L12 3.5Z"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M12 7.5L16 10.4L14.5 15.2H9.5L8 10.4L12 7.5Z"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linejoin="round"
+                      opacity="0.7"
+                    />
+                  </svg>
+                </span>
+                <div class="qh-card-meta">
+                  <span class="qh-card-tag">全真测评</span>
+                  <span class="qh-card-index mono-num">06</span>
+                </div>
+              </div>
+              <h3 class="qh-card-title">四科 500 分两天全真模考 &amp; 错题基因外科手术</h3>
+              <p class="qh-card-body">
+                严格按考研两天四场 3 小时赛程组卷（政治 / 英一 / 数二 / 南大生物），输出 500 分南大复试线雷达与 10h 提分 ROI；5 维 Mistake DNA 自动聚类生成 15 分钟病灶手术卷与 A4 对折口袋小册。
+              </p>
+              <div class="qh-spec-row mono-num">
+                <span>500 分四科雷达</span>
+                <span>Mistake DNA</span>
+                <span>A4 折叠口袋册</span>
+              </div>
+            </article>
+
+            <!-- Card 07 -->
+            <article class="qh-bento-card qh-span-4">
+              <div class="qh-card-top">
+                <span class="qh-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <circle cx="10.5" cy="10.5" r="5.8" stroke="currentColor" stroke-width="1.7" />
+                    <path
+                      d="M15 15L19.8 19.8M8.2 10.5H12.8M10.5 8.2V12.8"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </span>
+                <div class="qh-card-meta">
+                  <span class="qh-card-tag">离线 RAG · 插件</span>
+                  <span class="qh-card-index mono-num">07</span>
+                </div>
+              </div>
+              <h3 class="qh-card-title">纯离线 BM25 本地讲义 RAG &amp; Chrome/Edge 伴侣插件</h3>
+              <p class="qh-card-body">
+                零云端中英双语 BM25 倒排索引支持 Cmd/Ctrl+K 跨讲义检索与费曼引用溯源（[文件名 · P.X]）；配严格 127.0.0.1 回环 MV3 插件，实现 B 站 ?t=N 截帧入笔记与免管理员标签页护航。
+              </p>
+              <div class="qh-spec-row mono-num">
+                <span>双语 BM25</span>
+                <span>127.0.0.1 回环</span>
+                <span>B 站 ?t=N 截帧</span>
+              </div>
+            </article>
+
+            <!-- Card 08 (v3.2.0 Flagship) -->
+            <article class="qh-bento-card qh-bento-card-highlight qh-span-4">
+              <div class="qh-card-top">
+                <span class="qh-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <rect x="9" y="3.5" width="6" height="10.2" rx="3" stroke="currentColor" stroke-width="1.7" />
+                    <path
+                      d="M6 11.2A6 6 0 0 0 18 11.2M12 17.2V20.5M9 20.5H15"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </span>
+                <div class="qh-card-meta">
+                  <span class="qh-card-tag qh-card-tag-new mono-num">NEW v3.2</span>
+                  <span class="qh-card-index mono-num">08</span>
+                </div>
+              </div>
+              <h3 class="qh-card-title">南大生物 AI 语音复试模拟考官舱</h3>
+              <p class="qh-card-body">
+                直面南京大学生命科学学院复试高频追问：覆盖英文学术口语、生化/分子深挖与实验方案压力测试，支持浏览器语音听写、考官多轮流式追问、四维结构化评分卡与逐句润色建议。
+              </p>
+              <div class="qh-spec-row mono-num">
+                <span>AI 语音复试舱</span>
+                <span>多轮考官追问</span>
+                <span>结构化评分卡</span>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 02: 3D & Bio Laboratory Preview -->
+      <section class="qh-section qh-section-tinted" id="lab-showcase">
+        <div class="qh-container">
+          <div class="qh-section-head qh-section-head-split">
+            <div>
+              <div class="qh-section-kicker mono-num">02 · 3D &amp; BIO LABORATORY</div>
+              <h2 class="qh-section-title">把抽象机制做成可旋转、可断路的桌面实验室</h2>
+              <p class="qh-section-desc">
+                数学二空间曲面、南大生物 5 套 Blender 5.3.0 哑光分子标本与 3 支 VP9
+                机理微动画全部严格懒加载（首屏零膨胀），集显轻薄本亦可一键切回 2D 节能模式。
+              </p>
+            </div>
+            <a class="qh-btn-secondary qh-head-action" href="./index.html">
+              <span>在工作台打开实验室</span>
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                <path
+                  d="M3.2 8H12.8M8.8 4L12.8 8L8.8 12"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </a>
+          </div>
+
+          <div class="qh-lab-grid">
+            <article class="qh-lab-card">
+              <div class="qh-lab-media-wrap">
+                <video
+                  class="qh-lab-video"
+                  data-lab-video
+                  loop
+                  muted
+                  playsinline
+                  preload="metadata"
+                  aria-label="氧化磷酸化质子梯度与 ATP 合酶微动画"
+                >
+                  <source src="./assets/media/oxphos-proton-pump.webm" type="video/webm" />
+                </video>
+              </div>
+              <div class="qh-lab-card-body">
+                <div class="qh-lab-meta mono-num">node-bio-4 · VP9 循环微动画</div>
+                <h3 class="qh-lab-card-title">氧化磷酸化与 ATP 合酶质子梯度</h3>
+                <p class="qh-lab-card-desc">
+                  直观呈现呼吸链复合物 I / III / IV 跨膜泵质子与寡霉素、2,4-DNP 微扰效应，与南大生物代谢断路器联动。
+                </p>
+              </div>
+            </article>
+
+            <article class="qh-lab-card">
+              <div class="qh-lab-media-wrap">
+                <video
+                  class="qh-lab-video"
+                  data-lab-video
+                  loop
+                  muted
+                  playsinline
+                  preload="metadata"
+                  aria-label="乳糖操纵子双稳态调控开关微动画"
+                >
+                  <source src="./assets/media/lac-operon-switch.webm" type="video/webm" />
+                </video>
+              </div>
+              <div class="qh-lab-card-body">
+                <div class="qh-lab-meta mono-num">node-bio-7 · VP9 循环微动画</div>
+                <h3 class="qh-lab-card-title">乳糖操纵子 CAP-cAMP 双重调控</h3>
+                <p class="qh-lab-card-desc">
+                  动态拆解葡萄糖与乳糖双信号输入下阻遏蛋白脱落与转录激活逻辑，配 5 套 Blender 哑光分子解剖热点。
+                </p>
+              </div>
+            </article>
+
+            <article class="qh-lab-card">
+              <div class="qh-lab-media-wrap">
+                <video
+                  class="qh-lab-video"
+                  data-lab-video
+                  loop
+                  muted
+                  playsinline
+                  preload="metadata"
+                  aria-label="数学二极坐标二重积分微元微动画"
+                >
+                  <source src="./assets/media/polar-double-integral.webm" type="video/webm" />
+                </video>
+              </div>
+              <div class="qh-lab-card-body">
+                <div class="qh-lab-meta mono-num">node-m2-8 · VP9 循环微动画</div>
+                <h3 class="qh-lab-card-title">数学二极坐标二重积分与雅可比微元</h3>
+                <p class="qh-lab-card-desc">
+                  射线穿入穿出定限与面积微元几何意义可视化，结合 Three.js 鞍面、极坐标域与旋转体交互实验台。
+                </p>
+              </div>
+            </article>
+          </div>
+
+          <div class="qh-specimen-strip" aria-label="内置 5 套 Blender 哑光 GLB 模型清单">
+            <div class="qh-specimen-strip-label">
+              <span class="mono-num">5 × BLENDER 5.3.0 GLB</span>
+              <span>全套本地打包（单模型均 &lt; 285 KB）</span>
+            </div>
+            <div class="qh-specimen-pills mono-num">
+              <span>dna_helix.glb</span>
+              <span>atp_synthase.glb</span>
+              <span>mitochondria_etc.glb</span>
+              <span>protein_fold.glb</span>
+              <span>arabidopsis_terrarium.glb</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 03: Tri-Platform + Extension Download Matrix -->
+      <section class="qh-section" id="download">
+        <div class="qh-container">
+          <div class="qh-section-head">
+            <div class="qh-section-kicker mono-num">03 · TRI-PLATFORM &amp; COMPANION</div>
+            <h2 class="qh-section-title">三端融合 + 浏览器网课伴侣，免费获取</h2>
+            <p class="qh-section-desc">
+              支持浏览器零安装即开即用，亦可通过 GitHub Releases 获取自动构建并附带 SHA256SUMS.txt 校验的 Windows 11、macOS 桌面安装包与 Chrome / Edge 插件包。
+            </p>
+          </div>
+
+          <div class="qh-download-grid">
+            <!-- Windows 11 -->
+            <article class="qh-dl-card">
+              <div class="qh-dl-top">
+                <span class="qh-dl-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.7" />
+                    <rect x="13" y="3.5" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.7" />
+                    <rect x="3.5" y="13" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.7" />
+                    <rect x="13" y="13" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.7" />
+                  </svg>
+                </span>
+                <span class="qh-dl-badge mono-num">x64 · 推荐主力机</span>
+              </div>
+              <h3 class="qh-dl-title">Windows 11 桌面端</h3>
+              <p class="qh-dl-desc">
+                提供绿色单文件 Portable 与标准 NSIS 安装器。完整开启常驻低耗 Win32 监控、多屏深林锁屏、B 站白名单与局域网扫码拍题。
+              </p>
+              <div class="qh-dl-artifacts mono-num">
+                <span>win-x64-portable.exe</span>
+                <span>win-x64-nsis.exe</span>
+              </div>
+              <a
+                class="qh-btn-secondary qh-dl-cta"
+                href="https://github.com/CquKeith/qinghe-study-os/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>前往 Releases 下载 Win11</span>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 2.6V10.4M4.8 7.4L8 10.6L11.2 7.4M3 13.2H13"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </a>
+            </article>
+
+            <!-- macOS -->
+            <article class="qh-dl-card">
+              <div class="qh-dl-top">
+                <span class="qh-dl-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <rect x="3.5" y="4.5" width="17" height="11.5" rx="1.8" stroke="currentColor" stroke-width="1.7" />
+                    <path
+                      d="M2.5 19H21.5M9.5 16H14.5"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </span>
+                <span class="qh-dl-badge mono-num">Apple Silicon · arm64</span>
+              </div>
+              <h3 class="qh-dl-title">macOS 桌面端</h3>
+              <p class="qh-dl-desc">
+                原生适配 M1 / M2 / M3 / M4 芯片，提供 DMG 拖拽安装与免挂载 ZIP。支持 AppleScript 前景守护、置顶悬浮 HUD 与本地学习文件夹同步。
+              </p>
+              <div class="qh-dl-artifacts mono-num">
+                <span>mac-arm64.dmg</span>
+                <span>mac-arm64.zip</span>
+              </div>
+              <a
+                class="qh-btn-secondary qh-dl-cta"
+                href="https://github.com/CquKeith/qinghe-study-os/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>前往 Releases 下载 DMG</span>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 2.6V10.4M4.8 7.4L8 10.6L11.2 7.4M3 13.2H13"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </a>
+            </article>
+
+            <!-- Web / PWA -->
+            <article class="qh-dl-card qh-dl-card-featured">
+              <div class="qh-dl-top">
+                <span class="qh-dl-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7" />
+                    <path
+                      d="M3.8 12H20.2M12 3.5C14.3 5.8 15.5 8.8 15.5 12C15.5 15.2 14.3 18.2 12 20.5C9.7 18.2 8.5 15.2 8.5 12C8.5 8.8 9.7 5.8 12 3.5Z"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                    />
+                  </svg>
+                </span>
+                <span class="qh-dl-badge qh-dl-badge-accent mono-num">零安装 · PWA</span>
+              </div>
+              <h3 class="qh-dl-title">Web / PWA 在线工作台</h3>
+              <p class="qh-dl-desc">
+                浏览器打开即刻备考，可一键安装为桌面 PWA。包含 5 套懒加载军火库、纯离线本地 RAG、3D 实验室、四科模考与 AI 复试模拟考官舱。
+              </p>
+              <div class="qh-dl-artifacts mono-num">
+                <span>./index.html</span>
+                <span>100% 本地存储</span>
+              </div>
+              <a class="qh-btn-primary qh-dl-cta" href="./index.html">
+                <span>立即启动在线工作台</span>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                  <path
+                    d="M3.2 8H12.8M8.8 4L12.8 8L8.8 12"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </a>
+            </article>
+
+            <!-- Chrome / Edge MV3 Extension -->
+            <article class="qh-dl-card">
+              <div class="qh-dl-top">
+                <span class="qh-dl-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <path
+                      d="M14.2 4.5H17.5C18.6 4.5 19.5 5.4 19.5 6.5V9.8C18.1 9.8 17 10.9 17 12.2C17 13.5 18.1 14.6 19.5 14.6V17.5C19.5 18.6 18.6 19.5 17.5 19.5H14.2C14.2 18.1 13.1 17 11.8 17C10.5 17 9.4 18.1 9.4 19.5H6.5C5.4 19.5 4.5 18.6 4.5 17.5V14.2C5.9 14.2 7 13.1 7 11.8C7 10.5 5.9 9.4 4.5 9.4V6.5C4.5 5.4 5.4 4.5 6.5 4.5H9.8C9.8 5.9 10.9 7 12.2 7C13.5 7 14.6 5.9 14.2 4.5Z"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </span>
+                <span class="qh-dl-badge mono-num">Manifest V3 · 30s 装入</span>
+              </div>
+              <h3 class="qh-dl-title">Chrome / Edge 伴侣插件</h3>
+              <p class="qh-dl-desc">
+                基于严格 127.0.0.1 本机回环与 32 位随机 Token 配对。B 站网课一键截取视频帧与 ?t=N 时间戳入笔记，免管理员权限实现专注标签页护航。
+              </p>
+              <div class="qh-dl-artifacts mono-num">
+                <span>browser-extension.zip</span>
+                <span>127.0.0.1:47821</span>
+              </div>
+              <a
+                class="qh-btn-secondary qh-dl-cta"
+                href="https://github.com/CquKeith/qinghe-study-os/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>下载 MV3 插件包 ZIP</span>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 2.6V10.4M4.8 7.4L8 10.6L11.2 7.4M3 13.2H13"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </a>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 04: Antigravity / AI Collaborative Customization Strip -->
+      <section class="qh-section qh-section-collab" id="ai-collab">
+        <div class="qh-container">
+          <div class="qh-collab-panel">
+            <div class="qh-collab-copy">
+              <div class="qh-section-kicker mono-num">04 · ANTIGRAVITY / AI COLLABORATION</div>
+              <h2 class="qh-collab-title">用 Antigravity 或 AI 编程助手，安全二开你的专属题库</h2>
+              <p class="qh-collab-desc">
+                仓库内置完整的 AI 工程协作宪法（<code>AGENTS.md</code> 与 <code>CONTRIBUTING_WITH_AI.md</code>）：明确 TypeScript 核心契约、KaTeX 公式双铁律、浅色/深林双主题 Token 与 Electron 进程沙盒红线。无论补录目标院校专业课真题、扩充白噪音还是新增学情看板，都能在完整 Vitest + 题库审计门禁护航下稳定迭代。
+              </p>
+              <div class="qh-collab-actions">
+                <a
+                  class="qh-btn-primary"
+                  href="https://github.com/CquKeith/qinghe-study-os"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+                    <path
+                      fill-rule="evenodd"
+                      clip-rule="evenodd"
+                      d="M10 2.2A7.8 7.8 0 0 0 7.53 17.4c.39.07.53-.17.53-.38v-1.33c-2.17.47-2.63-1.05-2.63-1.05-.35-.9-.87-1.14-.87-1.14-.71-.49.05-.48.05-.48.79.06 1.2.81 1.2.81.7 1.2 1.83.85 2.28.65.07-.51.27-.85.5-1.05-1.73-.2-3.55-.87-3.55-3.86 0-.85.3-1.55.8-2.09-.08-.2-.35-.99.08-2.06 0 0 .66-.21 2.15.8a7.4 7.4 0 0 1 3.92 0c1.49-1.01 2.15-.8 2.15-.8.43 1.07.16 1.86.08 2.06.5.54.8 1.24.8 2.09 0 3-1.82 3.66-3.56 3.85.28.24.53.72.53 1.45v2.15c0 .21.14.45.54.38A7.8 7.8 0 0 0 10 2.2Z"
+                      fill="currentColor"
+                    />
+                  </svg>
+                  <span>访问 GitHub 开源仓库</span>
+                </a>
+                <a
+                  class="qh-btn-secondary"
+                  href="https://github.com/CquKeith/qinghe-study-os/blob/main/AGENTS.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span>查阅 AGENTS.md</span>
+                </a>
+                <a
+                  class="qh-btn-secondary"
+                  href="https://github.com/CquKeith/qinghe-study-os/blob/main/CONTRIBUTING_WITH_AI.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span>AI 二开提示词指南</span>
+                </a>
+              </div>
+            </div>
+
+            <div class="qh-code-card">
+              <div class="qh-code-head">
+                <span class="mono-num">QUICKSTART · CLONE &amp; VERIFY</span>
+                <button type="button" class="qh-copy-btn" id="copy-cli-btn" aria-label="复制克隆与验收命令">
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+                    <rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1.4" stroke="currentColor" stroke-width="1.4" />
+                    <path
+                      d="M10.8 5.2V3.8C10.8 3.1 10.2 2.5 9.5 2.5H3.8C3.1 2.5 2.5 3.1 2.5 3.8V9.5C2.5 10.2 3.1 10.8 3.8 10.8H5.2"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                    />
+                  </svg>
+                  <span data-copy-label>复制命令</span>
+                </button>
+              </div>
+              <pre class="qh-code-pre mono-num" id="cli-snippet"><code>git clone https://github.com/CquKeith/qinghe-study-os.git
+cd qinghe-study-os &amp;&amp; npm install
+npm run dev                  # 启动本地热更新工作台
+npm run typecheck &amp;&amp; npm run audit:bank</code></pre>
+              <div class="qh-code-foot mono-num">
+                <span>Vitest + P0 迁移 + 题库全量审计 CI 护航</span>
+                <span>零外部追踪</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="qh-footer">
+      <div class="qh-container qh-footer-inner">
+        <div class="qh-footer-brand">
+          <span class="qh-brand-title">青禾学律 · QingHe StudyOS</span>
+          <span class="qh-version-pill mono-num">v3.2.0</span>
+          <span class="qh-footer-note">100% Local-First · 面向 2028 考研与南京大学生物学开源构建</span>
+        </div>
+        <div class="qh-footer-links">
+          <a href="./index.html">进入在线工作台</a>
+          <a
+            href="https://github.com/CquKeith/qinghe-study-os"
+            target="_blank"
+            rel="noopener noreferrer"
+            >GitHub</a
+          >
+          <a
+            href="https://github.com/CquKeith/qinghe-study-os/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Releases</a
+          >
+          <a href="#top">返回顶部</a>
+        </div>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/landing/main.ts"></script>
+  </body>
+</html>

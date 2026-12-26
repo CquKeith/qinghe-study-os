@@ -4,6 +4,35 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [3.2.0] - 2026-12-26
+
+Engineering Modularization, NJU School of Life Sciences AI Voice Re-Exam Interview Simulator, Standalone Botanical Open-Source Product Showcase & Vitest/CI Quality Gate: **Zero-Cycle Store/AI/Views Refactoring (`src/services/ai/*`, `src/store/slices/*`, `src/components/{settings/tabs,exam/panels,curriculum/panels}/*`)**, **NJU Biology AI Voice Re-Exam Cabin (`InterviewSimulatorModal.tsx` + `interviewScripts.ts` + `interviewEngine.ts`)**, **Standalone Multi-Page Product Showcase (`landing.html` + `src/landing/*`)**, **Post-Submission `multiSolution` 3-Column Quiz Cards**, and **Vitest 5 Unit Suite + GitHub Actions CI Quality Gate (`.github/workflows/ci-quality.yml`)**.
+
+### Added
+- **南京大学生命科学学院 AI 语音复试模拟考官舱 (`src/types/index.ts`, `src/data/interviewScripts.ts`, `src/services/ai/interviewEngine.ts`, `src/components/exam/InterviewSimulatorModal.tsx`, `src/components/layout/Sidebar.tsx`, `src/components/layout/AppShell.tsx`, `src/components/guide/QuickstartGuideModal.tsx`, `src/services/storage.ts`)**：
+  - 内置 3 大贴合南大生物学复试真场景题本：**`en_intro`（3 分钟英文自我介绍与科研连环追问）**、**`nature_abstract`（3 篇可选 *Nature / Cell* 风格生物英文摘要朗读、英译汉与 CRISPR 引导编辑 / 线粒体嵴生物能学 / 相分离转录凝聚体机理深挖）**、**`agronomy_pressure`（西南大学农学跨考南大生物学“压力面试问答”）**，全量 12 处 KaTeX 严格校验、零 Emoji。
+  - 双模语音交互与容错降级：支持浏览器原生 `SpeechRecognition` / `webkitSpeechRecognition`（自动切换 `en-US` / `zh-CN` 语音转写，无语音环境零报错自动降级为键盘作答）与 `window.speechSynthesis` 考官题目自动播报/逐条重播（关窗/切题/卸载强制清理）。
+  - 流式考官追问与结构化评分单：`askInterviewFollowUpStream` 与 `evaluateInterviewSession` 支持 Gemini / OpenAI 兼容真 SSE 流式追问及严谨的南大生物考官离线规则回退（严格标注 `AiRuntimeAttribution`），一键生成 3 维仪表盘评分单（**表达流利度 / 专业深度 / 逻辑自洽度 + 综合评级 `A+..C`**）、优势/短板诊断、可复制 **`逐句润色建议`（原句 → 润色升级 → 评分理由）**，并持久化归档至 `interviewRecords` 支持「历史复试复盘」。
+  - 侧边栏新增永久入口 **`南大复试舱`**（触发 `qh:open-interview-sim`）与 Web 端 **`产品展示页`** 直链；《3 分钟上手手册》新增 `v3.2.0` 复试模拟舱与独立产品展示页实战卡片。
+- **独立博物馆级植物学开源产品展示页 (`landing.html`, `src/landing/main.ts`, `src/landing/landing.css`, `vite.config.ts`)**：
+  - `vite.config.ts` 升级为多页入口（`index: index.html` + `landing: landing.html`），100% 保持原 `dist-web/index.html` 工作台入口与全部 6 个懒加载 chunk（`vendor-three` + 5 个 `arsenal-*`）隔离不变，同时产出独立的 **`https://cqukeith.github.io/qinghe-study-os/landing.html`** 产品展示页。
+  - 完整实现 Botanical Precision Light (`#F7F9F7`/`#1B7F5C`) ↔ Deep Forest Dark (`#0D1512`/`#2EA87B`) 零闪烁主题切换、Hero 区嵌入 30 秒 VP9 实机宣传片（含播放/暂停、重播、进度条与 4 章节跳转）、8 卡核心架构 Bento 矩阵、3D/生物实验室预览、三端 + Chrome/Edge 伴侣扩展下载矩阵与 Antigravity / AI 协作二开导览（零外部 CDN、零 Emoji）。
+- **Vitest 5 单元测试套组与 GitHub Actions CI 质量门禁 (`vitest.config.ts`, `src/__tests__/*.test.ts`, `.github/workflows/ci-quality.yml`, `package.json`)**：
+  - 新增 `npm run test:unit`（`vitest run`），构建 4 个快速、确定性、零外网依赖的核心单测文件（28 用例、352 处真实断言，全套 < 1 秒完成）：`fsrs-planner.test.ts`、`storage-migration.test.ts`、`import-dna-rag.test.ts`、`gemini-bridge-interview.test.ts`。
+  - 新增 `.github/workflows/ci-quality.yml`，在推送或 PR 至 `main` / `master` 时自动在 `ubuntu-latest`（Node 24，`ELECTRON_SKIP_BINARY_DOWNLOAD: "1"`）执行 `npm ci`、`typecheck`、`test:unit`、`test:p0`、`audit:bank` 与 `build:web`。
+- **测评答题流新增交卷后一题多解三维卡片 (`src/components/exam/panels/ActiveQuizRunnerPanel.tsx`) & 军火库标题排版微调 (`src/components/curriculum/ArsenalManagerModal.tsx`)**：
+  - 数学二 125 道母题在答题交卷后自动渲染 **`考场巧解 / 稳妥通法 / 命题陷阱`** 三栏植物学 KaTeX 精析卡（`data-testid="quiz-multisolution-card"`）。
+  - 军火库卡片标题尾部数量标识（如 `（→ 125 题）`）包裹 `whitespace-nowrap` 彻底杜绝单字孤行折行。
+
+### Changed
+- **五大核心巨型文件零循环依赖模块化重构（面向 Antigravity / AI 二次开发友好）**：
+  - `src/services/aiAgent.ts`：**6,556 行 → 64 行（-99.0%）** 薄兼容导出层，拆分为 `src/services/ai/` 下 5 个零循环高内聚模块（`geminiModels.ts`、`providers.ts`、`offlineEngines.ts`、`studyTasks.ts`、`interviewEngine.ts`），100% 保持全部对外导出向后兼容。
+  - `src/store/useStudyStore.tsx`：**7,359 行 → 1,058 行（-85.6%）** 精简编排层，拆分为 `src/store/slices/` 下 7 个零循环领域切片（`profileBackupSlice.ts`、`supervisionSyncSlice.ts`、`vaultRagArsenalSlice.ts`、`assessmentQuizSlice.ts`、`flashcardsFeynmanSlice.ts`、`storeHelpers.ts`、`studyContextTypes.ts`）。
+  - `src/components/settings/SettingsView.tsx`：**6,492 行 → 427 行（-93.4%）**，拆分为 `src/components/settings/tabs/` 下 5 个标签页组件与共享工具（完整保留全部 3 套深链锚点机制与 DOM ID）。
+  - `src/components/exam/ExamCenterView.tsx`：**5,488 行 → 411 行（-92.5%）**，拆分为 `src/components/exam/panels/` 下 6 个业务面板与共享块。
+  - `src/components/curriculum/CurriculumView.tsx`：**4,800 行 → 526 行（-89.0%）**，拆分为 `src/components/curriculum/panels/` 下 4 个核心面板与共享模块。
+- **版本号与文档同步升级 (`package.json`, `package-lock.json`, `src/services/updateChecker.ts`, `browser-extension/manifest.json`, `AGENTS.md`, `README.md`, `docs/VERIFICATION_MATRIX.md`)**：统一升级至 `3.2.0`（`package-lock.json` 保持 0 内网源、`SESSION_CACHE_KEY` 升级为 `qh_github_latest_release_cache_v32`），更新 `AGENTS.md` 全量模块化目录地图与 `docs/VERIFICATION_MATRIX.md` 诚实核验清单。
+
 ## [3.1.0] - 2026-12-26
 
 Official Super Content Arsenal (5 Lazy On-Demand Packs), Pure Offline Bilingual Local Study RAG (BM25 + Citations) & Chrome/Edge Manifest V3 Companion Extension over Strict `127.0.0.1` Loopback: **5 Isolated Lazy Arsenal Packs (`src/data/arsenal/*` + `ArsenalManagerModal.tsx`)**, **Zero-Cloud CJK+English BM25 Local RAG (`localRag.ts` + `⌘K` Command Palette + Feynman Tutor Citations + Local Vault Search)**, **Strict `127.0.0.1` Loopback Browser Bridge (`electron/browserBridge.ts` + `browser-extension/` MV3 Companion + `#browser-extension-settings`)**, and **Automated Release Extension Zip + Expanded `audit:bank` & `test:v31`**.

@@ -21,6 +21,8 @@ import {
   type FullMockExamReport,
   type FullMockSubject,
   type GreenhouseViewMode,
+  type InterviewSessionRecord,
+  type InterviewTrackId,
   type ProfileMode,
   type Question,
   type StudyAppState,
@@ -366,6 +368,35 @@ function normalizeHydratedFullMockReports(
     .slice(0, 30);
 }
 
+const VALID_INTERVIEW_TRACK_IDS = new Set<InterviewTrackId>([
+  'en_intro',
+  'nature_abstract',
+  'agronomy_pressure',
+]);
+
+function normalizeHydratedInterviewRecords(
+  raw: unknown
+): InterviewSessionRecord[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is InterviewSessionRecord => {
+      if (!entry || typeof entry !== 'object') return false;
+      const e = entry as Partial<InterviewSessionRecord>;
+      return (
+        typeof e.id === 'string' &&
+        e.id.trim().length > 0 &&
+        VALID_INTERVIEW_TRACK_IDS.has(e.trackId as InterviewTrackId) &&
+        typeof e.trackTitle === 'string' &&
+        typeof e.createdAt === 'string' &&
+        Array.isArray(e.turns) &&
+        Boolean(e.scorecard) &&
+        typeof e.scorecard === 'object' &&
+        typeof e.scorecard.overallScore === 'number'
+      );
+    })
+    .slice(0, 50);
+}
+
 export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v4_kaoyan28';
 export const LEGACY_V3_STORAGE_KEY = 'qinghe_study_os_state_v3_kaoyan28';
 export const PRE_SWITCH_BACKUP_KEY = 'qinghe_study_os_pre_switch_backup_v4';
@@ -417,6 +448,7 @@ export function hasMeaningfulUserProgress(state: StudyAppState): boolean {
   if (Array.isArray(state.mistakes) && state.mistakes.length > 0) return true;
   if (Array.isArray(state.examReports) && state.examReports.length > 0) return true;
   if (Array.isArray(state.fullMockReports) && state.fullMockReports.length > 0) return true;
+  if (Array.isArray(state.interviewRecords) && state.interviewRecords.length > 0) return true;
   if (Array.isArray(state.distractionLogs) && state.distractionLogs.length > 0) return true;
   if (Array.isArray(state.breakageLogs) && state.breakageLogs.length > 0) return true;
 
@@ -760,6 +792,7 @@ export function migrateAndHydrateState(
           )
         )
       : [],
+    interviewRecords: normalizeHydratedInterviewRecords(raw.interviewRecords),
     lastAiAttribution:
       raw.lastAiAttribution && typeof raw.lastAiAttribution === 'object'
         ? raw.lastAiAttribution
@@ -835,6 +868,9 @@ function compactPayloadForQuota(state: StudyAppState): StudyAppState {
     webhookLogs: state.webhookLogs.slice(0, 20),
     examReports: state.examReports.slice(0, 20),
     fullMockReports: state.fullMockReports.slice(0, 20),
+    interviewRecords: Array.isArray(state.interviewRecords)
+      ? state.interviewRecords.slice(0, 20)
+      : [],
     localVaultFiles: Array.isArray(state.localVaultFiles)
       ? state.localVaultFiles.slice(0, 200)
       : undefined,
