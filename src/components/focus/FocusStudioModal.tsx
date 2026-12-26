@@ -23,6 +23,7 @@ import {
 import { useStudyStore } from '../../store/useStudyStore';
 import type { AmbientSoundType } from '../../types';
 import { MathText } from '../common/MathText';
+import { BotanicalGreenhouseCard } from '../dashboard/BotanicalGreenhouseCard';
 
 interface AmbientCardMeta {
   mode: AmbientSoundType;
@@ -242,7 +243,9 @@ export const FocusStudioModal: React.FC = () => {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <BotanicalGreenhouseCard compact={true} />
+
           <button
             type="button"
             onClick={toggleTheme}

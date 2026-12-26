@@ -9,6 +9,7 @@ import {
   Check,
   CheckCircle,
   ClockCountdown,
+  Dna,
   Exam,
   Flag,
   FlagCheckered,
@@ -17,8 +18,10 @@ import {
   Lightbulb,
   ListChecks,
   MathOperations,
+  NotePencil,
   Pause,
   Play,
+  Scales,
   Sparkle,
   Target,
   Translate,
@@ -30,25 +33,89 @@ import {
   X,
   XCircle,
 } from '@phosphor-icons/react';
-import { NJU_BIOLOGY_BENCHMARKS } from '../../services/fsrs';
+import {
+  computeFourSubjectRadarSummary,
+  NJU_BIOLOGY_BENCHMARKS,
+} from '../../services/fsrs';
 import {
   type QuizSubmissionInput,
   useStudyStore,
 } from '../../store/useStudyStore';
 import type {
   FullMockExamReport,
+  FullMockSubject,
   Question,
   QuestionPassage,
   QuestionType,
   WordLookupResult,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { ScratchpadCanvas } from './ScratchpadCanvas';
 
-const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
-  single: '单选题',
-  multi: '多选题',
-  short_answer: '计算 / 综合解答',
-  feynman: '翻译 / 写作 / 证明',
+function getSubjectQuestionTypeLabel(
+  subject: FullMockSubject,
+  type: QuestionType
+): string {
+  if (type === 'single') return '单选题';
+  if (type === 'multi') return '多选题';
+  if (subject === 'politics_100') {
+    return type === 'feynman' ? '时政综合分析' : '材料分析题';
+  }
+  if (subject === 'nju_bio_150') {
+    return type === 'feynman' ? '实验设计压轴' : '综合简答 / 机理剖析';
+  }
+  if (subject === 'english1_100') {
+    return type === 'feynman' ? '大小作文写作' : '长难句 / 英译汉';
+  }
+  return type === 'feynman' ? '证明与综合应用' : '计算 / 综合解答';
+}
+
+interface SubjectModalMeta {
+  shortTitle: string;
+  dayLabel: string;
+  window: string;
+  subjectiveLabel: string;
+  getPlaceholder: (pasteShortcut: string) => string;
+  renderIcon: (size: number) => React.ReactNode;
+}
+
+const SUBJECT_MODAL_META: Record<FullMockSubject, SubjectModalMeta> = {
+  politics_100: {
+    shortTitle: '考研政治',
+    dayLabel: 'Day 1 上午',
+    window: '08:30–11:30',
+    subjectiveLabel: '政治材料分析题作答区（踩点分条作答 · 支持演草纸画板与贴图）',
+    getPlaceholder: (pasteShortcut) =>
+      `建议按“原理定位 → 结合材料 → 方法论/时政落点”分条作答，或开启演草纸画板列提纲 / 按 ${pasteShortcut} 粘贴手写稿...`,
+    renderIcon: (size) => <Scales size={size} weight="duotone" />,
+  },
+  english1_100: {
+    shortTitle: '考研英语一',
+    dayLabel: 'Day 1 下午',
+    window: '14:00–17:00',
+    subjectiveLabel: '英语一翻译 / 大小作文作答区',
+    getPlaceholder: (pasteShortcut) =>
+      `请在此完成英译汉或大小作文段落写作（也支持手写拍照 ${pasteShortcut} 粘贴或演草纸起草）...`,
+    renderIcon: (size) => <Translate size={size} weight="duotone" />,
+  },
+  math2_150: {
+    shortTitle: '考研数学二',
+    dayLabel: 'Day 2 上午',
+    window: '08:30–11:30',
+    subjectiveLabel: '数学二推导步骤与最终结论（支持 LaTeX、演草纸画板与贴图）',
+    getPlaceholder: (pasteShortcut) =>
+      `写出关键定理、计算步骤与最终结果，或开启演草纸画板 / 拍演草纸后按 ${pasteShortcut} 粘贴截图...`,
+    renderIcon: (size) => <MathOperations size={size} weight="duotone" />,
+  },
+  nju_bio_150: {
+    shortTitle: '南大生物学',
+    dayLabel: 'Day 2 下午',
+    window: '14:00–17:00',
+    subjectiveLabel: '南大生物学综合简答与实验设计作答区（支持画板绘通路图与贴图）',
+    getPlaceholder: (pasteShortcut) =>
+      `请分点写清分子机理与限速酶调控，或按“科学假说 → 阳/阴性对照 → 实验技术 → 预期结果”作答，也可用演草纸画板绘制通路图或 ${pasteShortcut} 粘贴手写稿...`,
+    renderIcon: (size) => <Dna size={size} weight="duotone" />,
+  },
 };
 
 function extractOptionLetter(optionText: string, index: number): string {
@@ -407,6 +474,7 @@ const BenchmarkProgressBar: React.FC<BenchmarkBarProps> = ({
 export const FullMockExamModal: React.FC = () => {
   const {
     state,
+    theme,
     platform,
     activeFullMock,
     lastFullMockGradedAnswers,
@@ -420,15 +488,26 @@ export const FullMockExamModal: React.FC = () => {
 
   const isMac = platform === 'darwin';
   const pasteShortcut = isMac ? '⌘V' : 'Ctrl+V';
+  const needsMultimodalSetup =
+    state.aiConfig.provider === 'builtin' ||
+    !state.aiConfig.enableMultimodalGrading;
 
   const [currentIdx, setCurrentIdx] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(180 * 60);
   const [isPaused, setIsPaused] = useState(false);
+  const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [draftAnswers, setDraftAnswers] = useState<
     Record<string, string | string[]>
   >({});
   const [draftImages, setDraftImages] = useState<
-    Record<string, { dataUrl: string; fileName: string; source: 'upload' | 'paste' }>
+    Record<
+      string,
+      {
+        dataUrl: string;
+        fileName: string;
+        source: 'upload' | 'paste' | 'scratchpad';
+      }
+    >
   >({});
   const [flaggedIds, setFlaggedIds] = useState<Set<string>>(() => new Set());
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
@@ -441,12 +520,18 @@ export const FullMockExamModal: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pasteTimerRef = useRef<number | null>(null);
 
+  const fourSubjectSummary = useMemo(
+    () => computeFourSubjectRadarSummary(state.fullMockReports),
+    [state.fullMockReports]
+  );
+
   // Reset modal session cleanly whenever a new paper starts
   useEffect(() => {
     if (!activeFullMock) {
       setSubmittedReport(null);
       setConfirmSubmitOpen(false);
       setConfirmExitOpen(false);
+      setScratchpadOpen(false);
       return;
     }
     const initAnswers: Record<string, string | string[]> = {};
@@ -456,6 +541,7 @@ export const FullMockExamModal: React.FC = () => {
     setCurrentIdx(0);
     setRemainingSeconds(activeFullMock.durationMinutes * 60);
     setIsPaused(false);
+    setScratchpadOpen(false);
     setDraftAnswers(initAnswers);
     setDraftImages({});
     setFlaggedIds(new Set());
@@ -566,6 +652,32 @@ export const FullMockExamModal: React.FC = () => {
     [pasteShortcut]
   );
 
+  const attachScratchpadCanvasPng = useCallback(
+    (questionId: string, dataUrl: string) => {
+      if (!dataUrl) return;
+      const now = new Date();
+      const stamp = `${String(now.getHours()).padStart(2, '0')}${String(
+        now.getMinutes()
+      ).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+      setDraftImages((prev) => ({
+        ...prev,
+        [questionId]: {
+          dataUrl,
+          fileName: `演草纸画板_${stamp}.png`,
+          source: 'scratchpad',
+        },
+      }));
+      setPasteNotice('已将内置演草纸画板截图附入本题，交卷后自动参与步骤分批改');
+      if (pasteTimerRef.current !== null) {
+        window.clearTimeout(pasteTimerRef.current);
+      }
+      pasteTimerRef.current = window.setTimeout(() => {
+        setPasteNotice(null);
+      }, 4200);
+    },
+    []
+  );
+
   // Global Ctrl+V / Cmd+V scratch-paper image paste listener for subjective questions
   useEffect(() => {
     if (!isSubjectiveCurrent || !currentQuestion) return;
@@ -661,7 +773,7 @@ export const FullMockExamModal: React.FC = () => {
 
   const totalQuestions = activeFullMock.questions.length;
   const unansweredCount = totalQuestions - answeredCount;
-  const isMathMock = activeFullMock.subject === 'math2_150';
+  const subjectMeta = SUBJECT_MODAL_META[activeFullMock.subject];
   const isLowTime = remainingSeconds <= 30 * 60 && remainingSeconds > 10 * 60;
   const isCriticalTime = remainingSeconds <= 10 * 60;
   const hasSplitPassage = Boolean(!submittedReport && currentQuestion?.passage);
@@ -682,17 +794,15 @@ export const FullMockExamModal: React.FC = () => {
           {/* Left: Subject Identity + Title */}
           <div className="flex min-w-0 items-center gap-3">
             <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#2EA87B]/40 bg-[#183C2F] text-[#5AD4A4]">
-              {isMathMock ? (
-                <MathOperations size={20} weight="duotone" />
-              ) : (
-                <Translate size={20} weight="duotone" />
-              )}
+              {subjectMeta.renderIcon(20)}
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#2EA87B]/40 bg-[#173A2D] px-2.5 py-0.5 text-[11px] font-semibold text-[#6EE2B6] whitespace-nowrap">
                   <GraduationCap size={12} weight="fill" />
-                  <span>南大生物学 · {activeFullMock.examWindowLabel} 仿真场</span>
+                  <span className="font-mono-num">
+                    {subjectMeta.dayLabel} · {subjectMeta.window} · 南大生物学仿真场
+                  </span>
                 </span>
                 <span className="font-mono-num hidden rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] text-[#B8CEC4] md:inline-flex">
                   复试线 {activeFullMock.passLine} / 稳进线 {activeFullMock.safeLine}
@@ -704,10 +814,22 @@ export const FullMockExamModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Right: Live 180:00 Countdown + Progress + Submit / Exit */}
+          {/* Right: Live 180:00 Countdown + Scratchpad + Progress + Submit / Exit */}
           <div className="flex flex-wrap items-center gap-2.5">
             {!submittedReport && (
               <>
+                <button
+                  type="button"
+                  onClick={() => setScratchpadOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 py-1.5 text-xs font-medium transition ${
+                    scratchpadOpen
+                      ? 'border-[#5AD4A4] bg-[#1F4A3A] text-[#A8F1D2]'
+                      : 'border-[#2B5646] bg-[#16342A] text-[#CFE2D9] hover:border-[#3F7A63] hover:text-white'
+                  }`}
+                >
+                  <NotePencil size={15} weight="duotone" className="text-[#5AD4A4]" />
+                  <span>{scratchpadOpen ? '收起演草纸' : '演草纸画板'}</span>
+                </button>
                 <div
                   className={`inline-flex items-center gap-2 rounded-[10px] border px-3 py-1.5 ${
                     isCriticalTime
@@ -930,8 +1052,10 @@ export const FullMockExamModal: React.FC = () => {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
-                        <GraduationCap size={14} weight="fill" />
-                        <span>南大生物学目标分数线对照诊断报告</span>
+                        {subjectMeta.renderIcon(14)}
+                        <span>
+                          {subjectMeta.shortTitle} · {subjectMeta.dayLabel} · 南大生物学目标线诊断
+                        </span>
                       </span>
                       <span className="font-mono-num text-xs text-[var(--qh-ink-muted)]">
                         实考耗时 {submittedReport.durationUsedMinutes} /{' '}
@@ -1038,6 +1162,25 @@ export const FullMockExamModal: React.FC = () => {
                       <p className="text-[var(--qh-ink-secondary)]">
                         <MathText text={submittedReport.njuGapSummary} />
                       </p>
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--qh-border)] pt-2.5 text-[11px] text-[var(--qh-ink-secondary)]">
+                        <span className="font-mono-num">
+                          已同步四科 500 分录线雷达：已完成{' '}
+                          <strong className="text-[var(--qh-ink)]">
+                            {fourSubjectSummary.completedSubjectCount} / 4
+                          </strong>{' '}
+                          科 · 实测累计{' '}
+                          <strong className="text-[var(--qh-ink)]">
+                            {fourSubjectSummary.compositeTotal}
+                          </strong>{' '}
+                          / {fourSubjectSummary.maxTotal} 分
+                        </span>
+                        {fourSubjectSummary.highestRoiSubject && (
+                          <span className="font-mono-num rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2 py-0.5 font-semibold text-[var(--qh-accent-ink)]">
+                            10h 最高 ROI：{fourSubjectSummary.highestRoiSubject.shortTitle}（预计 +
+                            {fourSubjectSummary.highestRoiSubject.estimated10hGain} 分）
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1228,7 +1371,10 @@ export const FullMockExamModal: React.FC = () => {
                               </span>
                             )}
                             <span className="text-[11px] text-[var(--qh-ink-muted)]">
-                              {QUESTION_TYPE_LABELS[q.type]}
+                              {getSubjectQuestionTypeLabel(
+                                activeFullMock.subject,
+                                q.type
+                              )}
                             </span>
                           </div>
 
@@ -1361,7 +1507,10 @@ export const FullMockExamModal: React.FC = () => {
                         </span>
                       )}
                       <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)]">
-                        {QUESTION_TYPE_LABELS[currentQuestion.type]}
+                        {getSubjectQuestionTypeLabel(
+                          activeFullMock.subject,
+                          currentQuestion.type
+                        )}
                       </span>
                       <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
                         难度 {currentQuestion.difficulty}/5
@@ -1459,9 +1608,7 @@ export const FullMockExamModal: React.FC = () => {
                               htmlFor={`fullmock-ans-${currentQuestion.id}`}
                               className="text-xs font-semibold text-[var(--qh-ink)]"
                             >
-                              {isMathMock
-                                ? '数学二推导步骤与最终结论（支持 LaTeX 与演草纸贴图）'
-                                : '英语一翻译 / 大小作文作答区'}
+                              {subjectMeta.subjectiveLabel}
                             </label>
                             <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
                               {typeof draftAnswers[currentQuestion.id] === 'string'
@@ -1481,16 +1628,31 @@ export const FullMockExamModal: React.FC = () => {
                             onChange={(e) =>
                               handleTextChange(currentQuestion.id, e.target.value)
                             }
-                            placeholder={
-                              isMathMock
-                                ? `写出关键定理、计算步骤与最终结果，或直接拍演草纸后按 ${pasteShortcut} 粘贴截图...`
-                                : `请在此完成英译汉或大小作文段落写作（也支持手写拍照 ${pasteShortcut} 粘贴）...`
-                            }
+                            placeholder={subjectMeta.getPlaceholder(pasteShortcut)}
                             className="qh-focus-ring w-full resize-y rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-3.5 text-sm leading-relaxed text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:bg-[var(--qh-surface)]"
                           />
                         </div>
 
-                        {/* Math II / Subjective Scratch-Paper Ctrl+V Paste & Upload Dropzone */}
+                        {needsMultimodalSetup && (
+                          <div
+                            data-multimodal-warning="true"
+                            className="flex items-start gap-2 rounded-[10px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3 py-2 text-[11px] leading-relaxed text-[var(--qh-ink)]"
+                          >
+                            <Warning
+                              size={15}
+                              weight="fill"
+                              className="mt-0.5 shrink-0 text-[var(--qh-warn)]"
+                            />
+                            <span>
+                              <strong className="text-[var(--qh-warn)]">
+                                离线规则兜底提示：
+                              </strong>
+                              当前未接入外部多模态视觉模型，交卷时无法真正读取手写照片内容，将结合你的文字作答与内置采分规则评分（不影响演草纸留存）。
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Subjective Scratch-Paper Ctrl+V Paste, Canvas & Upload Dropzone */}
                         <div
                           tabIndex={0}
                           onPaste={(e) =>
@@ -1515,17 +1677,17 @@ export const FullMockExamModal: React.FC = () => {
                               />
                               <div className="space-y-1">
                                 <p className="text-xs font-semibold text-[var(--qh-ink)]">
-                                  演草纸手写解题区：支持拖拽、上传，或截图后直接按{' '}
+                                  演草纸手写解题区：支持内置画板绘图、拖拽上传，或截图后按{' '}
                                   <kbd className="font-mono-num rounded border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
                                     {pasteShortcut}
                                   </kbd>{' '}
                                   粘贴识图批改
                                 </p>
                                 <p className="text-[11px] text-[var(--qh-ink-secondary)]">
-                                  {state.aiConfig.provider === 'gemini_api' &&
+                                  {!needsMultimodalSetup &&
                                   state.aiConfig.connectionStatus === 'connected'
-                                    ? `已连通 ${state.aiConfig.lastVerifiedModel || state.aiConfig.geminiModel} 视觉批改，交卷后自动按考研步骤分逐行评分。`
-                                    : '未配置外部视觉 API 时也会完整保存演草纸照片并结合内置采分规则评分。'}
+                                    ? `已连通 ${state.aiConfig.lastVerifiedModel || state.aiConfig.geminiModel || state.aiConfig.openaiModel} 视觉批改，交卷后自动按考研步骤分逐行评分。`
+                                    : '未配置外部视觉 API 时也会完整保存演草纸图像并结合文字作答与内置采分规则评分。'}
                                   {currentQuestion.gradingRubric &&
                                   currentQuestion.gradingRubric.length > 0
                                     ? `（本题含 ${currentQuestion.gradingRubric.length} 项采分点）`
@@ -1534,7 +1696,19 @@ export const FullMockExamModal: React.FC = () => {
                               </div>
                             </div>
 
-                            <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setScratchpadOpen((v) => !v)}
+                                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 py-1.5 text-xs font-semibold transition active:scale-[0.98] ${
+                                  scratchpadOpen
+                                    ? 'border-[var(--qh-accent)] bg-[var(--qh-accent)] text-white'
+                                    : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)]'
+                                }`}
+                              >
+                                <NotePencil size={14} weight="duotone" />
+                                <span>{scratchpadOpen ? '收起演草纸画板' : '打开演草纸画板'}</span>
+                              </button>
                               <input
                                 ref={fileInputRef}
                                 type="file"
@@ -1579,7 +1753,7 @@ export const FullMockExamModal: React.FC = () => {
                               <div className="flex min-w-0 items-center gap-3">
                                 <img
                                   src={draftImages[currentQuestion.id].dataUrl}
-                                  alt="已粘贴的演草纸解答"
+                                  alt="已附卷的演草纸解答"
                                   className="h-14 w-20 shrink-0 rounded-[7px] border border-[var(--qh-border)] object-cover"
                                 />
                                 <div className="min-w-0">
@@ -1590,7 +1764,10 @@ export const FullMockExamModal: React.FC = () => {
                                     {draftImages[currentQuestion.id].source ===
                                     'paste'
                                       ? `剪贴板 ${pasteShortcut} 粘贴就绪`
-                                      : '本地演草纸照片已附卷'}
+                                      : draftImages[currentQuestion.id].source ===
+                                          'scratchpad'
+                                        ? '内置演草纸画板已附卷'
+                                        : '本地演草纸照片已附卷'}
                                   </div>
                                 </div>
                               </div>
@@ -1661,6 +1838,29 @@ export const FullMockExamModal: React.FC = () => {
                     </div>
                   </div>
                 </div>
+
+                {/* Built-in Exam Hall Scratchpad Canvas (Math II / NJU Bio / Politics / English Outline) */}
+                {scratchpadOpen && (
+                  <ScratchpadCanvas
+                    theme={theme}
+                    isMac={isMac}
+                    sheetKey={`${activeFullMock.id}:${currentQuestion.id}`}
+                    title="考场内置演草纸画板"
+                    subtitle={`${subjectMeta.shortTitle} · 第 ${currentIdx + 1} 题`}
+                    captureLabel="截图附入本题步骤批改"
+                    onCaptureImage={
+                      isSubjectiveCurrent
+                        ? (dataUrl) =>
+                            attachScratchpadCanvasPng(currentQuestion.id, dataUrl)
+                        : undefined
+                    }
+                    isAttached={
+                      draftImages[currentQuestion.id]?.source === 'scratchpad'
+                    }
+                    onClose={() => setScratchpadOpen(false)}
+                    canvasHeightClassName="h-[320px] sm:h-[360px]"
+                  />
+                )}
 
                 {/* Compact Question Strip below split-view reading right column */}
                 {hasSplitPassage && (
@@ -1775,9 +1975,14 @@ export const FullMockExamModal: React.FC = () => {
 
                   {/* NJU Biology Target Reference Card */}
                   <div className="qh-card-subtle p-4 space-y-2.5 text-xs">
-                    <div className="flex items-center gap-1.5 font-semibold text-[var(--qh-accent-ink)]">
-                      <GraduationCap size={15} weight="duotone" />
-                      <span>南大生物学 · 单科目标标尺</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-semibold text-[var(--qh-accent-ink)]">
+                        <GraduationCap size={15} weight="duotone" />
+                        <span>{subjectMeta.shortTitle} · 南大标尺</span>
+                      </div>
+                      <span className="font-mono-num text-[10.5px] text-[var(--qh-ink-muted)]">
+                        满分 {activeFullMock.maxScore}
+                      </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2.5">

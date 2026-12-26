@@ -30,6 +30,7 @@ import {
   PencilSimple,
   PictureInPicture,
   Play,
+  Printer,
   Repeat,
   ShieldCheck,
   ShieldWarning,
@@ -71,6 +72,7 @@ import {
   type WindowClassification,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { BotanicalGreenhouseCard } from './BotanicalGreenhouseCard';
 
 export interface DashboardViewProps {
   onNavigate: (
@@ -470,6 +472,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     cancelSimulatedDistraction,
     triggerExamLock,
     updateSettings,
+    exportPreExamBooklet,
   } = useStudyStore();
 
   const [now, setNow] = useState<Date>(() => new Date());
@@ -929,7 +932,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
           {/* Segmented Dashboard Mode Switch: 全局作战台 vs 极简开工 */}
           <div
             role="radiogroup"
@@ -987,6 +990,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {activeDashboardMode === 'full' && (
             <>
+              <button
+                type="button"
+                onClick={exportPreExamBooklet}
+                data-testid="dashboard-export-fold-booklet-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+              >
+                <Printer size={15} weight="duotone" className="text-[var(--qh-accent)]" />
+                <span>导出考前 A4 折叠错题小册</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setFocusStudioOpen(true)}
@@ -1471,6 +1484,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Botanical Precision Plant Growth Greenhouse (Arabidopsis / Oryza sativa) */}
+      <BotanicalGreenhouseCard
+        onActionMemoryRescue={() => startMemoryRescueDrill()}
+      />
 
       {/* Secondary Row: Compact Today Flashcards Progress + 14-Day Mini Heatmap Strip */}
       <section

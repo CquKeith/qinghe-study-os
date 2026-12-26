@@ -5,6 +5,7 @@ import {
   ArrowsClockwise,
   BookOpenText,
   Brain,
+  CalendarCheck,
   Camera,
   Cards,
   ChartBar,
@@ -37,6 +38,7 @@ import {
   Printer,
   QrCode,
   Repeat,
+  Scales,
   Sparkle,
   Target,
   Timer,
@@ -68,6 +70,7 @@ import {
 } from 'recharts';
 import {
   calculateRetrievability,
+  computeFourSubjectRadarSummary,
   getCriticalMemoryNodes,
   isNodeDue,
   NJU_BIOLOGY_BENCHMARKS,
@@ -88,6 +91,7 @@ import type {
   ActiveRoute,
   AiRuntimeAttribution,
   ExamReport,
+  FullMockSubject,
   LanSnapTargetKind,
   MistakeErrorTag,
   MistakeReasonTag,
@@ -3085,7 +3089,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
             考研测评中心与智能错题本
           </h1>
           <p className="text-sm text-[#52665E]">
-            数学二演草纸拍照 / {pasteShortcut} 粘贴按步骤分批改 · 英语一双栏阅读与五档写作评阅 · 周测 60/30/10 黄金配比。
+            四科 500 分两天全真模拟 · 演草纸画板与拍照步骤分批改 · 英语一双栏阅读与写作评阅 · 周测 60/30/10 黄金配比。
           </p>
         </div>
 
@@ -3664,332 +3668,632 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 3.5: 3 小时考研全真模拟考场 + 南大生物学目标分数线对照 (full_mock) */}
+      {/* TAB 3.5: 考研两天四场模拟周 · 500 分南大录线雷达 (full_mock)          */}
       {/* ==================================================================== */}
       {examSubTab === 'full_mock' && (() => {
         const sortedFullMocks = [...state.fullMockReports].sort(
           (a, b) =>
             new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()
         );
-        const latestMathMock = sortedFullMocks.find(
-          (r) => r.subject === 'math2_150'
-        );
-        const latestEnglishMock = sortedFullMocks.find(
-          (r) => r.subject === 'english1_100'
-        );
-        const mathBench = NJU_BIOLOGY_BENCHMARKS.math2_150;
-        const engBench = NJU_BIOLOGY_BENCHMARKS.english1_100;
-        const overallBench = NJU_BIOLOGY_BENCHMARKS.overall;
+        const radarSummary = computeFourSubjectRadarSummary(state.fullMockReports);
+        const day1Slots = radarSummary.subjects.filter((s) => s.dayGroup === 1);
+        const day2Slots = radarSummary.subjects.filter((s) => s.dayGroup === 2);
 
-        // Projected NJU Biology initial total score combining real 3h mock scores + target baseline for politics (70) & biology major (125)
-        const mathForTotal = latestMathMock?.scaledScore ?? mathBench.passLine;
-        const engForTotal = latestEnglishMock?.scaledScore ?? engBench.passLine;
-        const projectedTotal = Number(
-          (mathForTotal + engForTotal + 70 + 125).toFixed(1)
-        );
-
-        const renderHorizontalBenchmark = (opts: {
-          label: string;
-          sublabel: string;
-          score: number | null;
-          maxScore: number;
-          passLine: number;
-          safeLine: number;
-        }) => {
-          const safeMax = Math.max(1, opts.maxScore);
-          const scoreVal = opts.score ?? 0;
-          const scorePct = Math.max(0, Math.min(100, (scoreVal / safeMax) * 100));
-          const passPct = Math.max(0, Math.min(100, (opts.passLine / safeMax) * 100));
-          const safePct = Math.max(0, Math.min(100, (opts.safeLine / safeMax) * 100));
-          const fillClass =
-            opts.score === null
-              ? 'bg-[var(--qh-border-strong)]'
-              : scoreVal >= opts.safeLine
-                ? 'bg-[var(--qh-accent)]'
-                : scoreVal >= opts.passLine
-                  ? 'bg-[var(--qh-warn)]'
-                  : 'bg-[var(--qh-danger)]';
-
-          return (
-            <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-4 space-y-2.5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-[var(--qh-ink)]">
-                    {opts.label}
-                  </div>
-                  <div className="text-[11px] text-[var(--qh-ink-muted)]">
-                    {opts.sublabel}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 font-mono-num">
-                  {opts.score !== null ? (
-                    <>
-                      <span className="text-base font-bold text-[var(--qh-ink)]">
-                        {opts.score}
-                      </span>
-                      <span className="text-xs text-[var(--qh-ink-muted)]">
-                        / {opts.maxScore}
-                      </span>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
-                          scoreVal >= opts.safeLine
-                            ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
-                            : scoreVal >= opts.passLine
-                              ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
-                              : 'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] text-[var(--qh-danger)]'
-                        }`}
-                      >
-                        {scoreVal >= opts.safeLine
-                          ? `稳线 +${(scoreVal - opts.safeLine).toFixed(1)}`
-                          : scoreVal >= opts.passLine
-                            ? `过复试线 · 距稳线 -${(opts.safeLine - scoreVal).toFixed(1)}`
-                            : `距复试线 -${(opts.passLine - scoreVal).toFixed(1)}`}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-[11px] text-[var(--qh-ink-muted)]">
-                      待首考摸底
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="relative h-3 w-full overflow-visible rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)]">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${fillClass}`}
-                  style={{ width: `${opts.score === null ? 0 : scorePct}%` }}
-                />
-                <div
-                  className="absolute -top-1 -bottom-1 w-0.5 bg-[var(--qh-warn)]"
-                  style={{ left: `${passPct}%` }}
-                  title={`复试线 ${opts.passLine}`}
-                />
-                <div
-                  className="absolute -top-1 -bottom-1 w-0.5 bg-[var(--qh-accent)]"
-                  style={{ left: `${safePct}%` }}
-                  title={`稳进线 ${opts.safeLine}`}
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--qh-ink-secondary)]">
-                <span className="font-mono-num">0</span>
-                <div className="flex flex-wrap items-center gap-3 font-mono-num">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-[var(--qh-warn)]" />
-                    复试线 {opts.passLine}+
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-[var(--qh-accent)]" />
-                    稳线 {opts.safeLine}+
-                  </span>
-                </div>
-                <span className="font-mono-num">{opts.maxScore}</span>
-              </div>
-            </div>
-          );
+        const renderFullMockSubjectIcon = (
+          subject: FullMockSubject,
+          size = 15
+        ): React.ReactNode => {
+          if (subject === 'politics_100') {
+            return <Scales size={size} weight="duotone" />;
+          }
+          if (subject === 'english1_100') {
+            return <Translate size={size} weight="duotone" />;
+          }
+          if (subject === 'math2_150') {
+            return <MathOperations size={size} weight="duotone" />;
+          }
+          return <Dna size={size} weight="duotone" />;
         };
 
-        return (
-          <div className="space-y-6">
-            {/* 2 Exam Launch Cards (Math II 150 + English I 100) */}
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              {/* Launch Card 1: Math II 150 / 180 min */}
-              <div className="qh-card flex flex-col justify-between p-6 space-y-5">
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
-                      <MathOperations size={14} weight="duotone" />
-                      <span>上午场 · {mathBench.examWindowLabel} 节奏</span>
-                    </span>
-                    <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-ink-secondary)]">
-                      150 分 · 180 分钟
-                    </span>
-                  </div>
+        const radarChartData = radarSummary.subjects.map((slot) => ({
+          axis: `${slot.shortTitle}(${slot.maxScore})`,
+          shortTitle: slot.shortTitle,
+          actualPct: slot.latestPct,
+          safePct: slot.safeLinePct,
+          latestScore: slot.latestScore,
+          bestScore: slot.bestScore,
+          safeLine: slot.safeLine,
+          passLine: slot.passLine,
+          maxScore: slot.maxScore,
+          gapToSafeLine: slot.gapToSafeLine,
+        }));
 
-                  <div>
-                    <h2 className="text-lg font-semibold tracking-tight text-[var(--qh-ink)]">
-                      考研数学二全真模拟（150 分 · 180 分钟 · 08:30–11:30 节奏）
-                    </h2>
-                    <p className="mt-1.5 text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
-                      严格仿真数二题型配分（单选 50 分 + 多选与概念辨析 30 分 + 综合解答与证明 70 分），主观解答题支持演草纸拍照 /{' '}
-                      <kbd className="font-mono-num rounded border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1 py-0.5 text-[10.5px]">
-                        {pasteShortcut}
-                      </kbd>{' '}
-                      粘贴截图按考研步骤分批改。
-                    </p>
-                  </div>
+        const maxTotal = Math.max(1, radarSummary.maxTotal);
+        const actualTotalPct = Math.max(
+          0,
+          Math.min(100, (radarSummary.compositeTotal / maxTotal) * 100)
+        );
+        const projectedTotalPct =
+          radarSummary.projectedTotal !== null
+            ? Math.max(
+                0,
+                Math.min(100, (radarSummary.projectedTotal / maxTotal) * 100)
+              )
+            : 0;
+        const totalPassPct = (radarSummary.passLine / maxTotal) * 100;
+        const totalSafePct = (radarSummary.safeLine / maxTotal) * 100;
 
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
-                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
-                        南大复试线
-                      </div>
-                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-warn)]">
-                        {mathBench.passLine}+
-                      </div>
-                    </div>
-                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
-                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
-                        南大稳进线
-                      </div>
-                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-accent-ink)]">
-                        {mathBench.safeLine}+
-                      </div>
-                    </div>
-                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
-                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
-                        最近一次
-                      </div>
-                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-ink)]">
-                        {latestMathMock
-                          ? `${latestMathMock.scaledScore} 分`
-                          : '待首考'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+        const gaugeFillClass = !radarSummary.hasAnyMock
+          ? 'bg-[var(--qh-border-strong)]'
+          : radarSummary.compositeStatus === 'safe'
+            ? 'bg-[var(--qh-accent)]'
+            : radarSummary.compositeStatus === 'above_pass'
+              ? 'bg-[var(--qh-warn)]'
+              : 'bg-[var(--qh-danger)]';
 
-                <button
-                  type="button"
-                  onClick={() => startFullMockExam('math2_150')}
-                  className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99]"
-                >
-                  <FlagCheckered size={16} weight="fill" />
-                  <span>进入数学二 3 小时全真模拟考场</span>
-                </button>
+        const renderScheduleDayCard = (
+          dayTitle: string,
+          daySubtitle: string,
+          dayPointsLabel: string,
+          slots: typeof day1Slots
+        ) => (
+          <div className="qh-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--qh-border)] pb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                  <CalendarCheck size={13} weight="duotone" />
+                  <span>{dayTitle}</span>
+                </span>
+                <span className="text-xs font-medium text-[var(--qh-ink-secondary)]">
+                  {daySubtitle}
+                </span>
               </div>
-
-              {/* Launch Card 2: English I 100 / 180 min */}
-              <div className="qh-card flex flex-col justify-between p-6 space-y-5">
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
-                      <Translate size={14} weight="duotone" />
-                      <span>下午场 · {engBench.examWindowLabel} 节奏</span>
-                    </span>
-                    <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-ink-secondary)]">
-                      100 分 · 180 分钟
-                    </span>
-                  </div>
-
-                  <div>
-                    <h2 className="text-lg font-semibold tracking-tight text-[var(--qh-ink)]">
-                      考研英语一全真模拟（100 分 · 180 分钟 · 14:00–17:00 节奏）
-                    </h2>
-                    <p className="mt-1.5 text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
-                      完整覆盖词汇完形（15 分）、两篇真题风格双栏精读理解（40 分，支持划词查词收闪卡）、长难句英译汉（15 分）与大小作文写作（30 分），交卷即出南大单科过线诊断。
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
-                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
-                        南大复试线
-                      </div>
-                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-warn)]">
-                        {engBench.passLine}+
-                      </div>
-                    </div>
-                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
-                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
-                        南大稳进线
-                      </div>
-                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-accent-ink)]">
-                        {engBench.safeLine}+
-                      </div>
-                    </div>
-                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
-                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
-                        最近一次
-                      </div>
-                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-ink)]">
-                        {latestEnglishMock
-                          ? `${latestEnglishMock.scaledScore} 分`
-                          : '待首考'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => startFullMockExam('english1_100')}
-                  className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99]"
-                >
-                  <FlagCheckered size={16} weight="fill" />
-                  <span>进入英语一 3 小时全真模拟考场</span>
-                </button>
-              </div>
+              <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--qh-ink-muted)]">
+                {dayPointsLabel}
+              </span>
             </div>
 
-            {/* NJU Biology Target Score Benchmark Comparison Panel */}
-            <section className="qh-card p-6 space-y-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {slots.map((slot) => {
+                const isTopRoi =
+                  radarSummary.highestRoiSubject?.subject === slot.subject;
+                const scorePillClass =
+                  slot.status === 'safe'
+                    ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                    : slot.status === 'above_pass'
+                      ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                      : slot.status === 'below_pass'
+                        ? 'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] text-[var(--qh-danger)]'
+                        : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-muted)]';
+
+                return (
+                  <div
+                    key={slot.subject}
+                    data-mock-subject-card={slot.subject}
+                    className={`flex flex-col justify-between rounded-[12px] border p-3.5 space-y-3 transition ${
+                      isTopRoi
+                        ? 'border-[var(--qh-accent)] bg-[var(--qh-surface-elevated)] ring-1 ring-[var(--qh-accent)]/20'
+                        : 'border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] hover:border-[var(--qh-accent-border)]'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-mono-num text-[11px] font-medium text-[var(--qh-ink-secondary)]">
+                          {slot.dayLabel} · {slot.window}
+                        </span>
+                        <span className="font-mono-num rounded-[6px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-ink)]">
+                          {slot.maxScore} 分
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
+                            {renderFullMockSubjectIcon(slot.subject, 16)}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <h3 className="truncate text-sm font-semibold text-[var(--qh-ink)]">
+                                {slot.shortTitle}
+                              </h3>
+                              {isTopRoi && (
+                                <span className="shrink-0 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--qh-accent-ink)]">
+                                  高 ROI
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`font-mono-num shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${scorePillClass}`}
+                        >
+                          {slot.latestScore !== null
+                            ? `${slot.latestScore} 分`
+                            : '待首考'}
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                        {slot.sectionsSummary}
+                      </p>
+
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-[10.5px] font-mono-num">
+                        <span className="text-[var(--qh-warn)]">
+                          复试 {slot.passLine}+
+                        </span>
+                        <span className="text-[var(--qh-accent-ink)]">
+                          稳录 {slot.safeLine}+
+                        </span>
+                        <span className="text-[var(--qh-ink-muted)]">
+                          {slot.attempts > 0 ? `已考 ${slot.attempts} 场` : '180m 闭卷'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => startFullMockExam(slot.subject)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[var(--qh-accent)] px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+                    >
+                      <FlagCheckered size={14} weight="fill" />
+                      <span>立即开考 (180m)</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+
+        return (
+          <div className="space-y-5">
+            {/* Block 1: Real 2-Day 4-Subject Kaoyan Mock Timetable */}
+            <section
+              data-four-subject-timetable="true"
+              className="space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                    <ClockCountdown size={14} weight="duotone" />
+                    <span>考研两天四场模拟周</span>
+                  </span>
+                  <span className="text-xs text-[var(--qh-ink-secondary)]">
+                    完全还原初试两天四科 180 分钟实考节奏，支持内置演草纸画板与 {pasteShortcut} 贴图步骤分批改
+                  </span>
+                </div>
+                <span className="font-mono-num text-xs font-semibold text-[var(--qh-ink-muted)]">
+                  总分 500 分制 · 已完成 {radarSummary.completedSubjectCount} / 4 科
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                {renderScheduleDayCard(
+                  'Day 1 · 第一天',
+                  '公共课联考（政治 + 英语一）',
+                  '合计 200 分',
+                  day1Slots
+                )}
+                {renderScheduleDayCard(
+                  'Day 2 · 第二天',
+                  '业务课核心（数学二 + 南大生物学）',
+                  '合计 300 分',
+                  day2Slots
+                )}
+              </div>
+            </section>
+
+            {/* Block 2: 500-Point NJU Biology Admission Radar + 340/375 Gauge + 10h ROI */}
+            <section
+              data-nju-500-radar-card="true"
+              className="qh-card p-5 space-y-5"
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
                       <GraduationCap size={14} weight="fill" />
-                      <span>南京大学生物学目标分数线对照面板</span>
+                      <span>500 分南大生物学录线对照雷达</span>
                     </span>
-                    <span className="font-mono-num text-xs text-[var(--qh-ink-muted)]">
-                      历史参考标尺 · 实时联动全真模考成绩
+                    <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)]">
+                      四科进度 {radarSummary.completedSubjectCount} / 4 · 累计 {radarSummary.totalReports} 场实考
                     </span>
                   </div>
                   <h3 className="text-base font-semibold text-[var(--qh-ink)]">
-                    南京大学 · 生物学初试单科与总分对照标尺
+                    四科均衡度雷达 · 340 复试线 / 375 稳录线进度与 10 小时 ROI 提分诊断
                   </h3>
                 </div>
 
-                {/* Historical NJU Biology Benchmark Pills */}
-                <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num">
-                  <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-1 font-semibold text-[var(--qh-ink)]">
-                    英语一 55+ / 稳线 72+
+                {/* Single-Subject & Composite Threshold Pills */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono-num">
+                  <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 font-medium text-[var(--qh-ink-secondary)]">
+                    政治 55/72
                   </span>
-                  <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-1 font-semibold text-[var(--qh-ink)]">
-                    数学二 90+ / 稳线 115+
+                  <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 font-medium text-[var(--qh-ink-secondary)]">
+                    英一 55/72
                   </span>
-                  <span className="rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-1 font-semibold text-[var(--qh-accent-ink)]">
-                    总分 340+ / 稳线 375+
+                  <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 font-medium text-[var(--qh-ink-secondary)]">
+                    数二 90/115
+                  </span>
+                  <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 font-medium text-[var(--qh-ink-secondary)]">
+                    生物 90/120
+                  </span>
+                  <span className="rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 font-semibold text-[var(--qh-accent-ink)]">
+                    总分 340 / 375
                   </span>
                 </div>
               </div>
 
-              {/* 3 Horizontal Benchmark Progress Bars */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                {renderHorizontalBenchmark({
-                  label: '考研数学二（150 分制）',
-                  sublabel: latestMathMock
-                    ? `最近模考：${latestMathMock.completedAt.slice(0, 10)}`
-                    : '尚未完成数学二 3h 全真模拟',
-                  score: latestMathMock ? latestMathMock.scaledScore : null,
-                  maxScore: mathBench.maxScore,
-                  passLine: mathBench.passLine,
-                  safeLine: mathBench.safeLine,
-                })}
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch">
+                {/* Left 5 Cols: 4-Axis Recharts RadarChart */}
+                <div className="flex flex-col justify-between rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-4 lg:col-span-5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[var(--qh-ink)]">
+                      四科得分率 vs 南大稳录线雷达（%）
+                    </span>
+                    <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
+                      归一化 0–100%
+                    </span>
+                  </div>
 
-                {renderHorizontalBenchmark({
-                  label: '考研英语一（100 分制）',
-                  sublabel: latestEnglishMock
-                    ? `最近模考：${latestEnglishMock.completedAt.slice(0, 10)}`
-                    : '尚未完成英语一 3h 全真模拟',
-                  score: latestEnglishMock ? latestEnglishMock.scaledScore : null,
-                  maxScore: engBench.maxScore,
-                  passLine: engBench.passLine,
-                  safeLine: engBench.safeLine,
-                })}
+                  <div className="mt-1 w-full min-w-0" style={{ height: 240 }}>
+                    <ResponsiveContainer width="100%" height={240} minWidth={0}>
+                      <RadarChart
+                        data={radarChartData}
+                        cx="50%"
+                        cy="52%"
+                        outerRadius="70%"
+                      >
+                        <PolarGrid stroke={chartGridStroke} />
+                        <PolarAngleAxis
+                          dataKey="axis"
+                          tick={{ fill: chartInkFill, fontSize: 11.5 }}
+                        />
+                        <PolarRadiusAxis
+                          angle={45}
+                          domain={[0, 100]}
+                          tickCount={5}
+                          tick={{ fill: chartMutedFill, fontSize: 10 }}
+                        />
+                        <Radar
+                          name="南大稳录线基准"
+                          dataKey="safePct"
+                          stroke={chartWarn}
+                          fill={chartWarn}
+                          fillOpacity={0.08}
+                          strokeWidth={1.75}
+                          strokeDasharray="4 4"
+                        />
+                        <Radar
+                          name="实考得分率"
+                          dataKey="actualPct"
+                          stroke={chartAccent}
+                          fill={chartAccent}
+                          fillOpacity={radarSummary.hasAnyMock ? 0.28 : 0.04}
+                          strokeWidth={2.2}
+                        />
+                        <Tooltip
+                          content={({ active, payload }) => {
+                            if (!active || !payload || payload.length === 0) {
+                              return null;
+                            }
+                            const row = payload[0]?.payload as
+                              | (typeof radarChartData)[number]
+                              | undefined;
+                            if (!row) return null;
+                            return (
+                              <div
+                                style={chartTooltipStyle}
+                                className="space-y-1 px-3 py-2 shadow-md"
+                              >
+                                <div className="font-semibold text-[var(--qh-ink)]">
+                                  {row.shortTitle}（满分 {row.maxScore}）
+                                </div>
+                                <div className="font-mono-num text-[11.5px] text-[var(--qh-accent-ink)]">
+                                  最近实考：
+                                  {row.latestScore !== null
+                                    ? `${row.latestScore} 分（${row.actualPct}%）`
+                                    : '待首考摸底'}
+                                </div>
+                                {row.bestScore !== null && (
+                                  <div className="font-mono-num text-[11px] text-[var(--qh-ink-secondary)]">
+                                    历史最高：{row.bestScore} 分
+                                  </div>
+                                )}
+                                <div className="font-mono-num text-[11px] text-[var(--qh-warn)]">
+                                  南大复试线 {row.passLine} · 稳录线 {row.safeLine}（
+                                  {row.safePct}%）
+                                </div>
+                                {row.gapToSafeLine !== null && (
+                                  <div className="font-mono-num text-[11px] text-[var(--qh-ink-secondary)]">
+                                    {row.gapToSafeLine === 0
+                                      ? '已达南大稳录线'
+                                      : `距稳录线还差 ${row.gapToSafeLine} 分`}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          }}
+                        />
+                      </RadarChart>
+                    </ResponsiveContainer>
+                  </div>
 
-                {renderHorizontalBenchmark({
-                  label: '南大生物学初试总分推演（500 分制）',
-                  sublabel: `含政治 ${overallBench.politicsTarget} & 生物专业课 ${overallBench.majorCourseTarget} 目标基准`,
-                  score: sortedFullMocks.length > 0 ? projectedTotal : null,
-                  maxScore: overallBench.maxScore,
-                  passLine: overallBench.passLine,
-                  safeLine: overallBench.safeLine,
-                })}
+                  <div className="space-y-2 border-t border-[var(--qh-border)] pt-2.5">
+                    <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-[var(--qh-ink-secondary)]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-full bg-[var(--qh-accent)]" />
+                        <span>实考得分率</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-0 w-3.5 border-t-2 border-dashed border-[var(--qh-warn)]" />
+                        <span>南大稳录线基准</span>
+                      </span>
+                    </div>
+                    {!radarSummary.hasAnyMock && (
+                      <p className="text-center text-[11px] text-[var(--qh-ink-muted)]">
+                        正式档零记录起跑 · 完成任一科 3h 模拟后即点亮实测雷达多边形
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right 7 Cols: 500-Point Gauge + 4-Subject Gap Cards + 10h ROI Card */}
+                <div className="flex flex-col justify-between space-y-4 lg:col-span-7">
+                  {/* 500-Point Composite Progress Gauge */}
+                  <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-4 space-y-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-[var(--qh-ink)]">
+                          南大生物学初试 500 分总分录线进度
+                        </div>
+                        <div className="text-[11px] text-[var(--qh-ink-muted)]">
+                          {!radarSummary.hasAnyMock
+                            ? '尚无实考成绩，完成全部 4 科即呈现真实 500 分总分'
+                            : radarSummary.isAllFourCompleted
+                              ? `四科全部实测完成 · 历史最佳四科总分 ${radarSummary.bestCompositeTotal} / 500`
+                              : `已实测 ${radarSummary.completedSubjectCount}/4 科（${radarSummary.compositeTotal}/${radarSummary.completedMaxTotal} 分）；未考科目按复试底线推演约 ${radarSummary.projectedTotal} / 500 分`}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 font-mono-num">
+                        <span className="text-2xl font-bold tracking-tight text-[var(--qh-ink)]">
+                          {radarSummary.hasAnyMock
+                            ? radarSummary.compositeTotal
+                            : 0}
+                        </span>
+                        <span className="text-xs text-[var(--qh-ink-muted)]">
+                          / {radarSummary.maxTotal}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            !radarSummary.hasAnyMock
+                              ? 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-muted)]'
+                              : radarSummary.compositeStatus === 'safe'
+                                ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                                : radarSummary.compositeStatus === 'above_pass'
+                                  ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                                  : 'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] text-[var(--qh-danger)]'
+                          }`}
+                        >
+                          {!radarSummary.hasAnyMock
+                            ? '待首考摸底'
+                            : radarSummary.isAllFourCompleted
+                              ? radarSummary.compositeTotal >=
+                                radarSummary.safeLine
+                                ? `超稳录线 +${(
+                                    radarSummary.compositeTotal -
+                                    radarSummary.safeLine
+                                  ).toFixed(1)}`
+                                : radarSummary.compositeTotal >=
+                                    radarSummary.passLine
+                                  ? `过复试线 · 距稳录 -${(
+                                      radarSummary.safeLine -
+                                      radarSummary.compositeTotal
+                                    ).toFixed(1)}`
+                                  : `距复试线 -${(
+                                      radarSummary.passLine -
+                                      radarSummary.compositeTotal
+                                    ).toFixed(1)}`
+                              : `推演 ${radarSummary.projectedTotal} / 500`}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Dual-Layer 500-Point Gauge (Solid Actual + Subtle Projected Extension when partial) */}
+                    <div className="relative h-3.5 w-full overflow-visible rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)]">
+                      {radarSummary.hasAnyMock &&
+                        !radarSummary.isAllFourCompleted &&
+                        projectedTotalPct > actualTotalPct && (
+                          <div
+                            className="absolute inset-y-0 left-0 rounded-full bg-[var(--qh-accent)]/25 transition-all duration-500"
+                            style={{ width: `${projectedTotalPct}%` }}
+                            title={`含未考科目复试底线推演 ${radarSummary.projectedTotal} 分`}
+                          />
+                        )}
+                      <div
+                        className={`relative h-full rounded-full transition-all duration-500 ${gaugeFillClass}`}
+                        style={{
+                          width: `${radarSummary.hasAnyMock ? actualTotalPct : 0}%`,
+                        }}
+                      />
+                      <div
+                        className="absolute -top-1 -bottom-1 w-0.5 bg-[var(--qh-warn)]"
+                        style={{ left: `${totalPassPct}%` }}
+                        title={`南大复试线 ${radarSummary.passLine}`}
+                      />
+                      <div
+                        className="absolute -top-1 -bottom-1 w-0.5 bg-[var(--qh-accent)]"
+                        style={{ left: `${totalSafePct}%` }}
+                        title={`南大稳录线 ${radarSummary.safeLine}`}
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num text-[var(--qh-ink-secondary)]">
+                      <span>0 分</span>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="h-2 w-2 rounded-full bg-[var(--qh-warn)]" />
+                          <span>复试线 {radarSummary.passLine}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="h-2 w-2 rounded-full bg-[var(--qh-accent)]" />
+                          <span>稳录线 {radarSummary.safeLine}</span>
+                        </span>
+                      </div>
+                      <span>500 分</span>
+                    </div>
+                  </div>
+
+                  {/* Per-Subject Gap-to-Safe-Line 4-Column Strip */}
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {radarSummary.subjects.map((slot) => (
+                      <div
+                        key={slot.subject}
+                        className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--qh-ink-secondary)]">
+                          <span className="truncate font-semibold text-[var(--qh-ink)]">
+                            {slot.shortTitle}
+                          </span>
+                          <span className="font-mono-num text-[10px] text-[var(--qh-ink-muted)]">
+                            稳 {slot.safeLine}
+                          </span>
+                        </div>
+                        <div className="font-mono-num text-base font-bold text-[var(--qh-ink)]">
+                          {slot.latestScore !== null ? slot.latestScore : '--'}
+                          <span className="text-[11px] font-normal text-[var(--qh-ink-muted)]">
+                            /{slot.maxScore}
+                          </span>
+                        </div>
+                        <div
+                          className={`font-mono-num text-[10.5px] font-semibold ${
+                            slot.status === 'safe'
+                              ? 'text-[var(--qh-accent-ink)]'
+                              : slot.status === 'above_pass'
+                                ? 'text-[var(--qh-warn)]'
+                                : slot.status === 'below_pass'
+                                  ? 'text-[var(--qh-danger)]'
+                                  : 'text-[var(--qh-ink-muted)]'
+                          }`}
+                        >
+                          {slot.status === 'untested'
+                            ? '待首考'
+                            : slot.status === 'safe'
+                              ? `已达稳线 +${(
+                                  (slot.latestScore ?? 0) - slot.safeLine
+                                ).toFixed(1)}`
+                              : slot.status === 'above_pass'
+                                ? `距稳线 -${slot.gapToSafeLine}`
+                                : `低复试线 -${slot.gapToPassLine}`}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* 10-Hour Highest ROI Subject Diagnosis Card */}
+                  {radarSummary.highestRoiSubject ? (
+                    <div
+                      data-roi-diagnosis="true"
+                      className={`rounded-[12px] border p-4 space-y-2.5 ${
+                        radarSummary.highestRoiSubject.urgency ===
+                        'critical_pass_line'
+                          ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)]'
+                          : 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs font-bold ${
+                              radarSummary.highestRoiSubject.urgency ===
+                              'critical_pass_line'
+                                ? 'text-[var(--qh-warn)]'
+                                : 'text-[var(--qh-accent-ink)]'
+                            }`}
+                          >
+                            <Lightning size={15} weight="fill" />
+                            <span>
+                              10 小时最高 ROI 提分科目：
+                              {radarSummary.highestRoiSubject.shortTitle}
+                            </span>
+                          </span>
+                          <span className="font-mono-num rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[11px] font-bold text-[var(--qh-accent-ink)]">
+                            预计 10h 提分 +
+                            {radarSummary.highestRoiSubject.estimated10hGain} 分
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            startFullMockExam(
+                              radarSummary.highestRoiSubject!.subject
+                            )
+                          }
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] bg-[var(--qh-accent)] px-3 py-1 text-[11.5px] font-semibold text-white transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+                        >
+                          <FlagCheckered size={13} weight="fill" />
+                          <span>立即开考该科 (180m)</span>
+                        </button>
+                      </div>
+
+                      <p className="text-xs leading-relaxed text-[var(--qh-ink)]">
+                        {radarSummary.highestRoiSubject.reason}
+                      </p>
+                      <p className="text-[11.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                        <strong className="text-[var(--qh-ink)]">
+                          10h 攻坚动作：
+                        </strong>
+                        {radarSummary.highestRoiSubject.focusAction}
+                      </p>
+                    </div>
+                  ) : (
+                    <div
+                      data-roi-diagnosis="empty"
+                      className="rounded-[12px] border border-dashed border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] p-4 space-y-3"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <Target
+                          size={18}
+                          weight="duotone"
+                          className="mt-0.5 shrink-0 text-[var(--qh-accent)]"
+                        />
+                        <div className="space-y-1">
+                          <div className="text-xs font-semibold text-[var(--qh-ink)]">
+                            10 小时最高 ROI 提分科目诊断（待首考激活）
+                          </div>
+                          <p className="text-[11.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                            当前尚无全真模考基线，系统严格保持零虚构记录。完成任意 1 场 180 分钟模拟卷后，即自动按 500 分权重与稳线差距计算最具性价比的 10 小时攻坚科目。
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => startFullMockExam('politics_100')}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--qh-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)]"
+                        >
+                          <Scales size={13} weight="duotone" />
+                          <span>按考程从 Day 1 政治开考</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startFullMockExam('nju_bio_150')}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] bg-[var(--qh-accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)]"
+                        >
+                          <Dna size={13} weight="duotone" />
+                          <span>直攻 150 分南大生物摸底</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* Recent Full Mock Reports & Top-3 ROI Topics */}
-              <div className="space-y-3 pt-1">
+              {/* Block 3: Recent Full Mock Reports & Top-3 ROI Topics */}
+              <div className="space-y-3 border-t border-[var(--qh-border)] pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--qh-ink)]">
                     <TrendUp
@@ -4003,18 +4307,20 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                     </span>
                   </h4>
                   <span className="text-[11px] text-[var(--qh-ink-muted)]">
-                    每次交卷自动更新 FSRS 稳定度与错题池
+                    每次交卷自动更新 FSRS 稳定度、错题本与 500 分录线雷达
                   </span>
                 </div>
 
                 {sortedFullMocks.length === 0 ? (
-                  <div className="rounded-[12px] border border-dashed border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] p-6 text-center text-xs text-[var(--qh-ink-secondary)]">
-                    暂无 3 小时全真模拟记录。点击上方任意一张模拟卷卡片即可进入闭卷考场，交卷后自动生成南大目标线对照诊断与 Top-3 提分靶点。
+                  <div className="rounded-[12px] border border-dashed border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] p-5 text-center text-xs text-[var(--qh-ink-secondary)]">
+                    暂无 3 小时全真模拟记录。点击上方 Day 1 / Day 2 任意科目卡片的「立即开考 (180m)」即可进入闭卷考场，交卷后自动生成南大目标线诊断与 Top-3 提分靶点。
                   </div>
                 ) : (
                   <div className="space-y-3.5">
-                    {sortedFullMocks.slice(0, 6).map((report) => {
-                      const isMath = report.subject === 'math2_150';
+                    {sortedFullMocks.slice(0, 8).map((report) => {
+                      const bench = NJU_BIOLOGY_BENCHMARKS[report.subject];
+                      const subjectTitle = bench?.shortTitle ?? '考研模拟';
+                      const dayTag = bench?.dayLabel;
                       const pct = Math.max(
                         0,
                         Math.min(
@@ -4046,13 +4352,14 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                             <div className="space-y-1 min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
-                                  {isMath ? (
-                                    <MathOperations size={12} weight="duotone" />
-                                  ) : (
-                                    <Translate size={12} weight="duotone" />
-                                  )}
-                                  <span>{isMath ? '考研数学二' : '考研英语一'}</span>
+                                  {renderFullMockSubjectIcon(report.subject, 12)}
+                                  <span>{subjectTitle}</span>
                                 </span>
+                                {dayTag && (
+                                  <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--qh-ink-secondary)]">
+                                    {dayTag}
+                                  </span>
+                                )}
                                 <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
                                   {report.completedAt.slice(0, 10)} · 实考{' '}
                                   {report.durationUsedMinutes} 分钟

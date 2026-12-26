@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BookOpenText,
   Cards,
+  ChartPolar,
   Check,
   CheckCircle,
   ClockCountdown,
@@ -12,15 +13,19 @@ import {
   Cpu,
   DeviceMobileCamera,
   FirstAidKit,
+  Flask,
   FolderSimple,
   Keyboard,
   LockKey,
   MonitorPlay,
+  Plant,
+  Printer,
   ShieldCheck,
   Sparkle,
   UploadSimple,
   X,
 } from '@phosphor-icons/react';
+import { CURRENT_APP_VERSION } from '../../services/updateChecker';
 import { useStudyStore } from '../../store/useStudyStore';
 import type { ActiveRoute } from '../../types';
 
@@ -128,7 +133,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
   onClose,
   onNavigateToRoute,
 }) => {
-  const { state, todayWorkload, platform } = useStudyStore();
+  const { state, todayWorkload, platform, exportPreExamBooklet } = useStudyStore();
   const [activeCategory, setActiveCategory] = useState<GuideCategory>('all');
   const [manualChecks, setManualChecks] = useState<Record<string, boolean>>(() =>
     loadManualChecks()
@@ -328,6 +333,17 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         route: 'flashcards',
       },
       {
+        id: 'v29-greenhouse-booklet',
+        category: 'daily',
+        categoryLabel: '每日必用',
+        title: '青禾植物温室 & 考前 A4 折叠小册',
+        description:
+          '每天真实专注、背词和复盘都会驱动温室里的「拟南芥」或「青禾水稻」沿 6 阶发育路线生长到结荚上岸，遗忘过多时还会提醒灌溉。考前可一键导出 A4 左右双栏折叠错题小册，沿中线虚线对折即可遮挡答案盲测。',
+        icon: Plant,
+        shortcuts: [{ label: '拟南芥 / 青禾水稻 6 阶生长 · A4 对折自测小册' }],
+        route: 'dashboard',
+      },
+      {
         id: 'discipline-bilibili-whitelist',
         category: 'discipline',
         categoryLabel: '防摸鱼与救命',
@@ -390,6 +406,17 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         route: 'curriculum',
       },
       {
+        id: 'v29-bio-pathway-lab',
+        category: 'ai_vault',
+        categoryLabel: 'AI 与本地资料',
+        title: '南大生物代谢通路模拟器 & 实验设计 5 步训练',
+        description:
+          '在「课程与资料库 → 南大生物实验室」，可点选寡霉素、2,4-DNP、氰化物等 8 种经典抑制剂观察糖酵解、TCA 与氧化磷酸化的断路效应，支持限速酶挖空默写，以及按「假说→对照→技术→预期结果→排错」5 步框架演练南大压轴实验题。',
+        icon: Flask,
+        shortcuts: [{ label: '8 种经典抑制剂断路 · 限速酶默写 · 5 步实验脚手架' }],
+        route: 'curriculum',
+      },
+      {
         id: 'exam-scratchpad-lansnap',
         category: 'exam_mistake',
         categoryLabel: '刷题与错题',
@@ -414,6 +441,17 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
           '做错的题会按「概念缺口、计算手滑、审题漏条件、思路卡壳、记忆断层」5 类原因自动体检，一眼看清最近老栽在哪里，点一下直接开 15 分钟定向急救卷。刷 660、880 或真题包可在「题库管理与批量补题」里批量导入，也能导出 A4 纸质错题卷。',
         icon: FirstAidKit,
         shortcuts: [{ label: '5 类错因诊断 · JSON / MD / CSV 批量补题' }],
+        route: 'exam',
+      },
+      {
+        id: 'v29-four-subject-mock',
+        category: 'exam_mistake',
+        categoryLabel: '刷题与错题',
+        title: '四科 500 分两天全真模考雷达',
+        description:
+          '测评中心「全真模拟考场」已覆盖考研两天四场：Day 1 政治（100分）+ 英一（100分），Day 2 数二（150分）+ 南大生物（150分）。交卷后自动对照 340 复试线与 375 稳录线，直接算出未来 10 小时最划算的提分科目。',
+        icon: ChartPolar,
+        shortcuts: [{ label: '两天四场 500 分 · 340/375 南大录线雷达' }],
         route: 'exam',
       },
       {
@@ -499,7 +537,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
                 </h2>
                 <span className="font-mono-num inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] whitespace-nowrap">
                   <Sparkle size={10} weight="fill" className="text-[var(--qh-accent)]" />
-                  <span>v2.8.0 · 考研人真实一天</span>
+                  <span>v{CURRENT_APP_VERSION} · 考研人真实一天</span>
                 </span>
               </div>
               <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
@@ -803,7 +841,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleJump(card.route, card.settingsAnchor)}
-                        className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[var(--qh-accent-tint)] hover:bg-[#1B7F5C] border border-[var(--qh-accent-border)] hover:border-[#1B7F5C] text-[12px] font-semibold text-[var(--qh-accent-ink)] hover:text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+                        className="ml-auto shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[var(--qh-accent-tint)] hover:bg-[#1B7F5C] border border-[var(--qh-accent-border)] hover:border-[#1B7F5C] text-[12px] font-semibold text-[var(--qh-accent-ink)] hover:text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
                       >
                         <span>立即前往</span>
                         <ArrowRight size={13} weight="bold" />
@@ -836,13 +874,25 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3.5 py-1.5 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
-          >
-            知道了，开始学习
-          </button>
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={exportPreExamBooklet}
+              data-testid="quickstart-export-fold-booklet-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[12px] font-semibold text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            >
+              <Printer size={14} weight="duotone" className="text-[var(--qh-accent)]" />
+              <span>导出考前 A4 折叠错题小册</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-1.5 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            >
+              知道了，开始学习
+            </button>
+          </div>
         </div>
       </div>
     </div>

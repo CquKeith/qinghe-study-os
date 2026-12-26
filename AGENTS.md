@@ -1,4 +1,4 @@
-# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v2.8.0`)
+# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v2.9.0`)
 
 This file is the authoritative engineering manual for AI coding assistants (**Antigravity**, **Gemini CLI**, **Codex**, **Claude Code**, etc.) collaborating on `CquKeith/qinghe-study-os`. Read the relevant sections before editing code so every change preserves visual quality, KaTeX correctness, Web/Desktop parity, and Electron OS safety.
 
@@ -6,7 +6,7 @@ This file is the authoritative engineering manual for AI coding assistants (**An
 
 ## 1. Project Identity & Tech Stack
 
-- **Product**: **青禾学律 · QingHe StudyOS (`v2.8.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics).
+- **Product**: **青禾学律 · QingHe StudyOS (`v2.9.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics).
 - **Live Web Edition**: `https://cqukeith.github.io/qinghe-study-os/`
 - **GitHub Repository**: `https://github.com/CquKeith/qinghe-study-os`
 - **Stack**:
@@ -39,9 +39,10 @@ qinghe-study-os/
 │   │   ├── math2Bank.ts         # Math II: 12 nodes, 60 base audited questions (with gradingRubric), 56 FormulaItems
 │   │   ├── english1Bank.ts      # English I: 8 nodes, 42 base audited questions (6 passages), 168 vocab, 32 sentences, 8 essays
 │   │   ├── bioPoliticsBank.ts   # NJU Biology (10 nodes / 30 base Q / 45 terms) + Politics (8 nodes / 24 base Q)
+│   │   ├── bioPathwayData.ts    # NJU Bio Lab: 34-node / 40-edge metabolic network, 8 classic perturbations, 12 rate-limiting enzyme quiz slots, 6 experimental design scenarios
 │   │   └── supplementBank.ts    # 64 supplemented high-yield Kaoyan questions (SUPPLEMENT_QUESTIONS -> 220 total)
 │   ├── services/
-│   │   ├── fsrs.ts              # FSRS memory curve, flashcard scheduling, quiz & 3h full mock exam assembly
+│   │   ├── fsrs.ts              # FSRS memory curve, flashcard scheduling, quiz, 4-subject 3h full mock exam assembly & 500pt NJU radar/ROI summary
 │   │   ├── planner.ts           # Stage-aware dynamic daily scheduler (foundation/reinforcement/sprint)
 │   │   ├── aiAgent.ts           # Dynamic Gemini/OpenAI discovery, 12-tier multi-gen Auto-Probe, 503/429 retry + same-gen failover, SSE streaming AI (Feynman), multimodal OCR/grading
 │   │   ├── questionBankImport.ts # JSON / Markdown / CSV batch question-bank parser, KaTeX validator & exporter
@@ -49,34 +50,35 @@ qinghe-study-os/
 │   │   ├── mistakeDna.ts        # 5-dimension Mistake DNA auto-tagger, clustering (0-NaN) & 15-min surgical drill assembler
 │   │   ├── documentParser.ts    # Offline pdfjs-dist PDF (up to 120 pages) / MD / TXT parser + chapter extraction
 │   │   ├── ambientAudio.ts      # Offline Web Audio procedural soundscape synthesizer (rain/library/forest/alpha)
-│   │   ├── exportService.ts     # Printable A4 mistake paper HTML (KaTeX MathML) & Obsidian Markdown export
+│   │   ├── exportService.ts     # Printable A4 mistake paper HTML, pre-exam 7-day A4 2-column foldable pocket booklet (KaTeX MathML) & Obsidian Markdown export
 │   │   ├── webhookNotifier.ts   # Feishu / WeCom / DingTalk / Custom JSON social supervision webhook sender
 │   │   ├── cloudSync.ts         # Jianguoyun WebDAV & GitHub Private Gist snapshot push/pull (credential sanitization)
 │   │   ├── updateChecker.ts     # Silent session-cached GitHub Releases checker & semver comparator
-│   │   ├── storage.ts           # v4 local persistence, non-destructive v3->v4 migration, pre-switch backup
+│   │   ├── storage.ts           # v4 local persistence, non-destructive v3->v4 migration, 4-subject mock & botanicalSpecies hydration, pre-switch backup
 │   │   └── desktopBridge.ts     # Renderer-side Electron IPC wrapper + safe Web browser fallbacks
 │   ├── store/
-│   │   └── useStudyStore.tsx    # Global React Context state machine, profile switching, batch import, contracts, HUD sync
+│   │   └── useStudyStore.tsx    # Global React Context state machine, profile switching, batch import, contracts, botanicalSpecies & A4 booklet actions, HUD sync
 │   └── components/
 │       ├── layout/              # AppShell.tsx (Demo strip + ? Quickstart Guide host), Sidebar.tsx (6 routes + profile badge + AI status + quickstart ? + update pill)
-│       ├── dashboard/           # DashboardView.tsx (全局作战台 full vs 极简开工 focus_first Next-Best-Action hero, AFK idle banner, contracts, memory rescue)
-│       ├── curriculum/          # CurriculumView.tsx (5-tab vault + local PC folder), FeynmanTutorModal.tsx (SSE streaming multi-turn + 1-click note/FSRS capture)
+│       ├── dashboard/           # DashboardView.tsx (全局作战台 full vs 极简开工 focus_first, A4 foldable booklet CTA, contracts, memory rescue), BotanicalGreenhouseCard.tsx (Arabidopsis/Rice 6-stage herbarium SVG + vitality engine)
+│       ├── curriculum/          # CurriculumView.tsx (6-tab vault + NJU Bio Lab + local PC folder), BioPathwayLab.tsx (interactive metabolic perturbation simulator & enzyme cloze), ExperimentalDesignLab.tsx (5-step NJU rubric trainer), FeynmanTutorModal.tsx
 │       ├── flashcards/          # FlashcardView.tsx (FSRS studio + 拼写默写 spelling diff + audio loop听背 + keyboard flow), VocabImportModal.tsx
-│       ├── exam/                # ExamCenterView.tsx (Mistake DNA surgical strip + 5-tag pills + LAN snap + hotkeys), LanSnapModal.tsx, ScratchpadCanvas.tsx, QuestionBankManagerModal.tsx, FullMockExamModal.tsx (3h)
+│       ├── exam/                # ExamCenterView.tsx (2-day 4-subject full mock timetable + 500pt NJU radar & ROI, Mistake DNA, LAN snap + hotkeys), LanSnapModal.tsx, ScratchpadCanvas.tsx, QuestionBankManagerModal.tsx, FullMockExamModal.tsx (4-subject 3h + scratchpad)
 │       ├── analytics/           # AnalyticsView.tsx (60-day heatmap, growth curves, Mistake DNA 5-cluster diagnosis & CTA, clean zero-states)
 │       ├── settings/            # SettingsView.tsx (5-tab navigation + deep-link auto-tab switch, idle/multi-monitor guard, 7-day rolling time machine, AI/cloud/update)
 │       ├── common/              # MathText.tsx (KaTeX renderer), CommandPalette.tsx (Cmd/Ctrl+K)
-│       ├── focus/               # FocusStudioModal.tsx (fullscreen ring timer + Web Audio mixer)
+│       ├── focus/               # FocusStudioModal.tsx (fullscreen ring timer + Web Audio mixer + compact Botanical Greenhouse specimen badge)
 │       ├── hud/                 # FloatingHudView.tsx (frameless Electron always-on-top bar at #/hud)
 │       ├── lock/                # ExamLockOverlay.tsx (Lv.3 fullscreen lock + high-friction escape)
 │       ├── onboarding/          # OnboardingWizard.tsx (3-step setup: Formal zero-start default + Demo opt-in + 48-model search/auto-probe + multimodal/webhook notice)
-│       ├── guide/               # QuickstartGuideModal.tsx (interactive《3 分钟上手手册》: 6-step live checklist + 12 playbook cards + route/anchor jumps, ? hotkey)
+│       ├── guide/               # QuickstartGuideModal.tsx (interactive《3 分钟上手手册》: dynamic CURRENT_APP_VERSION badge, 6-step live checklist + 15 playbook cards + A4 booklet export, ? hotkey)
 │       └── web/                 # DownloadModal.tsx (3-platform edition comparison & JSON export)
 ├── scripts/
 │   ├── build-win.bat            # Windows 11 local packaging script
 │   ├── test-p0-migration.mjs    # Automated P0 formal/demo isolation & v3->v4 non-destructive migration test
 │   ├── test-v27.mjs             # Automated v2.7.0 monitor daemon, rolling backups, SSE streaming fallback & defaults test
 │   ├── test-v28.mjs             # Automated v2.8.0 live LAN Snap HTTP/QR/security, Anki/vocab parser, Mistake DNA & 12-tier P0 Gemini Auto-Probe test
+│   ├── test-v29.mjs             # Automated v2.9.0 4-subject 500pt full mock & radar, NJU Bio Lab data/KaTeX, Botanical Greenhouse 6-stage growth & A4 foldable booklet test
 │   └── audit-question-bank.mjs  # Automated full question-bank structural, KaTeX & duplicate audit script
 ├── docs/
 │   ├── QUESTION_BANK_AUDIT.md   # Full question-bank domain & structural audit report
@@ -93,13 +95,14 @@ qinghe-study-os/
 
 Always import and extend shared types from `src/types/index.ts` instead of re-declaring duplicate shapes across files:
 
-- **Top-level state (`StudyAppState`)**: Persisted as a single atomic JSON document (`version: 4`, `profileMode: 'formal' | 'demo'`, `catalogRevision?: number`, `dashboardMode?: DashboardMode`). Includes `studentProfile`, `courses`, `nodes`, `tasks`, `questions`, `mistakes` (with optional `reasonTag?: MistakeReasonTag`), `examReports`, `fullMockReports`, `flashcards`, `formulas`, `longSentences`, `essayTemplates`, `heatmapHistory`, `supervision` (with `idlePauseMinutes?: number` default `5` and `multiMonitorLockMask?: boolean` default `true`), `aiConfig`, `webhookConfig`, `dailyContract`, `cloudSyncConfig`, `focus`, `localVaultPath`, etc.
+- **Top-level state (`StudyAppState`)**: Persisted as a single atomic JSON document (`version: 4`, `profileMode: 'formal' | 'demo'`, `catalogRevision?: number`, `dashboardMode?: DashboardMode`, `botanicalSpecies?: BotanicalSpecies`). Includes `studentProfile`, `courses`, `nodes`, `tasks`, `questions`, `mistakes` (with optional `reasonTag?: MistakeReasonTag`), `examReports`, `fullMockReports`, `flashcards`, `formulas`, `longSentences`, `essayTemplates`, `heatmapHistory`, `supervision` (with `idlePauseMinutes?: number` default `5` and `multiMonitorLockMask?: boolean` default `true`), `aiConfig`, `webhookConfig`, `dailyContract`, `cloudSyncConfig`, `focus`, `localVaultPath`, etc.
 - **Curriculum & Assessment**:
   - `Course` (`id`, `category`, `weight`, `dailyMinutes`, `examDate`)
   - `KnowledgeNode` (`id`, `courseId`, `chapter`, `title`, `summary`, `keyPoints`, `formulasOrTerms`, `notes`, `mastery`, `fsrs: FSRSState`)
   - `Question` (`type: 'single' | 'multi' | 'short_answer' | 'feynman'`, `prompt`, `options`, `correctAnswer`, `gradingRubric`, `rubricKeywords`, `passage?: QuestionPassage`, `subjectKind`, `source?: 'seed' | 'ai_generated' | 'mistake_variant' | 'imported'`, `sourceTag?: string`, `yearTag?: string`, `addedByUser?: boolean`)
   - `QuestionBankImportPreview` / `QuestionBankImportValidationError` (typed validation result for JSON / Markdown / CSV batch question-bank imports)
-  - `FullMockExamPaper` / `FullMockExamReport` (`math2_150` 150pt/180m & `english1_100` 100pt/180m + NJU Biology pass/safe lines)
+  - `FullMockExamPaper` / `FullMockExamReport` (`politics_100` 100pt/180m, `english1_100` 100pt/180m, `math2_150` 150pt/180m, `nju_bio_150` 150pt/180m + NJU Biology 500pt composite pass/safe lines & 10h ROI radar summary)
+  - `ExperimentalDesignScenario` (6 NJU Biology 5-step experimental design cases) & `BotanicalSpecies` / `BotanicalStageId` (`arabidopsis | rice`, `seed`..`silique`)
 - **Memory & Resources**: `FlashcardItem` (`deck`, `front`, `back`, `latex?`, `phonetic?`, `secondaryMeaning?`, `fsrs`), `VocabImportPreviewItem` / `VocabImportPreview`, `MistakeDnaCluster`, `FormulaItem`, `LongSentenceItem`, `EssayTemplateItem`.
 - **AI Honesty, Streaming & Attribution**: `AiConfig` tracks `connectionStatus: 'untested' | 'connected' | 'error'`. Streaming endpoints accept `AiStreamCallbacks` (`{ onChunk?, signal? }`) and multi-turn `FeynmanTurn` messages (`'student' | 'teacher' | 'user' | 'assistant'`). Every AI result (streaming or non-streaming) carries `AiRuntimeAttribution` (`engine`, `model`, `isLiveExternal`, `fallbackReason`, `latencyMs`) — **never fake a green external AI state when falling back to `builtin`**.
 - **Electron IPC (`DesktopBridgeAPI`)**: Every desktop capability (including `getSystemIdleSeconds`, `onSystemPowerEvent`, `listStateBackups`, `restoreStateBackup`, `startLanSnapSession`, `stopLanSnapSession`, `onLanSnapPhotoReceived` with `LanSnapTargetKind` / `LanSnapSessionInfo` / `LanSnapPhotoPayload`) MUST be declared on `DesktopBridgeAPI`, bridged in `electron/preload.ts`, handled in `electron/main.ts`, AND given a non-crashing Web fallback in `src/services/desktopBridge.ts`.
@@ -311,13 +314,13 @@ Before committing, opening a PR, or reporting completion, ALWAYS run:
 
 ```bash
 npm run typecheck && npm run build && npm run build:electron && npm run build:web
-npm run test:p0 && npm run test:v27 && npm run test:v28 && npm run audit:bank
+npm run test:p0 && npm run test:v27 && npm run test:v28 && npm run test:v29 && npm run audit:bank
 ```
 
 Checklist before finishing:
 - [ ] Zero TypeScript errors in both renderer (`tsconfig.json`) and Electron main/preload (`tsconfig.electron.json`).
 - [ ] Both `dist/` (Electron renderer) and `dist-web/` (Web/PWA) build cleanly.
-- [ ] `npm run test:p0`, `npm run test:v27`, and `npm run test:v28` all pass 100% (formal zero-start, v3→v4 migration, Win32 daemon script & whitelist, rolling backup sanitizer/7-day retention, SSE streaming fallback attribution, v2.7 defaults, live LAN Snap HTTP/QR/security/stop, Anki/vocab parser & dedup, Mistake DNA clustering & surgical drill).
+- [ ] `npm run test:p0`, `npm run test:v27`, `npm run test:v28`, and `npm run test:v29` all pass 100% (formal zero-start, v3→v4 migration, Win32 daemon script & whitelist, rolling backup sanitizer/7-day retention, SSE streaming fallback attribution, v2.7 defaults, live LAN Snap HTTP/QR/security/stop, Anki/vocab parser & dedup, Mistake DNA clustering & surgical drill, 4-subject 500pt full mock & radar/ROI + reload hydration, NJU Bio Lab data/KaTeX integrity, Botanical Greenhouse 6-stage growth & vitality, and A4 foldable booklet HTML).
 - [ ] `npm run audit:bank` passes with 0 errors across all courses, nodes, and KaTeX expressions.
 - [ ] Packaging commands (`dist:mac` / `dist:win`) and CI workflows keep `publish: null` + `--publish never` so CI packaging never crashes requesting `GH_TOKEN`.
 - [ ] Checked UI in **both** Botanical Precision Light and Deep Forest Dark themes.

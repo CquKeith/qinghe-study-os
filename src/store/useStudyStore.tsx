@@ -38,6 +38,7 @@ import {
   parseUploadedDocument,
 } from '../services/documentParser';
 import {
+  downloadPreExamFoldBooklet,
   exportMistakePaperHtml,
   exportNotesMarkdown,
   type MistakePaperExportResult,
@@ -107,6 +108,7 @@ import {
   type AiStreamCallbacks,
   type AmbientSoundType,
   type AnswerRecord,
+  type BotanicalSpecies,
   type BreakageLog,
   type CloudSyncConfig,
   type Course,
@@ -219,6 +221,7 @@ export interface StudyContextValue {
   setActiveRoute: (route: ActiveRoute) => void;
   dashboardMode: DashboardMode;
   setDashboardMode: (mode: DashboardMode) => void;
+  setBotanicalSpecies: (species: BotanicalSpecies) => void;
   systemIdleSeconds: number;
   isIdlePaused: boolean;
   resumeFromIdlePause: () => void;
@@ -282,6 +285,7 @@ export interface StudyContextValue {
   }) => FlashcardItem;
   exportMistakePaper: (includeAnswers?: boolean) => MistakePaperExportResult;
   exportMarkdownNotes: () => NotesMarkdownExportResult;
+  exportPreExamBooklet: () => void;
 
   // Derived selectors
   todayKey: string;
@@ -2281,6 +2285,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         onboardingCompleted: true,
         theme: preserveConfig ? current.theme : fresh.theme,
         dashboardMode: preserveConfig ? (current.dashboardMode ?? 'full') : 'full',
+        botanicalSpecies: preserveConfig
+          ? (current.botanicalSpecies ?? 'arabidopsis')
+          : 'arabidopsis',
         studentProfile: preserveConfig
           ? {
               ...fresh.studentProfile,
@@ -5901,6 +5908,14 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     );
   }, []);
 
+  const setBotanicalSpecies = useCallback((species: BotanicalSpecies) => {
+    setState((prev) =>
+      prev.botanicalSpecies === species
+        ? prev
+        : { ...prev, botanicalSpecies: species }
+    );
+  }, []);
+
   const setTheme = useCallback((mode: ThemeMode) => {
     setState((prev) => (prev.theme === mode ? prev : { ...prev, theme: mode }));
   }, []);
@@ -6364,6 +6379,23 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     return result;
   }, [pushToast]);
 
+  const exportPreExamBooklet = useCallback(() => {
+    const current = stateRef.current;
+    downloadPreExamFoldBooklet(current);
+    const hasMistakes = current.mistakes.some((m) =>
+      current.questions.some((q) => q.id === m.questionId)
+    );
+    pushToast({
+      kind: 'success',
+      title: hasMistakes
+        ? '已导出考前 A4 折叠错题小册'
+        : '已导出考前 A4 折叠公式速查小册',
+      detail: hasMistakes
+        ? '已按未清零与 FSRS 最低保持率精选 Top-30 高危错题，打印后沿中线虚线对折即可盲测。'
+        : '当前错题本为空，已自动汇总高频公式与核心考点，打印后沿中线虚线对折即可随身盲测。',
+    });
+  }, [pushToast]);
+
   const resetDemoData = useCallback(() => {
     resetToFormalProfile({ preserveConfig: true });
   }, [resetToFormalProfile]);
@@ -6396,6 +6428,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       setActiveRoute,
       dashboardMode: state.dashboardMode ?? 'full',
       setDashboardMode,
+      setBotanicalSpecies,
       systemIdleSeconds,
       isIdlePaused,
       resumeFromIdlePause,
@@ -6432,6 +6465,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       saveAiSnippetToFlashcard,
       exportMistakePaper,
       exportMarkdownNotes,
+      exportPreExamBooklet,
       todayKey,
       daysUntilExam,
       todayTasks,
@@ -6554,6 +6588,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       activeRoute,
       setActiveRoute,
       setDashboardMode,
+      setBotanicalSpecies,
       systemIdleSeconds,
       isIdlePaused,
       resumeFromIdlePause,
@@ -6582,6 +6617,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       saveAiSnippetToFlashcard,
       exportMistakePaper,
       exportMarkdownNotes,
+      exportPreExamBooklet,
       todayKey,
       daysUntilExam,
       todayTasks,

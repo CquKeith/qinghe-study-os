@@ -493,8 +493,15 @@ export function assembleExamLockQuiz(
 }
 
 // ============================================================================
-// v2.4.0 Full 3-Hour Kaoyan Mock Exam & NJU Biology Score Benchmarks
+// v2.4.0 / v2.9.0 Full 3-Hour Kaoyan 4-Subject Mock Exam & NJU Biology Benchmarks
 // ============================================================================
+
+export const FOUR_SUBJECT_MOCK_ORDER: readonly FullMockSubject[] = [
+  'politics_100',
+  'english1_100',
+  'math2_150',
+  'nju_bio_150',
+] as const;
 
 export const NJU_BIOLOGY_BENCHMARKS = {
   overall: {
@@ -504,30 +511,72 @@ export const NJU_BIOLOGY_BENCHMARKS = {
     passLine: 340,
     safeLine: 375,
     label: '340+ 复试线 / 375+ 稳进线',
-    politicsTarget: '70+',
-    majorCourseTarget: '125+',
+    politicsTarget: '72+',
+    majorCourseTarget: '120+',
   },
-  math2_150: {
-    subject: 'math2_150' as FullMockSubject,
-    title: '考研数学二全真模拟（150 分 · 180 分钟）',
-    shortTitle: '考研数学二',
-    maxScore: 150,
-    passLine: 90,
-    safeLine: 115,
-    durationMinutes: 180,
-    examWindowLabel: '08:30–11:30',
-    window: '08:30–11:30',
-  },
-  english1_100: {
-    subject: 'english1_100' as FullMockSubject,
-    title: '考研英语一全真模拟（100 分 · 180 分钟）',
-    shortTitle: '考研英语一',
+  politics_100: {
+    subject: 'politics_100' as FullMockSubject,
+    courseId: 'course-politics',
+    title: '考研政治全真模拟（100 分 · 180 分钟）',
+    shortTitle: '考研政治',
+    dayLabel: 'Day 1 上午',
+    dayGroup: 1 as const,
+    scheduleOrder: 1,
     maxScore: 100,
     passLine: 55,
     safeLine: 72,
     durationMinutes: 180,
-    examWindowLabel: '14:00–17:00',
+    examWindowLabel: 'Day 1 08:30–11:30',
+    window: '08:30–11:30',
+    sectionsSummary: '单选 30 · 多选 35 · 材料分析 35',
+  },
+  english1_100: {
+    subject: 'english1_100' as FullMockSubject,
+    courseId: 'course-eng1',
+    title: '考研英语一全真模拟（100 分 · 180 分钟）',
+    shortTitle: '考研英语一',
+    dayLabel: 'Day 1 下午',
+    dayGroup: 1 as const,
+    scheduleOrder: 2,
+    maxScore: 100,
+    passLine: 55,
+    safeLine: 72,
+    durationMinutes: 180,
+    examWindowLabel: 'Day 1 14:00–17:00',
     window: '14:00–17:00',
+    sectionsSummary: '词汇完形 15 · 阅读 40 · 翻译 15 · 作文 30',
+  },
+  math2_150: {
+    subject: 'math2_150' as FullMockSubject,
+    courseId: 'course-math2',
+    title: '考研数学二全真模拟（150 分 · 180 分钟）',
+    shortTitle: '考研数学二',
+    dayLabel: 'Day 2 上午',
+    dayGroup: 2 as const,
+    scheduleOrder: 3,
+    maxScore: 150,
+    passLine: 90,
+    safeLine: 115,
+    durationMinutes: 180,
+    examWindowLabel: 'Day 2 08:30–11:30',
+    window: '08:30–11:30',
+    sectionsSummary: '单选 50 · 多选辨析 30 · 综合解答 70',
+  },
+  nju_bio_150: {
+    subject: 'nju_bio_150' as FullMockSubject,
+    courseId: 'course-nju-bio',
+    title: '南京大学生物学专业课全真模拟（150 分 · 180 分钟）',
+    shortTitle: '南大生物学',
+    dayLabel: 'Day 2 下午',
+    dayGroup: 2 as const,
+    scheduleOrder: 4,
+    maxScore: 150,
+    passLine: 90,
+    safeLine: 120,
+    durationMinutes: 180,
+    examWindowLabel: 'Day 2 14:00–17:00',
+    window: '14:00–17:00',
+    sectionsSummary: '单选 45 · 多选 35 · 简答实验 70',
   },
 } as const;
 
@@ -576,8 +625,11 @@ function pickDiverseQuestions(
 }
 
 /**
- * Assemble a realistic 3-hour full-scale Kaoyan mock exam paper
- * (Math II 150 pts / 08:30–11:30, or English I 100 pts / 14:00–17:00).
+ * Assemble a realistic 3-hour full-scale Kaoyan mock exam paper for any of the 4 subjects:
+ * - Day 1 AM: Politics (100 pts / 180 min / 08:30–11:30)
+ * - Day 1 PM: English I (100 pts / 180 min / 14:00–17:00)
+ * - Day 2 AM: Math II (150 pts / 180 min / 08:30–11:30)
+ * - Day 2 PM: NJU Biology (150 pts / 180 min / 14:00–17:00)
  */
 export function assembleFullMockExam(
   subject: FullMockSubject,
@@ -587,6 +639,142 @@ export function assembleFullMockExam(
   const benchmark = NJU_BIOLOGY_BENCHMARKS[subject];
   const nodeMasteryMap = new Map(nodes.map((n) => [n.id, n.mastery]));
   const seen = new Set<string>();
+
+  if (subject === 'politics_100') {
+    const polPool = questions.filter(
+      (q) => q.subjectKind === 'politics' || q.courseId === 'course-politics'
+    );
+    const pool = polPool.length > 0 ? polPool : questions;
+
+    const singlePool = pool.filter((q) => q.type === 'single');
+    const multiPool = pool.filter((q) => q.type === 'multi');
+    const analysisPool = pool.filter(
+      (q) => q.type === 'short_answer' || q.type === 'feynman'
+    );
+
+    const sec1Qs = pickDiverseQuestions(singlePool, seen, 6, nodeMasteryMap);
+    if (sec1Qs.length < 6) {
+      sec1Qs.push(
+        ...pickDiverseQuestions(pool, seen, 6 - sec1Qs.length, nodeMasteryMap)
+      );
+    }
+
+    const sec2Qs = pickDiverseQuestions(multiPool, seen, 6, nodeMasteryMap);
+    if (sec2Qs.length < 6) {
+      sec2Qs.push(
+        ...pickDiverseQuestions(pool, seen, 6 - sec2Qs.length, nodeMasteryMap)
+      );
+    }
+
+    const sec3Qs = pickDiverseQuestions(analysisPool, seen, 3, nodeMasteryMap);
+    if (sec3Qs.length < 3) {
+      sec3Qs.push(
+        ...pickDiverseQuestions(pool, seen, 3 - sec3Qs.length, nodeMasteryMap)
+      );
+    }
+
+    const sections: FullMockSection[] = [
+      {
+        id: 'sec-pol-single',
+        label: '第一部分 · 单项选择题',
+        weightPoints: 30,
+        questionIds: sec1Qs.map((q) => q.id),
+      },
+      {
+        id: 'sec-pol-multi',
+        label: '第二部分 · 多项选择题',
+        weightPoints: 35,
+        questionIds: sec2Qs.map((q) => q.id),
+      },
+      {
+        id: 'sec-pol-analysis',
+        label: '第三部分 · 材料分析题',
+        weightPoints: 35,
+        questionIds: sec3Qs.map((q) => q.id),
+      },
+    ];
+
+    return {
+      id: makeId('fmock-pol'),
+      subject: 'politics_100',
+      title: benchmark.title,
+      examWindowLabel: benchmark.examWindowLabel,
+      durationMinutes: benchmark.durationMinutes,
+      maxScore: benchmark.maxScore,
+      passLine: benchmark.passLine,
+      safeLine: benchmark.safeLine,
+      sections,
+      questions: [...sec1Qs, ...sec2Qs, ...sec3Qs],
+    };
+  }
+
+  if (subject === 'nju_bio_150') {
+    const bioPool = questions.filter(
+      (q) => q.subjectKind === 'biology' || q.courseId === 'course-nju-bio'
+    );
+    const pool = bioPool.length > 0 ? bioPool : questions;
+
+    const singlePool = pool.filter((q) => q.type === 'single');
+    const multiPool = pool.filter((q) => q.type === 'multi');
+    const subjPool = pool.filter(
+      (q) => q.type === 'short_answer' || q.type === 'feynman'
+    );
+
+    const sec1Qs = pickDiverseQuestions(singlePool, seen, 6, nodeMasteryMap);
+    if (sec1Qs.length < 6) {
+      sec1Qs.push(
+        ...pickDiverseQuestions(pool, seen, 6 - sec1Qs.length, nodeMasteryMap)
+      );
+    }
+
+    const sec2Qs = pickDiverseQuestions(multiPool, seen, 4, nodeMasteryMap);
+    if (sec2Qs.length < 4) {
+      sec2Qs.push(
+        ...pickDiverseQuestions(pool, seen, 4 - sec2Qs.length, nodeMasteryMap)
+      );
+    }
+
+    const sec3Qs = pickDiverseQuestions(subjPool, seen, 4, nodeMasteryMap);
+    if (sec3Qs.length < 4) {
+      sec3Qs.push(
+        ...pickDiverseQuestions(pool, seen, 4 - sec3Qs.length, nodeMasteryMap)
+      );
+    }
+
+    const sections: FullMockSection[] = [
+      {
+        id: 'sec-bio-single',
+        label: '第一部分 · 基础概念与定量单选',
+        weightPoints: 45,
+        questionIds: sec1Qs.map((q) => q.id),
+      },
+      {
+        id: 'sec-bio-multi',
+        label: '第二部分 · 分子与代谢机理多选',
+        weightPoints: 35,
+        questionIds: sec2Qs.map((q) => q.id),
+      },
+      {
+        id: 'sec-bio-subjective',
+        label: '第三部分 · 综合简答与实验设计压轴',
+        weightPoints: 70,
+        questionIds: sec3Qs.map((q) => q.id),
+      },
+    ];
+
+    return {
+      id: makeId('fmock-bio'),
+      subject: 'nju_bio_150',
+      title: benchmark.title,
+      examWindowLabel: benchmark.examWindowLabel,
+      durationMinutes: benchmark.durationMinutes,
+      maxScore: benchmark.maxScore,
+      passLine: benchmark.passLine,
+      safeLine: benchmark.safeLine,
+      sections,
+      questions: [...sec1Qs, ...sec2Qs, ...sec3Qs],
+    };
+  }
 
   if (subject === 'math2_150') {
     const mathPool = questions.filter(
@@ -900,7 +1088,7 @@ export function buildFullMockExamReport(
           .map((n) => `${n.title}（高分巩固防遗忘）`);
 
   const subjectShort =
-    paper.subject === 'math2_150' ? '考研数学二' : '考研英语一';
+    NJU_BIOLOGY_BENCHMARKS[paper.subject]?.shortTitle ?? '考研科目';
   const weakestSection = [...sectionScores].sort(
     (a, b) => a.accuracy - b.accuracy
   )[0];
@@ -933,5 +1121,374 @@ export function buildFullMockExamReport(
     sectionScores,
     njuGapSummary,
     topRoiTopics,
+  };
+}
+
+// ============================================================================
+// v2.9.0 Four-Subject 500-Point NJU Biology Radar & 10-Hour ROI Diagnostics
+// ============================================================================
+
+export interface FourSubjectMockSlotSummary {
+  subject: FullMockSubject;
+  courseId: string;
+  shortTitle: string;
+  title: string;
+  dayLabel: string;
+  dayGroup: 1 | 2;
+  examWindowLabel: string;
+  window: string;
+  sectionsSummary: string;
+  maxScore: number;
+  passLine: number;
+  safeLine: number;
+  attempts: number;
+  latestScore: number | null;
+  bestScore: number | null;
+  latestCompletedAt: string | null;
+  latestReport: FullMockExamReport | null;
+  /** Normalized 0-100 score percentage for 4-axis RadarChart (0 when untested) */
+  latestPct: number;
+  /** Normalized 0-100 safeLine percentage for RadarChart target polygon */
+  safeLinePct: number;
+  /** Normalized 0-100 passLine percentage for RadarChart pass reference */
+  passLinePct: number;
+  /** Positive gap to reach NJU safeLine (0 if already >= safeLine; null if untested) */
+  gapToSafeLine: number | null;
+  /** Positive gap to reach NJU passLine (0 if already >= passLine; null if untested) */
+  gapToPassLine: number | null;
+  /** Estimated raw points recoverable in 10 focused hours (0 if untested or capped) */
+  estimated10hGain: number;
+  status: 'untested' | 'below_pass' | 'above_pass' | 'safe';
+}
+
+export interface FourSubjectRoiRecommendation {
+  subject: FullMockSubject;
+  shortTitle: string;
+  dayLabel: string;
+  currentScore: number;
+  safeLine: number;
+  passLine: number;
+  maxScore: number;
+  gapToSafeLine: number;
+  gapToPassLine: number;
+  estimated10hGain: number;
+  urgency: 'critical_pass_line' | 'safe_line_push' | 'top_tier_polish';
+  reason: string;
+  focusAction: string;
+}
+
+export interface FourSubjectRadarSummary {
+  totalReports: number;
+  completedSubjectCount: number;
+  hasAnyMock: boolean;
+  isAllFourCompleted: boolean;
+  subjects: FourSubjectMockSlotSummary[];
+  bySubject: Record<FullMockSubject, FourSubjectMockSlotSummary>;
+  /** Sum of latest real mock scores across completed subjects (0 when empty; exact 500-pt sum when 4/4 done) */
+  compositeTotal: number;
+  /** Sum of best real mock scores across completed subjects (0 when empty) */
+  bestCompositeTotal: number;
+  /** Sum of maxScore across completed subjects only (0 when empty, 500 when 4/4 done) */
+  completedMaxTotal: number;
+  /** 500-point projection: null when empty; equals compositeTotal when 4/4 done; uses single-subject passLine baseline for untested subjects when 1-3 done */
+  projectedTotal: number | null;
+  maxTotal: number;
+  passLine: number;
+  safeLine: number;
+  /** Remaining points from compositeTotal to 340 passLine (null when empty, 0 if reached) */
+  gapToPassLine: number | null;
+  /** Remaining points from compositeTotal to 375 safeLine (null when empty, 0 if reached) */
+  gapToSafeLine: number | null;
+  /** Remaining points from projectedTotal to 375 safeLine (null when empty, 0 if reached) */
+  projectedGapToSafeLine: number | null;
+  compositeStatus: 'empty' | 'below_pass' | 'above_pass' | 'safe';
+  /** Highest 10-hour ROI subject recommendation among tested subjects (null when reports.length === 0) */
+  highestRoiSubject: FourSubjectRoiRecommendation | null;
+}
+
+const SUBJECT_ROI_META: Record<
+  FullMockSubject,
+  { yieldFactor: number; actionHint: string }
+> = {
+  politics_100: {
+    yieldFactor: 1.15,
+    actionHint: '集中二刷马原/毛中特高频多选陷阱，并背诵材料分析采分模板与时政热点',
+  },
+  english1_100: {
+    yieldFactor: 0.82,
+    actionHint: '优先拉满大小作文结构模板与高频翻译句型，再精拆阅读干扰项同义替换',
+  },
+  math2_150: {
+    yieldFactor: 1.12,
+    actionHint: '重点突破中值定理、二重积分与线代特征值综合解答题，演草纸限时练步骤分',
+  },
+  nju_bio_150: {
+    yieldFactor: 1.25,
+    actionHint: '紧扣生化代谢限速酶调控与分子/细胞实验设计 5 步采分词，高频大题抢分最快',
+  },
+};
+
+function roundOneDecimal(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 10) / 10;
+}
+
+function safeTimestamp(iso: string | undefined): number {
+  if (!iso) return 0;
+  const ts = new Date(iso).getTime();
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+/**
+ * Compute 4-subject latest/best mock scores, 500-point NJU Biology composite gauge
+ * (passLine 340 / safeLine 375), per-subject gap-to-safe-line, and highest 10-hour ROI
+ * subject recommendation. Strictly 0 / null safe with ZERO NaN when `reports.length === 0`.
+ */
+export function computeFourSubjectRadarSummary(
+  reports: FullMockExamReport[]
+): FourSubjectRadarSummary {
+  const safeReports = Array.isArray(reports)
+    ? reports.filter(
+        (r): r is FullMockExamReport =>
+          Boolean(r) &&
+          typeof r.subject === 'string' &&
+          FOUR_SUBJECT_MOCK_ORDER.includes(r.subject as FullMockSubject) &&
+          typeof r.scaledScore === 'number' &&
+          Number.isFinite(r.scaledScore)
+      )
+    : [];
+
+  const overallBench = NJU_BIOLOGY_BENCHMARKS.overall;
+
+  const slots: FourSubjectMockSlotSummary[] = FOUR_SUBJECT_MOCK_ORDER.map(
+    (subject) => {
+      const bench = NJU_BIOLOGY_BENCHMARKS[subject];
+      const safeMax = Math.max(1, bench.maxScore);
+      const subjectReports = safeReports
+        .filter((r) => r.subject === subject)
+        .sort(
+          (a, b) => safeTimestamp(b.completedAt) - safeTimestamp(a.completedAt)
+        );
+
+      const safeLinePct = Math.round((bench.safeLine / safeMax) * 100);
+      const passLinePct = Math.round((bench.passLine / safeMax) * 100);
+
+      if (subjectReports.length === 0) {
+        return {
+          subject,
+          courseId: bench.courseId,
+          shortTitle: bench.shortTitle,
+          title: bench.title,
+          dayLabel: bench.dayLabel,
+          dayGroup: bench.dayGroup,
+          examWindowLabel: bench.examWindowLabel,
+          window: bench.window,
+          sectionsSummary: bench.sectionsSummary,
+          maxScore: bench.maxScore,
+          passLine: bench.passLine,
+          safeLine: bench.safeLine,
+          attempts: 0,
+          latestScore: null,
+          bestScore: null,
+          latestCompletedAt: null,
+          latestReport: null,
+          latestPct: 0,
+          safeLinePct,
+          passLinePct,
+          gapToSafeLine: null,
+          gapToPassLine: null,
+          estimated10hGain: 0,
+          status: 'untested',
+        };
+      }
+
+      const latestReport = subjectReports[0];
+      const clampedScores = subjectReports.map((r) =>
+        roundOneDecimal(Math.max(0, Math.min(bench.maxScore, r.scaledScore)))
+      );
+      const latestScore = clampedScores[0] ?? 0;
+      const bestScore = roundOneDecimal(Math.max(...clampedScores));
+      const latestPct = Math.max(
+        0,
+        Math.min(100, Math.round((latestScore / safeMax) * 100))
+      );
+      const gapToSafeLine = roundOneDecimal(
+        Math.max(0, bench.safeLine - latestScore)
+      );
+      const gapToPassLine = roundOneDecimal(
+        Math.max(0, bench.passLine - latestScore)
+      );
+
+      const headroom = Math.max(0, bench.maxScore - latestScore);
+      const aboveSafeRoom = Math.max(
+        0,
+        bench.maxScore - Math.max(latestScore, bench.safeLine)
+      );
+      const belowPassBoost = latestScore < bench.passLine ? 1.35 : 1.0;
+      const { yieldFactor } = SUBJECT_ROI_META[subject];
+      const rawGain =
+        (gapToSafeLine * 0.28 + aboveSafeRoom * 0.06) *
+        yieldFactor *
+        belowPassBoost;
+      const estimated10hGain = roundOneDecimal(
+        Math.min(headroom, bench.maxScore * 0.14, Math.max(0, rawGain))
+      );
+
+      const status: FourSubjectMockSlotSummary['status'] =
+        latestScore >= bench.safeLine
+          ? 'safe'
+          : latestScore >= bench.passLine
+            ? 'above_pass'
+            : 'below_pass';
+
+      return {
+        subject,
+        courseId: bench.courseId,
+        shortTitle: bench.shortTitle,
+        title: bench.title,
+        dayLabel: bench.dayLabel,
+        dayGroup: bench.dayGroup,
+        examWindowLabel: bench.examWindowLabel,
+        window: bench.window,
+        sectionsSummary: bench.sectionsSummary,
+        maxScore: bench.maxScore,
+        passLine: bench.passLine,
+        safeLine: bench.safeLine,
+        attempts: subjectReports.length,
+        latestScore,
+        bestScore,
+        latestCompletedAt: latestReport.completedAt,
+        latestReport,
+        latestPct,
+        safeLinePct,
+        passLinePct,
+        gapToSafeLine,
+        gapToPassLine,
+        estimated10hGain,
+        status,
+      };
+    }
+  );
+
+  const bySubject = slots.reduce(
+    (acc, slot) => {
+      acc[slot.subject] = slot;
+      return acc;
+    },
+    {} as Record<FullMockSubject, FourSubjectMockSlotSummary>
+  );
+
+  const completedSlots = slots.filter((s) => s.latestScore !== null);
+  const completedSubjectCount = completedSlots.length;
+  const hasAnyMock = completedSubjectCount > 0;
+  const isAllFourCompleted = completedSubjectCount === FOUR_SUBJECT_MOCK_ORDER.length;
+
+  const compositeTotal = roundOneDecimal(
+    completedSlots.reduce((sum, s) => sum + (s.latestScore ?? 0), 0)
+  );
+  const bestCompositeTotal = roundOneDecimal(
+    completedSlots.reduce((sum, s) => sum + (s.bestScore ?? 0), 0)
+  );
+  const completedMaxTotal = completedSlots.reduce(
+    (sum, s) => sum + s.maxScore,
+    0
+  );
+
+  const projectedTotal = hasAnyMock
+    ? roundOneDecimal(
+        slots.reduce(
+          (sum, s) =>
+            sum + (s.latestScore !== null ? s.latestScore : s.passLine),
+          0
+        )
+      )
+    : null;
+
+  const gapToPassLine = hasAnyMock
+    ? roundOneDecimal(Math.max(0, overallBench.passLine - compositeTotal))
+    : null;
+  const gapToSafeLine = hasAnyMock
+    ? roundOneDecimal(Math.max(0, overallBench.safeLine - compositeTotal))
+    : null;
+  const projectedGapToSafeLine =
+    projectedTotal !== null
+      ? roundOneDecimal(Math.max(0, overallBench.safeLine - projectedTotal))
+      : null;
+
+  const referenceTotalForStatus = isAllFourCompleted
+    ? compositeTotal
+    : (projectedTotal ?? 0);
+  const compositeStatus: FourSubjectRadarSummary['compositeStatus'] = !hasAnyMock
+    ? 'empty'
+    : referenceTotalForStatus >= overallBench.safeLine
+      ? 'safe'
+      : referenceTotalForStatus >= overallBench.passLine
+        ? 'above_pass'
+        : 'below_pass';
+
+  let highestRoiSubject: FourSubjectRoiRecommendation | null = null;
+  if (completedSlots.length > 0) {
+    const ranked = [...completedSlots].sort((a, b) => {
+      if (b.estimated10hGain !== a.estimated10hGain) {
+        return b.estimated10hGain - a.estimated10hGain;
+      }
+      const gapDiff = (b.gapToSafeLine ?? 0) - (a.gapToSafeLine ?? 0);
+      if (gapDiff !== 0) return gapDiff;
+      return b.maxScore - a.maxScore;
+    });
+    const top = ranked[0];
+    const currentScore = top.latestScore ?? 0;
+    const topGapSafe = top.gapToSafeLine ?? 0;
+    const topGapPass = top.gapToPassLine ?? 0;
+    const urgency: FourSubjectRoiRecommendation['urgency'] =
+      topGapPass > 0
+        ? 'critical_pass_line'
+        : topGapSafe > 0
+          ? 'safe_line_push'
+          : 'top_tier_polish';
+
+    const reason =
+      urgency === 'critical_pass_line'
+        ? `${top.shortTitle}当前 ${currentScore}/${top.maxScore} 分，低于南大单科复试线 ${top.passLine} 分（差 ${topGapPass} 分），属于一票否决级瓶颈；投入 10 小时预计可追回 +${top.estimated10hGain} 分。`
+        : urgency === 'safe_line_push'
+          ? `${top.shortTitle}距南大稳录线（${top.safeLine} 分）仍有 ${topGapSafe} 分高性价比空间，结合 ${top.maxScore} 分制杠杆，10 小时专项攻坚预计净增 +${top.estimated10hGain} 分。`
+          : `已考科目均达南大稳录线！${top.shortTitle}（${currentScore}/${top.maxScore}）仍有最优拔高空间，投入 10 小时可继续拉开总分优势（约 +${top.estimated10hGain} 分）。`;
+
+    highestRoiSubject = {
+      subject: top.subject,
+      shortTitle: top.shortTitle,
+      dayLabel: top.dayLabel,
+      currentScore,
+      safeLine: top.safeLine,
+      passLine: top.passLine,
+      maxScore: top.maxScore,
+      gapToSafeLine: topGapSafe,
+      gapToPassLine: topGapPass,
+      estimated10hGain: top.estimated10hGain,
+      urgency,
+      reason,
+      focusAction: SUBJECT_ROI_META[top.subject].actionHint,
+    };
+  }
+
+  return {
+    totalReports: safeReports.length,
+    completedSubjectCount,
+    hasAnyMock,
+    isAllFourCompleted,
+    subjects: slots,
+    bySubject,
+    compositeTotal,
+    bestCompositeTotal,
+    completedMaxTotal,
+    projectedTotal,
+    maxTotal: overallBench.maxScore,
+    passLine: overallBench.passLine,
+    safeLine: overallBench.safeLine,
+    gapToPassLine,
+    gapToSafeLine,
+    projectedGapToSafeLine,
+    compositeStatus,
+    highestRoiSubject,
   };
 }

@@ -21,6 +21,7 @@ import {
   EyeSlash,
   FilePdf,
   FileText,
+  Flask,
   FloppyDisk,
   FolderOpen,
   FolderPlus,
@@ -31,6 +32,8 @@ import {
   ListChecks,
   MagnifyingGlass,
   MathOperations,
+  Microscope,
+  Path,
   PencilSimple,
   Play,
   Plus,
@@ -71,9 +74,18 @@ import type {
   TaskCategory,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { BioPathwayLab } from './BioPathwayLab';
+import { ExperimentalDesignLab } from './ExperimentalDesignLab';
 import { FeynmanTutorModal } from './FeynmanTutorModal';
 
-type VaultTab = 'tree' | 'formulas' | 'sentences' | 'essays' | 'local_folder';
+type VaultTab =
+  | 'tree'
+  | 'formulas'
+  | 'sentences'
+  | 'essays'
+  | 'local_folder'
+  | 'bio_lab';
+type BioLabSubTab = 'pathway' | 'experimental';
 type LocalVaultExtFilter = 'all' | 'pdf' | 'md' | 'txt' | 'image';
 
 export interface CurriculumViewProps {
@@ -537,6 +549,7 @@ export function CurriculumView({
   } = useStudyStore();
 
   const [vaultTab, setVaultTab] = useState<VaultTab>('tree');
+  const [bioLabSubTab, setBioLabSubTab] = useState<BioLabSubTab>('pathway');
   const [feynmanNode, setFeynmanNode] = useState<KnowledgeNode | null>(null);
 
   const currentStage: StudyStage =
@@ -1448,6 +1461,12 @@ export function CurriculumView({
             label: '本地文件夹',
             count: state.localVaultPath ? localVaultFiles.length : null,
             icon: <FolderOpen size={16} weight="duotone" />,
+          },
+          {
+            id: 'bio_lab' as VaultTab,
+            label: '南大生物实验室',
+            count: null,
+            icon: <Flask size={16} weight="duotone" />,
           },
         ].map((tab) => {
           const active = vaultTab === tab.id;
@@ -3741,6 +3760,60 @@ export function CurriculumView({
                 </div>
               </div>
             </>
+          )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VAULT TAB 6: 南大生物实验室（代谢通路模拟器 + 实验设计 5 步训练舱）       */}
+      {/* ==================================================================== */}
+      {vaultTab === 'bio_lab' && (
+        <div className="space-y-5" data-vault-tab="bio_lab">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#B9DEC9] bg-[#FAFDFB] px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-xs font-semibold text-[#15694B]">
+                <Flask size={14} weight="duotone" />
+                <span>南京大学生物学专业课交互实验室</span>
+              </span>
+              <span className="text-xs text-[#52665E]">
+                生化代谢断路推演 · 限速酶默写 · 压轴实验设计 5 步闭环
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#EFF4F0] p-1">
+              <button
+                type="button"
+                data-bio-lab-subtab="pathway"
+                onClick={() => setBioLabSubTab('pathway')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                  bioLabSubTab === 'pathway'
+                    ? 'bg-[#1B7F5C] text-white shadow-xs'
+                    : 'text-[#52665E] hover:text-[#14241E]'
+                }`}
+              >
+                <Path size={14} weight="duotone" />
+                <span>生化代谢通路模拟器</span>
+              </button>
+              <button
+                type="button"
+                data-bio-lab-subtab="experimental"
+                onClick={() => setBioLabSubTab('experimental')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                  bioLabSubTab === 'experimental'
+                    ? 'bg-[#1B7F5C] text-white shadow-xs'
+                    : 'text-[#52665E] hover:text-[#14241E]'
+                }`}
+              >
+                <Microscope size={14} weight="duotone" />
+                <span>实验设计 5 步训练舱</span>
+              </button>
+            </div>
+          </div>
+
+          {bioLabSubTab === 'pathway' ? (
+            <BioPathwayLab />
+          ) : (
+            <ExperimentalDesignLab />
           )}
         </div>
       )}

@@ -4,6 +4,27 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.9.0] - 2026-12-26
+
+NJU Biology Domain Mastery, Full 4-Subject 500-Point Mock Realism & Botanical Companion Upgrade: **NJU Biology Interactive Metabolic Pathway Simulator + 5-Step Experimental Design Lab (`bioPathwayData.ts` + `BioPathwayLab.tsx` + `ExperimentalDesignLab.tsx` + `CurriculumView.tsx`)**, **4-Subject 2-Day Full Mock Timetable + 500-Point NJU Biology Target Radar & 10-Hour ROI Diagnostics (`fsrs.ts` + `FullMockExamModal.tsx` + `ExamCenterView.tsx` + `storage.ts`)**, and **Botanical Precision Plant Growth Greenhouse (`Arabidopsis` / `Rice`) + Pre-Exam 7-Day A4 Foldable Pocket Booklet + Dynamic-Version《3 分钟上手手册》(`BotanicalGreenhouseCard.tsx` + `exportService.ts` + `DashboardView.tsx` + `FocusStudioModal.tsx` + `QuickstartGuideModal.tsx`)**.
+
+### Added
+- **南京大学生物学交互式代谢通路模拟器与实验设计 5 步训练舱 (`src/types/index.ts`, `src/data/bioPathwayData.ts`, `src/components/curriculum/BioPathwayLab.tsx`, `src/components/curriculum/ExperimentalDesignLab.tsx`, `src/components/curriculum/CurriculumView.tsx`)**：
+  - `bioPathwayData.ts` 构建覆盖 **糖酵解 ↔ PDH ↔ TCA 循环 ↔ 氧化磷酸化（Complex I–V）↔ 磷酸戊糖途径（PPP）↔ 糖异生 ↔ 脂肪酸 β-氧化** 的 34 节点 / 40 路径大学级生化代谢网络，内置 **8 大南大考研高频代谢微扰**（寡霉素 Oligomycin、2,4-DNP 解偶联剂、氰化物/CO 阻断 Complex IV、丙二酸抑制琥珀酸脱氢酶、鱼藤酮阻断 Complex I、高浓度柠檬酸/ATP 抑制 PFK-1、高浓度 F-2,6-BP 激活糖酵解/抑制糖异生、胰高血糖素激活糖异生）、**12 项限速酶/辅酶挖空题库**与 **6 套南大生物学压轴实验设计真题模型**。
+  - `BioPathwayLab.tsx` 提供自适应 Botanical Precision 浅色与深林暗色双主题的高对比度科学 SVG 交互代谢图与节点详情检视器，支持 **「抑制剂断路模拟」**（朱红阻断位点、琥珀上游蓄积、虚线下游通量衰减、青禾绿激活/旁路高亮、ATP/NADH/O₂/附加指标实时变化诊断卡片与 KaTeX 机理公式，支持一键 **`存入 FSRS 生物闪卡`**）以及 **「限速酶挖空默写」**（画布遮蔽 5 处限速酶，点击即时正误核验、`X / 5` 计分与 12 题库洗牌抽测）。
+  - `ExperimentalDesignLab.tsx` 提供结构化 5 步作答框架（`① 科学假说`、`② 阳性/阴性对照`、`③ 核心实验技术选型`、`④ 预期电泳/qPCR/免疫荧光图谱`、`⑤ 误差与假阳性排除`），支持 ChIP-seq+双荧光素酶、Co-IP+GST Pull-down、CRISPR KO+Rescue、RNAi+WB/RT-qPCR、GFP+IF+Brefeldin A、Y2H+BiFC 六大南大经典题型，内置推荐技术芯片快插、采分词实时覆盖矩阵、诚实归因 AI/离线评分与一键展开南大 5 步标准采分细则。
+  - `CurriculumView.tsx` 新增第 6 个知识库标签 **`南大生物实验室`**，平滑切换「生化代谢通路模拟器」与「实验设计 5 步训练舱」，完整保留原有 5 大标签功能。
+- **考研两天四场全真模考体系与 500 分南大录线雷达 (`src/services/fsrs.ts`, `src/components/exam/FullMockExamModal.tsx`, `src/components/exam/ExamCenterView.tsx`, `src/services/storage.ts`)**：
+  - 全真 3 小时模拟考场引擎扩展至考研全四科：在保留 **`数学二（150 分 · Day 2 08:30–11:30）`** 与 **`英语一（100 分 · Day 1 14:00–17:00）`** 的基础上，新增 **`考研政治全真模拟（100 分 · Day 1 08:30–11:30，单选 30 / 多选 35 / 材料分析 35，南大复试线 55+ / 稳线 72+）`** 与 **`南京大学生物学专业课全真模拟（150 分 · Day 2 14:00–17:00，单选 45 / 分子代谢多选 35 / 综合简答与实验设计 70，南大复试线 90+ / 稳线 120+）`**。
+  - 新增 `computeFourSubjectRadarSummary(reports)` 聚合四科最新/最高分、500 分合成总分与预估总分（对照 `340 复试线 / 375 稳录线`）、分科距稳线差值及 **「10 小时最高 ROI 提分科目诊断」**（零记录空态严格零 `NaN`）；`storage.ts` 同步扩展 `normalizeHydratedFullMockReports` 使四科模考报告在重启重载后完整保留。
+  - `FullMockExamModal.tsx` 全面兼容四科考场视图、内置可折叠数字演草纸画板与诚实离线多模态提示；`ExamCenterView.tsx` 升级「全真模拟考场（3h）」为 **「考研两天四场模拟周」** 课表卡片 + 4 轴 Recharts 500 分南大录线雷达与 10 小时 ROI 提分处方。
+- **青禾植物标本温室、考前 7 天 A4 折叠口袋小册与动态版本《3 分钟上手手册》(`src/components/dashboard/BotanicalGreenhouseCard.tsx`, `src/services/exportService.ts`, `src/store/useStudyStore.tsx`, `src/components/dashboard/DashboardView.tsx`, `src/components/focus/FocusStudioModal.tsx`, `src/components/guide/QuickstartGuideModal.tsx`)**：
+  - `BotanicalGreenhouseCard.tsx` 实现纯函数 `computeBotanicalGrowth(state)` 追踪真实备考累积的 6 大植物学发育周期（`seed` 萌发期 → `cotyledon` 子叶展开 → `rosette` 莲座叶期 → `bolting` 抽薹期 → `flowering` 盛花期 → `silique` 结荚上岸）与真实活力状态（FSRS 遗忘抢救 > 5 项或近 48h 触发紧急逃生时转为「亟待灌溉」，正式零记录严格保持生机充沛 `seed` 萌发期 `0%`、零 `NaN`），手工绘制适配浅/深双主题的科学植物标本线稿 SVG（支持 **拟南芥 *Arabidopsis thaliana*** 与 **青禾水稻 *Oryza sativa*** 自由切换并持久化于 `storage.ts`），分别挂载于作战台完整视图与沉浸专注弹窗精简标本徽标。
+  - `exportService.ts` 新增 `exportPreExamFoldBookletHtml` / `downloadPreExamFoldBooklet`：自动按未清零优先 + FSRS 最低记忆保持率 + 最高错次筛选 **Top-30 高危错题**（零错题新档自动降级为「考前高频核心公式与易错避坑速查小册」永不空页），输出带 `@page { size: A4 portrait; margin: 12mm; }`、左栏盲测题干 / 中轴 **`沿此虚线对折遮挡答案区`** / 右栏精简解题避坑要点与离线 KaTeX MathML 的可打印 A4 对折口袋小册，并在仪表盘顶栏与《3 分钟上手手册》提供一键导出入口。
+  - `QuickstartGuideModal.tsx` 头部版本徽标改为动态读取 `CURRENT_APP_VERSION` 永不过期，优化卡片按钮右对齐（`ml-auto`），并新增 3 张 `v2.9.0` 实战导览卡片。
+- **v2.9.0 自动化验证套组 (`scripts/test-v29.mjs`, `package.json`, `src/services/updateChecker.ts`, `AGENTS.md`)**：
+  - 新增 `npm run test:v29`，覆盖四科全真模考组卷与 500 分雷达/ROI/持久化、南大生物 8 微扰/12 限速酶/6 实验设计数据与严格 KaTeX 校验、植物温室 6 阶段单调演进与活力判定，以及 A4 折叠小册零记录降级与 Top-30 错题截断 HTML 完整性测试。
+
 ## [2.8.0] - 2026-12-26
 
 High-Frequency Study-Loop Friction Elimination, P0 Gemini Resilience & In-App Quickstart Upgrade: **P0 Gemini 429/503 12-Tier Multi-Gen Auto-Probe + 48-Model Live Search + Same-Gen Failover**, **Interactive《3 分钟上手手册》(`QuickstartGuideModal.tsx` + `?` Hotkey)**, **Zero-Dependency Same-Wi-Fi LAN Phone-Snap Bridge (`electron/lanSnapBridge.ts` + `LanSnapModal.tsx`)**, **Anki / Vocab Deck Offline Importer & Flashcards Spelling Dictation Mode (`vocabImport.ts` + `VocabImportModal.tsx` + `FlashcardView.tsx`)**, and **Mistake DNA 5-Dimension Attribution, Analytics Graph & 15-Minute Surgical Drill (`mistakeDna.ts` + `ExamCenterView.tsx` + `AnalyticsView.tsx`)**.

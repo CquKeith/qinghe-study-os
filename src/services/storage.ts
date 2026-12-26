@@ -13,11 +13,13 @@ import {
   DEFAULT_STUDY_TITLE_WHITELIST,
   type AiConfig,
   type AiConnectionStatus,
+  type BotanicalSpecies,
   type CloudSyncConfig,
   type CloudSyncProvider,
   type DailyContractConfig,
   type DashboardMode,
   type FullMockExamReport,
+  type FullMockSubject,
   type ProfileMode,
   type Question,
   type StudyAppState,
@@ -334,6 +336,13 @@ function normalizeHydratedCloudSyncConfig(
   };
 }
 
+const VALID_FULL_MOCK_SUBJECTS = new Set<FullMockSubject>([
+  'math2_150',
+  'english1_100',
+  'politics_100',
+  'nju_bio_150',
+]);
+
 function normalizeHydratedFullMockReports(
   raw: unknown,
   fallback: FullMockExamReport[]
@@ -345,7 +354,7 @@ function normalizeHydratedFullMockReports(
       const e = entry as Partial<FullMockExamReport>;
       return (
         typeof e.id === 'string' &&
-        (e.subject === 'math2_150' || e.subject === 'english1_100') &&
+        VALID_FULL_MOCK_SUBJECTS.has(e.subject as FullMockSubject) &&
         typeof e.title === 'string' &&
         typeof e.completedAt === 'string' &&
         typeof e.scaledScore === 'number' &&
@@ -626,6 +635,8 @@ export function migrateAndHydrateState(
     raw.dashboardMode === 'focus_first' || raw.dashboardMode === 'full'
       ? raw.dashboardMode
       : 'full';
+  const validBotanicalSpecies: BotanicalSpecies =
+    raw.botanicalSpecies === 'rice' ? 'rice' : 'arabidopsis';
   const validAmbient =
     raw.ambientSound === 'off' ||
     raw.ambientSound === 'rain' ||
@@ -684,6 +695,7 @@ export function migrateAndHydrateState(
     catalogRevision: OFFICIAL_CATALOG_REVISION,
     theme: validTheme,
     dashboardMode: validDashboardMode,
+    botanicalSpecies: validBotanicalSpecies,
     onboardingCompleted:
       typeof raw.onboardingCompleted === 'boolean'
         ? raw.onboardingCompleted

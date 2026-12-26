@@ -783,7 +783,43 @@ export interface DesktopNotificationPayload {
 // v2.4.0 Full 3-Hour Kaoyan Mock Exam, NJU Biology Benchmarks & Cloud Sync
 // ============================================================================
 
-export type FullMockSubject = 'math2_150' | 'english1_100';
+export type FullMockSubject =
+  | 'math2_150'
+  | 'english1_100'
+  | 'politics_100'
+  | 'nju_bio_150';
+
+// ============================================================================
+// v2.9.0 Botanical Greenhouse & NJU Biology Experimental Design Contracts
+// ============================================================================
+
+export type BotanicalSpecies = 'arabidopsis' | 'rice';
+
+export type BotanicalStageId =
+  | 'seed'
+  | 'cotyledon'
+  | 'rosette'
+  | 'bolting'
+  | 'flowering'
+  | 'silique';
+
+export interface ExperimentalDesignScenario {
+  id: string;
+  title: string;
+  category: 'molecular' | 'biochemistry' | 'cell_biology';
+  difficulty: '进阶' | '压轴';
+  background: string;
+  targetQuestion: string;
+  recommendedTechniques: string[];
+  modelAnswer: {
+    hypothesis: string;
+    controls: string;
+    techniques: string;
+    expectedResults: string;
+    troubleshooting: string;
+  };
+  scoringKeywords: string[];
+}
 
 export interface FullMockSection {
   id: string;
@@ -865,6 +901,7 @@ export interface StudyAppState {
   hostsBlockActive?: boolean;
   theme: ThemeMode;
   dashboardMode?: DashboardMode;
+  botanicalSpecies?: BotanicalSpecies;
   studentProfile: StudentProfile;
   courses: Course[];
   nodes: KnowledgeNode[];
