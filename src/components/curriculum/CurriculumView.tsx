@@ -46,7 +46,10 @@ import {
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
-import { parseUploadedDocument } from '../../services/documentParser';
+import {
+  buildParsedDocFromSelectedChapters,
+  parseUploadedDocument,
+} from '../../services/documentParser';
 import { calculateRetrievability, isNodeDue } from '../../services/fsrs';
 import { addDays, daysBetween } from '../../services/planner';
 import { type ExamSubTab, useStudyStore } from '../../store/useStudyStore';
@@ -56,6 +59,7 @@ import type {
   Course,
   CourseCategory,
   CourseImportResult,
+  DocumentChapterSection,
   EssayTemplateItem,
   FormulaItem,
   KnowledgeNode,
@@ -327,6 +331,170 @@ function renderCourseAttributionBadge(attr?: AiRuntimeAttribution) {
   );
 }
 
+function formatChapterCharCount(chars: number): string {
+  if (chars >= 1000) {
+    return `${(chars / 1000).toFixed(1)}k 字`;
+  }
+  return `${chars} 字`;
+}
+
+function formatChapterPageSpan(sec: DocumentChapterSection): string {
+  if (sec.startPage >= sec.endPage) {
+    return `P${sec.startPage}`;
+  }
+  return `P${sec.startPage}–P${sec.endPage}`;
+}
+
+interface ChapterSectionSelectorPanelProps {
+  sections: DocumentChapterSection[];
+  selectedIds: string[];
+  onChangeSelectedIds: (nextIds: string[]) => void;
+  totalCharCount: number;
+}
+
+const ChapterSectionSelectorPanel: React.FC<
+  ChapterSectionSelectorPanelProps
+> = ({ sections, selectedIds, onChangeSelectedIds, totalCharCount }) => {
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedChars = useMemo(
+    () =>
+      sections.reduce(
+        (sum, sec) => (selectedSet.has(sec.id) ? sum + sec.charCount : sum),
+        0
+      ),
+    [sections, selectedSet]
+  );
+  const allTotalChars = useMemo(
+    () =>
+      Math.max(
+        totalCharCount,
+        sections.reduce((sum, sec) => sum + sec.charCount, 0),
+        1
+      ),
+    [sections, totalCharCount]
+  );
+  const savedPct =
+    selectedIds.length > 0 && selectedIds.length < sections.length
+      ? Math.max(0, Math.round((1 - selectedChars / allTotalChars) * 100))
+      : 0;
+
+  const toggleSection = (id: string) => {
+    if (selectedSet.has(id)) {
+      onChangeSelectedIds(selectedIds.filter((item) => item !== id));
+    } else {
+      onChangeSelectedIds(
+        sections
+          .filter((sec) => sec.id === id || selectedSet.has(sec.id))
+          .map((sec) => sec.id)
+      );
+    }
+  };
+
+  return (
+    <div
+      data-chapter-selector="true"
+      className="space-y-2.5 rounded-[12px] border border-[#B9DEC9] bg-[#FAFDFB] p-3.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <ListChecks
+            size={15}
+            weight="duotone"
+            className="shrink-0 text-[#1B7F5C]"
+          />
+          <span className="text-xs font-semibold text-[#14241E]">
+            分章勾选按需拆解（省 Token、精准聚焦）
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono-num rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-0.5 text-[10.5px] font-semibold text-[#15694B] whitespace-nowrap">
+            已选 {selectedIds.length} / {sections.length} 章 ·{' '}
+            {formatChapterCharCount(selectedChars)}
+          </span>
+          {savedPct >= 5 && (
+            <span className="font-mono-num rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2 py-0.5 text-[10.5px] font-semibold text-[#9A5507] whitespace-nowrap">
+              省 {savedPct}% Token
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Quick Toggle Actions */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => onChangeSelectedIds(sections.map((s) => s.id))}
+          className="rounded-[7px] border border-[#DCE5DF] bg-white px-2.5 py-1 text-[11px] font-medium text-[#14241E] transition hover:border-[#B9DEC9] hover:bg-[#E7F4EE] hover:text-[#15694B] whitespace-nowrap"
+        >
+          全选
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onChangeSelectedIds(sections.slice(0, 2).map((s) => s.id))
+          }
+          className="rounded-[7px] border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-1 text-[11px] font-semibold text-[#15694B] transition hover:bg-[#D9EFE4] whitespace-nowrap"
+        >
+          仅选前 2 章
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeSelectedIds([])}
+          className="rounded-[7px] border border-[#DCE5DF] bg-white px-2.5 py-1 text-[11px] font-medium text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E] whitespace-nowrap"
+        >
+          清空
+        </button>
+      </div>
+
+      {/* Scrollable Chapter Checkboxes */}
+      <div className="max-h-[210px] space-y-1.5 overflow-y-auto pr-1">
+        {sections.map((sec) => {
+          const checked = selectedSet.has(sec.id);
+          return (
+            <label
+              key={sec.id}
+              className={`flex cursor-pointer items-center gap-2.5 rounded-[9px] border px-2.5 py-2 transition ${
+                checked
+                  ? 'border-[#B9DEC9] bg-white'
+                  : 'border-[#DCE5DF] bg-[#F7F9F7] opacity-75 hover:opacity-100'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => toggleSection(sec.id)}
+                className="h-3.5 w-3.5 shrink-0 rounded accent-[#1B7F5C]"
+              />
+              <span
+                className="min-w-0 flex-1 truncate text-xs font-medium text-[#14241E]"
+                title={sec.title}
+              >
+                {sec.title}
+              </span>
+              <span className="font-mono-num shrink-0 rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2 py-0.5 text-[10.5px] text-[#52665E] whitespace-nowrap">
+                {formatChapterPageSpan(sec)}
+              </span>
+              <span className="font-mono-num shrink-0 rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-0.5 text-[10.5px] font-medium text-[#15694B] whitespace-nowrap">
+                {formatChapterCharCount(sec.charCount)}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+
+      {selectedIds.length === 0 && (
+        <div className="flex items-center gap-1.5 rounded-[8px] border border-[#F2D6A2] bg-[#FEF6E7] px-2.5 py-1.5 text-[11px] font-medium text-[#9A5507]">
+          <WarningCircle size={13} weight="fill" className="shrink-0" />
+          <span>
+            请至少勾选 1 个章节后再执行 AI 拆解（或点击上方「仅选前 2 章」/「全选」）
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export function CurriculumView({
   initialCourseId,
   onNavigate,
@@ -432,6 +600,9 @@ export function CurriculumView({
   const [syllabusText, setSyllabusText] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [parsedDoc, setParsedDoc] = useState<ParsedDocumentResult | null>(null);
+  const [selectedDrawerChapterIds, setSelectedDrawerChapterIds] = useState<
+    string[]
+  >([]);
   const [isParsingFile, setIsParsingFile] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [showAllParsedChapters, setShowAllParsedChapters] = useState(false);
@@ -481,6 +652,9 @@ export function CurriculumView({
   const [vaultPreviewError, setVaultPreviewError] = useState<string | null>(
     null
   );
+  const [selectedVaultChapterIds, setSelectedVaultChapterIds] = useState<
+    string[]
+  >([]);
   const [vaultImportingFileId, setVaultImportingFileId] = useState<
     string | null
   >(null);
@@ -543,6 +717,7 @@ export function CurriculumView({
       setSelectedVaultFile(null);
       setVaultPreviewContent(null);
       setVaultPreviewError(null);
+      setSelectedVaultChapterIds([]);
       setVaultImportResult(null);
       setVaultGroupFilter('all');
       return;
@@ -554,6 +729,7 @@ export function CurriculumView({
       setSelectedVaultFile(null);
       setVaultPreviewContent(null);
       setVaultPreviewError(null);
+      setSelectedVaultChapterIds([]);
     }
   }, [state.localVaultPath, localVaultFiles, selectedVaultFile]);
 
@@ -562,11 +738,19 @@ export function CurriculumView({
     setVaultPreviewLoading(true);
     setVaultPreviewContent(null);
     setVaultPreviewError(null);
+    setSelectedVaultChapterIds([]);
     setVaultImportResult(null);
     try {
       const content = await readLocalVaultFileContent(file);
       if (content) {
         setVaultPreviewContent(content);
+        if (
+          'extractedText' in content &&
+          content.chapterSections &&
+          content.chapterSections.length > 1
+        ) {
+          setSelectedVaultChapterIds(content.chapterSections.map((s) => s.id));
+        }
       } else {
         setVaultPreviewError(
           isElectron
@@ -615,10 +799,40 @@ export function CurriculumView({
   };
 
   const handleImportVaultFileAsCourse = async (file: LocalVaultFile) => {
+    const isMultiChapterPreview =
+      vaultPreviewContent &&
+      'extractedText' in vaultPreviewContent &&
+      vaultPreviewContent.chapterSections &&
+      vaultPreviewContent.chapterSections.length > 1;
+
+    if (isMultiChapterPreview && selectedVaultChapterIds.length === 0) {
+      pushToast({
+        kind: 'warning',
+        title: '请先勾选要拆解的章节',
+        detail:
+          '当前讲义已识别多章节目录，请至少勾选 1 个章节（或点击「仅选前 2 章」/「全选」）。',
+      });
+      return;
+    }
+
     setVaultImportingFileId(file.id);
     setVaultImportResult(null);
     try {
-      const res = await importLocalVaultFileAsCourse(file);
+      const filteredDoc = isMultiChapterPreview
+        ? buildParsedDocFromSelectedChapters(
+            vaultPreviewContent,
+            selectedVaultChapterIds
+          )
+        : undefined;
+      const res = await importLocalVaultFileAsCourse(
+        file,
+        filteredDoc
+          ? {
+              parsedDocument: filteredDoc,
+              selectedChapterIds: selectedVaultChapterIds,
+            }
+          : undefined
+      );
       if (res) {
         setVaultImportResult(res);
       }
@@ -628,9 +842,38 @@ export function CurriculumView({
   };
 
   const handleStartQuizFromVaultFile = async (file: LocalVaultFile) => {
+    const isMultiChapterPreview =
+      vaultPreviewContent &&
+      'extractedText' in vaultPreviewContent &&
+      vaultPreviewContent.chapterSections &&
+      vaultPreviewContent.chapterSections.length > 1;
+
+    if (isMultiChapterPreview && selectedVaultChapterIds.length === 0) {
+      pushToast({
+        kind: 'warning',
+        title: '请先勾选要出题的章节',
+        detail: '请至少勾选 1 个章节再生成随堂考卷。',
+      });
+      return;
+    }
+
     setVaultQuizzingFileId(file.id);
     try {
-      const session = await startQuizFromLocalVaultFile(file);
+      const filteredDoc = isMultiChapterPreview
+        ? buildParsedDocFromSelectedChapters(
+            vaultPreviewContent,
+            selectedVaultChapterIds
+          )
+        : undefined;
+      const session = await startQuizFromLocalVaultFile(
+        file,
+        filteredDoc
+          ? {
+              parsedDocument: filteredDoc,
+              selectedChapterIds: selectedVaultChapterIds,
+            }
+          : undefined
+      );
       if (session) {
         onNavigate?.('exam', { examTab: 'after_class' });
       }
@@ -744,6 +987,7 @@ export function CurriculumView({
     setSyllabusText('');
     setUploadedFileName(null);
     setParsedDoc(null);
+    setSelectedDrawerChapterIds([]);
     setIsParsingFile(false);
     setIsDraggingFile(false);
     setShowAllParsedChapters(false);
@@ -781,6 +1025,11 @@ export function CurriculumView({
         return;
       }
       setParsedDoc(parsed);
+      setSelectedDrawerChapterIds(
+        parsed.chapterSections && parsed.chapterSections.length > 1
+          ? parsed.chapterSections.map((sec) => sec.id)
+          : []
+      );
       setUploadedFileName(parsed.fileName);
       setSyllabusText(parsed.extractedText);
       if (!courseName.trim()) {
@@ -820,13 +1069,43 @@ export function CurriculumView({
     void processUploadedFile(file);
   };
 
+  const handleDrawerChapterSelectionChange = (nextIds: string[]) => {
+    setSelectedDrawerChapterIds(nextIds);
+    setFormError(null);
+    if (parsedDoc && nextIds.length > 0) {
+      const subsetDoc = buildParsedDocFromSelectedChapters(parsedDoc, nextIds);
+      setSyllabusText(subsetDoc.extractedText);
+    }
+  };
+
   const handleSubmitCustomCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!courseName.trim()) {
       setFormError('请填写课程或考研专题名称');
       return;
     }
-    if (syllabusText.trim().length < 6) {
+
+    const hasMultiChapterDoc = Boolean(
+      parsedDoc?.chapterSections && parsedDoc.chapterSections.length > 1
+    );
+    if (hasMultiChapterDoc && selectedDrawerChapterIds.length === 0) {
+      setFormError('请至少勾选 1 个章节再执行 AI 拆解，或点击「全选」');
+      return;
+    }
+
+    const effectiveParsedDoc =
+      hasMultiChapterDoc && parsedDoc
+        ? buildParsedDocFromSelectedChapters(
+            parsedDoc,
+            selectedDrawerChapterIds
+          )
+        : parsedDoc || undefined;
+
+    const effectiveSyllabus = (
+      effectiveParsedDoc?.extractedText || syllabusText
+    ).trim();
+
+    if (effectiveSyllabus.length < 6) {
       setFormError('请输入章节要点、粘贴考纲，或上传 .pdf / .md / .txt 文档');
       return;
     }
@@ -837,8 +1116,8 @@ export function CurriculumView({
         category: courseCategory,
         examDate: examDate || undefined,
         dailyMinutes,
-        syllabusText: syllabusText.trim(),
-        parsedDocument: parsedDoc || undefined,
+        syllabusText: effectiveSyllabus,
+        parsedDocument: effectiveParsedDoc,
       });
       setImportPreview(result);
     } catch (err) {
@@ -3300,7 +3579,16 @@ export function CurriculumView({
                             <span>
                               {vaultImportingFileId === selectedVaultFile.id
                                 ? 'AI 正在拆解讲义...'
-                                : 'AI 拆解加入课程与排期'}
+                                : vaultPreviewContent &&
+                                    'extractedText' in vaultPreviewContent &&
+                                    vaultPreviewContent.chapterSections &&
+                                    vaultPreviewContent.chapterSections.length >
+                                      1 &&
+                                    selectedVaultChapterIds.length > 0 &&
+                                    selectedVaultChapterIds.length <
+                                      vaultPreviewContent.chapterSections.length
+                                  ? `AI 拆解已选 ${selectedVaultChapterIds.length}/${vaultPreviewContent.chapterSections.length} 章并排期`
+                                  : 'AI 拆解加入课程与排期'}
                             </span>
                           </button>
 
@@ -3412,19 +3700,29 @@ export function CurriculumView({
                             )}
                           </div>
 
-                          {vaultPreviewContent.detectedChapters.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {vaultPreviewContent.detectedChapters
-                                .slice(0, 6)
-                                .map((ch, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="rounded-[7px] border border-[#DCE5DF] bg-[#F7F9F7] px-2 py-0.5 text-[11px] text-[#14241E]"
-                                  >
-                                    {ch}
-                                  </span>
-                                ))}
-                            </div>
+                          {vaultPreviewContent.chapterSections &&
+                          vaultPreviewContent.chapterSections.length > 1 ? (
+                            <ChapterSectionSelectorPanel
+                              sections={vaultPreviewContent.chapterSections}
+                              selectedIds={selectedVaultChapterIds}
+                              onChangeSelectedIds={setSelectedVaultChapterIds}
+                              totalCharCount={vaultPreviewContent.charCount}
+                            />
+                          ) : (
+                            vaultPreviewContent.detectedChapters.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {vaultPreviewContent.detectedChapters
+                                  .slice(0, 6)
+                                  .map((ch, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="rounded-[7px] border border-[#DCE5DF] bg-[#F7F9F7] px-2 py-0.5 text-[11px] text-[#14241E]"
+                                    >
+                                      {ch}
+                                    </span>
+                                  ))}
+                              </div>
+                            )
                           )}
 
                           <div className="max-h-[420px] overflow-y-auto whitespace-pre-wrap rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] p-4 text-[13px] leading-[1.8] text-[#14241E]">
@@ -3694,7 +3992,7 @@ export function CurriculumView({
                             拖拽或点击上传本地考研讲义 / 大纲文档
                           </p>
                           <p className="mt-0.5 text-[11px] text-[#7C8F87]">
-                            支持真实 .pdf（最多 60 页本地离线解析）、.md、.markdown、.txt，隐私数据不离开本机
+                            支持真实 .pdf（最多 120 页本地离线解析）、.md、.markdown、.txt，隐私数据不离开本机
                           </p>
                         </>
                       )}
@@ -3738,6 +4036,7 @@ export function CurriculumView({
                             type="button"
                             onClick={() => {
                               setParsedDoc(null);
+                              setSelectedDrawerChapterIds([]);
                               setUploadedFileName(null);
                             }}
                             aria-label="清除已解析文档"
@@ -3747,41 +4046,53 @@ export function CurriculumView({
                           </button>
                         </div>
 
-                        {parsedDoc.detectedChapters.length > 0 && (
-                          <div className="space-y-1.5 border-t border-[#B9DEC9] pt-2">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[11px] font-semibold text-[#1B7F5C]">
-                                已识别章节目录预览
-                              </span>
-                              {parsedDoc.detectedChapters.length > 8 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setShowAllParsedChapters((v) => !v)
-                                  }
-                                  className="text-[11px] font-medium text-[#1B7F5C] hover:underline"
-                                >
-                                  {showAllParsedChapters
-                                    ? '收起部分章节'
-                                    : `展开全部 ${parsedDoc.detectedChapters.length} 节`}
-                                </button>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              {(showAllParsedChapters
-                                ? parsedDoc.detectedChapters
-                                : parsedDoc.detectedChapters.slice(0, 8)
-                              ).map((ch, cIdx) => (
-                                <span
-                                  key={`${ch}-${cIdx}`}
-                                  className="max-w-[230px] truncate rounded-full border border-[#B9DEC9] bg-white px-2.5 py-0.5 text-[11px] text-[#14241E]"
-                                  title={ch}
-                                >
-                                  {ch}
+                        {parsedDoc.chapterSections &&
+                        parsedDoc.chapterSections.length > 1 ? (
+                          <ChapterSectionSelectorPanel
+                            sections={parsedDoc.chapterSections}
+                            selectedIds={selectedDrawerChapterIds}
+                            onChangeSelectedIds={
+                              handleDrawerChapterSelectionChange
+                            }
+                            totalCharCount={parsedDoc.charCount}
+                          />
+                        ) : (
+                          parsedDoc.detectedChapters.length > 0 && (
+                            <div className="space-y-1.5 border-t border-[#B9DEC9] pt-2">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-semibold text-[#1B7F5C]">
+                                  已识别章节目录预览
                                 </span>
-                              ))}
+                                {parsedDoc.detectedChapters.length > 8 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShowAllParsedChapters((v) => !v)
+                                    }
+                                    className="text-[11px] font-medium text-[#1B7F5C] hover:underline"
+                                  >
+                                    {showAllParsedChapters
+                                      ? '收起部分章节'
+                                      : `展开全部 ${parsedDoc.detectedChapters.length} 节`}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {(showAllParsedChapters
+                                  ? parsedDoc.detectedChapters
+                                  : parsedDoc.detectedChapters.slice(0, 8)
+                                ).map((ch, cIdx) => (
+                                  <span
+                                    key={`${ch}-${cIdx}`}
+                                    className="max-w-[230px] truncate rounded-full border border-[#B9DEC9] bg-white px-2.5 py-0.5 text-[11px] text-[#14241E]"
+                                    title={ch}
+                                  >
+                                    {ch}
+                                  </span>
+                                ))}
+                              </div>
                             </div>
-                          </div>
+                          )
                         )}
                       </div>
                     )}
@@ -3934,7 +4245,15 @@ export function CurriculumView({
                     ) : (
                       <>
                         <Sparkle size={16} weight="fill" />
-                        <span>AI 智能拆解并排期</span>
+                        <span>
+                          {parsedDoc?.chapterSections &&
+                          parsedDoc.chapterSections.length > 1 &&
+                          selectedDrawerChapterIds.length > 0 &&
+                          selectedDrawerChapterIds.length <
+                            parsedDoc.chapterSections.length
+                            ? `AI 拆解已选 ${selectedDrawerChapterIds.length}/${parsedDoc.chapterSections.length} 章并排期`
+                            : 'AI 智能拆解并排期'}
+                        </span>
                       </>
                     )}
                   </button>

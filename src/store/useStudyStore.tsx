@@ -17,12 +17,15 @@ import {
   generateQuizFromDocumentText,
   generateVariantQuestions,
   gradeQuizWithAi,
+  lookupEnglishWord,
+  ocrAndIngestPaperMistake,
   runLiveAiDiagnostic,
   testAiConnection,
 } from '../services/aiAgent';
 import { ambientAudioEngine } from '../services/ambientAudio';
 import { desktopBridge } from '../services/desktopBridge';
 import {
+  buildParsedDocFromSelectedChapters,
   parsePlainTextSyllabus,
   parseUploadedDocument,
 } from '../services/documentParser';
@@ -65,53 +68,58 @@ import {
   parseImportedStateJson,
   savePersistedState,
 } from '../services/storage';
-import type {
-  ActiveRoute,
-  AiConfig,
-  AiConnectionTestResult,
-  AiDiagnosticResult,
-  AiRuntimeAttribution,
-  AmbientSoundType,
-  AnswerRecord,
-  BreakageLog,
-  Course,
-  CourseBreakdownItem,
-  CourseCategory,
-  CourseImportInput,
-  CourseImportResult,
-  DiscoveredModelOption,
-  DistractionLog,
-  ErrorReason,
-  ExamReport,
-  FeynmanFollowUpResult,
-  FeynmanTurn,
-  FlashcardDeckKind,
-  FlashcardItem,
-  FSRSRating,
-  FSRSState,
-  HeatmapDayEntry,
-  HudStatePayload,
-  KnowledgeNode,
-  LocalVaultFile,
-  LocalVaultFileExt,
-  LocalVaultScanResult,
-  MistakeErrorTag,
-  MistakeItem,
-  MonitorEventPayload,
-  OnboardingPatch,
-  ParsedDocumentResult,
-  QuestionSubjectKind,
-  QuizMode,
-  QuizSession,
-  StudentProfile,
-  StudyAppState,
-  StudyStage,
-  StudyTask,
-  SupervisionConfig,
-  SupervisionLevel,
-  ThemeMode,
-  ToastMessage,
-  WorkloadMetrics,
+import {
+  DEFAULT_STUDY_TITLE_WHITELIST,
+  type ActiveRoute,
+  type AiConfig,
+  type AiConnectionTestResult,
+  type AiDiagnosticResult,
+  type AiRuntimeAttribution,
+  type AmbientSoundType,
+  type AnswerRecord,
+  type BreakageLog,
+  type Course,
+  type CourseBreakdownItem,
+  type CourseCategory,
+  type CourseImportInput,
+  type CourseImportResult,
+  type DiscoveredModelOption,
+  type DistractionLog,
+  type ErrorReason,
+  type ExamReport,
+  type FeynmanFollowUpResult,
+  type FeynmanTurn,
+  type FlashcardDeckKind,
+  type FlashcardItem,
+  type FSRSRating,
+  type FSRSState,
+  type HeatmapDayEntry,
+  type HudStatePayload,
+  type KnowledgeNode,
+  type LocalVaultFile,
+  type LocalVaultFileExt,
+  type LocalVaultScanResult,
+  type MistakeErrorTag,
+  type MistakeItem,
+  type MonitorEventPayload,
+  type OnboardingPatch,
+  type PaperMistakeIngestInput,
+  type PaperMistakeIngestResult,
+  type ParsedDocumentResult,
+  type Question,
+  type QuestionSubjectKind,
+  type QuizMode,
+  type QuizSession,
+  type StudentProfile,
+  type StudyAppState,
+  type StudyStage,
+  type StudyTask,
+  type SupervisionConfig,
+  type SupervisionLevel,
+  type ThemeMode,
+  type ToastMessage,
+  type WordLookupResult,
+  type WorkloadMetrics,
 } from '../types';
 
 export type ExamSubTab = 'after_class' | 'weekly' | 'monthly' | 'mistakes';
@@ -148,6 +156,7 @@ export interface StudyContextValue {
   isScanningVault: boolean;
   isFetchingModels: boolean;
   isRunningDiagnostic: boolean;
+  isIngestingPaperMistake: boolean;
   lastDiagnosticResult: AiDiagnosticResult | null;
 
   // Navigation & UI chrome state
@@ -238,6 +247,7 @@ export interface StudyContextValue {
   startMonitoring: () => Promise<void>;
   stopMonitoring: () => Promise<void>;
   simulateDistraction: (appName?: string, windowTitle?: string) => void;
+  simulateBilibiliStudyAllowed: () => void;
   cancelSimulatedDistraction: () => void;
   triggerExamLock: (reason?: string, appName?: string, windowTitle?: string) => void;
   retryExamLockWithVariants: () => Promise<void>;
@@ -274,6 +284,18 @@ export interface StudyContextValue {
   closeActiveQuiz: () => void;
   markMistakeResolved: (mistakeId: string, resolved?: boolean) => void;
   startMistakeDrill: (courseId?: string) => void;
+  ingestPaperMistake: (
+    input: PaperMistakeIngestInput
+  ) => Promise<PaperMistakeIngestResult>;
+  startVariantQuestionsQuiz: (questions: Question[], title?: string) => void;
+  lookupReadingWord: (
+    word: string,
+    contextSentence?: string
+  ) => Promise<WordLookupResult>;
+  saveWordLookupToFlashcards: (lookup: WordLookupResult) => {
+    added: boolean;
+    card: FlashcardItem;
+  };
 
   // Settings, AI, Local Folder Vault & Persistence actions
   updateSettings: (patch: Partial<SupervisionConfig>) => void;
@@ -297,10 +319,19 @@ export interface StudyContextValue {
   ) => Promise<ParsedDocumentResult | { imageDataUrl: string; fileName: string } | null>;
   importLocalVaultFileAsCourse: (
     file: LocalVaultFile,
-    opts?: { title?: string; courseId?: string }
+    opts?: {
+      title?: string;
+      courseId?: string;
+      parsedDocument?: ParsedDocumentResult;
+      selectedChapterIds?: string[];
+    }
   ) => Promise<CourseImportResult | null>;
   startQuizFromLocalVaultFile: (
-    file: LocalVaultFile
+    file: LocalVaultFile,
+    opts?: {
+      parsedDocument?: ParsedDocumentResult;
+      selectedChapterIds?: string[];
+    }
   ) => Promise<QuizSession | null>;
   syncNotesToLocalFolder: () => Promise<{
     ok: boolean;
@@ -597,6 +628,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isScanningVault, setIsScanningVault] = useState(false);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const [isRunningDiagnostic, setIsRunningDiagnostic] = useState(false);
+  const [isIngestingPaperMistake, setIsIngestingPaperMistake] = useState(false);
   const [lastDiagnosticResult, setLastDiagnosticResult] =
     useState<AiDiagnosticResult | null>(null);
   const webVaultFilesRef = useRef<Map<string, File>>(new Map());
@@ -2035,6 +2067,78 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     [handleDistractionThresholdReached, pushToast]
   );
 
+  const simulateBilibiliStudyAllowed = useCallback(() => {
+    if (simTimerRef.current) {
+      clearInterval(simTimerRef.current);
+      simTimerRef.current = null;
+    }
+    setIsSimulatingDistraction(false);
+
+    const simulatedApp = 'Google Chrome';
+    const simulatedTitle = 'Bilibili - 武忠祥 28考研数学二高数强化第3讲';
+    const simulatedUrl = 'https://www.bilibili.com/video/BV1kaoyanmath2';
+    const whitelist =
+      Array.isArray(stateRef.current.supervision.studyTitleWhitelist)
+        ? stateRef.current.supervision.studyTitleWhitelist
+        : DEFAULT_STUDY_TITLE_WHITELIST;
+    const titleLower = simulatedTitle.toLowerCase();
+    const matchedKeyword = whitelist.find(
+      (kw) => kw.trim().length > 0 && titleLower.includes(kw.trim().toLowerCase())
+    );
+
+    if (matchedKeyword) {
+      const reason = `网课白名单放行（命中「${matchedKeyword}」）`;
+      setState((prev) => ({
+        ...prev,
+        focus: {
+          ...prev.focus,
+          isDistracted: false,
+          distractionStreakSeconds: 0,
+          lastActiveWindow: {
+            appName: simulatedApp,
+            windowTitle: simulatedTitle,
+            url: simulatedUrl,
+            timestamp: Date.now(),
+            classification: 'whitelist',
+            matchedRule: `study_title:${matchedKeyword}`,
+            matchedStudyKeyword: matchedKeyword,
+            reason,
+          },
+        },
+      }));
+      pushToast({
+        kind: 'success',
+        title: reason,
+        detail:
+          '已识别为 Bilibili 考研高数网课窗口并归类为专注学习；若切回首页推荐或游戏区，仍将按黑名单执行 30s 严管锁屏。',
+      });
+    } else {
+      setState((prev) => ({
+        ...prev,
+        focus: {
+          ...prev.focus,
+          isDistracted: true,
+          distractionStreakSeconds: 5,
+          lastActiveWindow: {
+            appName: simulatedApp,
+            windowTitle: simulatedTitle,
+            url: simulatedUrl,
+            timestamp: Date.now(),
+            classification: 'blacklist',
+            matchedRule: 'domain:bilibili.com',
+            reason: '未命中学习标题白名单，按 Bilibili 黑名单判定分心',
+          },
+        },
+      }));
+      pushToast({
+        kind: 'warning',
+        title: '未命中网课标题白名单（已判为分心）',
+        detail:
+          '当前学习标题白名单中未包含「武忠祥 / 高数 / 数学二」，可在「系统设置」添加讲师或学科关键词后放行。',
+      });
+    }
+  }, [pushToast]);
+
   // ============================================================================
   // Quiz & Exam Actions
   // ============================================================================
@@ -2139,6 +2243,187 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       startExam('mistake_drill', { courseId });
     },
     [startExam]
+  );
+
+  const ingestPaperMistake = useCallback(
+    async (input: PaperMistakeIngestInput): Promise<PaperMistakeIngestResult> => {
+      setIsIngestingPaperMistake(true);
+      try {
+        const current = stateRef.current;
+        const course = current.courses.find((c) => c.id === input.courseId);
+        const courseName = course?.name || '28 考研错题本';
+
+        const result = await ocrAndIngestPaperMistake(
+          input,
+          courseName,
+          current.nodes,
+          current.aiConfig
+        );
+
+        const dateKey = formatDateKey();
+        setState((prev) => {
+          const existingQIds = new Set(prev.questions.map((q) => q.id));
+          const newQuestions = [result.mainQuestion, ...result.variantQuestions].filter(
+            (q) => !existingQIds.has(q.id)
+          );
+          return {
+            ...prev,
+            questions: [...newQuestions, ...prev.questions],
+            mistakes: [result.mistake, ...prev.mistakes],
+            heatmapHistory: patchHeatmapDay(prev.heatmapHistory, dateKey, {
+              quizzesDone: 1,
+            }),
+            aiConfig: applyAiAttributionToConfig(prev.aiConfig, result.attribution),
+            lastAiAttribution: result.attribution,
+          };
+        });
+
+        pushToast({
+          kind: result.attribution.fallbackReason ? 'warning' : 'success',
+          title: `纸质错题已入库 + 生成 ${result.variantQuestions.length} 道变式题`,
+          detail: result.attribution.isLiveExternal
+            ? `由真实 ${result.attribution.model} 识别解析（错因：${result.mistake.errorTag}），可立即开始变式巩固。`
+            : result.attribution.fallbackReason
+              ? `外部 AI 暂不可用，已切换内置引擎入库：${result.attribution.fallbackReason}`
+              : `已归档至「${course?.shortName || courseName}」（错因：${result.mistake.errorTag}），可立即做 2 道变式题巩固。`,
+        });
+
+        return result;
+      } finally {
+        setIsIngestingPaperMistake(false);
+      }
+    },
+    [pushToast]
+  );
+
+  const startVariantQuestionsQuiz = useCallback(
+    (questions: Question[], title?: string) => {
+      if (!questions || questions.length === 0) {
+        pushToast({
+          kind: 'warning',
+          title: '暂无可练习的变式题',
+          detail: '请先拍照或录入一道纸质错题以生成同源变式题。',
+        });
+        return;
+      }
+
+      const current = stateRef.current;
+      const session: QuizSession = {
+        id: makeId('quiz-variant'),
+        mode: 'mistake_drill',
+        title: title?.trim() || '纸质错题 · 同源变式题专项巩固',
+        courseId: questions[0]?.courseId,
+        nodeIds: Array.from(new Set(questions.map((q) => q.nodeId).filter(Boolean))),
+        questions,
+        answers: {},
+        passThreshold: current.supervision.passThreshold,
+        startedAt: new Date().toISOString(),
+        status: 'in_progress',
+        triggerReason: '纸质错题 OCR 入库后的同源变式题即时巩固',
+      };
+
+      setState((prev) => {
+        const existingQIds = new Set(prev.questions.map((q) => q.id));
+        const missing = questions.filter((q) => !existingQIds.has(q.id));
+        return {
+          ...prev,
+          questions: missing.length > 0 ? [...missing, ...prev.questions] : prev.questions,
+          activeQuiz: session,
+        };
+      });
+      setExamSubTab('mistakes');
+      setActiveRoute('exam');
+
+      pushToast({
+        kind: 'success',
+        title: `已开启 ${questions.length} 道同源变式题巩固`,
+        detail: '攻克变式题后系统将同步更新错题复习进度与 FSRS 稳定度。',
+      });
+    },
+    [pushToast, setActiveRoute]
+  );
+
+  const lookupReadingWord = useCallback(
+    async (word: string, contextSentence = ''): Promise<WordLookupResult> => {
+      const current = stateRef.current;
+      const result = await lookupEnglishWord(
+        word,
+        contextSentence,
+        current.flashcards,
+        current.aiConfig
+      );
+
+      if (result.attribution?.isLiveExternal) {
+        setState((prev) => ({
+          ...prev,
+          aiConfig: applyAiAttributionToConfig(prev.aiConfig, result.attribution),
+          lastAiAttribution: result.attribution,
+        }));
+      }
+
+      return result;
+    },
+    []
+  );
+
+  const saveWordLookupToFlashcards = useCallback(
+    (lookup: WordLookupResult): { added: boolean; card: FlashcardItem } => {
+      const targetWord = lookup.word.trim();
+      const targetLower = targetWord.toLowerCase();
+      const existing = stateRef.current.flashcards.find(
+        (c) => c.front.trim().toLowerCase() === targetLower
+      );
+      if (existing) {
+        pushToast({
+          kind: 'info',
+          title: `「${existing.front}」已在英语闪卡库中`,
+          detail: '系统将继续按 FSRS 艾宾浩斯节奏为你安排复习。',
+        });
+        return { added: false, card: existing };
+      }
+
+      const nowIso = new Date().toISOString();
+      const created: FlashcardItem = {
+        id: makeId('fc-reading'),
+        deck: 'english_vocab',
+        courseId: 'course-eng1',
+        front: targetWord,
+        phonetic: lookup.phonetic || undefined,
+        pos: lookup.pos || undefined,
+        back: lookup.meaning,
+        secondaryMeaning: lookup.secondaryMeaning || undefined,
+        example: lookup.example || undefined,
+        exampleZh: lookup.exampleZh || undefined,
+        frequency: 4,
+        tags: ['阅读划词', '英语一真题'],
+        fsrs: {
+          stability: 1.0,
+          difficultyScore: 5.2,
+          nextReviewAt: nowIso,
+          reps: 0,
+          lapses: 0,
+          state: 'new',
+        },
+      };
+
+      const dateKey = formatDateKey();
+      setState((prev) => ({
+        ...prev,
+        flashcards: [created, ...prev.flashcards],
+        heatmapHistory: patchHeatmapDay(prev.heatmapHistory, dateKey, {
+          vocabDone: 1,
+        }),
+      }));
+
+      pushToast({
+        kind: 'success',
+        title: `已将「${created.front}」加入英语闪卡库`,
+        detail: `${created.back.slice(0, 32)}${created.secondaryMeaning ? ` · 熟词僻义：${created.secondaryMeaning}` : ''}`,
+      });
+
+      return { added: true, card: created };
+    },
+    [pushToast]
   );
 
   const saveDraftAnswer = useCallback(
@@ -3101,19 +3386,29 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const importLocalVaultFileAsCourse = useCallback(
     async (
       file: LocalVaultFile,
-      opts?: { title?: string; courseId?: string }
+      opts?: {
+        title?: string;
+        courseId?: string;
+        parsedDocument?: ParsedDocumentResult;
+        selectedChapterIds?: string[];
+      }
     ): Promise<CourseImportResult | null> => {
-      const content = await readLocalVaultFileContent(file);
-      if (!content) return null;
+      const rawContent = opts?.parsedDocument ?? (await readLocalVaultFileContent(file));
+      if (!rawContent) return null;
 
-      if ('imageDataUrl' in content) {
+      if ('imageDataUrl' in rawContent) {
         pushToast({
           kind: 'info',
           title: '图片暂不支持拆解为大纲课程',
-          detail: '手写演草或题图请在「测评中心」作答区上传，由多模态 AI 逐行识图批改。',
+          detail: '手写演草或题图请在「测评中心」作答区或「拍纸质错题入库」上传，由多模态 AI 逐行识图批改。',
         });
         return null;
       }
+
+      const content =
+        opts?.selectedChapterIds && opts.selectedChapterIds.length > 0
+          ? buildParsedDocFromSelectedChapters(rawContent, opts.selectedChapterIds)
+          : rawContent;
 
       const courseName = opts?.title?.trim() || stripFileExtension(file.name);
       const category = inferCourseCategoryFromText(
@@ -3195,11 +3490,17 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const startQuizFromLocalVaultFile = useCallback(
-    async (file: LocalVaultFile): Promise<QuizSession | null> => {
-      const content = await readLocalVaultFileContent(file);
-      if (!content) return null;
+    async (
+      file: LocalVaultFile,
+      opts?: {
+        parsedDocument?: ParsedDocumentResult;
+        selectedChapterIds?: string[];
+      }
+    ): Promise<QuizSession | null> => {
+      const rawContent = opts?.parsedDocument ?? (await readLocalVaultFileContent(file));
+      if (!rawContent) return null;
 
-      if ('imageDataUrl' in content) {
+      if ('imageDataUrl' in rawContent) {
         pushToast({
           kind: 'info',
           title: '图片文件暂不支持直接自动出卷',
@@ -3207,6 +3508,11 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         });
         return null;
       }
+
+      const content =
+        opts?.selectedChapterIds && opts.selectedChapterIds.length > 0
+          ? buildParsedDocFromSelectedChapters(rawContent, opts.selectedChapterIds)
+          : rawContent;
 
       setIsGeneratingCourse(true);
       try {
@@ -3677,6 +3983,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isScanningVault,
       isFetchingModels,
       isRunningDiagnostic,
+      isIngestingPaperMistake,
       lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
@@ -3743,6 +4050,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       startMonitoring,
       stopMonitoring,
       simulateDistraction,
+      simulateBilibiliStudyAllowed,
       cancelSimulatedDistraction,
       triggerExamLock,
       retryExamLockWithVariants,
@@ -3758,6 +4066,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       closeActiveQuiz,
       markMistakeResolved,
       startMistakeDrill,
+      ingestPaperMistake,
+      startVariantQuestionsQuiz,
+      lookupReadingWord,
+      saveWordLookupToFlashcards,
       updateSettings,
       updateAiConfig,
       testAiEngine,
@@ -3789,6 +4101,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isScanningVault,
       isFetchingModels,
       isRunningDiagnostic,
+      isIngestingPaperMistake,
       lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
@@ -3847,6 +4160,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       startMonitoring,
       stopMonitoring,
       simulateDistraction,
+      simulateBilibiliStudyAllowed,
       cancelSimulatedDistraction,
       triggerExamLock,
       retryExamLockWithVariants,
@@ -3861,6 +4175,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       closeActiveQuiz,
       markMistakeResolved,
       startMistakeDrill,
+      ingestPaperMistake,
+      startVariantQuestionsQuiz,
+      lookupReadingWord,
+      saveWordLookupToFlashcards,
       updateSettings,
       updateAiConfig,
       testAiEngine,

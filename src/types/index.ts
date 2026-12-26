@@ -298,6 +298,30 @@ export interface AiConfig {
   discoveredModels?: DiscoveredModelOption[];
 }
 
+export const DEFAULT_STUDY_TITLE_WHITELIST: string[] = [
+  '高数',
+  '线代',
+  '数学二',
+  '武忠祥',
+  '汤家凤',
+  '张宇',
+  '考研英语',
+  '唐迟',
+  '田静',
+  '生物化学',
+  '分子生物学',
+  '细胞生物学',
+  '王镜岩',
+  '南京大学',
+  '考研政治',
+  '肖秀荣',
+  '徐涛',
+  '腿姐',
+  '网课',
+  '真题讲解',
+  '公开课',
+];
+
 export interface SupervisionConfig {
   level: SupervisionLevel;
   passThreshold: number; // Default 80
@@ -312,6 +336,7 @@ export interface SupervisionConfig {
   whitelistApps: string[];
   blacklistApps: string[];
   blacklistDomains: string[];
+  studyTitleWhitelist: string[]; // B站/YouTube/知乎等网课学习标题关键词白名单
   weeklyExamDay: number; // 0=Sunday .. 6=Saturday
   monthlyExamDay: number; // 1..28
   enableAutoMinimize: boolean;
@@ -340,6 +365,8 @@ export interface ActiveWindowInfo {
   timestamp: number;
   classification: WindowClassification;
   matchedRule?: string;
+  matchedStudyKeyword?: string;
+  reason?: string;
 }
 
 export interface DistractionLog {
@@ -484,6 +511,16 @@ export interface FeynmanFollowUpResult {
   attribution?: AiRuntimeAttribution;
 }
 
+export interface DocumentChapterSection {
+  id: string;
+  title: string;
+  startPage: number;
+  endPage: number;
+  charCount: number;
+  preview: string;
+  text: string;
+}
+
 export interface ParsedDocumentResult {
   fileName: string;
   fileType: 'pdf' | 'md' | 'txt';
@@ -491,6 +528,35 @@ export interface ParsedDocumentResult {
   charCount: number;
   detectedChapters: string[];
   extractedText: string;
+  chapterSections?: DocumentChapterSection[];
+}
+
+export interface PaperMistakeIngestInput {
+  courseId: string;
+  nodeId?: string;
+  imageDataUrl?: string;
+  hintText?: string;
+  userNote?: string;
+}
+
+export interface PaperMistakeIngestResult {
+  mainQuestion: Question;
+  mistake: MistakeItem;
+  variantQuestions: Question[];
+  ocrSummary: string;
+  attribution: AiRuntimeAttribution;
+}
+
+export interface WordLookupResult {
+  word: string;
+  phonetic: string;
+  pos: string;
+  meaning: string;
+  secondaryMeaning?: string;
+  example?: string;
+  exampleZh?: string;
+  alreadyInDeck: boolean;
+  attribution?: AiRuntimeAttribution;
 }
 
 export type LocalVaultFileExt =

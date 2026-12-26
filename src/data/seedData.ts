@@ -22,22 +22,23 @@ import {
   MATH2_NODES,
   MATH2_QUESTIONS,
 } from './math2Bank';
-import type {
-  AiConfig,
-  Course,
-  DailyStat,
-  DistractionLog,
-  ExamReport,
-  FlashcardItem,
-  FocusSessionState,
-  HeatmapDayEntry,
-  KnowledgeNode,
-  MistakeItem,
-  Question,
-  StudentProfile,
-  StudyAppState,
-  StudyTask,
-  SupervisionConfig,
+import {
+  DEFAULT_STUDY_TITLE_WHITELIST,
+  type AiConfig,
+  type Course,
+  type DailyStat,
+  type DistractionLog,
+  type ExamReport,
+  type FlashcardItem,
+  type FocusSessionState,
+  type HeatmapDayEntry,
+  type KnowledgeNode,
+  type MistakeItem,
+  type Question,
+  type StudentProfile,
+  type StudyAppState,
+  type StudyTask,
+  type SupervisionConfig,
 } from '../types';
 
 function formatLocalDate(date: Date): string {
@@ -128,6 +129,7 @@ export function createDefaultSupervisionConfig(): SupervisionConfig {
       'youtube.com',
       'twitch.tv',
     ],
+    studyTitleWhitelist: [...DEFAULT_STUDY_TITLE_WHITELIST],
     weeklyExamDay: 0, // 周日
     monthlyExamDay: 28,
     enableAutoMinimize: true,

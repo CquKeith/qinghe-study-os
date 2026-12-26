@@ -3,13 +3,18 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow, Notification, shell } from 'electron';
-import type {
-  ActiveWindowInfo,
-  EnforceFocusAction,
-  MonitorEventPayload,
-  SupervisionConfig,
-  WindowClassification,
+import {
+  DEFAULT_STUDY_TITLE_WHITELIST as SHARED_STUDY_TITLE_WHITELIST,
+  type ActiveWindowInfo,
+  type EnforceFocusAction,
+  type MonitorEventPayload,
+  type SupervisionConfig,
+  type WindowClassification,
 } from '../src/types/index';
+
+export const DEFAULT_STUDY_TITLE_WHITELIST: string[] = [
+  ...SHARED_STUDY_TITLE_WHITELIST,
+];
 
 interface RawActiveWindow {
   appName: string;
@@ -334,6 +339,67 @@ const STANDALONE_TERMINATABLE_PROCESSES = new Set([
   'tslgame',
   'pubg',
   'minecraft',
+]);
+
+// Strict standalone game launchers & game binaries: NEVER eligible for studyTitleWhitelist
+// even if a lobby or window title happens to contain a study keyword (e.g. LeagueClient "高数战队").
+const STANDALONE_GAME_BINARIES = new Set([
+  'steam',
+  'steam_osx',
+  'steamwebhelper',
+  'gameoverlayui',
+  'steamservice',
+  'com.valvesoftware.steam',
+  'wegame',
+  'tgp_daemon',
+  'rail',
+  'wegame_launcher',
+  'leagueclient',
+  'leagueclientux',
+  'leagueclientuxrender',
+  'league of legends',
+  'valorant',
+  'valorant-win64-shipping',
+  'riotclientux',
+  'riotclientservices',
+  'yuanshen',
+  'genshinimpact',
+  'starrail',
+  'zenlesszonezero',
+  'hyp',
+  'epicgameslauncher',
+  'battle.net',
+  'cs2',
+  'dota2',
+  'tslgame',
+  'pubg',
+  'minecraft',
+]);
+
+const STANDALONE_GAME_SUBSTRING_TOKENS = [
+  'steam',
+  'wegame',
+  'leagueclient',
+  'league of legends',
+  'valorant',
+  'riotclient',
+  'yuanshen',
+  'genshinimpact',
+  'starrail',
+  'zenlesszonezero',
+  'epicgames',
+  'battle.net',
+  'tslgame',
+  'minecraft',
+  '英雄联盟',
+  '原神',
+  '无畏契约',
+];
+
+const GAME_ONLY_DOMAINS = new Set([
+  'store.steampowered.com',
+  'steamcommunity.com',
+  'epicgames.com',
 ]);
 
 function execFileAsync(
@@ -735,6 +801,66 @@ function matchesAppRule(
   return false;
 }
 
+function isStandaloneBannedGameBinary(
+  appNameBase: string,
+  pathLower: string,
+  bundleLower: string
+): boolean {
+  if (appNameBase && STANDALONE_GAME_BINARIES.has(appNameBase)) {
+    return true;
+  }
+
+  const pathBase = pathLower
+    ? (pathLower.split(/[\\/]/).pop() ?? '').replace(/\.exe$/i, '')
+    : '';
+  if (pathBase && STANDALONE_GAME_BINARIES.has(pathBase)) {
+    return true;
+  }
+
+  for (const token of STANDALONE_GAME_SUBSTRING_TOKENS) {
+    if (
+      (appNameBase && appNameBase.includes(token)) ||
+      (bundleLower && bundleLower.includes(token)) ||
+      (pathBase && pathBase.includes(token))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function findMatchedStudyTitleKeyword(
+  windowTitle: string,
+  studyTitleWhitelist?: string[]
+): string | undefined {
+  const titleLower = normalizeToken(windowTitle);
+  if (!titleLower) return undefined;
+
+  const keywords = Array.isArray(studyTitleWhitelist)
+    ? studyTitleWhitelist
+    : DEFAULT_STUDY_TITLE_WHITELIST;
+
+  let bestKeyword: string | undefined;
+  let bestIndex = Number.POSITIVE_INFINITY;
+  let bestLength = -1;
+
+  for (const rawKw of keywords) {
+    const trimmed = rawKw.trim();
+    if (!trimmed) continue;
+    const kwLower = trimmed.toLowerCase();
+    const idx = titleLower.indexOf(kwLower);
+    if (idx === -1) continue;
+    if (idx < bestIndex || (idx === bestIndex && kwLower.length > bestLength)) {
+      bestIndex = idx;
+      bestLength = kwLower.length;
+      bestKeyword = trimmed;
+    }
+  }
+
+  return bestKeyword;
+}
+
 export function classifyActiveWindow(
   raw: RawActiveWindow,
   config: SupervisionConfig | null
@@ -760,28 +886,83 @@ export function classifyActiveWindow(
   const pathLower = normalizeToken(raw.processPath ?? '');
   const bundleLower = normalizeToken(raw.bundleId ?? '');
   const titleAndUrl = `${titleLower} ${urlLower}`;
+  const standaloneGameBinary = isStandaloneBannedGameBinary(
+    appNameBase,
+    pathLower,
+    bundleLower
+  );
+  const matchedStudyKeyword = standaloneGameBinary
+    ? undefined
+    : findMatchedStudyTitleKeyword(raw.windowTitle, config.studyTitleWhitelist);
 
-  // 1. Check blacklisted domains first (catches Bilibili/Douyin/Kuaishou/Zhihu/Tieba inside whitelisted browsers)
+  // 0. Standalone banned game binaries (Steam/LeagueClient/Valorant/YuanShen/WeGame, etc.)
+  // MUST remain strictly blacklist even if the window title happens to mention a study keyword.
+  if (standaloneGameBinary) {
+    for (const appRule of config.blacklistApps ?? []) {
+      if (matchesAppRule(appRule, appNameBase, titleAndUrl, pathLower, bundleLower)) {
+        return {
+          ...raw,
+          classification: 'blacklist',
+          matchedRule: `app:${appRule}`,
+          reason: `独立游戏进程严格拦截（${appRule}）`,
+        };
+      }
+    }
+    return {
+      ...raw,
+      classification: 'blacklist',
+      matchedRule: `game:${appNameBase || raw.appName}`,
+      reason: `独立游戏进程严格拦截（${raw.appName}）`,
+    };
+  }
+
+  // 1. Check blacklisted domains first (catches Bilibili/YouTube/Zhihu/Douyin/Kuaishou/Tieba inside browsers).
+  // Before marking a browser/video window as blacklist, check config.studyTitleWhitelist.
   for (const domain of config.blacklistDomains ?? []) {
+    const cleanDomain = normalizeToken(domain)
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .split('/')[0];
     const tokens = getDomainMatchTokens(domain);
     for (const token of tokens) {
       if (token && titleAndUrl.includes(token)) {
+        if (matchedStudyKeyword && !GAME_ONLY_DOMAINS.has(cleanDomain)) {
+          return {
+            ...raw,
+            classification: 'whitelist',
+            matchedRule: `study_title:${matchedStudyKeyword}`,
+            matchedStudyKeyword,
+            reason: `网课白名单放行（命中「${matchedStudyKeyword}」）`,
+          };
+        }
         return {
           ...raw,
           classification: 'blacklist',
           matchedRule: `domain:${domain}`,
+          reason: `命中分心站点规则（${domain}）`,
         };
       }
     }
   }
 
-  // 2. Check blacklisted game & entertainment applications (Win11 + macOS process/bundleId/title/url aliases)
+  // 2. Check blacklisted entertainment applications (e.g. Bilibili Desktop, Zhihu, YouTube, Douyin).
+  // Non-game video/knowledge clients also honor studyTitleWhitelist when windowTitle matches.
   for (const appRule of config.blacklistApps ?? []) {
     if (matchesAppRule(appRule, appNameBase, titleAndUrl, pathLower, bundleLower)) {
+      if (matchedStudyKeyword) {
+        return {
+          ...raw,
+          classification: 'whitelist',
+          matchedRule: `study_title:${matchedStudyKeyword}`,
+          matchedStudyKeyword,
+          reason: `网课白名单放行（命中「${matchedStudyKeyword}」）`,
+        };
+      }
       return {
         ...raw,
         classification: 'blacklist',
         matchedRule: `app:${appRule}`,
+        reason: `命中分心应用规则（${appRule}）`,
       };
     }
   }
@@ -804,6 +985,17 @@ export function classifyActiveWindow(
         matchedRule: `whitelist:${whiteRule}`,
       };
     }
+  }
+
+  // 4. Non-blacklisted browser/video player windows matching studyTitleWhitelist
+  if (matchedStudyKeyword) {
+    return {
+      ...raw,
+      classification: 'whitelist',
+      matchedRule: `study_title:${matchedStudyKeyword}`,
+      matchedStudyKeyword,
+      reason: `网课白名单放行（命中「${matchedStudyKeyword}」）`,
+    };
   }
 
   const classification: WindowClassification = 'neutral';
@@ -1250,12 +1442,20 @@ function flushDnsCacheBestEffort(): void {
   }
 }
 
+/**
+ * Apply OS-level hosts domain blocking during strict focus sessions.
+ * Note: hosts blocking operates at the DNS layer (before window titles are available).
+ * If the student relies on Bilibili for Kaoyan lectures, removing `bilibili.com` from
+ * hosts block domains lets title-level filtering (`studyTitleWhitelist`) allow lecture
+ * videos while still catching Bilibili homepage / gaming / entertainment cleanly.
+ */
 export async function applyHostsBlock(
   domains: string[]
 ): Promise<{
   ok: boolean;
   requiresAdmin?: boolean;
   blockedCount?: number;
+  note?: string;
   error?: string;
 }> {
   const sourceList = domains.length > 0 ? domains : DEFAULT_WIN11_HOSTS_DOMAINS;
@@ -1277,11 +1477,21 @@ export async function applyHostsBlock(
     return { ok: true, blockedCount: 0 };
   }
 
+  const includesBilibili = validDomains.some(
+    (d) => d === 'bilibili.com' || d.endsWith('.bilibili.com')
+  );
+  const bilibiliHostsNote = includesBilibili
+    ? '提示：当前 hosts 屏蔽包含 bilibili.com（DNS 层拦截早于窗口标题白名单生效）。若需在 B站 听考研网课，请将 bilibili.com 从 hosts 屏蔽域名中移除，改由网课标题白名单精准放行。'
+    : undefined;
+
   const hostsPath = getHostsFilePath();
   try {
     const current = await fs.readFile(hostsPath, 'utf8');
     const cleaned = stripMarkedHostsBlock(current).trimEnd();
-    const lines: string[] = [HOSTS_START_MARKER];
+    const lines: string[] = [
+      HOSTS_START_MARKER,
+      '# Note: Remove bilibili.com from hosts block domains if you watch lectures on Bilibili so title-level filtering can handle it cleanly.',
+    ];
     for (const domain of validDomains) {
       lines.push(`127.0.0.1 ${domain}`);
       lines.push(`::1 ${domain}`);
@@ -1295,7 +1505,11 @@ export async function applyHostsBlock(
     const nextContent = `${cleaned}${eol}${eol}${lines.join(eol)}${eol}`;
     await writeHostsAtomically(hostsPath, nextContent);
     flushDnsCacheBestEffort();
-    return { ok: true, blockedCount: validDomains.length };
+    return {
+      ok: true,
+      blockedCount: validDomains.length,
+      ...(bilibiliHostsNote ? { note: bilibiliHostsNote } : {}),
+    };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     const requiresAdmin = err.code === 'EACCES' || err.code === 'EPERM';
@@ -1563,7 +1777,9 @@ export class StudyMonitorEngine {
           window: activeWindow,
           distractionSeconds: 0,
           graceSeconds,
-          message: `已返回学习环境（${activeWindow.appName}），专注计时继续。`,
+          message: activeWindow.matchedStudyKeyword
+            ? `${activeWindow.reason ?? `网课白名单放行（命中「${activeWindow.matchedStudyKeyword}」）`}，专注计时继续。`
+            : `已返回学习环境（${activeWindow.appName}），专注计时继续。`,
         });
         return;
       }

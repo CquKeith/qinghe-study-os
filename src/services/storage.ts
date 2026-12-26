@@ -4,7 +4,12 @@ import {
   createInitialFocusState,
   createSeedData,
 } from '../data/seedData';
-import type { AiConfig, AiConnectionStatus, StudyAppState } from '../types';
+import {
+  DEFAULT_STUDY_TITLE_WHITELIST,
+  type AiConfig,
+  type AiConnectionStatus,
+  type StudyAppState,
+} from '../types';
 import { DEFAULT_GEMINI_BASE_URL, normalizeGeminiBaseUrl } from './aiAgent';
 import { desktopBridge } from './desktopBridge';
 
@@ -118,6 +123,11 @@ function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppS
     supervision: {
       ...createDefaultSupervisionConfig(),
       ...(raw.supervision || {}),
+      studyTitleWhitelist: Array.isArray(raw.supervision?.studyTitleWhitelist)
+        ? raw.supervision.studyTitleWhitelist
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .map((item) => item.trim())
+        : [...DEFAULT_STUDY_TITLE_WHITELIST],
     },
     aiConfig: normalizeHydratedAiConfig(raw.aiConfig),
     localVaultPath:

@@ -22,6 +22,7 @@ import {
   Info,
   Key,
   LockKey,
+  MonitorPlay,
   MoonStars,
   Palette,
   PaperPlaneTilt,
@@ -50,11 +51,12 @@ import {
   DEFAULT_GEMINI_MODELS,
 } from '../../services/aiAgent';
 import { useStudyStore } from '../../store/useStudyStore';
-import type {
-  ActiveRoute,
-  AiProvider,
-  AmbientSoundType,
-  SupervisionLevel,
+import {
+  DEFAULT_STUDY_TITLE_WHITELIST,
+  type ActiveRoute,
+  type AiProvider,
+  type AmbientSoundType,
+  type SupervisionLevel,
 } from '../../types';
 import { MathText } from '../common/MathText';
 
@@ -105,6 +107,9 @@ interface TagEditorProps {
   placeholder: string;
   tone: 'whitelist' | 'blacklist_app' | 'blacklist_domain';
   disableRemove?: boolean;
+  badge?: string;
+  headerAction?: React.ReactNode;
+  icon?: React.ReactNode;
   onChange: (next: string[]) => void;
 }
 
@@ -115,6 +120,9 @@ const TagListEditor: React.FC<TagEditorProps> = ({
   placeholder,
   tone,
   disableRemove = false,
+  badge,
+  headerAction,
+  icon,
   onChange,
 }) => {
   const [draft, setDraft] = useState('');
@@ -144,17 +152,28 @@ const TagListEditor: React.FC<TagEditorProps> = ({
 
   return (
     <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <div className="text-[13px] font-semibold text-[#14241E]">{label}</div>
-          <div className="text-[11.5px] text-[#52665E] mt-0.5">{hint}</div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {icon}
+            <div className="text-[13px] font-semibold text-[#14241E]">{label}</div>
+            {badge && (
+              <span className="font-mono-num inline-flex items-center rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-0.5 text-[10.5px] font-semibold text-[#15694B] whitespace-nowrap">
+                {badge}
+              </span>
+            )}
+          </div>
+          <div className="text-[11.5px] leading-relaxed text-[#52665E] mt-1">{hint}</div>
         </div>
-        {disableRemove && (
-          <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#9A5507] border border-[#F2D6A2] shrink-0 whitespace-nowrap">
-            <LockKey size={11} weight="duotone" />
-            <span>禁删</span>
-          </span>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {headerAction}
+          {disableRemove && (
+            <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#9A5507] border border-[#F2D6A2] shrink-0 whitespace-nowrap">
+              <LockKey size={11} weight="duotone" />
+              <span>禁删</span>
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="flex items-center gap-2">
@@ -1380,32 +1399,73 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
         </div>
 
         {/* Whitelist & Blacklist Tag Editors */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <TagListEditor
+              label="学习白名单应用"
+              hint="专注期间始终放行的刷题、PDF、笔记与文献工具"
+              items={supervision.whitelistApps}
+              placeholder="例如：Anki、Notion、Edge"
+              tone="whitelist"
+              onChange={(whitelistApps) => updateSettings({ whitelistApps })}
+            />
+            <TagListEditor
+              label="摸鱼黑名单应用"
+              hint="检测到停留超宽限即触发拦截或随堂考锁屏"
+              items={supervision.blacklistApps}
+              placeholder="例如：Steam、WeGame"
+              tone="blacklist_app"
+              disableRemove={isSettingsLocked}
+              onChange={(blacklistApps) => updateSettings({ blacklistApps })}
+            />
+            <TagListEditor
+              label="摸鱼黑名单域名"
+              hint="识别浏览器标题/URL 及 Hosts 屏蔽列表"
+              items={supervision.blacklistDomains}
+              placeholder="例如：bilibili.com"
+              tone="blacklist_domain"
+              disableRemove={isSettingsLocked}
+              onChange={(blacklistDomains) => updateSettings({ blacklistDomains })}
+            />
+          </div>
+
           <TagListEditor
-            label="学习白名单应用"
-            hint="专注期间始终放行的刷题、PDF、笔记与文献工具"
-            items={supervision.whitelistApps}
-            placeholder="例如：Anki、Notion、Edge"
+            label="网课学习标题白名单（B站听课精准放行）"
+            hint="即使 B站 在摸鱼黑名单中，只要视频标题命中这些关键词（如 武忠祥 / 高数 / 唐迟 / 生物化学 / 南京大学），也会放行并计入专注时长；切回推荐页/游戏区仍 30s 锁屏。"
+            items={supervision.studyTitleWhitelist ?? DEFAULT_STUDY_TITLE_WHITELIST}
+            placeholder="例如：武忠祥、高数、唐迟、生物化学、南京大学（回车添加）"
             tone="whitelist"
-            onChange={(whitelistApps) => updateSettings({ whitelistApps })}
-          />
-          <TagListEditor
-            label="摸鱼黑名单应用"
-            hint="检测到停留超宽限即触发拦截或随堂考锁屏"
-            items={supervision.blacklistApps}
-            placeholder="例如：Steam、WeGame"
-            tone="blacklist_app"
-            disableRemove={isSettingsLocked}
-            onChange={(blacklistApps) => updateSettings({ blacklistApps })}
-          />
-          <TagListEditor
-            label="摸鱼黑名单域名"
-            hint="识别浏览器标题/URL 及 Hosts 屏蔽列表"
-            items={supervision.blacklistDomains}
-            placeholder="例如：bilibili.com"
-            tone="blacklist_domain"
-            disableRemove={isSettingsLocked}
-            onChange={(blacklistDomains) => updateSettings({ blacklistDomains })}
+            disableRemove={false}
+            icon={
+              <MonitorPlay
+                size={15}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0"
+              />
+            }
+            badge={`${(supervision.studyTitleWhitelist ?? DEFAULT_STUDY_TITLE_WHITELIST).length} 词生效`}
+            headerAction={
+              <button
+                type="button"
+                onClick={() => {
+                  updateSettings({
+                    studyTitleWhitelist: [...DEFAULT_STUDY_TITLE_WHITELIST],
+                  });
+                  pushToast({
+                    kind: 'success',
+                    title: '已恢复默认网课学习标题白名单',
+                    detail: `已载入 ${DEFAULT_STUDY_TITLE_WHITELIST.length} 个考研高频网课放行关键词`,
+                  });
+                }}
+                className="inline-flex items-center gap-1 rounded-[8px] border border-[#DCE5DF] bg-white hover:bg-[#EFF4F0] px-2.5 py-1 text-[11px] font-medium text-[#52665E] hover:text-[#14241E] whitespace-nowrap transition"
+              >
+                <ArrowCounterClockwise size={12} />
+                <span>恢复默认</span>
+              </button>
+            }
+            onChange={(studyTitleWhitelist) =>
+              updateSettings({ studyTitleWhitelist })
+            }
           />
         </div>
       </section>

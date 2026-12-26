@@ -4,6 +4,24 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.2.0] - 2026-12-26
+
+P0 Real-World Study Workflow upgrade: **Bilibili / Video Lecture Study-Title Whitelist**, **Paper-Book Mistake Photo / Clipboard OCR + Isomorphic Variant Questions**, **English I Reading Word Lookup + 1-Click Flashcard**, and **Large PDF / Lecture Selective Chapter Decomposition**.
+
+### Added
+- **B站 / 网课学习标题白名单精准放行 (`electron/monitor.ts`, `SettingsView.tsx`, `DashboardView.tsx`, `useStudyStore.tsx`)**：
+  - 内置 21 项考研高频网课标题白名单关键词（高数/线代/数学二/武忠祥/汤家凤/张宇/考研英语/唐迟/田静/生物化学/分子生物学/细胞生物学/王镜岩/南京大学/考研政治/肖秀荣/徐涛/腿姐/网课/真题讲解/公开课），浏览器或 B 站桌面端播放命中学习标题的网课时自动按白名单放行并展示命中关键词遥测，未命中的娱乐分区/主页仍按黑名单拦截。
+  - 严格锁定独立游戏客户端（`Steam`、`LeagueClient`、`Valorant`、`YuanShen`、`WeGame` 等）与游戏商店域名，无论窗口标题是否包含学习关键词均强制黑名单拦截。
+  - 督学设置页支持随时增删改学习标题白名单与一键恢复默认（专注期内黑名单删除锁定策略保持不变），并在 Hosts 拦截提示中说明 B 站标题级放行机制；首页督学卡片新增白名单生效状态徽标与「模拟 B站听高数课（白名单放行）」演示入口。
+- **纸质书错题拍照 / `Ctrl+V` 剪贴板一键入库 + 自动生成 2 道同构变式题 (`src/services/aiAgent.ts`, `ExamCenterView.tsx`, `useStudyStore.tsx`)**：
+  - 错题本顶栏新增「拍纸质错题入库」弹窗，支持选择课程、上传/拖拽图片或直接 `Ctrl+V` / `⌘V` 粘贴截图，并可附带考点提示与个人笔记。
+  - 接入多模态 Gemini / OpenAI 视觉 OCR 与考研离线兜底引擎，自动结构化提炼原题与错题记录入 FSRS 复习队列、附带显式 AI 引擎归因徽标，并即时生成 2 道同构变式题支持一键「立即做这 2 道变式题巩固」。
+- **英语一阅读理解划词即查 + 一键加入 FSRS 闪卡库 (`src/services/aiAgent.ts`, `ExamCenterView.tsx`, `useStudyStore.tsx`)**：
+  - 升级分屏阅读器 `PassageReaderCard`，支持双击或划选英文单词即时查词（零延迟闪卡库命中 → 内置 185 词考研阅读高频词表与词形还原 → 在线 AI → 离线兜底），阅读卡底部无溢出浮栏展示音标、词性、核心释义与真题「熟词僻义」提示，支持一键「加入英语闪卡库」或识别「已在闪卡库」。
+- **大 PDF / 讲义目录识别与分章勾选按需拆解 (`src/services/documentParser.ts`, `CurriculumView.tsx`, `useStudyStore.tsx`)**：
+  - 扩展本地 PDF 解析上限至 120 页 / 160,000 字，自动识别目录章节并构建 `chapterSections`（无标题 PDF 自动按约 8 页智能分块）。
+  - 在「新增自选学习内容」抽屉与「本地文件夹」预览面板双双接入分章勾选器（支持全选 / 仅选前 2 章 / 清空、展示页码范围、字数与 Token 节省估算），通过 `buildParsedDocFromSelectedChapters` 按需传入课程 AI 拆解与本地讲义随堂考出题。
+
 ## [2.1.0] - 2026-12-26
 
 Direct response to Windows 11 user feedback: **Dynamic Latest Gemini Model Discovery & Custom Base URL**, **Honest AI Connection Status + Live Diagnostic Chat + Full-Surface Engine Attribution**, and **Local PC Study Folder Vault** (Antigravity & Obsidian friendly) across macOS ARM64, Windows 11 x64, and Web PWA.
