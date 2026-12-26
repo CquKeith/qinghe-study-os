@@ -398,7 +398,12 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     runAiDiagnostic,
     exportStateJson,
     importStateJson,
-    resetDemoData,
+    profileMode,
+    hasPreSwitchBackup,
+    hasRealStudyProgress,
+    resetToFormalProfile,
+    loadDemoProfile,
+    restorePreSwitchBackup,
     pushToast,
   } = useStudyStore();
 
@@ -1406,7 +1411,7 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                   ? `已布防 · 监督人：${guardianLabel}`
                   : webhookConfig.enabled
                     ? '已启用 · 待填写链接'
-                    : '未启用'}
+                    : '默认关闭'}
               </span>
             </span>
 
@@ -2596,6 +2601,33 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
           })}
         </div>
 
+        {/* Explicit Multimodal OCR Disclosure Notice */}
+        <div
+          role="note"
+          aria-label="多模态拍照识题须知"
+          className="rounded-[12px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-4 py-3 flex items-start gap-2.5"
+        >
+          <WarningCircle
+            size={18}
+            weight="duotone"
+            className="text-[var(--qh-warn)] shrink-0 mt-0.5"
+          />
+          <div className="text-[12.5px] text-[var(--qh-ink-secondary)] leading-relaxed">
+            <strong className="font-semibold text-[var(--qh-warn)]">
+              多模态视觉能力须知：
+            </strong>
+            拍照识题与手写演草纸批改需配置多模态模型（如{' '}
+            <strong className="font-semibold text-[var(--qh-ink)]">
+              Gemini API
+            </strong>{' '}
+            或支持视觉的{' '}
+            <strong className="font-semibold text-[var(--qh-ink)]">
+              OpenAI 兼容模型
+            </strong>
+            ）；内置离线引擎仅做规则演示，不执行真实图片识别。
+          </div>
+        </div>
+
         {/* Provider-Specific Configuration Form */}
         <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-4">
           {aiConfig.provider === 'builtin' && (
@@ -2609,9 +2641,9 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                 <strong className="text-[#14241E]">
                   内置离线引擎已就绪（无需任何 API Key）：
                 </strong>
-                可离线解析任意考研教材目录与本地讲义、生成结构化知识点与练习题，并按采分点批改数学二推导题与英语一翻译作文。如需多模态识别手写演草纸照片与真实大模型追问，可随时切换至{' '}
-                <strong className="text-[#15694B]">Gemini API</strong> 或{' '}
-                <strong className="text-[#15694B]">本机 Gemini CLI</strong>。
+                可离线解析本地讲义、生成结构化知识点与练习题，并提供文字版采分点规则演示（不执行真实图片识别）。如需真实拍照识题与手写演草纸批改，请切换至{' '}
+                <strong className="text-[#15694B]">Gemini API</strong> 或支持视觉的{' '}
+                <strong className="text-[#15694B]">OpenAI 兼容接口</strong>。
               </div>
             </div>
           )}
@@ -3571,14 +3603,31 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
 
       {/* Section 5: Data Backup + Windows 11 .exe Quick Reference */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Data Backup & Reset */}
-        <section className="qh-card p-6 flex flex-col justify-between space-y-4">
+        {/* Data Backup & Formal/Demo Profile Controls */}
+        <section
+          id="profile-backup-settings"
+          className="qh-card p-6 flex flex-col justify-between space-y-4"
+        >
           <div>
-            <h2 className="text-[16px] font-semibold text-[#14241E]">
-              本地数据备份与向导恢复
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                本地数据备份与学习档案管理
+              </h2>
+              <span
+                data-profile-mode={profileMode}
+                className={`inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full border whitespace-nowrap ${
+                  profileMode === 'demo'
+                    ? 'bg-[var(--qh-warn-bg)] text-[var(--qh-warn)] border-[var(--qh-warning-border)]'
+                    : 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border-[var(--qh-accent-border)]'
+                }`}
+              >
+                {profileMode === 'demo'
+                  ? '当前：演示体验档案（模拟数据）'
+                  : '当前：正式备考档案'}
+              </span>
+            </div>
             <p className="mt-1 text-[12.5px] text-[#52665E]">
-              全部 28 考研大纲、FSRS 复习曲线、错题本与破戒记录均存储在本地设备，可随时导出迁移。
+              全部 28 考研大纲、FSRS 复习曲线、错题本与破戒记录均存储在本地设备，可随时导出迁移或在正式档与演示档之间无损切换。
             </p>
             <div className="mt-3 grid grid-cols-4 gap-2">
               <div className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] p-2.5 text-center">
@@ -3595,9 +3644,9 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
               </div>
               <div className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] p-2.5 text-center">
                 <div className="font-mono-num text-[16px] font-semibold text-[#14241E]">
-                  {state.tasks.length}
+                  {state.questions.length}
                 </div>
-                <div className="text-[11px] text-[#52665E]">排期任务</div>
+                <div className="text-[11px] text-[#52665E]">题库总量</div>
               </div>
               <div className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] p-2.5 text-center">
                 <div className="font-mono-num text-[16px] font-semibold text-[#14241E]">
@@ -3608,7 +3657,8 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
             </div>
           </div>
 
-          <div className="pt-2 border-t border-[#EFF4F0] space-y-2.5">
+          {/* Export / Import Actions */}
+          <div className="pt-2 border-t border-[#EFF4F0] space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -3652,37 +3702,115 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                 onChange={handleImportFile}
                 className="hidden"
               />
+            </div>
 
-              {!confirmReset ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#FCECEC] hover:bg-[#F9DADA] border border-[#F3BEBE] text-[13px] font-medium text-[#B32626] whitespace-nowrap transition active:scale-[0.98]"
-                >
-                  <ArrowCounterClockwise size={15} />
-                  <span>重置 28 考研初始档案</span>
-                </button>
-              ) : (
-                <div className="inline-flex items-center gap-1.5">
+            {/* 3 Crystal-Clear Profile Mode & Recovery Controls */}
+            <div className="pt-3 border-t border-[#EFF4F0] space-y-2.5">
+              <div className="text-[12.5px] font-semibold text-[#14241E]">
+                档案模式切换与存档恢复
+              </div>
+
+              {/* 1. Restore Pre-Switch Formal Backup (when available in Demo mode or after reset) */}
+              {hasPreSwitchBackup &&
+                (profileMode === 'demo' || !hasRealStudyProgress) && (
+                <div className="rounded-[11px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] p-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12.5px] font-semibold text-[var(--qh-accent-ink)]">
+                      已检测到切换前的正式学习存档
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] text-[var(--qh-ink-secondary)] leading-relaxed">
+                      一键无损还原此前保存的打卡、错题、测验成绩与知识节点掌握进度。
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
-                      resetDemoData();
+                      restorePreSwitchBackup();
                       setConfirmReset(false);
                     }}
-                    className="px-3 py-2 rounded-[10px] bg-[#C43131] hover:bg-[#A82424] text-white text-[12.5px] font-medium whitespace-nowrap transition"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[9px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring shrink-0"
                   >
-                    确认重置档案
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className="px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] text-[#52665E] text-[12.5px] font-medium whitespace-nowrap"
-                  >
-                    取消
+                    <ArrowCounterClockwise size={14} weight="bold" />
+                    <span>恢复切换前的正式学习存档</span>
                   </button>
                 </div>
               )}
+
+              {/* 2. Load Explicit Demo Profile */}
+              <div className="rounded-[11px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-3 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12.5px] font-semibold text-[var(--qh-ink)]">
+                    体验演示档案（含模拟数据）
+                  </div>
+                  <p className="mt-0.5 text-[11.5px] text-[var(--qh-ink-secondary)] leading-relaxed">
+                    {hasRealStudyProgress && profileMode === 'formal'
+                      ? '切换前会自动在本地备份当前正式学习进度，随时可一键恢复；载入 28 天模拟打卡、8 道示例错题与 102.5 分模考样本。'
+                      : '载入 28 天模拟打卡、8 道示例错题与 102.5 分模考样本用于体验图表；若当前正式档有真实学习进度，切换前会自动在本地备份。'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadDemoProfile();
+                    setConfirmReset(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[9px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] hover:brightness-[0.97] text-[var(--qh-warn)] text-[12.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring shrink-0"
+                >
+                  <Sparkle size={14} weight="duotone" />
+                  <span>载入演示体验档案（含模拟数据）</span>
+                </button>
+              </div>
+
+              {/* 3. Reset to Formal Zero-Start Profile (with inline confirmation) */}
+              <div className="rounded-[11px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12.5px] font-semibold text-[var(--qh-ink)]">
+                      正式零记录新档重置
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] text-[var(--qh-ink-secondary)] leading-relaxed">
+                      清空打卡、错题、考试记录归零；完整保留题库资源与 AI/同步配置。
+                    </p>
+                  </div>
+                  {!confirmReset && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[9px] bg-[#FCECEC] hover:bg-[#F9DADA] border border-[#F3BEBE] text-[12.5px] font-semibold text-[#B32626] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring shrink-0"
+                    >
+                      <ArrowCounterClockwise size={14} weight="bold" />
+                      <span>重置为正式零记录新档</span>
+                    </button>
+                  )}
+                </div>
+
+                {confirmReset && (
+                  <div className="rounded-[9px] border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] p-3 flex flex-wrap items-center justify-between gap-2.5">
+                    <p className="text-[12px] text-[var(--qh-danger)] font-medium leading-relaxed">
+                      确认重置？将清空打卡、错题、考试记录归零；完整保留题库资源与 AI/同步配置（若有正式学习记录将自动留存本地切换备份）。
+                    </p>
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetToFormalProfile({ preserveConfig: true });
+                          setConfirmReset(false);
+                        }}
+                        className="px-3 py-1.5 rounded-[8px] bg-[#C43131] hover:bg-[#A82424] text-white text-[12px] font-semibold whitespace-nowrap transition"
+                      >
+                        确认重置为零记录新档
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(false)}
+                        className="px-3 py-1.5 rounded-[8px] bg-[var(--qh-surface)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)] text-[12px] font-medium whitespace-nowrap"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </section>

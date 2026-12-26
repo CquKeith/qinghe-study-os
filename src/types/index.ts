@@ -4,6 +4,8 @@
 
 export type StudyStage = 'foundation' | 'reinforcement' | 'sprint';
 
+export type ProfileMode = 'formal' | 'demo';
+
 export type SupervisionLevel = 'gentle' | 'focus' | 'exam_lock';
 
 export type TaskCategory = 'new_learn' | 'review' | 'practice' | 'mistake';
@@ -135,8 +137,25 @@ export interface Question {
   subjectKind?: QuestionSubjectKind;
   explanation: string;
   difficulty: 1 | 2 | 3 | 4 | 5;
-  source?: 'seed' | 'ai_generated' | 'mistake_variant';
+  source?: 'seed' | 'ai_generated' | 'mistake_variant' | 'imported';
+  sourceTag?: string;
+  yearTag?: string;
+  addedByUser?: boolean;
   createdAt?: string;
+}
+
+export interface QuestionBankImportValidationError {
+  index: number;
+  promptPreview: string;
+  reason: string;
+}
+
+export interface QuestionBankImportPreview {
+  format: 'json' | 'markdown' | 'csv';
+  totalParsed: number;
+  validQuestions: Question[];
+  skippedDuplicates: number;
+  errors: QuestionBankImportValidationError[];
 }
 
 export type QuizMode =
@@ -430,6 +449,7 @@ export interface StudentProfile {
 }
 
 export interface OnboardingPatch {
+  profileMode?: ProfileMode;
   targetUniversity?: string;
   targetMajor?: string;
   examTargetDate?: string;
@@ -749,6 +769,8 @@ export interface CloudSyncHttpResponse {
 
 export interface StudyAppState {
   version: number;
+  profileMode: ProfileMode;
+  catalogRevision?: number;
   onboardingCompleted: boolean;
   hostsBlockActive?: boolean;
   theme: ThemeMode;

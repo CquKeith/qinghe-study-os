@@ -14,9 +14,11 @@ import {
   Clock,
   ClockCountdown,
   Cpu,
+  Database,
   Exam,
   FlagCheckered,
   Funnel,
+  GearSix,
   GraduationCap,
   Image,
   Lightbulb,
@@ -82,6 +84,7 @@ import type {
 } from '../../types';
 import { MathText } from '../common/MathText';
 import { FullMockExamModal } from './FullMockExamModal';
+import { QuestionBankManagerModal } from './QuestionBankManagerModal';
 
 export interface ExamCenterViewProps {
   initialTab?: ExamSubTab;
@@ -578,6 +581,63 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
   // Dedicated English I 6-Passage Split-View Reading Drill state
   const [activePassageTitle, setActivePassageTitle] = useState<string | null>(
     null
+  );
+
+  // Question Bank Manager (Batch Import / SourceTag Drills / Export) Modal state
+  const [bankModalOpen, setBankModalOpen] = useState(false);
+
+  const needsMultimodalSetup =
+    state.aiConfig.provider === 'builtin' ||
+    !state.aiConfig.enableMultimodalGrading;
+
+  const navigateToAiSettings = useCallback(() => {
+    try {
+      sessionStorage.setItem('qh_settings_scroll_target', 'ai-engine-settings');
+    } catch {
+      // Ignore storage access restrictions
+    }
+    setPaperModalOpen(false);
+    onNavigate?.('settings');
+    window.setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent('qh:scroll-to-settings-section', {
+          detail: { id: 'ai-engine-settings' },
+        })
+      );
+    }, 60);
+  }, [onNavigate]);
+
+  const renderMultimodalDisclosureBanner = (compact?: boolean) => (
+    <div
+      data-multimodal-warning="true"
+      className={`flex flex-wrap items-start justify-between gap-3 rounded-[10px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] ${
+        compact ? 'px-3 py-2.5' : 'px-3.5 py-3'
+      }`}
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        <Warning
+          size={16}
+          weight="fill"
+          className="mt-0.5 shrink-0 text-[var(--qh-warn)]"
+        />
+        <p className="text-[11.5px] leading-relaxed text-[var(--qh-ink)]">
+          <span className="font-semibold text-[var(--qh-warn)]">
+            未启用外部多模态视觉识图：
+          </span>
+          当前未配置支持多模态视觉的外部模型（如 Gemini API），无法真正读取图片内容；若直接提交，系统将仅使用本地规则/文本提示做演示兜底。如需真实拍照识题，请先到「督学与设置」配置多模态模型。
+        </p>
+      </div>
+      {onNavigate && (
+        <button
+          type="button"
+          onClick={navigateToAiSettings}
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--qh-warning-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--qh-warn)] transition hover:bg-[var(--qh-surface-subtle)] active:scale-[0.98]"
+        >
+          <GearSix size={13} weight="duotone" />
+          <span>前往「督学与设置」配置</span>
+        </button>
+      )}
+    </div>
   );
 
   // Paper Mistake Photo / Ctrl+V Quick Ingest Modal state
@@ -1980,16 +2040,21 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                         <kbd className="font-mono-num rounded border border-[#B9DEC9] bg-white px-1.5 py-0.5 text-[11px] font-semibold text-[#1B7F5C]">
                           {pasteShortcut}
                         </kbd>{' '}
-                        粘贴 → Gemini 按考研步骤分逐行批改
+                        粘贴
+                        {needsMultimodalSetup
+                          ? '（当前为离线规则兜底，配置多模态 API 后启用真实识图批改）'
+                          : ' → 多模态模型按考研步骤分逐行批改'}
                       </p>
                       <p className="text-[11px] text-[#52665E]">
-                        {state.aiConfig.provider === 'gemini_api'
+                        {!needsMultimodalSetup && state.aiConfig.provider === 'gemini_api'
                           ? state.aiConfig.connectionStatus === 'connected'
                             ? `已连通 ${state.aiConfig.lastVerifiedModel || state.aiConfig.geminiModel} 多模态视觉批改，自动定位推导错步并给出考研步骤分。`
                             : state.aiConfig.connectionStatus === 'error'
                               ? `当前 Gemini 接口异常，提交时将尝试重连并在失败后回退内置采分规则评阅。`
                               : `已配置 ${state.aiConfig.geminiModel}（待设置页验证连通性），支持按 ${pasteShortcut} 粘贴截图进行多模态批改。`
-                          : `支持任意位置直接按 ${pasteShortcut} 粘贴剪贴板截图；内置离线引擎可按采分点评阅，配置真实 Gemini API 解锁逐行识图。`}
+                          : !needsMultimodalSetup
+                            ? `已启用外部模型多模态视觉批改，支持直接按 ${pasteShortcut} 粘贴截图按步骤分评阅。`
+                            : `支持粘贴截图留档；当前未配置外部多模态视觉模型，交卷后仅按上方文字与采分规则兜底。`}
                         {q.gradingRubric && q.gradingRubric.length > 0
                           ? `（本题含 ${q.gradingRubric.length} 项考研采分步骤）`
                           : ''}
@@ -2019,6 +2084,10 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                     </button>
                   </div>
                 </div>
+
+                {needsMultimodalSetup && (
+                  <div className="mt-3">{renderMultimodalDisclosureBanner(true)}</div>
+                )}
 
                 {pasteNotice && (
                   <div className="mt-2.5 flex items-center gap-1.5 rounded-[8px] border border-[#B9DEC9] bg-[#E7F4EE] px-3 py-1.5 text-[11px] font-medium text-[#1B7F5C]">
@@ -2556,6 +2625,22 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setBankModalOpen(true)}
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3.5 py-2 text-sm font-medium text-[var(--qh-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] active:scale-[0.98]"
+          >
+            <Database
+              size={16}
+              weight="duotone"
+              className="text-[var(--qh-accent)]"
+            />
+            <span>题库管理与批量补题</span>
+            <span className="font-mono-num rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+              {state.questions.length}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => startMistakeDrill()}
@@ -4033,6 +4118,8 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
             <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
               {!paperResult ? (
                 <>
+                  {needsMultimodalSetup && renderMultimodalDisclosureBanner()}
+
                   {/* Step 1: Course Selector */}
                   <div className="space-y-2">
                     <label className="text-xs font-semibold text-[#14241E]">
@@ -4213,22 +4300,57 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
                 /* Structured Recognition Result + 2 Variant Questions */
                 <div className="space-y-4">
                   {/* Top Attribution & Summary Banner */}
-                  <div className="rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE] p-4 space-y-2">
+                  <div
+                    className={`rounded-[12px] border p-4 space-y-2 ${
+                      paperResult.attribution.isLiveExternal
+                        ? 'border-[#B9DEC9] bg-[#E7F4EE]'
+                        : 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)]'
+                    }`}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#15694B]">
-                        <CheckCircle size={16} weight="fill" />
-                        <span>纸质错题已入库，并生成 2 道同型变式题</span>
-                      </span>
+                      {paperResult.attribution.isLiveExternal ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#15694B]">
+                          <CheckCircle size={16} weight="fill" />
+                          <span>纸质错题已入库，并生成 2 道同型变式题</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--qh-warn)]">
+                          <Warning size={16} weight="fill" />
+                          <span>已按离线规则兜底入库（未进行真实图片 OCR）</span>
+                        </span>
+                      )}
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="rounded-full border border-[#F3BEBE] bg-[#FCECEC] px-2.5 py-0.5 text-[11px] font-semibold text-[#B32626]">
                           错因：{paperResult.mistake.errorTag}
                         </span>
-                        {renderExamAttributionPill(paperResult.attribution)}
+                        {paperResult.attribution.isLiveExternal ? (
+                          renderExamAttributionPill(paperResult.attribution)
+                        ) : (
+                          <span
+                            data-ai-attribution="offline-ocr-fallback"
+                            className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-warn)] whitespace-nowrap"
+                          >
+                            <WarningCircle size={12} weight="fill" className="shrink-0" />
+                            <span>离线规则兜底（未进行真实图片 OCR）</span>
+                          </span>
+                        )}
                       </div>
                     </div>
                     <p className="text-xs leading-relaxed text-[#14241E]">
                       <MathText text={paperResult.ocrSummary} />
                     </p>
+                    {!paperResult.attribution.isLiveExternal && onNavigate && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={navigateToAiSettings}
+                          className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--qh-warning-border)] bg-[var(--qh-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--qh-warn)] transition hover:bg-[var(--qh-surface-subtle)]"
+                        >
+                          <GearSix size={13} weight="duotone" />
+                          <span>前往「督学与设置」配置多模态视觉模型</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Extracted Main Problem & Solution */}
@@ -4428,6 +4550,12 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
           </div>
         </div>
       )}
+
+      {/* Sustainable Question-Bank Manager (JSON / Markdown / CSV Batch Import + SourceTag Drills + Export) */}
+      <QuestionBankManagerModal
+        open={bankModalOpen}
+        onClose={() => setBankModalOpen(false)}
+      />
     </div>
   );
 }

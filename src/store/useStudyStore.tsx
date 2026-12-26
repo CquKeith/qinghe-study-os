@@ -7,7 +7,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { createInitialFocusState, createSeedData } from '../data/seedData';
+import {
+  createDefaultWebhookConfig,
+  createDemoStudyState,
+  createFreshFormalStudyState,
+  createInitialFocusState,
+} from '../data/seedData';
 import {
   DEFAULT_GEMINI_BASE_URL,
   decomposeCourseSyllabus,
@@ -73,11 +78,15 @@ import {
   type DayWorkloadItem,
 } from '../services/planner';
 import {
-  clearPersistedState,
+  clearPreSwitchBackup,
   exportStateToJson,
+  hasMeaningfulUserProgress,
+  hasPreSwitchBackup as hasPreSwitchBackupStorage,
   loadPersistedState,
+  loadPreSwitchBackup,
   parseImportedStateJson,
   savePersistedState,
+  savePreSwitchBackup,
 } from '../services/storage';
 import {
   DEFAULT_STUDY_TITLE_WHITELIST,
@@ -96,6 +105,7 @@ import {
   type CourseImportInput,
   type CourseImportResult,
   type DailyContractConfig,
+  type DailyStat,
   type DiscoveredModelOption,
   type DistractionLog,
   type ErrorReason,
@@ -123,6 +133,7 @@ import {
   type PaperMistakeIngestInput,
   type PaperMistakeIngestResult,
   type ParsedDocumentResult,
+  type ProfileMode,
   type Question,
   type QuestionSubjectKind,
   type QuizMode,
@@ -164,6 +175,9 @@ export interface QuizSubmissionInput {
 export interface StudyContextValue {
   // Core state
   state: StudyAppState;
+  profileMode: ProfileMode;
+  hasPreSwitchBackup: boolean;
+  hasRealStudyProgress: boolean;
   isHydrated: boolean;
   isElectron: boolean;
   platform: string;
@@ -248,6 +262,9 @@ export interface StudyContextValue {
   updateStudentProfile: (patch: Partial<StudentProfile>) => void;
   completeOnboarding: (patch?: OnboardingPatch) => void;
   reopenOnboarding: () => void;
+  resetToFormalProfile: (options?: { preserveConfig?: boolean }) => void;
+  loadDemoProfile: () => void;
+  restorePreSwitchBackup: () => boolean;
 
   // Courses & Curriculum actions
   addCustomCourse: (input: CourseImportInput) => Promise<CourseImportResult>;
@@ -320,6 +337,11 @@ export interface StudyContextValue {
     input: PaperMistakeIngestInput
   ) => Promise<PaperMistakeIngestResult>;
   startVariantQuestionsQuiz: (questions: Question[], title?: string) => void;
+  importQuestionsBatch: (
+    questions: Question[],
+    sourceTag?: string
+  ) => { added: number; skipped: number };
+  startSourceTagQuiz: (sourceTag: string, title?: string) => void;
   lookupReadingWord: (
     word: string,
     contextSentence?: string
@@ -623,16 +645,73 @@ function inferCourseCategoryFromText(text: string): CourseCategory {
   return 'custom';
 }
 
-function createInitialSeedWithHonestAi(): StudyAppState {
-  const seed = createSeedData();
+function normalizePromptKey(prompt: string): string {
+  return (prompt || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function upsertDailyStat(
+  stats: DailyStat[],
+  dateKey: string,
+  defaults: { targetMinutes: number; tasksPlanned: number },
+  updater: (entry: DailyStat) => DailyStat
+): DailyStat[] {
+  const existing = stats.find((d) => d.date === dateKey);
+  if (existing) {
+    return stats.map((d) => (d.date === dateKey ? updater(d) : d));
+  }
+  const base: DailyStat = {
+    date: dateKey,
+    focusMinutes: 0,
+    targetMinutes: defaults.targetMinutes,
+    tasksCompleted: 0,
+    tasksPlanned: defaults.tasksPlanned,
+    distractionCount: 0,
+    distractionMinutes: 0,
+    quizAvgScore: null,
+    masteryDelta: 0,
+  };
+  return [...stats.slice(-13), updater(base)];
+}
+
+function isHeatmapEntryActive(entry?: HeatmapDayEntry): boolean {
+  return Boolean(
+    entry &&
+      (entry.focusMinutes > 0 ||
+        entry.tasksDone > 0 ||
+        entry.quizzesDone > 0 ||
+        entry.vocabDone > 0)
+  );
+}
+
+function updateStreakOnActivity(
+  prevProfile: StudentProfile,
+  prevHeatmap: Record<string, HeatmapDayEntry>,
+  nextHeatmap: Record<string, HeatmapDayEntry>,
+  todayKey: string
+): StudentProfile {
+  if (!isHeatmapEntryActive(prevHeatmap[todayKey]) && isHeatmapEntryActive(nextHeatmap[todayKey])) {
+    return {
+      ...prevProfile,
+      streakDays: Math.max(1, (prevProfile.streakDays || 0) + 1),
+    };
+  }
+  return prevProfile;
+}
+
+function createInitialSeedWithHonestAi(
+  baseState?: StudyAppState
+): StudyAppState {
+  const seed = baseState ?? createFreshFormalStudyState();
   return {
     ...seed,
     aiConfig: {
       ...seed.aiConfig,
-      geminiModel: 'gemini-flash-latest',
+      geminiModel: seed.aiConfig.geminiModel || 'gemini-flash-latest',
       geminiBaseUrl: seed.aiConfig.geminiBaseUrl || DEFAULT_GEMINI_BASE_URL,
       connectionStatus:
-        seed.aiConfig.provider === 'builtin' ? 'connected' : 'untested',
+        seed.aiConfig.provider === 'builtin'
+          ? 'connected'
+          : (seed.aiConfig.connectionStatus ?? 'untested'),
     },
   };
 }
@@ -721,6 +800,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [state, setState] = useState<StudyAppState>(() =>
     createInitialSeedWithHonestAi()
   );
+  const [hasPreSwitchBackupState, setHasPreSwitchBackupState] = useState<boolean>(() =>
+    hasPreSwitchBackupStorage()
+  );
   const [isHydrated, setIsHydrated] = useState(false);
   const [platform, setPlatform] = useState('web');
   const [isMonitoring, setIsMonitoring] = useState(false);
@@ -806,6 +888,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         ]);
         if (!alive) return;
         setPlatform(plat);
+        setHasPreSwitchBackupState(hasPreSwitchBackupStorage());
         if (loaded) {
           const tKey = formatDateKey();
           const lastSyncDate = loaded.lastSyncedAt
@@ -1571,32 +1654,27 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
                 : t
             );
           }
-          const hasToday = prev.dailyStats.some((d) => d.date === tKey);
-          nextStats = hasToday
-            ? prev.dailyStats.map((d) =>
-                d.date === tKey ? { ...d, focusMinutes: d.focusMinutes + 1 } : d
-              )
-            : [
-                ...prev.dailyStats.slice(-6),
-                {
-                  date: tKey,
-                  focusMinutes: 1,
-                  targetMinutes: prev.supervision.dailyBudgetMinutes,
-                  tasksCompleted: 0,
-                  tasksPlanned: prev.tasks.filter((t) => t.date === tKey).length,
-                  distractionCount: 0,
-                  distractionMinutes: 0,
-                  quizAvgScore: null,
-                  masteryDelta: 0,
-                },
-              ];
+          nextStats = upsertDailyStat(
+            prev.dailyStats,
+            tKey,
+            {
+              targetMinutes: prev.supervision.dailyBudgetMinutes,
+              tasksPlanned: prev.tasks.filter((t) => t.date === tKey).length,
+            },
+            (d) => ({ ...d, focusMinutes: d.focusMinutes + 1 })
+          );
           nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
             focusMinutes: 1,
           });
         }
 
+        const nextProfile = minuteCompleted
+          ? updateStreakOnActivity(prev.studentProfile, prev.heatmapHistory, nextHeatmap, tKey)
+          : prev.studentProfile;
+
         return {
           ...prev,
+          studentProfile: nextProfile,
           tasks: nextTasks,
           dailyStats: nextStats,
           heatmapHistory: nextHeatmap,
@@ -1645,8 +1723,16 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const dueNodes = useMemo(
-    () => state.nodes.filter((n) => isNodeDue(n)),
+    () =>
+      state.nodes.filter(
+        (n) => n.fsrs.state !== 'new' && n.fsrs.reps > 0 && isNodeDue(n)
+      ),
     [state.nodes]
+  );
+
+  const hasRealStudyProgress = useMemo(
+    () => state.profileMode === 'formal' && hasMeaningfulUserProgress(state),
+    [state]
   );
 
   const dueFlashcardsByDeck = useMemo<Record<FlashcardDeckKind, FlashcardItem[]>>(() => {
@@ -1842,39 +1928,94 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const completeOnboarding = useCallback(
     (patch?: OnboardingPatch) => {
-      setState((prev) => {
-        const nextStage = patch?.studyStage ?? prev.studentProfile.studyStage;
-        const nextProfile: StudentProfile = {
-          ...prev.studentProfile,
-          targetUniversity:
-            patch?.targetUniversity ?? prev.studentProfile.targetUniversity,
-          targetMajor: patch?.targetMajor ?? prev.studentProfile.targetMajor,
-          examTargetDate:
-            patch?.examTargetDate ?? prev.studentProfile.examTargetDate,
-          examCohort: patch?.examCohort ?? prev.studentProfile.examCohort,
-          studyStage: nextStage,
-        };
-        const nextSupervision: SupervisionConfig = {
-          ...prev.supervision,
-          ...(patch?.supervision || {}),
-          ...(typeof patch?.dailyBudgetMinutes === 'number'
-            ? { dailyBudgetMinutes: patch.dailyBudgetMinutes }
-            : {}),
-        };
-        const nextAiConfig: AiConfig = patch?.aiConfig
-          ? mergeAiConfigWithHonestStatus(prev.aiConfig, patch.aiConfig).next
-          : prev.aiConfig;
-        const nextCourses = applyStageCourseWeights(prev.courses, nextStage);
+      const current = stateRef.current;
+      const requestedMode: ProfileMode =
+        patch?.profileMode === 'demo'
+          ? 'demo'
+          : patch?.profileMode === 'formal'
+            ? 'formal'
+            : current.profileMode;
 
-        return {
-          ...prev,
-          onboardingCompleted: true,
-          studentProfile: nextProfile,
-          supervision: nextSupervision,
-          aiConfig: nextAiConfig,
-          courses: nextCourses,
+      let base: StudyAppState;
+      if (requestedMode === 'demo') {
+        if (current.profileMode === 'formal' && hasMeaningfulUserProgress(current)) {
+          if (savePreSwitchBackup(current)) {
+            setHasPreSwitchBackupState(true);
+          }
+        }
+        const demo = createInitialSeedWithHonestAi(createDemoStudyState());
+        base = {
+          ...demo,
+          theme: current.theme,
+          aiConfig: current.aiConfig,
+          cloudSyncConfig: current.cloudSyncConfig,
+          localVaultPath: current.localVaultPath,
+          localVaultFiles: current.localVaultFiles,
+          localVaultSyncedAt: current.localVaultSyncedAt,
+          webhookConfig: {
+            ...createDefaultWebhookConfig(),
+            enabled: false,
+          },
         };
-      });
+      } else if (current.profileMode === 'demo') {
+        const formal = createInitialSeedWithHonestAi(createFreshFormalStudyState());
+        base = {
+          ...formal,
+          theme: current.theme,
+          aiConfig: current.aiConfig,
+          cloudSyncConfig: current.cloudSyncConfig,
+          localVaultPath: current.localVaultPath,
+          localVaultFiles: current.localVaultFiles,
+          localVaultSyncedAt: current.localVaultSyncedAt,
+          webhookConfig: {
+            ...createDefaultWebhookConfig(),
+            enabled: false,
+          },
+        };
+      } else {
+        base = current;
+      }
+
+      const nextStage = patch?.studyStage ?? base.studentProfile.studyStage;
+      const nextProfile: StudentProfile = {
+        ...base.studentProfile,
+        targetUniversity:
+          patch?.targetUniversity ?? base.studentProfile.targetUniversity,
+        targetMajor: patch?.targetMajor ?? base.studentProfile.targetMajor,
+        examTargetDate:
+          patch?.examTargetDate ?? base.studentProfile.examTargetDate,
+        examCohort: patch?.examCohort ?? base.studentProfile.examCohort,
+        studyStage: nextStage,
+      };
+      const nextSupervision: SupervisionConfig = {
+        ...base.supervision,
+        ...(patch?.supervision || {}),
+        ...(typeof patch?.dailyBudgetMinutes === 'number'
+          ? { dailyBudgetMinutes: patch.dailyBudgetMinutes }
+          : {}),
+      };
+      const nextAiConfig: AiConfig = patch?.aiConfig
+        ? mergeAiConfigWithHonestStatus(base.aiConfig, patch.aiConfig).next
+        : base.aiConfig;
+      const nextCourses = applyStageCourseWeights(base.courses, nextStage);
+
+      const nextState: StudyAppState = {
+        ...base,
+        profileMode: requestedMode,
+        onboardingCompleted: true,
+        studentProfile: nextProfile,
+        supervision: nextSupervision,
+        aiConfig: nextAiConfig,
+        courses: nextCourses,
+        webhookConfig:
+          requestedMode === 'demo'
+            ? { ...base.webhookConfig, enabled: false }
+            : base.webhookConfig,
+      };
+
+      setState(nextState);
+      setSelectedCourseId(nextState.courses[0]?.id ?? null);
+      void savePersistedState(nextState);
 
       if (patch?.supervision?.autoLaunchOnStartup !== undefined) {
         void desktopBridge
@@ -1884,8 +2025,14 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
 
       pushToast({
         kind: 'success',
-        title: '28 考研督学档案已就绪！',
-        detail: '目标：南京大学生物学。数学二 + 英语一主线已锁定，明天正式起跑！',
+        title:
+          requestedMode === 'demo'
+            ? '演示体验档案已就绪'
+            : '正式零记录备考新档已就绪',
+        detail:
+          requestedMode === 'demo'
+            ? '已载入模拟打卡与示例成绩供体验，随时可在顶部横幅或设置中切换回正式零记录新档。'
+            : `目标：${nextProfile.targetUniversity}${nextProfile.targetMajor}。所有记录从零起跑，全量题库与闪卡已就位。`,
       });
     },
     [pushToast]
@@ -1897,6 +2044,172 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       onboardingCompleted: false,
     }));
   }, []);
+
+  const resetToFormalProfile = useCallback(
+    (options?: { preserveConfig?: boolean }) => {
+      const preserveConfig = options?.preserveConfig ?? true;
+      const current = stateRef.current;
+
+      if (current.profileMode === 'formal' && hasMeaningfulUserProgress(current)) {
+        if (savePreSwitchBackup(current)) {
+          setHasPreSwitchBackupState(true);
+        }
+      }
+
+      ambientAudioEngine.stop();
+      setLastDiagnosticResult(null);
+      setActiveFullMock(null);
+      setLastFullMockGradedAnswers({});
+
+      const fresh = createInitialSeedWithHonestAi(createFreshFormalStudyState());
+      const nextState: StudyAppState = {
+        ...fresh,
+        onboardingCompleted: true,
+        theme: preserveConfig ? current.theme : fresh.theme,
+        studentProfile: preserveConfig
+          ? {
+              ...fresh.studentProfile,
+              name: current.studentProfile.name,
+              school: current.studentProfile.school,
+              major: current.studentProfile.major,
+              grade: current.studentProfile.grade,
+              motto: current.studentProfile.motto,
+              targetUniversity: current.studentProfile.targetUniversity,
+              targetMajor: current.studentProfile.targetMajor,
+              examTargetDate: current.studentProfile.examTargetDate,
+              examCohort: current.studentProfile.examCohort,
+              studyStage: current.studentProfile.studyStage,
+              streakDays: 0,
+              disciplineScore: 100,
+            }
+          : fresh.studentProfile,
+        courses: preserveConfig
+          ? applyStageCourseWeights(fresh.courses, current.studentProfile.studyStage)
+          : fresh.courses,
+        supervision: preserveConfig ? { ...current.supervision } : fresh.supervision,
+        aiConfig: preserveConfig ? { ...current.aiConfig } : fresh.aiConfig,
+        cloudSyncConfig: preserveConfig
+          ? { ...current.cloudSyncConfig }
+          : fresh.cloudSyncConfig,
+        webhookConfig: preserveConfig
+          ? { ...current.webhookConfig }
+          : createDefaultWebhookConfig(),
+        dailyContract: preserveConfig
+          ? {
+              ...current.dailyContract,
+              lastMorningCompletedDate: undefined,
+              lastEveningCompletedDate: undefined,
+              lastDailyReportSentDate: undefined,
+              lastIdleReminderSentDate: undefined,
+              lastEveningNotifiedDate: undefined,
+              lastMemoryRescueNotifiedAt: undefined,
+            }
+          : fresh.dailyContract,
+        localVaultPath: preserveConfig ? current.localVaultPath : undefined,
+        localVaultFiles: preserveConfig ? current.localVaultFiles : undefined,
+        localVaultSyncedAt: preserveConfig ? current.localVaultSyncedAt : undefined,
+      };
+
+      if (!preserveConfig) {
+        webVaultFilesRef.current.clear();
+      }
+
+      setState(nextState);
+      setSelectedCourseId(nextState.courses[0]?.id ?? null);
+      void savePersistedState(nextState);
+
+      pushToast({
+        kind: 'success',
+        title: '已切换为正式零记录备考新档',
+        detail: preserveConfig
+          ? '学习打卡、错题与模考记录已归零，已保留全量题库、闪卡与您的 AI / 同步配置。'
+          : '所有记录与配置已恢复为全新正式零记录初始状态。',
+      });
+    },
+    [pushToast]
+  );
+
+  const loadDemoProfile = useCallback(() => {
+    const current = stateRef.current;
+    let savedBackup = false;
+    if (current.profileMode === 'formal' && hasMeaningfulUserProgress(current)) {
+      savedBackup = savePreSwitchBackup(current);
+      if (savedBackup) {
+        setHasPreSwitchBackupState(true);
+      }
+    }
+
+    ambientAudioEngine.stop();
+    setLastDiagnosticResult(null);
+    setActiveFullMock(null);
+    setLastFullMockGradedAnswers({});
+
+    const demo = createInitialSeedWithHonestAi(createDemoStudyState());
+    const nextState: StudyAppState = {
+      ...demo,
+      theme: current.theme,
+      aiConfig: { ...current.aiConfig },
+      cloudSyncConfig: { ...current.cloudSyncConfig },
+      localVaultPath: current.localVaultPath,
+      localVaultFiles: current.localVaultFiles,
+      localVaultSyncedAt: current.localVaultSyncedAt,
+      webhookConfig: {
+        ...createDefaultWebhookConfig(),
+        enabled: false,
+      },
+    };
+
+    setState(nextState);
+    setSelectedCourseId(nextState.courses[0]?.id ?? null);
+    void savePersistedState(nextState);
+
+    pushToast({
+      kind: 'info',
+      title: '已载入演示体验档案（含模拟数据）',
+      detail: savedBackup
+        ? '您切换前的正式学习存档已自动本地备份，随时可在顶部横幅或设置中一键恢复。'
+        : '仅用于快速预览图表与流程，随时可一键切换回正式零记录新档。',
+    });
+  }, [pushToast]);
+
+  const restorePreSwitchBackup = useCallback((): boolean => {
+    const backup = loadPreSwitchBackup();
+    if (!backup) {
+      setHasPreSwitchBackupState(false);
+      pushToast({
+        kind: 'warning',
+        title: '未找到可恢复的切换前存档',
+        detail: '当前本地没有保存切换前的正式学习快照。',
+      });
+      return false;
+    }
+
+    const current = stateRef.current;
+    ambientAudioEngine.stop();
+    setLastDiagnosticResult(null);
+    setActiveFullMock(null);
+    setLastFullMockGradedAnswers({});
+
+    const restored: StudyAppState = {
+      ...backup,
+      profileMode: 'formal',
+      onboardingCompleted: true,
+      theme: current.theme,
+    };
+
+    setState(restored);
+    setSelectedCourseId(restored.courses[0]?.id ?? null);
+    void savePersistedState(restored);
+    clearPreSwitchBackup();
+    setHasPreSwitchBackupState(false);
+
+    pushToast({
+      kind: 'success',
+      title: '已恢复切换前的正式学习存档',
+      detail: `已还原 ${restored.mistakes.length} 道错题、${restored.examReports.length} 份测评报告与您的真实学习进度。`,
+    });
+    return true;
+  }, [pushToast]);
 
   // ============================================================================
   // Courses & Planner Actions
@@ -2062,14 +2375,27 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       const completedToday = nextTasks.filter(
         (t) => t.date === tKey && t.status === 'completed'
       ).length;
-      const nextStats = prev.dailyStats.map((d) =>
-        d.date === tKey ? { ...d, tasksCompleted: completedToday } : d
+      const nextStats = upsertDailyStat(
+        prev.dailyStats,
+        tKey,
+        {
+          targetMinutes: prev.supervision.dailyBudgetMinutes,
+          tasksPlanned: nextTasks.filter((t) => t.date === tKey).length,
+        },
+        (d) => ({ ...d, tasksCompleted: completedToday })
       );
       const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
         setTasksDone: completedToday,
       });
+      const nextProfile = updateStreakOnActivity(
+        prev.studentProfile,
+        prev.heatmapHistory,
+        nextHeatmap,
+        tKey
+      );
       return {
         ...prev,
+        studentProfile: nextProfile,
         tasks: nextTasks,
         dailyStats: nextStats,
         heatmapHistory: nextHeatmap,
@@ -2749,6 +3075,129 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     [pushToast, setActiveRoute]
   );
 
+  const importQuestionsBatch = useCallback(
+    (
+      questions: Question[],
+      sourceTag?: string
+    ): { added: number; skipped: number } => {
+      if (!Array.isArray(questions) || questions.length === 0) {
+        pushToast({
+          kind: 'warning',
+          title: '未检测到可导入的题目',
+          detail: '请检查导入文件内容或模板格式后重试。',
+        });
+        return { added: 0, skipped: 0 };
+      }
+
+      const current = stateRef.current;
+      const seenIds = new Set(current.questions.map((q) => q.id));
+      const seenPrompts = new Set(
+        current.questions.map((q) => normalizePromptKey(q.prompt))
+      );
+      const normalizedTag = sourceTag?.trim() || undefined;
+      const nowIso = new Date().toISOString();
+
+      const accepted: Question[] = [];
+      let skipped = 0;
+
+      for (const raw of questions) {
+        const promptKey = normalizePromptKey(raw.prompt);
+        const candidateId = raw.id?.trim() || makeId('q-imp');
+        if (!promptKey || seenIds.has(candidateId) || seenPrompts.has(promptKey)) {
+          skipped += 1;
+          continue;
+        }
+        seenIds.add(candidateId);
+        seenPrompts.add(promptKey);
+        accepted.push({
+          ...raw,
+          id: candidateId,
+          source: raw.source ?? 'imported',
+          sourceTag: normalizedTag || raw.sourceTag?.trim() || undefined,
+          addedByUser: true,
+          createdAt: raw.createdAt || nowIso,
+        });
+      }
+
+      if (accepted.length > 0) {
+        const nextState: StudyAppState = {
+          ...current,
+          questions: [...current.questions, ...accepted],
+        };
+        setState(nextState);
+        void savePersistedState(nextState);
+
+        pushToast({
+          kind: 'success',
+          title: `已导入 ${accepted.length} 道题目至题库`,
+          detail:
+            skipped > 0
+              ? `自动去重跳过 ${skipped} 道重复题${normalizedTag ? ` · 套卷标签「${normalizedTag}」` : ''}，已本地持久化。`
+              : normalizedTag
+                ? `已归入套卷标签「${normalizedTag}」，可随时一键按套卷开练。`
+                : '新题已持久化保存，可直接用于随堂测、周测与专项练习。',
+        });
+      } else {
+        pushToast({
+          kind: 'info',
+          title: '未新增题目（均已存在于题库）',
+          detail: `本次 ${skipped} 道题目与现有题库重复，已自动跳过。`,
+        });
+      }
+
+      return { added: accepted.length, skipped };
+    },
+    [pushToast]
+  );
+
+  const startSourceTagQuiz = useCallback(
+    (sourceTag: string, title?: string) => {
+      const normalizedTag = sourceTag.trim();
+      const current = stateRef.current;
+      const matching = current.questions.filter(
+        (q) => (q.sourceTag || '').trim() === normalizedTag
+      );
+
+      if (!normalizedTag || matching.length === 0) {
+        pushToast({
+          kind: 'warning',
+          title: '该套卷标签下暂无可练题目',
+          detail: '请先导入或选择包含题目的来源标签。',
+        });
+        return;
+      }
+
+      const selected = matching.slice(0, 20);
+      const session: QuizSession = {
+        id: makeId('quiz-pack'),
+        mode: 'after_class',
+        title: title?.trim() || `专项套卷 · ${normalizedTag}`,
+        courseId: selected[0]?.courseId,
+        nodeIds: Array.from(new Set(selected.map((q) => q.nodeId).filter(Boolean))),
+        questions: selected,
+        answers: {},
+        passThreshold: current.supervision.passThreshold,
+        startedAt: new Date().toISOString(),
+        status: 'in_progress',
+        triggerReason: `按来源标签「${normalizedTag}」开启专项套卷练习（共 ${selected.length} 题）`,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        activeQuiz: session,
+      }));
+      setExamSubTab('after_class');
+      setActiveRoute('exam');
+
+      pushToast({
+        kind: 'success',
+        title: `已开启「${normalizedTag}」套卷练习`,
+        detail: `共抽取 ${selected.length} 道题目，交卷后自动计入错题本与 FSRS 复习曲线。`,
+      });
+    },
+    [pushToast, setActiveRoute, setExamSubTab]
+  );
+
   const lookupReadingWord = useCallback(
     async (word: string, contextSentence = ''): Promise<WordLookupResult> => {
       const current = stateRef.current;
@@ -3100,27 +3549,38 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
             (t) => t.date === tKey && t.status === 'completed'
           ).length;
 
-          const nextStats = prev.dailyStats.map((d) =>
-            d.date === tKey
-              ? {
-                  ...d,
-                  tasksCompleted: completedTodayCount,
-                  quizAvgScore:
-                    d.quizAvgScore !== null
-                      ? Math.round((d.quizAvgScore + totalScore) / 2)
-                      : totalScore,
-                  masteryDelta: d.masteryDelta + (passed ? 2 : 0),
-                }
-              : d
+          const nextStats = upsertDailyStat(
+            prev.dailyStats,
+            tKey,
+            {
+              targetMinutes: prev.supervision.dailyBudgetMinutes,
+              tasksPlanned: nextTasks.filter((t) => t.date === tKey).length,
+            },
+            (d) => ({
+              ...d,
+              tasksCompleted: completedTodayCount,
+              quizAvgScore:
+                d.quizAvgScore !== null
+                  ? Math.round((d.quizAvgScore + totalScore) / 2)
+                  : totalScore,
+              masteryDelta: d.masteryDelta + (passed ? 2 : 0),
+            })
           );
 
           const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
             quizzesDone: 1,
             setTasksDone: completedTodayCount,
           });
+          const nextProfile = updateStreakOnActivity(
+            prev.studentProfile,
+            prev.heatmapHistory,
+            nextHeatmap,
+            tKey
+          );
 
           return {
             ...prev,
+            studentProfile: nextProfile,
             nodes: updatedNodes,
             mistakes: nextMistakes,
             tasks: nextTasks,
@@ -3376,22 +3836,33 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
             quizzesDone: 1,
             focusMinutes: safeDurationMinutes,
           });
-          const nextStats = prev.dailyStats.map((d) =>
-            d.date === tKey
-              ? {
-                  ...d,
-                  focusMinutes: d.focusMinutes + safeDurationMinutes,
-                  quizAvgScore:
-                    d.quizAvgScore !== null
-                      ? Math.round((d.quizAvgScore + scaledPct) / 2)
-                      : scaledPct,
-                  masteryDelta: d.masteryDelta + (passedNju ? 3 : 1),
-                }
-              : d
+          const nextStats = upsertDailyStat(
+            prev.dailyStats,
+            tKey,
+            {
+              targetMinutes: prev.supervision.dailyBudgetMinutes,
+              tasksPlanned: prev.tasks.filter((t) => t.date === tKey).length,
+            },
+            (d) => ({
+              ...d,
+              focusMinutes: d.focusMinutes + safeDurationMinutes,
+              quizAvgScore:
+                d.quizAvgScore !== null
+                  ? Math.round((d.quizAvgScore + scaledPct) / 2)
+                  : scaledPct,
+              masteryDelta: d.masteryDelta + (passedNju ? 3 : 1),
+            })
+          );
+          const nextProfile = updateStreakOnActivity(
+            prev.studentProfile,
+            prev.heatmapHistory,
+            nextHeatmap,
+            tKey
           );
 
           return {
             ...prev,
+            studentProfile: nextProfile,
             nodes: updatedNodes,
             mistakes: nextMistakes,
             dailyStats: nextStats,
@@ -4898,11 +5369,21 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         const updatedCount = prev.vocabReviewedToday + 1;
         const reachedMorning =
           updatedCount >= Math.max(1, prev.dailyContract.morningVocabTarget || 15);
+        const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
+          vocabDone: 1,
+        });
+        const nextProfile = updateStreakOnActivity(
+          prev.studentProfile,
+          prev.heatmapHistory,
+          nextHeatmap,
+          tKey
+        );
         return {
           ...prev,
+          studentProfile: nextProfile,
           flashcards: prev.flashcards.map((c) => (c.id === cardId ? updatedCard : c)),
           vocabReviewedToday: updatedCount,
-          heatmapHistory: patchHeatmapDay(prev.heatmapHistory, tKey, { vocabDone: 1 }),
+          heatmapHistory: nextHeatmap,
           dailyContract:
             reachedMorning && prev.dailyContract.lastMorningCompletedDate !== tKey
               ? {
@@ -5089,25 +5570,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [pushToast]);
 
   const resetDemoData = useCallback(() => {
-    ambientAudioEngine.stop();
-    clearPersistedState();
-    webVaultFilesRef.current.clear();
-    setLastDiagnosticResult(null);
-    setActiveFullMock(null);
-    setLastFullMockGradedAnswers({});
-    const fresh = createInitialSeedWithHonestAi();
-    setState(fresh);
-    setSelectedCourseId(fresh.courses[0]?.id ?? null);
-    pushToast({
-      kind: 'info',
-      title: '已重置 28 考研（南京大学生物学）演示档案',
-      detail: '数二 + 英一全量题库、闪卡公式库与 60 天热力档案已恢复初始状态。',
-    });
-  }, [pushToast]);
+    resetToFormalProfile({ preserveConfig: true });
+  }, [resetToFormalProfile]);
 
   const value: StudyContextValue = useMemo(
     () => ({
       state,
+      profileMode: state.profileMode,
+      hasPreSwitchBackup: hasPreSwitchBackupState,
+      hasRealStudyProgress,
       isHydrated,
       isElectron,
       platform,
@@ -5174,6 +5645,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStudentProfile,
       completeOnboarding,
       reopenOnboarding,
+      resetToFormalProfile,
+      loadDemoProfile,
+      restorePreSwitchBackup,
       addCustomCourse,
       updateNodeNotes,
       updateCourse,
@@ -5214,6 +5688,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       startMistakeDrill,
       ingestPaperMistake,
       startVariantQuestionsQuiz,
+      importQuestionsBatch,
+      startSourceTagQuiz,
       lookupReadingWord,
       saveWordLookupToFlashcards,
       updateSettings,
@@ -5245,6 +5721,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     }),
     [
       state,
+      hasPreSwitchBackupState,
+      hasRealStudyProgress,
       isHydrated,
       isElectron,
       platform,
@@ -5303,6 +5781,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStudentProfile,
       completeOnboarding,
       reopenOnboarding,
+      resetToFormalProfile,
+      loadDemoProfile,
+      restorePreSwitchBackup,
       addCustomCourse,
       updateNodeNotes,
       updateCourse,
@@ -5342,6 +5823,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       startMistakeDrill,
       ingestPaperMistake,
       startVariantQuestionsQuiz,
+      importQuestionsBatch,
+      startSourceTagQuiz,
       lookupReadingWord,
       saveWordLookupToFlashcards,
       updateSettings,

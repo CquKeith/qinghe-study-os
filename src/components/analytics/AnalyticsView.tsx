@@ -222,7 +222,7 @@ function classifyFsrsBucket(
     return 'new';
   }
   const retrievability = calculateRetrievability(fsrs, now);
-  const dueTs = new Date(fsrs.nextReviewAt).getTime();
+  const dueTs = fsrs.nextReviewAt ? new Date(fsrs.nextReviewAt).getTime() : NaN;
   const isOverdue = !Number.isNaN(dueTs) && dueTs <= now.getTime();
 
   if (
@@ -257,6 +257,7 @@ function getDisciplineTipForEvent(entry: TimelineEntry): string {
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
   const {
     state,
+    profileMode,
     theme,
     todayKey,
     daysUntilExam,
@@ -435,9 +436,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
       totalHeatmapBreakages += day.entry.breakages;
       if (day.entry.focusMinutes > 0) {
         activeDays += 1;
-      }
-      if (!peakDay || day.entry.focusMinutes > peakDay.entry.focusMinutes) {
-        peakDay = day;
+        if (!peakDay || day.entry.focusMinutes > peakDay.entry.focusMinutes) {
+          peakDay = day;
+        }
       }
     }
 
@@ -570,7 +571,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
     const firstScore = points[0]?.score ?? null;
     const latestScore = points[points.length - 1]?.score ?? null;
     const delta =
-      firstScore !== null && latestScore !== null
+      points.length >= 2 && firstScore !== null && latestScore !== null
         ? latestScore - firstScore
         : null;
     const passCount = points.filter((p) => p.passed).length;
@@ -691,7 +692,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
     const avgRetrievabilityPct =
       activeTrackedCount > 0
         ? Math.round((retrievabilitySum / activeTrackedCount) * 100)
-        : 0;
+        : null;
 
     const buckets = [
       {
@@ -760,6 +761,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
 
     return {
       totalItems,
+      activeTrackedCount,
       avgRetrievabilityPct,
       dueCardsCount,
       buckets,
@@ -870,8 +872,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
               </span>
               <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle,var(--qh-subtle,#EFF4F0))] px-2.5 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)] tabular-nums">
                 <Fire size={12} weight="duotone" className="text-[var(--qh-accent)]" />
-                <span>已连续打卡 {studentProfile.streakDays} 天</span>
+                <span>连续打卡 {studentProfile.streakDays} 天</span>
               </span>
+              {profileMode === 'demo' && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-warn)]">
+                  <span>演示体验档案</span>
+                </span>
+              )}
             </div>
 
             <h1 className="text-xl font-bold tracking-tight text-[var(--qh-ink)] sm:text-[22px]">
@@ -966,7 +973,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
             </div>
             <p className="flex items-center justify-between text-[11.5px] text-[var(--qh-ink-muted)] tabular-nums">
               <span>60 天活跃 {heatmapData.activeDays} 天</span>
-              <span>活跃日均 {heatmapData.avgActiveMinutes} 分钟</span>
+              <span>
+                {heatmapData.activeDays > 0
+                  ? `活跃日均 ${heatmapData.avgActiveMinutes} 分钟`
+                  : '待开启首个专注'}
+              </span>
             </p>
           </div>
         </div>
@@ -1176,12 +1187,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
               <span>近 60 天考研专注热力图</span>
             </h2>
             <p className="mt-0.5 text-xs text-[var(--qh-ink-secondary)] tabular-nums">
-              60 天累计完成 {heatmapData.totalTasksDone} 项任务 ·{' '}
-              {heatmapData.totalQuizzesDone} 次测验 · {heatmapData.totalVocabDone}{' '}
-              张闪卡
-              {heatmapData.peakDay
-                ? ` · 单日峰值 ${heatmapData.peakDay.entry.focusMinutes} 分钟（${heatmapData.peakDay.dateKey}）`
-                : ''}
+              {heatmapData.activeDays === 0 ? (
+                <span>
+                  尚未点亮打卡格 · 完成今天第 1 个专注或背词任务即可开启连续打卡
+                </span>
+              ) : (
+                <>
+                  60 天累计完成 {heatmapData.totalTasksDone} 项任务 ·{' '}
+                  {heatmapData.totalQuizzesDone} 次测验 ·{' '}
+                  {heatmapData.totalVocabDone} 张闪卡
+                  {heatmapData.peakDay
+                    ? ` · 单日峰值 ${heatmapData.peakDay.entry.focusMinutes} 分钟（${heatmapData.peakDay.dateKey}）`
+                    : ''}
+                </>
+              )}
             </p>
           </div>
 
@@ -1338,8 +1357,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
                 </span>
               )}
               <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--qh-ink-secondary)]">
-                {HEATMAP_LEVEL_META[activeHeatmapDay.level].label} ·{' '}
-                {HEATMAP_LEVEL_META[activeHeatmapDay.level].rangeLabel}
+                {activeHeatmapDay.isToday && activeHeatmapDay.level === 0
+                  ? '今日待打卡'
+                  : HEATMAP_LEVEL_META[activeHeatmapDay.level].label}{' '}
+                · {HEATMAP_LEVEL_META[activeHeatmapDay.level].rangeLabel}
               </span>
               <span className="text-[11px] text-[var(--qh-ink-muted)]">
                 {pinnedDateKey === activeHeatmapDay.dateKey
@@ -1421,9 +1442,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
                 <span>周测 / 月考成绩成长曲线</span>
               </h2>
               <p className="mt-0.5 text-xs text-[var(--qh-ink-secondary)] tabular-nums">
-                累计 {examCurveData.points.length} 次正式测评 · 达标{' '}
-                {examCurveData.passCount} 次（达标线 {examCurveData.passThreshold}{' '}
-                分）
+                {examCurveData.points.length === 0
+                  ? `暂无周测与月考记录 · 达标线 ${examCurveData.passThreshold} 分`
+                  : `累计 ${examCurveData.points.length} 次正式测评 · 达标 ${examCurveData.passCount} 次（达标线 ${examCurveData.passThreshold} 分）`}
               </p>
             </div>
 
@@ -1465,11 +1486,22 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
           </div>
 
           {examCurveData.points.length === 0 ? (
-            <div className="mt-6 flex flex-1 flex-col items-center justify-center rounded-[12px] border border-dashed border-[var(--qh-border)] px-4 py-10 text-center">
+            <div className="mt-6 flex flex-1 flex-col items-center justify-center rounded-[12px] border border-dashed border-[var(--qh-border)] bg-[var(--qh-surface-subtle)]/55 px-4 py-10 text-center">
               <Exam size={28} weight="duotone" className="text-[var(--qh-ink-muted)]" />
-              <p className="mt-2 text-xs font-medium text-[var(--qh-ink-secondary)]">
-                暂无阶段测评成绩记录，完成首次周测或月考即可绘制成长曲线。
+              <p className="mt-2.5 text-xs font-semibold text-[var(--qh-ink)]">
+                暂无周测与月考记录 · 完成首次测验后将绘制成长曲线
               </p>
+              <p className="mt-1 max-w-sm text-[11.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                支持随堂验真、每周例行周测、月考模拟与 3 小时全真模考，每次成绩会自动沉淀于此。
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('exam')}
+                className="qh-focus-ring mt-3.5 inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[var(--qh-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)]"
+              >
+                <span>前往测评中心开始首测</span>
+                <ArrowRight size={12} />
+              </button>
             </div>
           ) : (
             <>
@@ -1697,206 +1729,234 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
 
           {subjectTab === 'mastery' ? (
             <>
-              {/* Inner Bar / Radar sub-toggle */}
-              <div className="mt-3 flex items-center justify-between gap-2">
-                <span className="text-[11.5px] text-[var(--qh-ink-muted)]">
-                  绿色表示达标（≥ 75%），琥珀色表示建议重点加固
-                </span>
-                <div className="inline-flex items-center gap-1">
+              {subjectMasteryData.every((d) => d.avgMastery === 0) ? (
+                <div className="mt-4 flex flex-1 flex-col items-center justify-center rounded-[12px] border border-dashed border-[var(--qh-border)] bg-[var(--qh-surface-subtle)]/55 px-4 py-8 text-center min-h-[220px]">
+                  <ChartBar
+                    size={28}
+                    weight="duotone"
+                    className="text-[var(--qh-ink-muted)]"
+                  />
+                  <p className="mt-2.5 text-xs font-semibold text-[var(--qh-ink)]">
+                    四科知识点均处于零起点待激活状态
+                  </p>
+                  <p className="mt-1 max-w-sm text-[11.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                    已完整预置 {state.courses.length} 门课程、{state.nodes.length}{' '}
+                    个考研知识节点与 {state.questions.length}{' '}
+                    道全量题库；完成首次随堂测或复习后将绘制各科掌握度对比图。
+                  </p>
                   <button
                     type="button"
-                    onClick={() => setMasteryChartKind('bar')}
-                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition ${
-                      masteryChartKind === 'bar'
-                        ? 'border-[var(--qh-accent)] text-[var(--qh-accent)]'
-                        : 'border-[var(--qh-border)] text-[var(--qh-ink-muted)] hover:text-[var(--qh-ink)]'
-                    }`}
+                    onClick={() => navigate('curriculum')}
+                    className="qh-focus-ring mt-3.5 inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--qh-ink)] transition hover:border-[var(--qh-accent)] hover:text-[var(--qh-accent)]"
                   >
-                    <ChartBar size={12} />
-                    <span>柱状图</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMasteryChartKind('radar')}
-                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition ${
-                      masteryChartKind === 'radar'
-                        ? 'border-[var(--qh-accent)] text-[var(--qh-accent)]'
-                        : 'border-[var(--qh-border)] text-[var(--qh-ink-muted)] hover:text-[var(--qh-ink)]'
-                    }`}
-                  >
-                    <ChartPolar size={12} />
-                    <span>雷达图</span>
+                    <BookOpen size={13} weight="duotone" />
+                    <span>前往课程与资料库开启首学</span>
                   </button>
                 </div>
-              </div>
-
-              <div className="mt-2 h-[220px] w-full min-w-0">
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                  {masteryChartKind === 'bar' ? (
-                    <BarChart
-                      data={subjectMasteryData}
-                      margin={{ top: 12, right: 64, left: -10, bottom: 0 }}
-                    >
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        stroke={palette.gridStroke}
-                        vertical={false}
-                      />
-                      <XAxis
-                        dataKey="shortName"
-                        tick={{ fill: palette.tickPrimary, fontSize: 12 }}
-                        axisLine={{ stroke: palette.axisLine }}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        domain={[0, 100]}
-                        ticks={[0, 25, 50, 75, 100]}
-                        tick={{ fill: palette.tickMuted, fontSize: 11 }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <Tooltip
-                        content={({ active, payload }) => {
-                          if (!active || !payload || payload.length === 0) {
-                            return null;
-                          }
-                          const d = payload[0].payload as SubjectMasteryDatum;
-                          return (
-                            <div
-                              className="rounded-[10px] border px-3 py-2.5 text-xs shadow-lg"
-                              style={{
-                                backgroundColor: palette.tooltipBg,
-                                borderColor: palette.tooltipBorder,
-                                color: palette.tooltipText,
-                              }}
-                            >
-                              <div className="font-semibold">{d.fullName}</div>
-                              <div className="mt-1.5 space-y-1 text-[11.5px] tabular-nums">
-                                <div className="flex justify-between gap-4">
-                                  <span style={{ color: palette.tooltipMuted }}>
-                                    平均掌握度
-                                  </span>
-                                  <span
-                                    className="font-mono-num font-bold"
-                                    style={{
-                                      color:
-                                        d.avgMastery >= 75
-                                          ? palette.accent
-                                          : palette.warn,
-                                    }}
-                                  >
-                                    {d.avgMastery}%
-                                  </span>
-                                </div>
-                                <div className="flex justify-between gap-4">
-                                  <span style={{ color: palette.tooltipMuted }}>
-                                    达标节点数
-                                  </span>
-                                  <span className="font-mono-num font-semibold">
-                                    {d.masteredCount} / {d.nodeCount}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between gap-4">
-                                  <span style={{ color: palette.tooltipMuted }}>
-                                    待攻克错题
-                                  </span>
-                                  <span className="font-mono-num font-semibold">
-                                    {d.unresolvedMistakes} 道
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        }}
-                      />
-                      <ReferenceLine
-                        y={75}
-                        stroke={palette.accent}
-                        strokeDasharray="4 4"
-                        strokeOpacity={0.85}
-                        label={{
-                          value: '掌握线 75%',
-                          position: 'right',
-                          fill: palette.accent,
-                          fontSize: 11,
-                        }}
-                      />
-                      <Bar
-                        dataKey="avgMastery"
-                        radius={[7, 7, 0, 0]}
-                        maxBarSize={42}
+              ) : (
+                <>
+                  {/* Inner Bar / Radar sub-toggle */}
+                  <div className="mt-3 flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] text-[var(--qh-ink-muted)]">
+                      绿色表示达标（≥ 75%），琥珀色表示建议重点加固
+                    </span>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setMasteryChartKind('bar')}
+                        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition ${
+                          masteryChartKind === 'bar'
+                            ? 'border-[var(--qh-accent)] text-[var(--qh-accent)]'
+                            : 'border-[var(--qh-border)] text-[var(--qh-ink-muted)] hover:text-[var(--qh-ink)]'
+                        }`}
                       >
-                        {subjectMasteryData.map((entry) => (
-                          <Cell
-                            key={entry.courseId}
-                            fill={
-                              entry.avgMastery >= 75
-                                ? palette.accent
-                                : palette.warn
-                            }
+                        <ChartBar size={12} />
+                        <span>柱状图</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMasteryChartKind('radar')}
+                        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition ${
+                          masteryChartKind === 'radar'
+                            ? 'border-[var(--qh-accent)] text-[var(--qh-accent)]'
+                            : 'border-[var(--qh-border)] text-[var(--qh-ink-muted)] hover:text-[var(--qh-ink)]'
+                        }`}
+                      >
+                        <ChartPolar size={12} />
+                        <span>雷达图</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 h-[220px] w-full min-w-0">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                      {masteryChartKind === 'bar' ? (
+                        <BarChart
+                          data={subjectMasteryData}
+                          margin={{ top: 12, right: 64, left: -10, bottom: 0 }}
+                        >
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke={palette.gridStroke}
+                            vertical={false}
                           />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  ) : (
-                    <RadarChart
-                      data={subjectMasteryData}
-                      cx="50%"
-                      cy="52%"
-                      outerRadius="72%"
-                    >
-                      <PolarGrid stroke={palette.gridStroke} />
-                      <PolarAngleAxis
-                        dataKey="shortName"
-                        tick={{ fill: palette.tickPrimary, fontSize: 12 }}
-                      />
-                      <PolarRadiusAxis
-                        angle={90}
-                        domain={[0, 100]}
-                        tick={{ fill: palette.tickMuted, fontSize: 10 }}
-                        axisLine={false}
-                      />
-                      <Tooltip
-                        content={({ active, payload }) => {
-                          if (!active || !payload || payload.length === 0) {
-                            return null;
-                          }
-                          const d = payload[0].payload as SubjectMasteryDatum;
-                          return (
-                            <div
-                              className="rounded-[10px] border px-3 py-2 text-xs shadow-lg tabular-nums"
-                              style={{
-                                backgroundColor: palette.tooltipBg,
-                                borderColor: palette.tooltipBorder,
-                                color: palette.tooltipText,
-                              }}
-                            >
-                              <div className="font-semibold">{d.fullName}</div>
-                              <div className="mt-1 text-[11.5px]">
-                                平均掌握度：
-                                <span
-                                  className="font-mono-num font-bold"
-                                  style={{ color: palette.accent }}
+                          <XAxis
+                            dataKey="shortName"
+                            tick={{ fill: palette.tickPrimary, fontSize: 12 }}
+                            axisLine={{ stroke: palette.axisLine }}
+                            tickLine={false}
+                          />
+                          <YAxis
+                            domain={[0, 100]}
+                            ticks={[0, 25, 50, 75, 100]}
+                            tick={{ fill: palette.tickMuted, fontSize: 11 }}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <Tooltip
+                            content={({ active, payload }) => {
+                              if (!active || !payload || payload.length === 0) {
+                                return null;
+                              }
+                              const d = payload[0].payload as SubjectMasteryDatum;
+                              return (
+                                <div
+                                  className="rounded-[10px] border px-3 py-2.5 text-xs shadow-lg"
+                                  style={{
+                                    backgroundColor: palette.tooltipBg,
+                                    borderColor: palette.tooltipBorder,
+                                    color: palette.tooltipText,
+                                  }}
                                 >
-                                  {d.avgMastery}%
-                                </span>{' '}
-                                （{d.masteredCount}/{d.nodeCount} 节点达标）
-                              </div>
-                            </div>
-                          );
-                        }}
-                      />
-                      <Radar
-                        name="平均掌握度"
-                        dataKey="avgMastery"
-                        stroke={palette.accent}
-                        strokeWidth={2}
-                        fill={palette.radarFill}
-                      />
-                    </RadarChart>
-                  )}
-                </ResponsiveContainer>
-              </div>
+                                  <div className="font-semibold">{d.fullName}</div>
+                                  <div className="mt-1.5 space-y-1 text-[11.5px] tabular-nums">
+                                    <div className="flex justify-between gap-4">
+                                      <span style={{ color: palette.tooltipMuted }}>
+                                        平均掌握度
+                                      </span>
+                                      <span
+                                        className="font-mono-num font-bold"
+                                        style={{
+                                          color:
+                                            d.avgMastery >= 75
+                                              ? palette.accent
+                                              : palette.warn,
+                                        }}
+                                      >
+                                        {d.avgMastery}%
+                                      </span>
+                                    </div>
+                                    <div className="flex justify-between gap-4">
+                                      <span style={{ color: palette.tooltipMuted }}>
+                                        达标节点数
+                                      </span>
+                                      <span className="font-mono-num font-semibold">
+                                        {d.masteredCount} / {d.nodeCount}
+                                      </span>
+                                    </div>
+                                    <div className="flex justify-between gap-4">
+                                      <span style={{ color: palette.tooltipMuted }}>
+                                        待攻克错题
+                                      </span>
+                                      <span className="font-mono-num font-semibold">
+                                        {d.unresolvedMistakes} 道
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            }}
+                          />
+                          <ReferenceLine
+                            y={75}
+                            stroke={palette.accent}
+                            strokeDasharray="4 4"
+                            strokeOpacity={0.85}
+                            label={{
+                              value: '掌握线 75%',
+                              position: 'right',
+                              fill: palette.accent,
+                              fontSize: 11,
+                            }}
+                          />
+                          <Bar
+                            dataKey="avgMastery"
+                            radius={[7, 7, 0, 0]}
+                            maxBarSize={42}
+                          >
+                            {subjectMasteryData.map((entry) => (
+                              <Cell
+                                key={entry.courseId}
+                                fill={
+                                  entry.avgMastery >= 75
+                                    ? palette.accent
+                                    : palette.warn
+                                }
+                              />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      ) : (
+                        <RadarChart
+                          data={subjectMasteryData}
+                          cx="50%"
+                          cy="52%"
+                          outerRadius="72%"
+                        >
+                          <PolarGrid stroke={palette.gridStroke} />
+                          <PolarAngleAxis
+                            dataKey="shortName"
+                            tick={{ fill: palette.tickPrimary, fontSize: 12 }}
+                          />
+                          <PolarRadiusAxis
+                            angle={90}
+                            domain={[0, 100]}
+                            tick={{ fill: palette.tickMuted, fontSize: 10 }}
+                            axisLine={false}
+                          />
+                          <Tooltip
+                            content={({ active, payload }) => {
+                              if (!active || !payload || payload.length === 0) {
+                                return null;
+                              }
+                              const d = payload[0].payload as SubjectMasteryDatum;
+                              return (
+                                <div
+                                  className="rounded-[10px] border px-3 py-2 text-xs shadow-lg tabular-nums"
+                                  style={{
+                                    backgroundColor: palette.tooltipBg,
+                                    borderColor: palette.tooltipBorder,
+                                    color: palette.tooltipText,
+                                  }}
+                                >
+                                  <div className="font-semibold">{d.fullName}</div>
+                                  <div className="mt-1 text-[11.5px]">
+                                    平均掌握度：
+                                    <span
+                                      className="font-mono-num font-bold"
+                                      style={{ color: palette.accent }}
+                                    >
+                                      {d.avgMastery}%
+                                    </span>{' '}
+                                    （{d.masteredCount}/{d.nodeCount} 节点达标）
+                                  </div>
+                                </div>
+                              );
+                            }}
+                          />
+                          <Radar
+                            name="平均掌握度"
+                            dataKey="avgMastery"
+                            stroke={palette.accent}
+                            strokeWidth={2}
+                            fill={palette.radarFill}
+                          />
+                        </RadarChart>
+                      )}
+                    </ResponsiveContainer>
+                  </div>
+                </>
+              )}
 
               {/* 4-Subject compact node count strip */}
               <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[var(--qh-border)] pt-3 sm:grid-cols-4">
@@ -1915,7 +1975,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
                           color:
                             item.avgMastery >= 75
                               ? palette.accent
-                              : palette.warn,
+                              : item.avgMastery > 0
+                                ? palette.warn
+                                : palette.tickMuted,
                         }}
                       >
                         {item.avgMastery}%
@@ -1929,14 +1991,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
               </div>
             </>
           ) : mistakeTagData.length === 0 ? (
-            <div className="mt-6 flex flex-1 flex-col items-center justify-center rounded-[12px] border border-dashed border-[var(--qh-border)] px-4 py-10 text-center">
+            <div className="mt-6 flex flex-1 flex-col items-center justify-center rounded-[12px] border border-dashed border-[var(--qh-border)] bg-[var(--qh-surface-subtle)]/55 px-4 py-10 text-center">
               <CheckCircle
                 size={28}
                 weight="duotone"
                 className="text-[var(--qh-accent)]"
               />
-              <p className="mt-2 text-xs font-medium text-[var(--qh-ink-secondary)]">
-                目前没有未解决的错因记录，继续保持高精度做题节奏。
+              <p className="mt-2.5 text-xs font-semibold text-[var(--qh-ink)]">
+                {state.examReports.length === 0
+                  ? '暂无错题归档记录'
+                  : '目前没有未解决的错因记录，继续保持高精度做题节奏'}
+              </p>
+              <p className="mt-1 max-w-sm text-[11.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                完成随堂测验或拍录纸质错题后，系统将自动按概念不清、计算失误、长难句误读等标签统计高频失分点。
               </p>
             </div>
           ) : (
@@ -2077,7 +2144,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
                 }}
               >
                 <Sparkle size={12} weight="duotone" />
-                <span>平均提取率 R = {fsrsHealth.avgRetrievabilityPct}%</span>
+                <span>
+                  {fsrsHealth.avgRetrievabilityPct !== null
+                    ? `平均提取率 R = ${fsrsHealth.avgRetrievabilityPct}%`
+                    : '待开启首次记忆追踪'}
+                </span>
               </span>
             </div>
 
@@ -2313,9 +2384,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
                     </span>
                   </div>
                   <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
-                    你尚未触发任何应急逃生破戒操作，所有分心拦截均已通过 Lv.3
-                    随堂考或主动拉回化解。建议继续保持「先完成 45
-                    分钟核心任务，再进行 10 分钟离开屏幕休整」的节律。
+                    {timelineData.distractionCount === 0
+                      ? '当前保持零破戒、零分心记录，自律护盾已就绪。建议继续保持「先完成 45 分钟核心任务，再进行 10 分钟离开屏幕休整」的节律开启今日学习。'
+                      : '你尚未触发任何应急逃生破戒操作，所有分心拦截均已通过 Lv.3 随堂考或主动拉回化解。建议继续保持「先完成 45 分钟核心任务，再进行 10 分钟离开屏幕休整」的节律。'}
                   </p>
                 </div>
               </div>

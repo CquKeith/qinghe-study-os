@@ -1,6 +1,6 @@
 {
   "name": "qinghe-study-os",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
   "description": "青禾学律 · QingHe StudyOS — 面向 28 考研（南京大学生物学 · 数学二 + 英语一）的 Windows 11 高强度防摸鱼督学与 AI 测评桌面系统",
@@ -12,9 +12,11 @@
     "build:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/preload.cjs",
     "electron:dev": "npm run build:electron && concurrently -k -n VITE,ELECTRON -c cyan,green \"vite --port 5173\" \"wait-on http://localhost:5173 && ELECTRON_START_URL=http://localhost:5173 electron .\"",
     "electron:preview": "npm run build && npm run build:electron && electron .",
-    "dist:win": "npm run build && npm run build:electron && electron-builder --win --config electron-builder.yml",
-    "dist:mac": "npm run build && npm run build:electron && electron-builder --mac --arm64 --config electron-builder.yml",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
+    "dist:win": "npm run build && npm run build:electron && electron-builder --win --config electron-builder.yml --publish never",
+    "dist:mac": "npm run build && npm run build:electron && electron-builder --mac --arm64 --config electron-builder.yml --publish never",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test:p0": "node scripts/test-p0-migration.mjs",
+    "audit:bank": "node scripts/audit-question-bank.mjs"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.7",

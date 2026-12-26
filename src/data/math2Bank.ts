@@ -117,7 +117,7 @@ export const MATH2_NODES: KnowledgeNode[] = [
       '$dy = f\'(x)\\,dx$',
     ],
     notes:
-      '高阶导数求某点值（如 $f^{(10)}(0)$）的捷径永远是**泰勒展开比较系数**！例如求 $f(x)=x^2\\ln(1+x)$ 在 $x=0$ 处的 $n$ 阶导数，直接写出 $$x^2\\sum_{k=1}^\\infty \\frac{(-1)^{k-1}}{k}x^k$$ 令 $k+2=n$ 即可一秒读出系数。此外，参数方程二阶导与反函数二阶导是数二填空题高频送分点，务必牢记分母上的三次方 $[\\varphi\'(t)]^3$ 与 $[y\'(x)]^3$。',
+      '高阶导数求某点值（如 $f^{(10)}(0)$）的捷径永远是「泰勒展开比较系数」！例如求 $f(x)=x^2\\ln(1+x)$ 在 $x=0$ 处的 $n$ 阶导数，直接写出 $$x^2\\sum_{k=1}^\\infty \\frac{(-1)^{k-1}}{k}x^k$$ 令 $k+2=n$ 即可一秒读出系数。此外，参数方程二阶导与反函数二阶导是数二填空题高频送分点，务必牢记分母上的三次方 $[\\varphi\'(t)]^3$ 与 $[y\'(x)]^3$。',
     mastery: 74,
     difficulty: 3,
     estimatedMinutes: 45,
@@ -313,7 +313,7 @@ export const MATH2_NODES: KnowledgeNode[] = [
       '$\\bar{x} = \\frac{\\iint_D x\\,d\\sigma}{S_D},\\quad \\bar{y} = \\frac{\\iint_D y\\,d\\sigma}{S_D}$',
     ],
     notes:
-      '数二不考三重积分、曲线曲面积分与无穷级数，因此命题组极爱在**旋转体体积/侧面积、形心坐标、抽水功/水压力**以及“微分方程 + 几何/物理条件 + 极限/不等式”的跨章综合大题上做文章！记住柱壳法与古尔丁第二定理（旋转体体积等于截面面积乘以形心绕轴旋转一周的周长 $$V = 2\\pi \\bar{d} \\cdot S_D$$）常能把复杂旋转体体积压缩到三行算完。',
+      '数二不考三重积分、曲线曲面积分与无穷级数，因此命题组极爱在「旋转体体积/侧面积、形心坐标、抽水功/水压力」以及“微分方程 + 几何/物理条件 + 极限/不等式”的跨章综合大题上做文章！记住柱壳法与古尔丁第二定理（旋转体体积等于截面面积乘以形心绕轴旋转一周的周长 $$V = 2\\pi \\bar{d} \\cdot S_D$$）常能把复杂旋转体体积压缩到三行算完。',
     mastery: 56,
     difficulty: 5,
     estimatedMinutes: 55,
@@ -341,7 +341,7 @@ export const MATH2_NODES: KnowledgeNode[] = [
       '$A = \\alpha\\beta^T \\implies A^k = (\\beta^T\\alpha)^{k-1}A$',
     ],
     notes:
-      '线代第一步必须把**矩阵的秩**当作“中枢神经”来理解：满秩 $r(A)=n \\iff |A|\\ne 0 \\iff A$ 可逆 $\\iff A$ 可表为有限个初等矩阵之积 $\\iff 0$ 不是 $A$ 的特征值。计算 $n$ 阶三对角或爪型行列式时，爪型一律将主对角线外的一行/列消零化三角，三对角一律按第一行展开建立二阶线性递推关系！',
+      '线代第一步必须把「矩阵的秩」当作“中枢神经”来理解：满秩 $r(A)=n \\iff |A|\\ne 0 \\iff A$ 可逆 $\\iff A$ 可表为有限个初等矩阵之积 $\\iff 0$ 不是 $A$ 的特征值。计算 $n$ 阶三对角或爪型行列式时，爪型一律将主对角线外的一行/列消零化三角，三对角一律按第一行展开建立二阶线性递推关系！',
     mastery: 71,
     difficulty: 3,
     estimatedMinutes: 45,
@@ -369,7 +369,7 @@ export const MATH2_NODES: KnowledgeNode[] = [
       '$\\eta = \\eta^* + k_1\\xi_1 + \\dots + k_{n-r}\\xi_{n-r}$',
     ],
     notes:
-      '解含参线性方程组大题的铁律：**只做初等行变换**把增广矩阵 $(A\\,|\\,b)$ 化为行阶梯形（绝不可随意做列变换，否则未知数次序错乱！）。对参数分类讨论时，先令系数矩阵行列式 $|A|=0$ 锁定临界参数，再逐个代入检验 $r(A)$ 与 $r(A,b)$ 是否相等。求基础解系给自由未知量赋值时，优先赋单位向量 $(1,0,\\dots,0)^T, (0,1,\\dots,0)^T$ 以保绝对线性无关。',
+      '解含参线性方程组大题的铁律：「只做初等行变换」把增广矩阵 $(A\\,|\\,b)$ 化为行阶梯形（绝不可随意做列变换，否则未知数次序错乱！）。对参数分类讨论时，先令系数矩阵行列式 $|A|=0$ 锁定临界参数，再逐个代入检验 $r(A)$ 与 $r(A,b)$ 是否相等。求基础解系给自由未知量赋值时，优先赋单位向量 $(1,0,\\dots,0)^T, (0,1,\\dots,0)^T$ 以保绝对线性无关。',
     mastery: 67,
     difficulty: 4,
     estimatedMinutes: 50,
@@ -397,7 +397,7 @@ export const MATH2_NODES: KnowledgeNode[] = [
       '$\\Delta_1>0,\\; \\Delta_2>0,\\; \\dots,\\; \\Delta_n>0$',
     ],
     notes:
-      '线代最后一道解答题几乎必考**实对称矩阵正交变换化二次型为标准形**！标准得分六步：① 写实对称矩阵 $A$（交叉项系数别忘除以 $2$！）；② 算 $|\\lambda E-A|=0$ 求特征值（优先凑行和相等或秩为 1 技巧）；③ 逐一解 $(\\lambda_i E-A)x=0$ 求特征向量；④ 若有重特征值，仅对同一特征值下的特征向量做施密特正交化；⑤ 全部单位化并按特征值顺序拼成正交矩阵 $Q$；⑥ 写明正交变换 $x=Qy$ 与标准形 $\\lambda_1 y_1^2 + \\lambda_2 y_2^2 + \\lambda_3 y_3^2$！',
+      '线代最后一道解答题几乎必考「实对称矩阵正交变换化二次型为标准形」！标准得分六步：① 写实对称矩阵 $A$（交叉项系数别忘除以 $2$！）；② 算 $|\\lambda E-A|=0$ 求特征值（优先凑行和相等或秩为 1 技巧）；③ 逐一解 $(\\lambda_i E-A)x=0$ 求特征向量；④ 若有重特征值，仅对同一特征值下的特征向量做施密特正交化；⑤ 全部单位化并按特征值顺序拼成正交矩阵 $Q$；⑥ 写明正交变换 $x=Qy$ 与标准形 $\\lambda_1 y_1^2 + \\lambda_2 y_2^2 + \\lambda_3 y_3^2$！',
     mastery: 69,
     difficulty: 5,
     estimatedMinutes: 55,
@@ -675,7 +675,7 @@ export const MATH2_FORMULAS: FormulaItem[] = [
     name: '平方和差基本积分公式表',
     latex: '\\int \\frac{dx}{x^2+a^2} = \\frac{1}{a}\\arctan\\frac{x}{a}+C,\\quad \\int \\frac{dx}{x^2-a^2} = \\frac{1}{2a}\\ln\\left|\\frac{x-a}{x+a}\\right|+C,\\quad \\int \\frac{dx}{\\sqrt{a^2-x^2}} = \\arcsin\\frac{x}{a}+C',
     usageTip: '分母为二次三项式 $ax^2+bx+c$ 时，先配方再套用上述三式之一，分子含 $x$ 则先配出分母导数 $2ax+b$。',
-    pitfall: '$\\arcsin\\frac{x}{a}$ 前面**没有** $\\frac{1}{a}$，而 $\\frac{1}{a}\\arctan\\frac{x}{a}$ 前面**必须有** $\\frac{1}{a}$！',
+    pitfall: '$\\arcsin\\frac{x}{a}$ 前面「没有」 $\\frac{1}{a}$，而 $\\frac{1}{a}\\arctan\\frac{x}{a}$ 前面「必须有」 $\\frac{1}{a}$！',
     importance: 5,
   },
   {
@@ -893,7 +893,7 @@ export const MATH2_FORMULAS: FormulaItem[] = [
     name: '二重积分对称性与轮换对称性',
     latex: 'D \\text{ 关于 } y=x \\text{ 对称} \\implies \\iint_D f(x,y)\\,d\\sigma = \\iint_D f(y,x)\\,d\\sigma = \\frac{1}{2}\\iint_D [f(x,y)+f(y,x)]\\,d\\sigma',
     usageTip: '动笔积分前先花 5 秒扫一眼对称性：关于 $x$ 轴对称消 $y$ 奇次项，关于 $y$ 轴对称消 $x$ 奇次项，关于 $y=x$ 对称可互换 $x,y$ 凑 $x^2+y^2$！',
-    pitfall: '普通奇偶对称性同时要求**区域对称**和**函数奇偶**两个条件，缺一不可！',
+    pitfall: '普通奇偶对称性同时要求「区域对称」和「函数奇偶」两个条件，缺一不可！',
     importance: 5,
   },
   {
@@ -945,7 +945,7 @@ export const MATH2_FORMULAS: FormulaItem[] = [
     name: '矩阵秩核心不等式群',
     latex: 'r(A)+r(B)-n \\le r(AB) \\le \\min\\big(r(A),r(B)\\big),\\qquad r(A+B) \\le r(A)+r(B),\\qquad r(A^TA)=r(A)',
     usageTip: '若 $AB=O$，立即得 $r(A)+r(B)\\le n$；若 $A^2=A$（幂等矩阵），立即由 $A(E-A)=O$ 得 $r(A)+r(E-A)=n$！',
-    pitfall: '$r(A^TA)=r(A)$ 仅对**实矩阵**恒成立（复矩阵需共轭转置 $A^HA$）。',
+    pitfall: '$r(A^TA)=r(A)$ 仅对「实矩阵」恒成立（复矩阵需共轭转置 $A^HA$）。',
     importance: 5,
   },
   {
@@ -985,7 +985,7 @@ export const MATH2_FORMULAS: FormulaItem[] = [
     name: '施密特正交化公式与二次型正定判据',
     latex: '\\beta_1=\\alpha_1,\\quad \\beta_2=\\alpha_2-\\frac{(\\alpha_2,\\beta_1)}{(\\beta_1,\\beta_1)}\\beta_1,\\quad \\beta_3=\\alpha_3-\\frac{(\\alpha_3,\\beta_1)}{(\\beta_1,\\beta_1)}\\beta_1-\\frac{(\\alpha_3,\\beta_2)}{(\\beta_2,\\beta_2)}\\beta_2;\\qquad \\Delta_1,\\dots,\\Delta_n>0',
     usageTip: '对实对称矩阵的二重特征值求两个特征向量 $\\alpha_1,\\alpha_2$ 时，直接手选正交解可免去施密特计算，最后别忘统一单位化！',
-    pitfall: '检验正定性前必须确认 $A$ 是实对称矩阵；用顺序主子式判别时要求全部 $1\\sim n$ 阶顺序主子式**严格大于 $0$**。',
+    pitfall: '检验正定性前必须确认 $A$ 是实对称矩阵；用顺序主子式判别时要求全部 $1\\sim n$ 阶顺序主子式「严格大于 $0$」。',
     importance: 5,
   },
 ];
@@ -1392,7 +1392,7 @@ export const MATH2_QUESTIONS: Question[] = [
     ],
     correctAnswer: ['A', 'C', 'D'],
     explanation:
-      'A 项求导验证为 $x\\ln x+\\frac{1}{2}x-\\frac{1}{2}x=x\\ln x$，正确；B 项是典型陷阱，$\\int\\frac{dx}{\\sqrt{a^2-x^2}}=\\arcsin\\frac{x}{a}+C$ 前面**没有** $\\frac{1}{a}$；C 项由 $\\int\\frac{dx}{\\sqrt{x^2+a^2}}=\\ln|x+\\sqrt{x^2+a^2}|+C$ 且内部恒正得证；D 项正确。',
+      'A 项求导验证为 $x\\ln x+\\frac{1}{2}x-\\frac{1}{2}x=x\\ln x$，正确；B 项是典型陷阱，$\\int\\frac{dx}{\\sqrt{a^2-x^2}}=\\arcsin\\frac{x}{a}+C$ 前面「没有」 $\\frac{1}{a}$；C 项由 $\\int\\frac{dx}{\\sqrt{x^2+a^2}}=\\ln|x+\\sqrt{x^2+a^2}|+C$ 且内部恒正得证；D 项正确。',
     difficulty: 3,
     source: 'seed',
   },
@@ -1463,7 +1463,7 @@ export const MATH2_QUESTIONS: Question[] = [
     nodeId: 'node-m2-5',
     type: 'single',
     subjectKind: 'math2',
-    prompt: '下列四个反常积分中，**收敛**的是（ ）。',
+    prompt: '下列四个反常积分中，收敛的是（ ）。',
     options: [
       'A. $\\int_2^{+\\infty} \\frac{dx}{x\\ln x}$',
       'B. $\\int_0^1 \\frac{dx}{\\sqrt{1-x^2}}$',
@@ -1512,7 +1512,7 @@ export const MATH2_QUESTIONS: Question[] = [
       '二次洛必达或直接积出 $1-\\cos x\\sim\\frac{1}{2}x^2$ 算得最终极限 $\\frac{1}{6}$（30分）',
     ],
     explanation:
-      '变限积分中被积函数含自由变量 $x$ 时，**必须先提出来或换元消去 $x$** 再求导！拆开求导后两个 $x\\sin x$ 神奇抵消，留下干净的 $\\int_0^x\\sin t\\,dt$，随后立得极限 $\\frac{1}{6}$。',
+      '变限积分中被积函数含自由变量 $x$ 时，必须先提出来或换元消去 $x$ 再求导！拆开求导后两个 $x\\sin x$ 神奇抵消，留下干净的 $\\int_0^x\\sin t\\,dt$，随后立得极限 $\\frac{1}{6}$。',
     difficulty: 4,
     source: 'seed',
   },
@@ -2049,7 +2049,7 @@ export const MATH2_QUESTIONS: Question[] = [
     nodeId: 'node-m2-11',
     type: 'single',
     subjectKind: 'math2',
-    prompt: '设 $\\eta_1, \\eta_2, \\eta_3$ 是非齐次线性方程组 $Ax = b$ 的三个解，则下列向量中**必定仍是** $Ax = b$ 的解的是（ ）。',
+    prompt: '设 $\\eta_1, \\eta_2, \\eta_3$ 是非齐次线性方程组 $Ax = b$ 的三个解，则下列向量中必定仍是 $Ax = b$ 的解的是（ ）。',
     options: [
       'A. $\\eta_1 + \\eta_2$',
       'B. $\\eta_1 - \\eta_2$',
@@ -2077,7 +2077,7 @@ export const MATH2_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '齐次线性方程组 $Ax=0$ 解空间维数（基础解系向量个数）等于**未知数个数（列数 $n$）减去系数矩阵的秩 $r(A)$**：$n - r(A) = 5 - 3 = 2$。切勿误用行数 $m=4$ 去减！',
+      '齐次线性方程组 $Ax=0$ 解空间维数（基础解系向量个数）等于「未知数个数（列数 $n$）减去系数矩阵的秩 $r(A)$」：$n - r(A) = 5 - 3 = 2$。切勿误用行数 $m=4$ 去减！',
     difficulty: 2,
     source: 'seed',
   },

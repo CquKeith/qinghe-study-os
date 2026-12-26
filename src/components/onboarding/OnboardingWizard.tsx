@@ -37,6 +37,7 @@ import type {
   AiProvider,
   DiscoveredModelOption,
   OnboardingPatch,
+  ProfileMode,
   StudyStage,
   SupervisionLevel,
 } from '../../types';
@@ -108,6 +109,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   // Step 1 state
+  const [profileMode, setProfileMode] = useState<ProfileMode>(
+    state.profileMode === 'demo' ? 'demo' : 'formal'
+  );
   const [targetUniversity, setTargetUniversity] = useState(
     state.studentProfile.targetUniversity || '南京大学'
   );
@@ -176,6 +180,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   useEffect(() => {
     if (!open) return;
     setStep(1);
+    setProfileMode(state.profileMode === 'demo' ? 'demo' : 'formal');
     setTargetUniversity(state.studentProfile.targetUniversity || '南京大学');
     setTargetMajor(state.studentProfile.targetMajor || '生物学');
     setExamTargetDate(state.studentProfile.examTargetDate || '2027-12-18');
@@ -285,6 +290,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     const resolvedModel = geminiModel.trim() || 'gemini-flash-latest';
 
     return {
+      profileMode,
       targetUniversity: targetUniversity.trim() || '南京大学',
       targetMajor: targetMajor.trim() || '生物学',
       examTargetDate: examTargetDate || '2027-12-18',
@@ -425,7 +431,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <div className="mt-1 text-[15px] font-semibold text-[#14241E]">
                     {targetUniversity || '南京大学'} · {targetMajor || '生物学'}
                     <span className="ml-2 text-[12.5px] font-normal text-[#52665E]">
-                      2027-12-18 初试，明天 12-26 正式启程
+                      {examTargetDate || '2027-12-18'} 初试 · 长期备考正式启程
                     </span>
                   </div>
                 </div>
@@ -436,6 +442,87 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <div className="text-[11px] text-[#52665E] mt-1">
                     距初试倒计时
                   </div>
+                </div>
+              </div>
+
+              {/* Initial Profile Mode Selector (Formal Zero-Start vs Explicit Demo) */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="text-[13px] font-semibold text-[#14241E]">
+                    选择初始档案模式
+                  </div>
+                  <span className="text-[11.5px] text-[#52665E]">
+                    随时可在「督学与设置」中切换或无损恢复
+                  </span>
+                </div>
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  role="radiogroup"
+                  aria-label="选择初始档案模式"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={profileMode === 'formal'}
+                    onClick={() => setProfileMode('formal')}
+                    className={`text-left p-3.5 rounded-[12px] border transition qh-focus-ring ${
+                      profileMode === 'formal'
+                        ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                        : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#14241E]">
+                        <CheckCircle
+                          size={16}
+                          weight={profileMode === 'formal' ? 'fill' : 'duotone'}
+                          className="text-[#1B7F5C] shrink-0"
+                        />
+                        <span>正式备考新档</span>
+                      </span>
+                      <span
+                        className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${
+                          profileMode === 'formal'
+                            ? 'bg-[#1B7F5C] text-white'
+                            : 'bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]'
+                        }`}
+                      >
+                        默认推荐
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11.5px] text-[#52665E] leading-relaxed">
+                      学习记录、打卡、错题与模考成绩全部从零开始；完整保留四科考纲、全量题库、269 张闪卡与公式/长难句资料。
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={profileMode === 'demo'}
+                    onClick={() => setProfileMode('demo')}
+                    className={`text-left p-3.5 rounded-[12px] border transition qh-focus-ring ${
+                      profileMode === 'demo'
+                        ? 'border-2 border-[var(--qh-warn)] bg-[var(--qh-warn-bg)]'
+                        : 'border-[#DCE5DF] bg-white hover:border-[var(--qh-warning-border)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#14241E]">
+                        <Sparkle
+                          size={16}
+                          weight={profileMode === 'demo' ? 'fill' : 'duotone'}
+                          className="text-[var(--qh-warn)] shrink-0"
+                        />
+                        <span>演示体验档案</span>
+                      </span>
+                      <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--qh-warn-bg)] text-[var(--qh-warn)] border border-[var(--qh-warning-border)] whitespace-nowrap">
+                        含模拟数据
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11.5px] text-[#52665E] leading-relaxed">
+                      载入 28 天模拟打卡、8 道示例错题与 102.5 分模考样本，仅用于快速体验界面图表，随时可切回正式零记录档。
+                    </p>
+                  </button>
                 </div>
               </div>
 
@@ -1049,8 +1136,37 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 </div>
               )}
 
+              {/* Explicit Multimodal OCR & Scratchpad Grading Disclosure */}
+              <div
+                role="note"
+                aria-label="拍照识题与演草纸批改须知"
+                className="rounded-[12px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] p-3.5 flex items-start gap-2.5"
+              >
+                <WarningCircle
+                  size={18}
+                  weight="duotone"
+                  className="text-[var(--qh-warn)] shrink-0 mt-0.5"
+                />
+                <div className="space-y-1 min-w-0">
+                  <div className="text-[12.5px] font-semibold text-[var(--qh-warn)]">
+                    拍照识题与演草纸批改须知
+                  </div>
+                  <p className="text-[12px] text-[var(--qh-ink-secondary)] leading-relaxed">
+                    拍照录纸质错题、上传/粘贴手写演草纸批改依赖
+                    <strong className="font-semibold text-[var(--qh-ink)]">
+                      支持多模态视觉能力的外部模型
+                    </strong>
+                    （如 Gemini API 或支持视觉的 OpenAI 兼容模型）。若选择暂不配置而使用内置离线引擎，文字排期、题库刷题、闪卡与锁屏均可正常使用，但系统
+                    <strong className="font-semibold text-[var(--qh-ink)]">
+                      无法真正识别图片内容
+                    </strong>
+                    ，仅提供离线演示兜底。
+                  </p>
+                </div>
+              </div>
+
               {/* Built-in zero-config callout */}
-              <div className="rounded-[12px] border border-[#B9DEC9] bg-[#F2FAF6] p-3.5 flex items-center justify-between gap-3">
+              <div className="rounded-[12px] border border-[#B9DEC9] bg-[#F2FAF6] p-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0">
                   <Sparkle
                     size={17}
@@ -1061,7 +1177,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     <strong className="text-[#14241E]">
                       没有 API Key 也能立刻开跑：
                     </strong>
-                    内置离线智能引擎已预装数学二 LaTeX 解析、英语一精读题库与模拟步骤分批改。
+                    内置离线引擎已预装四科考纲、全量题库、数学二 LaTeX 解析、269 张闪卡与规则演示兜底（不含真实图片 OCR 识别）。
                   </div>
                 </div>
                 <button
@@ -1071,6 +1187,18 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 >
                   暂不配置，先用内置智能引擎体验
                 </button>
+              </div>
+
+              {/* Reassuring Default-Off Webhook Note */}
+              <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3.5 py-2 flex items-center gap-2 text-[11.5px] text-[var(--qh-ink-secondary)]">
+                <ShieldCheck
+                  size={15}
+                  weight="duotone"
+                  className="text-[var(--qh-accent)] shrink-0"
+                />
+                <span>
+                  说明：哥哥远程督学 Webhook 默认处于关闭状态，不会在未配置时发送任何外部通知。
+                </span>
               </div>
             </>
           )}

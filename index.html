@@ -13,7 +13,7 @@
     <meta property="og:title" content="青禾学律 · QingHe StudyOS — 28 考研自适应督学系统" />
     <meta
       property="og:description"
-      content="内置 38 个核心知识节点、156 道精编考题、269 张 FSRS 闪卡、56 条数学二公式、32 句英语一长难句与本地 PDF/MD/TXT 考纲解析引擎，纯本地隐私安全。"
+      content="内置 38 个核心知识节点、220 道精编考题、269 张 FSRS 闪卡、56 条数学二公式、32 句英语一长难句与本地 PDF/MD/TXT 考纲解析引擎，纯本地隐私安全。"
     />
     <meta property="og:locale" content="zh_CN" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -28,7 +28,9 @@
     <script>
       (function () {
         try {
-          var raw = localStorage.getItem('qinghe_study_os_state_v3_kaoyan28');
+          var raw =
+            localStorage.getItem('qinghe_study_os_state_v4_kaoyan28') ||
+            localStorage.getItem('qinghe_study_os_state_v3_kaoyan28');
           if (!raw) return;
           var parsed = JSON.parse(raw);
           var theme = parsed && parsed.theme === 'dark' ? 'dark' : 'light';

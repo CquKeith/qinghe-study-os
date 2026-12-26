@@ -3316,13 +3316,13 @@ const PASSAGE_BEHAVIORAL_ECON: QuestionPassage = {
   title: 'The Quiet Power of Friction in Digital Finance',
   source: '考研英语一 · 行为经济学精读（仿 2023 Text 2）',
   paragraphs: [
-    'In silicon-valley design manuals, "friction"—any extra click, waiting period, or confirmation prompt standing between an impulse and a transaction—has long been treated as an unforgivable flaw. Fintech startups competed fiercely to strip away paperwork until opening a margin account or borrowing short-term consumer credit required no more effort than ordering takeout.',
+    'In Silicon Valley design manuals, "friction"—any extra click, waiting period, or confirmation prompt standing between an impulse and a transaction—has long been treated as an unforgivable flaw. Fintech startups competed fiercely to strip away paperwork until opening a margin account or borrowing short-term consumer credit required no more effort than ordering takeout.',
     'While seamless interfaces unquestionably lowered administrative costs for financially savvy borrowers, empirical audits tell a sobering story for ordinary households. Behavioral economists analyzing mobile brokerage logs found that platforms introducing celebratory confetti animations and one-tap leverage saw retail trading turnover surge by nearly 40 percent, accompanied by measurably worse risk-adjusted returns for inexperienced investors.',
     'Paradoxically, reintroducing modest, well-placed "positive friction" can enhance rather than erode consumer welfare. When several European digital banks inserted a mandatory 24-hour cooling-off pause and a plain-language total-cost summary before approving high-interest installment loans, default rates fell noticeably while genuine borrowers still completed urgent purchases without undue hardship.',
     'The lesson for financial regulators is neither to freeze innovation nor to treat consumers as helpless wards. Rather, policymakers must recognize that interface architecture is never neutral: every default setting and visual cue steers human choice, and ensuring markets serve households requires judging digital speed against long-term financial resilience.',
   ],
   highlightSentence:
-    'Rather, policymakers must recognize that interface architecture is never neutral: every default setting and visual cue steers human choice.',
+    'Rather, policymakers must recognize that interface architecture is never neutral: every default setting and visual cue steers human choice',
 };
 
 const PASSAGE_PEER_REVIEW: QuestionPassage = {
@@ -3387,7 +3387,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'C',
     explanation:
-      '定位第二段“not because its neural architecture was flawed（排除 A）, but because differences in scanner calibration, patient demographics, and record-keeping habits subtly shifted the statistical patterns the model relied upon.” C 项用 `diverged from the training distribution` 精准同义替换了原文的统计模式偏移。',
+      '定位第二段“not because its neural architecture was flawed（排除 A）, but because differences in scanner calibration, patient demographics, and record-keeping habits subtly shifted the statistical patterns the model relied upon.” C 项用 “diverged from the training distribution” 精准同义替换了原文的统计模式偏移。',
     difficulty: 3,
     source: 'seed',
   },
@@ -3421,7 +3421,7 @@ export const ENG1_QUESTIONS: Question[] = [
     passage: {
       ...PASSAGE_AI_ETHICS,
       highlightSentence:
-        'None of this warrants discarding medical AI altogether. Instead, regulators and hospital boards should shift their scrutiny from headline accuracy scores to real-world workflow design.',
+        'None of this warrants discarding medical AI altogether. Instead, regulators and hospital boards should shift their scrutiny from headline accuracy scores to real-world workflow design:',
     },
     prompt:
       'What can be inferred about the author\'s attitude toward medical AI?',
@@ -3433,7 +3433,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'A',
     explanation:
-      '定位第四段首句“None of this warrants discarding medical AI altogether.”（排除 B），紧接着提出务实改革方向（持续部署后审计、透明展示不确定区间、把算法输出当作待检验假说），体现典型的 `Pragmatically cautious`（务实审慎）立场。',
+      '定位第四段首句“None of this warrants discarding medical AI altogether.”（排除 B），紧接着提出务实改革方向（持续部署后审计、透明展示不确定区间、把算法输出当作待检验假说），体现典型的 “Pragmatically cautious”（务实审慎）立场。',
     difficulty: 3,
     source: 'seed',
   },
@@ -3665,7 +3665,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '定位第二段转折句：“rewarding speed and novelty over methodological rigor has quietly eroded the self-correcting mechanism that science prides itself on.” `eroded` 同义替换为 B 项的 `gradually weakened`。',
+      '定位第二段转折句：“rewarding speed and novelty over methodological rigor has quietly eroded the self-correcting mechanism that science prides itself on.” 原文 “eroded” 同义替换为 B 项的 “gradually weakened”。',
     difficulty: 3,
     source: 'seed',
   },
@@ -3715,7 +3715,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'A',
     explanation:
-      '第四段首句用 `Rather than abandoning peer review altogether` 否定激进废除（排除 C），提出把重复性审计与开放评议纳入可发表学术成果并用资助机制绑定预注册与数据公开，体现 `Constructively pragmatic`（建设性务实）。',
+      '第四段首句用 “Rather than abandoning peer review altogether” 否定激进废除（排除 C），提出把重复性审计与开放评议纳入可发表学术成果并用资助机制绑定预注册与数据公开，体现 “Constructively pragmatic”（建设性务实）。',
     difficulty: 3,
     source: 'seed',
   },
@@ -3740,7 +3740,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '结合语境：资助评审小组与终身教职委员会习惯把期刊声望（prestige of a venue）当作衡量底层实验严谨性的便捷“替代指标”（substitute indicator）。`proxy` 是考研英语一高频学术核心词。',
+      '结合语境：资助评审小组与终身教职委员会习惯把期刊声望（prestige of a venue）当作衡量底层实验严谨性的便捷“替代指标”（substitute indicator）。“proxy” 是考研英语一高频学术核心词。',
     difficulty: 3,
     source: 'seed',
   },
@@ -3941,7 +3941,7 @@ export const ENG1_QUESTIONS: Question[] = [
     type: 'single',
     subjectKind: 'english1',
     prompt:
-      '【熟词僻义 · 语境精测】在句子 “Even scientists who support data sharing often harbor quiet reservations about releasing raw trial logs prematurely.” 中，动词 `harbor` 的准确含义是（ ）。',
+      '【熟词僻义 · 语境精测】在句子 “Even scientists who support data sharing often harbor quiet reservations about releasing raw trial logs prematurely.” 中，动词 harbor 的准确含义是（ ）。',
     options: [
       'A. 修建港口停泊',
       'B. 心怀，暗自怀有（疑虑/保留态度）',
@@ -3950,7 +3950,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '`harbor` 在考研英语一中极少考名词“港口”，高频考查动词“心怀、怀有（疑虑/怨恨/希望）”，如 `harbor doubts / reservations / ambitions`。',
+      'harbor 在考研英语一中极少考名词“港口”，高频考查动词“心怀、怀有（疑虑/怨恨/希望）”，如 harbor doubts / reservations / ambitions。',
     difficulty: 2,
     source: 'seed',
   },
@@ -3961,7 +3961,7 @@ export const ENG1_QUESTIONS: Question[] = [
     type: 'single',
     subjectKind: 'english1',
     prompt:
-      '【熟词僻义 · 语境精测】在句子 “Cutting corners on calibration can seriously compromise the reproducibility of biochemical assays.” 中，`compromise` 的准确含义是（ ）。',
+      '【熟词僻义 · 语境精测】在句子 “Cutting corners on calibration can seriously compromise the reproducibility of biochemical assays.” 中，compromise 的准确含义是（ ）。',
     options: [
       'A. 达成互利妥协方案',
       'B. 显著提升并强化',
@@ -3970,7 +3970,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'C',
     explanation:
-      '`compromise` 作及物动词接抽象正向名词（reproducibility / security / immune system / integrity）时，意为“损害、危及、连累”，是阅读与翻译高频熟词僻义。',
+      'compromise 作及物动词接抽象正向名词（reproducibility / security / immune system / integrity）时，意为“损害、危及、连累”，是阅读与翻译高频熟词僻义。',
     difficulty: 3,
     source: 'seed',
   },
@@ -3981,7 +3981,7 @@ export const ENG1_QUESTIONS: Question[] = [
     type: 'single',
     subjectKind: 'english1',
     prompt:
-      '【熟词僻义 · 语境精测】在句子 “Critics find it difficult to square the firm\'s green pledges with its expanding coal investments.” 中，`square A with B` 的含义是（ ）。',
+      '【熟词僻义 · 语境精测】在句子 “Critics find it difficult to square the firm\'s green pledges with its expanding coal investments.” 中，square A with B 的含义是（ ）。',
     options: [
       'A. 将 A 的面积乘以 B 的平方',
       'B. 使 A 与 B 相一致、自圆其说',
@@ -3990,7 +3990,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '`square A with B` 是外刊评论常用熟词僻义短语，意为“使 A 与 B 吻合一致 / 调和两种看似矛盾的说法”。',
+      'square A with B 是外刊评论常用熟词僻义短语，意为“使 A 与 B 吻合一致 / 调和两种看似矛盾的说法”。',
     difficulty: 4,
     source: 'seed',
   },
@@ -4010,7 +4010,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '考研英语一态度题经典辨析：`indifferent` 表示漠不关心（几乎永不作正解）；`ambivalent`（ambi- 两面 + val 价值）精准表示“既有肯定也有担忧、喜忧参半”。',
+      '考研英语一态度题经典辨析：indifferent 表示漠不关心（几乎永不作正解）；ambivalent（ambi- 两面 + val 价值）精准表示“既有肯定也有担忧、喜忧参半”。',
     difficulty: 3,
     source: 'seed',
   },
@@ -4030,7 +4030,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: ['A', 'B', 'C'],
     explanation:
-      '`curb`、`check`、`stem` 均可表示“遏制、控制负面趋势”；而 D 项 `exacerbate` 意为“加剧、使恶化”，与前三者完全反义！',
+      'curb、check、stem 均可表示“遏制、控制负面趋势”；而 D 项 exacerbate 意为“加剧、使恶化”，与前三者完全反义！',
     difficulty: 3,
     source: 'seed',
   },
@@ -4050,7 +4050,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: ['A', 'B', 'C'],
     explanation:
-      'A、B、C 均为英语一高频真题熟词僻义；D 项 `dismiss a warning` 意为“轻视、不屑一顾、断然否定一项警告”，恰好与选项释义相反。',
+      'A、B、C 均为英语一高频真题熟词僻义；D 项 dismiss a warning 意为“轻视、不屑一顾、断然否定一项警告”，恰好与选项释义相反。',
     difficulty: 3,
     source: 'seed',
   },
@@ -4072,7 +4072,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '先屏蔽双逗号中的非限制性定语从句 `which have matured rapidly over the past decade` 及过去分词后置定语 `embedded in regional utility rules`，即可瞬间看出“What 主语从句 + 系动词 is + not A, but B 并列表语”主干。',
+      '先屏蔽双逗号中的非限制性定语从句 “which have matured rapidly over the past decade” 及过去分词后置定语 “embedded in regional utility rules”，即可瞬间看出“What 主语从句 + 系动词 is + not A, but B 并列表语”主干。',
     difficulty: 3,
     source: 'seed',
   },
@@ -4093,7 +4093,7 @@ export const ENG1_QUESTIONS: Question[] = [
       '自然拆分 whose payoffs cannot be neatly packaged into annual reports 长定语从句，无僵硬翻译腔（35分）',
     ],
     explanation:
-      '拆解秘诀：遇到 `So + adj./adv. + 助动词 + 主语 + 实义动词 ... that ...` 立刻还原正常语序；长 `whose` 从句在中文里独立后置译出（加破折号或“因为它们的……”）最符合 Part C 采分标准。',
+      '拆解秘诀：遇到 “So + adj./adv. + 助动词 + 主语 + 实义动词 ... that ...” 立刻还原正常语序；长 whose 从句在中文里独立后置译出（加破折号或“因为它们的……”）最符合 Part C 采分标准。',
     difficulty: 4,
     source: 'seed',
   },
@@ -4115,7 +4115,7 @@ export const ENG1_QUESTIONS: Question[] = [
       '采分点4（0.5分/25%）：合理拆分长定语从句 who trace how productivity gains are distributed across classes',
     ],
     explanation:
-      '英语一 Part C 每句 2 分，严格按 4 个意群（各 0.5 分）阅卷。核心易错点是把 `translates into` 误译为“翻译成”，以及把定语从句硬塞在“历史学家”前面造成冗长不通。',
+      '英语一 Part C 每句 2 分，严格按 4 个意群（各 0.5 分）阅卷。核心易错点是把 translates into 误译为“翻译成”，以及把定语从句硬塞在“历史学家”前面造成冗长不通。',
     difficulty: 4,
     source: 'seed',
   },
@@ -4136,7 +4136,7 @@ export const ENG1_QUESTIONS: Question[] = [
       '采分点3（40分）：精准传达主干 amplify the value of domain expertise 与方式状语 by freeing specialists from routine screening',
     ],
     explanation:
-      '处理双破折号插入语时，将其顺滑前置为条件/时间状语，能让中文主干 `算法诊断……往往会放大……的价值` 一气呵成。',
+      '处理双破折号插入语时，将其顺滑前置为条件/时间状语，能让中文主干「算法诊断……往往会放大……的价值」一气呵成。',
     difficulty: 4,
     source: 'seed',
   },
@@ -4158,7 +4158,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '微观衔接锁链：前句提出规划者的“加车道治堵假设”；空白处需要承接该假设（`that straightforward supply-and-demand logic` 精准回指前句），同时为后句 `Yet` 强转折（“然而几个月内又堵回原样”）蓄势！A/C/D 均引入无源指代或跑题对象。',
+      '微观衔接锁链：前句提出规划者的“加车道治堵假设”；空白处需要承接该假设（“that straightforward supply-and-demand logic” 精准回指前句），同时为后句 Yet 强转折（“然而几个月内又堵回原样”）蓄势！A/C/D 均引入无源指代或跑题对象。',
     difficulty: 3,
     source: 'seed',
   },
@@ -4178,7 +4178,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'C',
     explanation:
-      '排序题首段铁律：“无指代词（排除 A 的 `Such`、B 的 `the same`、D 的 `this`）、无转折/递进承接词（排除 A 的 `however`、B 的 `Equally`）、宏大抛题引出全文话题”。只有 C 项完全满足绝对首段特征。',
+      '排序题首段铁律：“无指代词（排除 A 的 Such、B 的 the same、D 的 this）、无转折/递进承接词（排除 A 的 however、B 的 Equally）、宏大抛题引出全文话题”。只有 C 项完全满足绝对首段特征。',
     difficulty: 2,
     source: 'seed',
   },
@@ -4198,7 +4198,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '抓高频复现与转折中心：段落核心对比 `Rather than marathon four-hour sessions` 与 `distributing review ... deliberate retrieval checks / Spacing exposure`，B 项 `Replace Marathon Cramming With Spaced Active Retrieval` 精准提炼整段主题。',
+      '抓高频复现与转折中心：段落核心对比 “Rather than marathon four-hour sessions” 与 “distributing review ... deliberate retrieval checks / Spacing exposure”，B 项 “Replace Marathon Cramming With Spaced Active Retrieval” 精准提炼整段主题。',
     difficulty: 2,
     source: 'seed',
   },
@@ -4254,7 +4254,7 @@ export const ENG1_QUESTIONS: Question[] = [
     type: 'single',
     subjectKind: 'english1',
     prompt:
-      '【Part A 应用文格式与语域核验】当题目要求以学生会名义发布一份面向全校国际生的“生物前沿学术研讨会志愿者招募通知（Notice）”时，以下做法最符合一档（9~10分）规范的是（ ）。',
+      '【Part A 应用文格式与语域核验】当题目要求以学生会名义发布一份面向全校国际生的“生物前沿学术研讨会志愿者招募通知（Notice）”时，以下做法最符合第五档（9~10分）规范的是（ ）。',
     options: [
       'A. 必须写上 Dear Friends 称呼与 Yours sincerely 落款',
       'B. 居中写标题 Notice，右上角标明日期，正文简明交代活动时间/地点/招募条件与报名邮箱，右下角署名 The Student Union',
@@ -4263,7 +4263,7 @@ export const ENG1_QUESTIONS: Question[] = [
     ],
     correctAnswer: 'B',
     explanation:
-      '英语一通知（Notice）与书信格式截然不同：无需 Dear 称呼和 Yours sincerely，须包含标题 `Notice`、日期、清晰准确的 5W 信息（时间/地点/条件/职责/报名方式与截止日）以及发布单位署名。',
+      '英语一通知（Notice）与书信格式截然不同：无需 Dear 称呼和 Yours sincerely，须包含标题 Notice、日期、清晰准确的 5W 信息（时间/地点/条件/职责/报名方式与截止日）以及发布单位署名。',
     difficulty: 2,
     source: 'seed',
   },

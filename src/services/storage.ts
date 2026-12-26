@@ -1,11 +1,13 @@
 import {
+  OFFICIAL_CATALOG_REVISION,
   createDefaultAiConfig,
   createDefaultCloudSyncConfig,
   createDefaultDailyContractConfig,
   createDefaultSupervisionConfig,
   createDefaultWebhookConfig,
+  createFreshFormalStudyState,
   createInitialFocusState,
-  createSeedData,
+  getOfficialCatalogResources,
 } from '../data/seedData';
 import {
   DEFAULT_STUDY_TITLE_WHITELIST,
@@ -15,6 +17,8 @@ import {
   type CloudSyncProvider,
   type DailyContractConfig,
   type FullMockExamReport,
+  type ProfileMode,
+  type Question,
   type StudyAppState,
   type WebhookConfig,
   type WebhookDeliveryLog,
@@ -23,6 +27,31 @@ import {
 } from '../types';
 import { DEFAULT_GEMINI_BASE_URL, normalizeGeminiBaseUrl } from './aiAgent';
 import { desktopBridge } from './desktopBridge';
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+const memoryFallbackStorageMap = new Map<string, string>();
+const memoryFallbackStorage: StorageLike = {
+  getItem: (key) => memoryFallbackStorageMap.get(key) ?? null,
+  setItem: (key, value) => {
+    memoryFallbackStorageMap.set(key, value);
+  },
+  removeItem: (key) => {
+    memoryFallbackStorageMap.delete(key);
+  },
+};
+
+function resolveStorage(override?: StorageLike): StorageLike {
+  if (override) return override;
+  if (typeof window !== 'undefined' && window.localStorage) {
+    return window.localStorage;
+  }
+  return memoryFallbackStorage;
+}
 
 const RETIRED_GEMINI_MODELS = new Set([
   'gemini-1.5-pro',
@@ -70,7 +99,7 @@ function normalizeHydratedAiConfig(rawAiConfig?: Partial<AiConfig>): AiConfig {
         ? 'untested'
         : merged.connectionStatus;
   } else {
-    // Upgraded from v2.0 without connectionStatus: never claim connected until verified
+    // Upgraded from legacy archive without connectionStatus: never claim connected until verified
     connectionStatus = 'untested';
   }
 
@@ -300,26 +329,272 @@ function normalizeHydratedFullMockReports(
     .slice(0, 30);
 }
 
-export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v3_kaoyan28';
-export const CURRENT_SCHEMA_VERSION = 3;
+export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v4_kaoyan28';
+export const LEGACY_V3_STORAGE_KEY = 'qinghe_study_os_state_v3_kaoyan28';
+export const PRE_SWITCH_BACKUP_KEY = 'qinghe_study_os_pre_switch_backup_v4';
+export const CURRENT_SCHEMA_VERSION = 4;
 
-const LEGACY_STORAGE_KEYS = [
+const MIN_MIGRATABLE_SCHEMA_VERSION = 3;
+
+const LEGACY_UNMIGRATABLE_KEYS = [
   'qinghe_study_os_state_v2_kaoyan28',
   'qinghe_study_os_state_v1',
 ];
 
-function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppState | null {
+function normalizePromptSignature(prompt: string): string {
+  return (prompt || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+let cachedCatalogFingerprints: {
+  courseIds: Set<string>;
+  nodeIds: Set<string>;
+  nodeDefaultNotes: Map<string, string>;
+  flashcardIds: Set<string>;
+} | null = null;
+
+function getOfficialCatalogFingerprints() {
+  if (cachedCatalogFingerprints) return cachedCatalogFingerprints;
+  const catalog = getOfficialCatalogResources();
+  cachedCatalogFingerprints = {
+    courseIds: new Set(catalog.courses.map((c) => c.id)),
+    nodeIds: new Set(catalog.nodes.map((n) => n.id)),
+    nodeDefaultNotes: new Map(
+      catalog.nodes.map((n) => [n.id, (n.notes || '').trim()])
+    ),
+    flashcardIds: new Set(catalog.flashcards.map((c) => c.id)),
+  };
+  return cachedCatalogFingerprints;
+}
+
+/**
+ * Checks whether a study state contains any meaningful user progress or customization
+ * (completed tasks, focus minutes, mistakes, exam/mock reports, reviewed flashcards/nodes,
+ * custom courses/notes/questions, or non-zero heatmap days).
+ * Guaranteed to return `false` for a brand-new `createFreshFormalStudyState()`.
+ */
+export function hasMeaningfulUserProgress(state: StudyAppState): boolean {
+  if (!state) return false;
+
+  if ((state.studentProfile?.streakDays ?? 0) > 0) return true;
+  if ((state.vocabReviewedToday ?? 0) > 0) return true;
+  if (Array.isArray(state.mistakes) && state.mistakes.length > 0) return true;
+  if (Array.isArray(state.examReports) && state.examReports.length > 0) return true;
+  if (Array.isArray(state.fullMockReports) && state.fullMockReports.length > 0) return true;
+  if (Array.isArray(state.distractionLogs) && state.distractionLogs.length > 0) return true;
+  if (Array.isArray(state.breakageLogs) && state.breakageLogs.length > 0) return true;
+
+  if (
+    Array.isArray(state.tasks) &&
+    state.tasks.some((t) => t.status === 'completed' || (t.actualMinutes ?? 0) > 0)
+  ) {
+    return true;
+  }
+
+  if (
+    Array.isArray(state.dailyStats) &&
+    state.dailyStats.some(
+      (d) =>
+        (d.focusMinutes ?? 0) > 0 ||
+        (d.tasksCompleted ?? 0) > 0 ||
+        d.quizAvgScore !== null
+    )
+  ) {
+    return true;
+  }
+
+  if (state.heatmapHistory && typeof state.heatmapHistory === 'object') {
+    for (const entry of Object.values(state.heatmapHistory)) {
+      if (
+        entry &&
+        ((entry.focusMinutes ?? 0) > 0 ||
+          (entry.tasksDone ?? 0) > 0 ||
+          (entry.quizzesDone ?? 0) > 0 ||
+          (entry.vocabDone ?? 0) > 0 ||
+          (entry.breakages ?? 0) > 0)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  const fp = getOfficialCatalogFingerprints();
+
+  if (
+    Array.isArray(state.courses) &&
+    state.courses.some((c) => !fp.courseIds.has(c.id))
+  ) {
+    return true;
+  }
+
+  if (
+    Array.isArray(state.nodes) &&
+    state.nodes.some((n) => {
+      if (!fp.nodeIds.has(n.id)) return true;
+      if ((n.mastery ?? 0) > 0) return true;
+      if (
+        n.fsrs &&
+        ((n.fsrs.reps ?? 0) > 0 ||
+          (n.fsrs.lapses ?? 0) > 0 ||
+          n.fsrs.state !== 'new' ||
+          Boolean(n.fsrs.lastReviewedAt))
+      ) {
+        return true;
+      }
+      const defaultNotes = fp.nodeDefaultNotes.get(n.id) ?? '';
+      if ((n.notes || '').trim() !== defaultNotes) return true;
+      return false;
+    })
+  ) {
+    return true;
+  }
+
+  if (
+    Array.isArray(state.flashcards) &&
+    state.flashcards.some(
+      (c) =>
+        !fp.flashcardIds.has(c.id) ||
+        c.deck === 'custom' ||
+        (c.fsrs &&
+          ((c.fsrs.reps ?? 0) > 0 ||
+            (c.fsrs.lapses ?? 0) > 0 ||
+            c.fsrs.state !== 'new' ||
+            Boolean(c.fsrs.lastReviewedAt)))
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    Array.isArray(state.questions) &&
+    state.questions.some(
+      (q) =>
+        q.addedByUser === true ||
+        q.source === 'imported' ||
+        q.source === 'ai_generated' ||
+        q.source === 'mistake_variant'
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Safely infers `profileMode` for legacy v3 states that predate v4.
+ * NEVER wipes any user records regardless of inferred mode.
+ */
+function inferLegacyProfileMode(raw: Partial<StudyAppState>): ProfileMode {
+  if (raw.profileMode === 'formal' || raw.profileMode === 'demo') {
+    return raw.profileMode;
+  }
+
+  const fp = getOfficialCatalogFingerprints();
+  const hasCustomCourse =
+    Array.isArray(raw.courses) && raw.courses.some((c) => !fp.courseIds.has(c.id));
+  const hasCustomFlashcard =
+    Array.isArray(raw.flashcards) &&
+    raw.flashcards.some((c) => !fp.flashcardIds.has(c.id) || c.deck === 'custom');
+  const hasCustomMistake =
+    Array.isArray(raw.mistakes) &&
+    raw.mistakes.some((m) => !m.id.startsWith('mistake-seed-'));
+  const hasEditedNodeNotes =
+    Array.isArray(raw.nodes) &&
+    raw.nodes.some(
+      (n) =>
+        !fp.nodeIds.has(n.id) ||
+        (n.notes || '').trim() !== (fp.nodeDefaultNotes.get(n.id) ?? '')
+    );
+  const hasUserQuestions =
+    Array.isArray(raw.questions) &&
+    raw.questions.some(
+      (q) =>
+        q.addedByUser === true ||
+        q.source === 'imported' ||
+        q.source === 'ai_generated' ||
+        q.source === 'mistake_variant'
+    );
+
+  // If the user has customized anything or already completed onboarding, classify as 'formal'
+  if (
+    raw.onboardingCompleted === true ||
+    hasCustomCourse ||
+    hasCustomFlashcard ||
+    hasCustomMistake ||
+    hasEditedNodeNotes ||
+    hasUserQuestions
+  ) {
+    return 'formal';
+  }
+
+  // Only classify as 'demo' when an untouched legacy v3 pre-onboarding seed is clearly detected
+  const hasLegacySeedMistake =
+    Array.isArray(raw.mistakes) &&
+    raw.mistakes.some((m) => m.id === 'mistake-seed-1');
+  const hasLegacySeedMock =
+    Array.isArray(raw.fullMockReports) &&
+    raw.fullMockReports.some((r) => r.id === 'fmock-seed-1');
+
+  if (raw.onboardingCompleted === false && hasLegacySeedMistake && hasLegacySeedMock) {
+    return 'demo';
+  }
+
+  return 'formal';
+}
+
+function appendMissingById<T extends { id: string }>(
+  existing: T[],
+  official: T[]
+): T[] {
+  const seen = new Set(existing.map((item) => item.id));
+  const additions = official.filter((item) => !seen.has(item.id));
+  return additions.length > 0 ? [...existing, ...additions] : existing;
+}
+
+function appendMissingQuestions(
+  existing: Question[],
+  official: Question[]
+): Question[] {
+  const seenIds = new Set(existing.map((q) => q.id));
+  const seenPrompts = new Set(existing.map((q) => normalizePromptSignature(q.prompt)));
+  const additions: Question[] = [];
+  for (const q of official) {
+    if (seenIds.has(q.id)) continue;
+    const promptKey = normalizePromptSignature(q.prompt);
+    if (promptKey && seenPrompts.has(promptKey)) continue;
+    seenIds.add(q.id);
+    if (promptKey) seenPrompts.add(promptKey);
+    additions.push(q);
+  }
+  return additions.length > 0 ? [...existing, ...additions] : existing;
+}
+
+/**
+ * Non-destructive v3 -> v4 migration & hydration guard.
+ * - Preserves 100% of existing user progress, edits, custom courses/notes/cards,
+ *   mistakes, exam/mock reports, heatmap, stats, AI keys, webhook & cloud configs.
+ * - Appends any newly added official catalog resources (nodes, questions, flashcards,
+ *   formulas, long sentences, essay templates) whose IDs are missing without modifying
+ *   any existing user items.
+ */
+export function migrateAndHydrateState(
+  raw: Partial<StudyAppState> | null | undefined
+): StudyAppState | null {
   if (!raw || !Array.isArray(raw.courses) || !Array.isArray(raw.nodes)) {
     return null;
   }
-  // Reject legacy v1/v2 payloads so fresh v3 launch boots cleanly into the expanded
-  // 28 Kaoyan Nanjing University Biology archive (38+ nodes, 250+ flashcards, 50+ formulas, 60-day heatmap).
-  if (typeof raw.version !== 'number' || raw.version < CURRENT_SCHEMA_VERSION) {
+
+  // Only reject ancient pre-Kaoyan28 v1/v2 payloads; seamlessly migrate v3 -> v4
+  if (typeof raw.version !== 'number' || raw.version < MIN_MIGRATABLE_SCHEMA_VERSION) {
     return null;
   }
 
-  const seed = createSeedData();
-  const validTheme = raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : seed.theme;
+  const baseFormal = createFreshFormalStudyState();
+  const officialCatalog = getOfficialCatalogResources();
+  const profileMode = inferLegacyProfileMode(raw);
+
+  const validTheme =
+    raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : baseFormal.theme;
   const validAmbient =
     raw.ambientSound === 'off' ||
     raw.ambientSound === 'rain' ||
@@ -327,21 +602,64 @@ function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppS
     raw.ambientSound === 'forest' ||
     raw.ambientSound === 'alpha'
       ? raw.ambientSound
-      : seed.ambientSound;
+      : baseFormal.ambientSound;
+
+  const existingCourseIds = new Set(raw.courses.map((c) => c.id));
+
+  // Non-destructive catalog merge: append only missing official IDs for courses the user still keeps
+  const eligibleOfficialNodes = officialCatalog.nodes.filter((n) =>
+    existingCourseIds.has(n.courseId)
+  );
+  const mergedNodes = appendMissingById(raw.nodes, eligibleOfficialNodes);
+
+  const rawQuestions = Array.isArray(raw.questions) ? raw.questions : [];
+  const eligibleOfficialQuestions = officialCatalog.questions.filter((q) =>
+    existingCourseIds.has(q.courseId)
+  );
+  const mergedQuestions =
+    rawQuestions.length > 0
+      ? appendMissingQuestions(rawQuestions, eligibleOfficialQuestions)
+      : officialCatalog.questions;
+
+  const rawFlashcards = Array.isArray(raw.flashcards) ? raw.flashcards : [];
+  const eligibleOfficialFlashcards = officialCatalog.flashcards.filter((c) =>
+    existingCourseIds.has(c.courseId)
+  );
+  const mergedFlashcards =
+    rawFlashcards.length > 0
+      ? appendMissingById(rawFlashcards, eligibleOfficialFlashcards)
+      : officialCatalog.flashcards;
+
+  const mergedFormulas =
+    Array.isArray(raw.formulas) && raw.formulas.length > 0
+      ? appendMissingById(raw.formulas, officialCatalog.formulas)
+      : officialCatalog.formulas;
+
+  const mergedLongSentences =
+    Array.isArray(raw.longSentences) && raw.longSentences.length > 0
+      ? appendMissingById(raw.longSentences, officialCatalog.longSentences)
+      : officialCatalog.longSentences;
+
+  const mergedEssayTemplates =
+    Array.isArray(raw.essayTemplates) && raw.essayTemplates.length > 0
+      ? appendMissingById(raw.essayTemplates, officialCatalog.essayTemplates)
+      : officialCatalog.essayTemplates;
 
   return {
-    ...seed,
+    ...baseFormal,
     ...raw,
     version: CURRENT_SCHEMA_VERSION,
+    profileMode,
+    catalogRevision: OFFICIAL_CATALOG_REVISION,
     theme: validTheme,
     onboardingCompleted:
       typeof raw.onboardingCompleted === 'boolean'
         ? raw.onboardingCompleted
-        : seed.onboardingCompleted,
+        : baseFormal.onboardingCompleted,
     // Electron startup always cleans stale hosts block rules; never assume active on cold boot
     hostsBlockActive: false,
     studentProfile: {
-      ...seed.studentProfile,
+      ...baseFormal.studentProfile,
       ...(raw.studentProfile || {}),
     },
     supervision: {
@@ -349,7 +667,10 @@ function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppS
       ...(raw.supervision || {}),
       studyTitleWhitelist: Array.isArray(raw.supervision?.studyTitleWhitelist)
         ? raw.supervision.studyTitleWhitelist
-            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .filter(
+              (item): item is string =>
+                typeof item === 'string' && item.trim().length > 0
+            )
             .map((item) => item.trim())
         : [...DEFAULT_STUDY_TITLE_WHITELIST],
     },
@@ -385,55 +706,37 @@ function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppS
     activeQuiz: raw.activeQuiz ?? null,
     examLockQuiz: null,
     courses: raw.courses,
-    nodes: raw.nodes,
-    tasks: Array.isArray(raw.tasks) ? raw.tasks : seed.tasks,
-    questions: Array.isArray(raw.questions) ? raw.questions : seed.questions,
-    mistakes: Array.isArray(raw.mistakes) ? raw.mistakes : seed.mistakes,
-    examReports: Array.isArray(raw.examReports) ? raw.examReports : seed.examReports,
-    fullMockReports: normalizeHydratedFullMockReports(
-      raw.fullMockReports,
-      seed.fullMockReports
-    ),
-    distractionLogs: Array.isArray(raw.distractionLogs)
-      ? raw.distractionLogs
-      : seed.distractionLogs,
-    breakageLogs: Array.isArray(raw.breakageLogs)
-      ? raw.breakageLogs
-      : seed.breakageLogs,
-    dailyStats: Array.isArray(raw.dailyStats) ? raw.dailyStats : seed.dailyStats,
-    flashcards:
-      Array.isArray(raw.flashcards) && raw.flashcards.length > 0
-        ? raw.flashcards
-        : seed.flashcards,
-    formulas:
-      Array.isArray(raw.formulas) && raw.formulas.length > 0
-        ? raw.formulas
-        : seed.formulas,
-    longSentences:
-      Array.isArray(raw.longSentences) && raw.longSentences.length > 0
-        ? raw.longSentences
-        : seed.longSentences,
-    essayTemplates:
-      Array.isArray(raw.essayTemplates) && raw.essayTemplates.length > 0
-        ? raw.essayTemplates
-        : seed.essayTemplates,
+    nodes: mergedNodes,
+    tasks: Array.isArray(raw.tasks) ? raw.tasks : baseFormal.tasks,
+    questions: mergedQuestions,
+    mistakes: Array.isArray(raw.mistakes) ? raw.mistakes : [],
+    examReports: Array.isArray(raw.examReports) ? raw.examReports : [],
+    fullMockReports: normalizeHydratedFullMockReports(raw.fullMockReports, []),
+    distractionLogs: Array.isArray(raw.distractionLogs) ? raw.distractionLogs : [],
+    breakageLogs: Array.isArray(raw.breakageLogs) ? raw.breakageLogs : [],
+    dailyStats: Array.isArray(raw.dailyStats) ? raw.dailyStats : [],
+    flashcards: mergedFlashcards,
+    formulas: mergedFormulas,
+    longSentences: mergedLongSentences,
+    essayTemplates: mergedEssayTemplates,
     dailyVocabGoal:
       typeof raw.dailyVocabGoal === 'number' && raw.dailyVocabGoal >= 5
         ? Math.min(200, Math.round(raw.dailyVocabGoal))
-        : seed.dailyVocabGoal,
+        : baseFormal.dailyVocabGoal,
     vocabReviewedToday:
       typeof raw.vocabReviewedToday === 'number' && raw.vocabReviewedToday >= 0
         ? Math.round(raw.vocabReviewedToday)
-        : seed.vocabReviewedToday,
+        : 0,
+    // Strictly preserve user's exact heatmap without injecting demo dates
     heatmapHistory:
       raw.heatmapHistory && typeof raw.heatmapHistory === 'object'
-        ? { ...seed.heatmapHistory, ...raw.heatmapHistory }
-        : seed.heatmapHistory,
+        ? { ...raw.heatmapHistory }
+        : {},
     ambientSound: validAmbient,
     ambientVolume:
       typeof raw.ambientVolume === 'number' && Number.isFinite(raw.ambientVolume)
         ? Math.max(0, Math.min(1, raw.ambientVolume))
-        : seed.ambientVolume,
+        : baseFormal.ambientVolume,
     lastSyncedAt: raw.lastSyncedAt || new Date().toISOString(),
   };
 }
@@ -468,25 +771,128 @@ function compactPayloadForQuota(state: StudyAppState): StudyAppState {
   };
 }
 
+// ============================================================================
+// Pre-Switch Safety Snapshot Helpers (Formal Archive Protection)
+// ============================================================================
+
+interface PreSwitchBackupEnvelope {
+  savedAt: string;
+  version: number;
+  state: StudyAppState;
+}
+
+export function savePreSwitchBackup(
+  state: StudyAppState,
+  storageOverride?: StorageLike
+): boolean {
+  const store = resolveStorage(storageOverride);
+  const envelope: PreSwitchBackupEnvelope = {
+    savedAt: new Date().toISOString(),
+    version: CURRENT_SCHEMA_VERSION,
+    state: {
+      ...state,
+      version: CURRENT_SCHEMA_VERSION,
+      profileMode: 'formal',
+    },
+  };
+
+  try {
+    store.setItem(PRE_SWITCH_BACKUP_KEY, JSON.stringify(envelope));
+    return true;
+  } catch {
+    try {
+      const compactedEnvelope: PreSwitchBackupEnvelope = {
+        ...envelope,
+        state: compactPayloadForQuota(envelope.state),
+      };
+      store.setItem(PRE_SWITCH_BACKUP_KEY, JSON.stringify(compactedEnvelope));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function loadPreSwitchBackup(
+  storageOverride?: StorageLike
+): StudyAppState | null {
+  try {
+    const store = resolveStorage(storageOverride);
+    const raw = store.getItem(PRE_SWITCH_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as
+      | Partial<PreSwitchBackupEnvelope>
+      | Partial<StudyAppState>;
+    const candidate =
+      parsed &&
+      typeof parsed === 'object' &&
+      'state' in parsed &&
+      parsed.state &&
+      typeof parsed.state === 'object'
+        ? (parsed.state as Partial<StudyAppState>)
+        : (parsed as Partial<StudyAppState>);
+    const hydrated = migrateAndHydrateState({
+      ...candidate,
+      profileMode: 'formal',
+    });
+    return hydrated;
+  } catch {
+    return null;
+  }
+}
+
+export function hasPreSwitchBackup(storageOverride?: StorageLike): boolean {
+  try {
+    const store = resolveStorage(storageOverride);
+    const raw = store.getItem(PRE_SWITCH_BACKUP_KEY);
+    if (!raw) return false;
+    return loadPreSwitchBackup(storageOverride) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function clearPreSwitchBackup(storageOverride?: StorageLike): void {
+  try {
+    const store = resolveStorage(storageOverride);
+    store.removeItem(PRE_SWITCH_BACKUP_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+// ============================================================================
+// Primary Persistence API (Electron JSON + Web localStorage v4 with v3 fallback)
+// ============================================================================
+
 export async function loadPersistedState(): Promise<StudyAppState | null> {
-  // 1) In Electron runtime, load directly from disk JSON via IPC
+  // 1) In Electron runtime, load directly from disk JSON (`qinghe-study-state.json`) via IPC
   if (desktopBridge.isElectron()) {
     try {
       const bridgeState = await desktopBridge.loadState();
-      const hydrated = hydrateState(bridgeState);
+      const hydrated = migrateAndHydrateState(bridgeState);
       if (hydrated) return hydrated;
     } catch {
       // Fallback to localStorage below
     }
   }
 
-  // 2) In Web/Browser runtime (or Electron fallback), load from v3 localStorage key
+  // 2) In Web/Browser runtime (or Electron fallback), check v4 key first, then seamlessly migrate legacy v3 key
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as Partial<StudyAppState>;
-      return hydrateState(parsed);
+      const rawV4 = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (rawV4) {
+        const parsedV4 = JSON.parse(rawV4) as Partial<StudyAppState>;
+        const hydratedV4 = migrateAndHydrateState(parsedV4);
+        if (hydratedV4) return hydratedV4;
+      }
+
+      const rawV3 = window.localStorage.getItem(LEGACY_V3_STORAGE_KEY);
+      if (rawV3) {
+        const parsedV3 = JSON.parse(rawV3) as Partial<StudyAppState>;
+        const migratedV3 = migrateAndHydrateState(parsedV3);
+        if (migratedV3) return migratedV3;
+      }
     }
   } catch {
     return null;
@@ -499,6 +905,7 @@ export async function savePersistedState(state: StudyAppState): Promise<void> {
   const payload: StudyAppState = {
     ...state,
     version: CURRENT_SCHEMA_VERSION,
+    catalogRevision: state.catalogRevision ?? OFFICIAL_CATALOG_REVISION,
     lastSyncedAt: new Date().toISOString(),
   };
 
@@ -516,9 +923,9 @@ export async function savePersistedState(state: StudyAppState): Promise<void> {
   try {
     window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
   } catch {
-    // Handle QuotaExceededError cleanly by compacting transient images/logs and clearing legacy keys
+    // Handle QuotaExceededError cleanly by compacting transient images/logs and clearing obsolete v1/v2 keys
     try {
-      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+      for (const legacyKey of LEGACY_UNMIGRATABLE_KEYS) {
         window.localStorage.removeItem(legacyKey);
       }
       const compacted = compactPayloadForQuota(payload);
@@ -534,8 +941,9 @@ export function exportStateToJson(state: StudyAppState): string {
     {
       ...state,
       version: CURRENT_SCHEMA_VERSION,
+      catalogRevision: state.catalogRevision ?? OFFICIAL_CATALOG_REVISION,
       exportedAt: new Date().toISOString(),
-      app: 'QingHe StudyOS v3 (28 Kaoyan NJU Biology)',
+      app: 'QingHe StudyOS v4 (28 Kaoyan NJU Biology)',
     },
     null,
     2
@@ -557,9 +965,12 @@ export function parseImportedStateJson(raw: string): {
     }
     const normalized: Partial<StudyAppState> = {
       ...parsed,
-      version: Math.max(CURRENT_SCHEMA_VERSION, Number(parsed.version) || CURRENT_SCHEMA_VERSION),
+      version:
+        typeof parsed.version === 'number' && parsed.version >= MIN_MIGRATABLE_SCHEMA_VERSION
+          ? parsed.version
+          : CURRENT_SCHEMA_VERSION,
     };
-    const hydrated = hydrateState(normalized);
+    const hydrated = migrateAndHydrateState(normalized);
     if (!hydrated) {
       return {
         ok: false,
@@ -579,7 +990,8 @@ export function clearPersistedState(): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(LOCAL_STORAGE_KEY);
-      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+      window.localStorage.removeItem(LEGACY_V3_STORAGE_KEY);
+      for (const legacyKey of LEGACY_UNMIGRATABLE_KEYS) {
         window.localStorage.removeItem(legacyKey);
       }
     }

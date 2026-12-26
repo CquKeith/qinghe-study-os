@@ -555,6 +555,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const hasReviewedMemoryUnits = useMemo(
+    () =>
+      state.nodes.some((n) => n.fsrs.reps > 0) ||
+      state.flashcards.some((c) => c.fsrs.reps > 0),
+    [state.nodes, state.flashcards]
+  );
+
+  const hasWeeklyActivity = useMemo(
+    () =>
+      weeklyChartData.some(
+        (d) => d.focusMinutes > 0 || d.distractionMinutes > 0
+      ),
+    [weeklyChartData]
+  );
+
   const targetUniv = state.studentProfile.targetUniversity || '南京大学';
   const targetMajor = state.studentProfile.targetMajor || '生物学';
   const examCohort = state.studentProfile.examCohort || '28 考研';
@@ -580,11 +595,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="inline-flex items-center gap-1 text-[#52665E]">
               <Fire size={14} weight="duotone" className="text-[#1B7F5C]" />
               <span>
-                连续自律{' '}
                 <strong className="font-mono-num text-[#14241E]">
                   {state.studentProfile.streakDays}
                 </strong>{' '}
-                天
+                天连续打卡
               </span>
             </span>
           </div>
@@ -782,7 +796,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </span>
             )}
             <span className="font-mono-num text-[#7C8F87] shrink-0">
-              错题 {unresolvedMistakes.length}
+              {unresolvedMistakes.length} 道错题
             </span>
           </div>
         </div>
@@ -898,13 +912,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#52665E]">
-            <span className="font-mono-num">
-              近 14 天活跃{' '}
-              <strong className="text-[#14241E]">{activeDays14}/14</strong> 天 ·{' '}
-              <strong className="text-[#15694B]">{totalHours14}h</strong>
-            </span>
-            <div className="flex items-center gap-1 text-[10.5px] text-[#7C8F87]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#52665E]">
+            {activeDays14 === 0 ? (
+              <span className="text-[#52665E]">
+                尚未点亮打卡格 · 完成今天第 1 个专注或背词任务即可开启连续打卡
+              </span>
+            ) : (
+              <span className="font-mono-num">
+                近 14 天活跃{' '}
+                <strong className="text-[#14241E]">{activeDays14}/14</strong> 天 ·{' '}
+                <strong className="text-[#15694B]">{totalHours14}h</strong>
+              </span>
+            )}
+            <div className="flex items-center gap-1 text-[10.5px] text-[#7C8F87] shrink-0">
               <span>少</span>
               {([0, 1, 2, 3, 4] as const).map((lv) => (
                 <span
@@ -980,7 +1000,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 ? '已布防'
                 : state.webhookConfig.enabled
                   ? '待填链接'
-                  : '未启用'}
+                  : '默认关闭'}
             </span>
             <CaretRight size={12} />
           </button>
@@ -1160,12 +1180,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Brain size={15} weight="duotone" className="text-[#1B7F5C] shrink-0" />
               <span>
-                FSRS 记忆曲线状态健康：全部已学知识点与闪卡保持率均 ≥{' '}
-                {dailyContract.memoryRescueThreshold}%
+                {hasReviewedMemoryUnits
+                  ? `FSRS 记忆曲线状态健康：全部已学知识点与闪卡保持率均 ≥ ${dailyContract.memoryRescueThreshold}%`
+                  : 'FSRS 记忆追踪已就绪 · 完成今日第 1 次背词或随堂测验后自动建立遗忘曲线'}
               </span>
             </span>
             <span className="font-mono-num text-[11px] font-semibold">
-              暂无临界遗忘项
+              {hasReviewedMemoryUnits ? '暂无临界遗忘项' : '等待首次学习'}
             </span>
           </div>
         )}
@@ -1950,66 +1971,90 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </span>
             </div>
 
-            <div className="h-[164px] w-full">
-              <ResponsiveContainer width="100%" height={164}>
-                <BarChart
-                  data={weeklyChartData}
-                  margin={{ top: 6, right: 4, left: -24, bottom: 0 }}
-                  barGap={3}
+            {weeklyChartData.length === 0 || !hasWeeklyActivity ? (
+              <div className="min-h-[164px] w-full rounded-[12px] border border-dashed border-[#DCE5DF] bg-[#F7F9F7] px-4 py-5 flex flex-col items-center justify-center text-center">
+                <ChartBar
+                  size={24}
+                  weight="duotone"
+                  className="text-[#7C8F87]"
+                />
+                <div className="mt-2 text-[13px] font-semibold text-[#14241E]">
+                  本周尚无专注记录
+                </div>
+                <p className="mt-1 text-[11.5px] text-[#52665E] leading-relaxed">
+                  开启今天第 1 个专注任务后，将自动绘制近 7 日专注与分心对比柱图。
+                </p>
+                <button
+                  type="button"
+                  onClick={handlePrimaryFocusCta}
+                  className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#E7F4EE] hover:bg-[#D9EFE4] border border-[#B9DEC9] text-[#15694B] text-[11.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
                 >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    vertical={false}
-                    stroke={theme === 'dark' ? '#22362D' : '#E7EFEA'}
-                  />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fill: theme === 'dark' ? '#8EA89C' : '#7C8F87', fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: theme === 'dark' ? '#8EA89C' : '#7C8F87', fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    cursor={{
-                      fill: theme === 'dark' ? 'rgba(46,168,123,0.12)' : '#EFF4F0',
-                      opacity: 0.7,
-                    }}
-                    contentStyle={{
-                      backgroundColor: theme === 'dark' ? '#14201B' : '#FFFFFF',
-                      border:
-                        theme === 'dark'
-                          ? '1px solid #273C33'
-                          : '1px solid #DCE5DF',
-                      borderRadius: '10px',
-                      fontSize: '12px',
-                      color: theme === 'dark' ? '#EBF3EF' : '#14241E',
-                      boxShadow:
-                        theme === 'dark'
-                          ? '0 8px 24px rgba(0,0,0,0.45)'
-                          : '0 4px 14px rgba(20,36,30,0.08)',
-                    }}
-                  />
-                  <Bar
-                    dataKey="focusMinutes"
-                    name="专注(分)"
-                    fill={theme === 'dark' ? '#2EA87B' : '#1B7F5C'}
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={18}
-                  />
-                  <Bar
-                    dataKey="distractionMinutes"
-                    name="摸鱼(分)"
-                    fill={theme === 'dark' ? '#3B564A' : '#C4D3CB'}
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={12}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+                  <Play size={12} weight="fill" />
+                  <span>开启首个专注</span>
+                </button>
+              </div>
+            ) : (
+              <div className="h-[164px] w-full">
+                <ResponsiveContainer width="100%" height={164}>
+                  <BarChart
+                    data={weeklyChartData}
+                    margin={{ top: 6, right: 4, left: -24, bottom: 0 }}
+                    barGap={3}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      vertical={false}
+                      stroke={theme === 'dark' ? '#22362D' : '#E7EFEA'}
+                    />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fill: theme === 'dark' ? '#8EA89C' : '#7C8F87', fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fill: theme === 'dark' ? '#8EA89C' : '#7C8F87', fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      cursor={{
+                        fill: theme === 'dark' ? 'rgba(46,168,123,0.12)' : '#EFF4F0',
+                        opacity: 0.7,
+                      }}
+                      contentStyle={{
+                        backgroundColor: theme === 'dark' ? '#14201B' : '#FFFFFF',
+                        border:
+                          theme === 'dark'
+                            ? '1px solid #273C33'
+                            : '1px solid #DCE5DF',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        color: theme === 'dark' ? '#EBF3EF' : '#14241E',
+                        boxShadow:
+                          theme === 'dark'
+                            ? '0 8px 24px rgba(0,0,0,0.45)'
+                            : '0 4px 14px rgba(20,36,30,0.08)',
+                      }}
+                    />
+                    <Bar
+                      dataKey="focusMinutes"
+                      name="专注(分)"
+                      fill={theme === 'dark' ? '#2EA87B' : '#1B7F5C'}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={18}
+                    />
+                    <Bar
+                      dataKey="distractionMinutes"
+                      name="摸鱼(分)"
+                      fill={theme === 'dark' ? '#3B564A' : '#C4D3CB'}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={12}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
 
             {/* Per-course Mastery Micro Bars */}
             <div className="pt-2 border-t border-[#EFF4F0] space-y-2">
@@ -2106,19 +2151,45 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('exam', { examTab: 'mistakes' })}
-                className="w-full text-left p-3 rounded-[10px] bg-[#FEF6E7]/65 hover:bg-[#FEF6E7] border border-[#F2D6A2] transition qh-focus-ring"
+                className={`w-full text-left p-3 rounded-[10px] border transition qh-focus-ring ${
+                  unresolvedMistakes.length > 0
+                    ? 'bg-[#FEF6E7]/65 hover:bg-[#FEF6E7] border-[#F2D6A2]'
+                    : 'bg-[#F7F9F7] hover:bg-[#E7F4EE]/70 border-[#DCE5DF] hover:border-[#B9DEC9]'
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-semibold text-[#9A5507]">
+                  <span
+                    className={`text-[13px] font-semibold ${
+                      unresolvedMistakes.length > 0
+                        ? 'text-[#9A5507]'
+                        : 'text-[#14241E]'
+                    }`}
+                  >
                     考研错题本与到期复盘
                   </span>
-                  <span className="inline-flex items-center gap-1 font-mono-num text-[11.5px] font-semibold text-[#9A5507] whitespace-nowrap">
-                    <span>{unresolvedMistakes.length} 题待攻克</span>
+                  <span
+                    className={`inline-flex items-center gap-1 font-mono-num text-[11.5px] font-semibold whitespace-nowrap ${
+                      unresolvedMistakes.length > 0
+                        ? 'text-[#9A5507]'
+                        : 'text-[#15694B]'
+                    }`}
+                  >
+                    <span>{unresolvedMistakes.length} 道待攻克</span>
                     <CaretRight size={13} />
                   </span>
                 </div>
-                <p className="mt-1 text-[11.5px] text-[#8C5514]">
-                  另有 {dueNodes.length} 个 FSRS 记忆节点到达最佳复习窗口
+                <p
+                  className={`mt-1 text-[11.5px] ${
+                    unresolvedMistakes.length > 0
+                      ? 'text-[#8C5514]'
+                      : 'text-[#52665E]'
+                  }`}
+                >
+                  {dueNodes.length > 0
+                    ? `另有 ${dueNodes.length} 个 FSRS 记忆节点到达最佳复习窗口`
+                    : unresolvedMistakes.length === 0
+                      ? '暂无错题记录 · 随堂测答错或拍录纸质错题后将自动归档复盘'
+                      : '当前无到期 FSRS 节点，优先清零上述错题'}
                 </p>
               </button>
             </div>

@@ -15,7 +15,7 @@ import { useStudyStore } from '../../store/useStudyStore';
 
 const SHARE_COPY_TEXT = `【青禾学律 · QingHe StudyOS（28 考研高自律督学工作台）】
 专为 28 考研（数学二 + 英语一 + 南大生物学 + 政治）打造的桌面与网页双端学习系统：
-- 38 核心知识节点 + 156 道精编考题（含 6 篇英一全真阅读）+ 56 条数二 KaTeX 公式宝典 + 32 句英一长难句 + 8 套大小作文模板
+- 38 核心知识节点 + 220 道精编考题（含 6 篇英一全真阅读与批量补题）+ 56 条数二 KaTeX 公式宝典 + 32 句英一长难句 + 8 套大小作文模板
 - FSRS 艾宾浩斯闪卡背词台（168 高频熟词僻义 + 英美音真人朗读）+ 费曼 AI 老师追问
 - 离线 Web Audio 合成白噪音自习室 + A4 可打印错题卷 / Obsidian Markdown 笔记一键导出
 - macOS Apple Silicon (.dmg) & Windows 11 (portable.exe / nsis.exe) 桌面端更支持系统级防摸鱼接管、Hosts 屏蔽与 Lv.3 随堂考锁屏！

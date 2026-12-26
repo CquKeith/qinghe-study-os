@@ -181,6 +181,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const {
     state,
+    profileMode,
     platform,
     todayKey,
     todayTasks,
@@ -395,12 +396,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* 28 Kaoyan Student Profile Card (Zero Truncation) */}
       <div className="mx-3.5 mb-2.5 px-3 py-2.5 rounded-[12px] bg-[var(--qh-canvas)] border border-[var(--qh-border)] space-y-1.5">
-        <div className="flex items-center justify-between gap-1.5">
-          <span className="inline-flex items-center font-mono-num text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#1B7F5C] text-white whitespace-nowrap">
-            {examCohort}
-          </span>
-          <span className="inline-flex items-center text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] whitespace-nowrap">
-            {stageLabel}阶段
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <div className="flex items-center gap-1 min-w-0">
+            <span className="inline-flex items-center font-mono-num text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#1B7F5C] text-white whitespace-nowrap">
+              {examCohort}
+            </span>
+            <span className="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] whitespace-nowrap">
+              {stageLabel}阶段
+            </span>
+          </div>
+          <span
+            data-profile-mode={profileMode}
+            title={
+              profileMode === 'demo'
+                ? '当前处于演示体验档案（含模拟数据），可在顶部条或设置中切回正式零记录档'
+                : '当前处于正式备考档案，全部学习记录均来自本人真实学习'
+            }
+            className={`inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded-full border whitespace-nowrap ${
+              profileMode === 'demo'
+                ? 'bg-[var(--qh-warn-bg)] text-[var(--qh-warn)] border-[var(--qh-warning-border)]'
+                : 'bg-[var(--qh-surface)] text-[var(--qh-accent-ink)] border-[var(--qh-accent-border)]'
+            }`}
+          >
+            {profileMode === 'demo' ? '演示档' : '正式档'}
           </span>
         </div>
 

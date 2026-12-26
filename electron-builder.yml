@@ -1,6 +1,7 @@
 appId: com.qinghe.studyos
 productName: 青禾学律 QingHe StudyOS
 copyright: Copyright © 2026 QingHe StudyOS
+publish: null
 directories:
   output: release
   buildResources: build

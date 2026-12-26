@@ -1,4 +1,4 @@
-# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v2.5.0`)
+# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v2.6.0`)
 
 This file is the authoritative engineering manual for AI coding assistants (**Antigravity**, **Gemini CLI**, **Codex**, **Claude Code**, etc.) collaborating on `CquKeith/qinghe-study-os`. Read the relevant sections before editing code so every change preserves visual quality, KaTeX correctness, Web/Desktop parity, and Electron OS safety.
 
@@ -6,13 +6,13 @@ This file is the authoritative engineering manual for AI coding assistants (**An
 
 ## 1. Project Identity & Tech Stack
 
-- **Product**: **青禾学律 · QingHe StudyOS (`v2.5.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics).
+- **Product**: **青禾学律 · QingHe StudyOS (`v2.6.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics).
 - **Live Web Edition**: `https://cqukeith.github.io/qinghe-study-os/`
 - **GitHub Repository**: `https://github.com/CquKeith/qinghe-study-os`
 - **Stack**:
   - Frontend: React 19, TypeScript 5.7, Vite 6, Tailwind CSS v4 (`@tailwindcss/vite`), KaTeX 0.19, `pdfjs-dist`, Recharts, `motion`, `@phosphor-icons/react`
-  - Desktop Shell: Electron 34, `esbuild` (`dist-electron/main.cjs` + `dist-electron/preload.cjs`), `electron-builder` 25 (`electron-builder.yml`)
-  - Persistence: Local-First JSON (`qinghe-study-state.json` on Electron, `localStorage` key `qinghe_study_os_state_v3_kaoyan28` on Web), optional zero-cost Cloud Sync (Jianguoyun WebDAV / GitHub Private Gist).
+  - Desktop Shell: Electron 34, `esbuild` (`dist-electron/main.cjs` + `dist-electron/preload.cjs`), `electron-builder` 25 (`electron-builder.yml` with `publish: null`)
+  - Persistence: Local-First JSON (`qinghe-study-state.json` on Electron, `localStorage` key `qinghe_study_os_state_v4_kaoyan28` on Web with automatic non-destructive migration from `qinghe_study_os_state_v3_kaoyan28`), optional zero-cost Cloud Sync (Jianguoyun WebDAV / GitHub Private Gist).
 
 ---
 
@@ -33,42 +33,51 @@ qinghe-study-os/
 │   ├── styles/
 │   │   └── index.css            # Botanical Precision Light + Deep Forest Dark CSS tokens & KaTeX/Recharts overrides
 │   ├── data/
-│   │   ├── seedData.ts          # v3 28-Kaoyan baseline state, 60-day heatmap, default configs
-│   │   ├── math2Bank.ts         # Math II: 12 nodes, 60 questions (with gradingRubric), 56 FormulaItems
-│   │   ├── english1Bank.ts      # English I: 8 nodes, 42 questions (6 passages), 168 vocab, 32 sentences, 8 essays
-│   │   └── bioPoliticsBank.ts   # NJU Biology (10 nodes / 30 Q / 45 terms) + Politics (8 nodes / 24 Q)
+│   │   ├── seedData.ts          # v4 Formal Zero-Start default + explicit Demo factory + OFFICIAL_CATALOG_REVISION
+│   │   ├── math2Bank.ts         # Math II: 12 nodes, 60 base audited questions (with gradingRubric), 56 FormulaItems
+│   │   ├── english1Bank.ts      # English I: 8 nodes, 42 base audited questions (6 passages), 168 vocab, 32 sentences, 8 essays
+│   │   ├── bioPoliticsBank.ts   # NJU Biology (10 nodes / 30 base Q / 45 terms) + Politics (8 nodes / 24 base Q)
+│   │   └── supplementBank.ts    # 64 supplemented high-yield Kaoyan questions (SUPPLEMENT_QUESTIONS -> 220 total)
 │   ├── services/
 │   │   ├── fsrs.ts              # FSRS memory curve, flashcard scheduling, quiz & 3h full mock exam assembly
 │   │   ├── planner.ts           # Stage-aware dynamic daily scheduler (foundation/reinforcement/sprint)
 │   │   ├── aiAgent.ts           # Dynamic Gemini/OpenAI model discovery, diagnostics, multimodal OCR/grading, Feynman AI
+│   │   ├── questionBankImport.ts # JSON / Markdown / CSV batch question-bank parser, KaTeX validator & exporter
 │   │   ├── documentParser.ts    # Offline pdfjs-dist PDF (up to 120 pages) / MD / TXT parser + chapter extraction
 │   │   ├── ambientAudio.ts      # Offline Web Audio procedural soundscape synthesizer (rain/library/forest/alpha)
 │   │   ├── exportService.ts     # Printable A4 mistake paper HTML (KaTeX MathML) & Obsidian Markdown export
 │   │   ├── webhookNotifier.ts   # Feishu / WeCom / DingTalk / Custom JSON social supervision webhook sender
 │   │   ├── cloudSync.ts         # Jianguoyun WebDAV & GitHub Private Gist snapshot push/pull (credential sanitization)
 │   │   ├── updateChecker.ts     # Silent session-cached GitHub Releases checker & semver comparator
-│   │   ├── storage.ts           # v3 local persistence, schema migration, JSON backup import/export
+│   │   ├── storage.ts           # v4 local persistence, non-destructive v3->v4 migration, pre-switch backup
 │   │   └── desktopBridge.ts     # Renderer-side Electron IPC wrapper + safe Web browser fallbacks
 │   ├── store/
-│   │   └── useStudyStore.tsx    # Global React Context state machine, anti-cheating settings lock, contracts, HUD sync
+│   │   └── useStudyStore.tsx    # Global React Context state machine, profile switching, batch import, contracts, HUD sync
 │   └── components/
-│       ├── layout/              # AppShell.tsx, Sidebar.tsx (6 routes + AI status + version/update pill)
-│       ├── dashboard/           # DashboardView.tsx (daily plan, focus timer, contracts, memory rescue)
+│       ├── layout/              # AppShell.tsx (Demo strip), Sidebar.tsx (6 routes + profile badge + AI status + update pill)
+│       ├── dashboard/           # DashboardView.tsx (daily plan, focus timer, contracts, memory rescue, clean zero-states)
 │       ├── curriculum/          # CurriculumView.tsx (5-tab vault + local PC folder), FeynmanTutorModal.tsx
 │       ├── flashcards/          # FlashcardView.tsx (FSRS studio + hands-free audio loop听背模式)
-│       ├── exam/                # ExamCenterView.tsx (quiz, reading lookup, OCR mistakes), FullMockExamModal.tsx (3h)
-│       ├── analytics/           # AnalyticsView.tsx (60-day heatmap, growth curves, error distribution)
-│       ├── settings/            # SettingsView.tsx (supervision, AI, webhook, cloud sync, backup, #app-update-settings)
+│       ├── exam/                # ExamCenterView.tsx, QuestionBankManagerModal.tsx (batch import/export), FullMockExamModal.tsx (3h)
+│       ├── analytics/           # AnalyticsView.tsx (60-day heatmap, growth curves, error distribution, clean zero-states)
+│       ├── settings/            # SettingsView.tsx (formal/demo profile controls, AI multimodal notice, webhook, cloud sync, #app-update-settings)
 │       ├── common/              # MathText.tsx (KaTeX renderer), CommandPalette.tsx (Cmd/Ctrl+K)
 │       ├── focus/               # FocusStudioModal.tsx (fullscreen ring timer + Web Audio mixer)
 │       ├── hud/                 # FloatingHudView.tsx (frameless Electron always-on-top bar at #/hud)
 │       ├── lock/                # ExamLockOverlay.tsx (Lv.3 fullscreen lock + high-friction escape)
-│       ├── onboarding/          # OnboardingWizard.tsx (3-step first-run setup)
+│       ├── onboarding/          # OnboardingWizard.tsx (3-step setup: Formal zero-start default + Demo opt-in + multimodal/webhook notice)
 │       └── web/                 # DownloadModal.tsx (3-platform edition comparison & JSON export)
+├── scripts/
+│   ├── build-win.bat            # Windows 11 local packaging script
+│   ├── test-p0-migration.mjs    # Automated P0 formal/demo isolation & v3->v4 non-destructive migration test
+│   └── audit-question-bank.mjs  # Automated full question-bank structural, KaTeX & duplicate audit script
+├── docs/
+│   ├── QUESTION_BANK_AUDIT.md   # Full question-bank domain & structural audit report
+│   └── VERIFICATION_MATRIX.md   # Honest matrix: macOS local verified vs Win11 real-hardware unverified checklist
 └── .github/workflows/
     ├── deploy-web.yml           # Auto-deploys dist-web/ to GitHub Pages on push to main/master
-    ├── build-windows.yml        # CI build artifact check on windows-latest
-    └── release-all.yml          # Tag push (v*.*.*) -> parallel Win11 + macOS builds -> GitHub Release
+    ├── build-windows.yml        # CI artifact check on windows-latest (--publish never, GH_TOKEN unset)
+    └── release-all.yml          # Tag push (v*.*.*) -> parallel Win11 + macOS builds (--publish never) -> GitHub Release
 ```
 
 ---
@@ -77,11 +86,12 @@ qinghe-study-os/
 
 Always import and extend shared types from `src/types/index.ts` instead of re-declaring duplicate shapes across files:
 
-- **Top-level state (`StudyAppState`)**: Persisted as a single atomic JSON document (`version: 3`). Includes `studentProfile`, `courses`, `nodes`, `tasks`, `questions`, `mistakes`, `examReports`, `fullMockReports`, `flashcards`, `formulas`, `longSentences`, `essayTemplates`, `heatmapHistory`, `supervision`, `aiConfig`, `webhookConfig`, `dailyContract`, `cloudSyncConfig`, `focus`, `localVaultPath`, etc.
+- **Top-level state (`StudyAppState`)**: Persisted as a single atomic JSON document (`version: 4`, `profileMode: 'formal' | 'demo'`, `catalogRevision?: number`). Includes `studentProfile`, `courses`, `nodes`, `tasks`, `questions`, `mistakes`, `examReports`, `fullMockReports`, `flashcards`, `formulas`, `longSentences`, `essayTemplates`, `heatmapHistory`, `supervision`, `aiConfig`, `webhookConfig`, `dailyContract`, `cloudSyncConfig`, `focus`, `localVaultPath`, etc.
 - **Curriculum & Assessment**:
   - `Course` (`id`, `category`, `weight`, `dailyMinutes`, `examDate`)
   - `KnowledgeNode` (`id`, `courseId`, `chapter`, `title`, `summary`, `keyPoints`, `formulasOrTerms`, `notes`, `mastery`, `fsrs: FSRSState`)
-  - `Question` (`type: 'single' | 'multi' | 'short_answer' | 'feynman'`, `prompt`, `options`, `correctAnswer`, `gradingRubric`, `rubricKeywords`, `passage?: QuestionPassage`, `subjectKind`)
+  - `Question` (`type: 'single' | 'multi' | 'short_answer' | 'feynman'`, `prompt`, `options`, `correctAnswer`, `gradingRubric`, `rubricKeywords`, `passage?: QuestionPassage`, `subjectKind`, `source?: 'seed' | 'ai_generated' | 'mistake_variant' | 'imported'`, `sourceTag?: string`, `yearTag?: string`, `addedByUser?: boolean`)
+  - `QuestionBankImportPreview` / `QuestionBankImportValidationError` (typed validation result for JSON / Markdown / CSV batch question-bank imports)
   - `FullMockExamPaper` / `FullMockExamReport` (`math2_150` 150pt/180m & `english1_100` 100pt/180m + NJU Biology pass/safe lines)
 - **Memory & Resources**: `FlashcardItem` (`deck`, `front`, `back`, `latex?`, `phonetic?`, `secondaryMeaning?`, `fsrs`), `FormulaItem`, `LongSentenceItem`, `EssayTemplateItem`.
 - **AI Honesty & Attribution**: `AiConfig` tracks `connectionStatus: 'untested' | 'connected' | 'error'`. Every AI result carries `AiRuntimeAttribution` (`engine`, `model`, `isLiveExternal`, `fallbackReason`, `latencyMs`) — **never fake a green external AI state when falling back to `builtin`**.
@@ -155,7 +165,106 @@ Never weaken these hard safety invariants in `electron/main.ts`, `electron/prelo
 
 ---
 
-## 7. Step-by-Step Extension Recipes
+## 7. P0 Formal vs Demo Profile & v4 Non-Destructive Migration Invariants
+
+Never break these production data-safety and honesty invariants introduced in `v2.6.0`:
+
+1. **Formal Zero-Start Default (`createFreshFormalStudyState()` in `src/data/seedData.ts`)**:
+   - Every brand-new installation MUST start in `profileMode: 'formal'` (`version: 4`, `onboardingCompleted: false`) with **zero fabricated personal records**: `streakDays: 0`, `disciplineScore: 100`, `mistakes: []`, `examReports: []`, `fullMockReports: []`, `distractionLogs: []`, `breakageLogs: []`, `webhookLogs: []`, `dailyStats: []`, `heatmapHistory: {}`, `vocabReviewedToday: 0`, all 38 node masteries set to `0`, and all FSRS cards initialized cleanly to `state: 'new'`.
+   - The full official curriculum and study library (4 courses, 38 nodes, all 220 audited questions, 269 flashcards, 56 Math II formulas, 32 long sentences, 8 essay templates) MUST remain 100% available in formal zero-start mode.
+2. **Explicit Opt-In Demo Isolation (`createDemoStudyState()`)**:
+   - The 60-day heatmap / 28-day streak / 8 sample mistakes / 102.5 Math II mock sample (`profileMode: 'demo'`) MUST ONLY load when the user explicitly selects **「演示体验档案」** in Onboarding Step 1 or Settings.
+   - Whenever `profileMode === 'demo'`, `AppShell.tsx` MUST display the amber top notice bar with 1-click return to formal mode (`resetToFormalProfile`) or restoration of the pre-switch backup (`restorePreSwitchBackup`), and `Sidebar.tsx` MUST badge the active profile (`正式档` vs `演示档`).
+   - Switching to Demo or resetting to Formal MUST save a pre-switch local safety backup (`savePreSwitchBackup`) whenever `hasMeaningfulUserProgress(state)` is true, and default `resetToFormalProfile({ preserveConfig: true })` preserves user `aiConfig` / `cloudSyncConfig` / `localVaultPath`.
+3. **v3 → v4 Non-Destructive Upgrade Migration (`src/services/storage.ts`)**:
+   - `CURRENT_SCHEMA_VERSION = 4`. Storage MUST read BOTH `qinghe_study_os_state_v4_kaoyan28` AND legacy `qinghe_study_os_state_v3_kaoyan28` (plus Electron `qinghe-study-state.json`), and store pre-switch snapshots under `qinghe_study_os_pre_switch_backup_v4`.
+   - **NEVER wipe, reset, or overwrite** an existing user's real progress (`studentProfile`, `tasks`, `mistakes`, `examReports`, `fullMockReports`, `heatmapHistory`, `dailyStats`, `breakageLogs`, `distractionLogs`, `courses`, `nodes` mastery/notes/FSRS, `flashcards` FSRS/custom cards, `aiConfig`, `webhookConfig`, `cloudSyncConfig`, `localVaultPath`) during migration!
+   - Non-destructively append newly added official catalog items (`OFFICIAL_CATALOG_REVISION = 260`) whose `id` is absent from the user's persisted state without modifying existing items.
+4. **Webhook Default-Off Invariant**:
+   - `webhookConfig.enabled` MUST default to `false` in fresh formal state, demo state, and reset flows. Never enable external notifications automatically or send test payloads without explicit user interaction.
+5. **Honest Multimodal OCR & Scratchpad Grading Disclosure**:
+   - Paper mistake photo OCR (`+ 拍纸质错题入库`) and handwritten scratchpad photo grading (`Ctrl+V` / `⌘V`) REQUIRE an external multimodal vision-capable model (e.g., Gemini API or vision-enabled OpenAI-compatible model).
+   - In `OnboardingWizard.tsx` Step 3, `SettingsView.tsx`, and `ExamCenterView.tsx`, when `aiConfig.provider === 'builtin'` or `!aiConfig.enableMultimodalGrading`, ALWAYS display an unmistakable amber disclosure warning that offline mode cannot truly read image contents and only provides rule/text fallback, and label offline outputs as **`离线规则兜底（未进行真实图片 OCR）`**.
+
+---
+
+## 8. P2 Sustainable Question-Bank Batch Import Schema (JSON / Markdown / CSV)
+
+To support full 357-day Kaoyan prep (660/880/1000题, past exam papers, and NJU Biology real-paper packs) without editing TypeScript source files, users and AI assistants (**Antigravity / Gemini CLI / Codex**) can generate question packs and import them directly inside **「测评与错题 → 题库管理与批量补题」** (`src/services/questionBankImport.ts` + `QuestionBankManagerModal.tsx`).
+
+### Valid Built-in Course & Node IDs
+- **考研数学二 (`course-math2`)**: `node-m2-1` through `node-m2-12` (高数 9 讲 + 线代 3 讲)
+- **考研英语一 (`course-eng1`)**: `node-e1-1` through `node-e1-8`
+- **南京大学生物学 (`course-nju-bio`)**: `node-bio-1` through `node-bio-10`
+- **考研政治 (`course-politics`)**: `node-pol-1` through `node-pol-8`
+
+### Format 1: JSON Pack (Recommended for Antigravity Batch Generation)
+Accepts either a top-level array `[...]` or `{ "sourceTag": "2025数二真题", "questions": [...] }`:
+```json
+{
+  "sourceTag": "2025数二真题精选",
+  "questions": [
+    {
+      "id": "imp-m2-2025-01",
+      "type": "single",
+      "courseId": "course-math2",
+      "nodeId": "node-m2-1",
+      "yearTag": "2025",
+      "difficulty": 3,
+      "prompt": "计算极限 $\\lim_{x \\to 0} \\frac{\\tan x - \\sin x}{x^3}$ 的值为（  ）",
+      "options": ["A. $0$", "B. $\\frac{1}{2}$", "C. $1$", "D. $\\frac{1}{6}$"],
+      "correctAnswer": "B",
+      "explanation": "提取 $\\sin x$ 得 $\\frac{\\sin x(1 - \\cos x)}{x^3 \\cos x} \\sim \\frac{x \\cdot \\frac{1}{2}x^2}{x^3} = \\frac{1}{2}$。"
+    },
+    {
+      "id": "imp-bio-nju-01",
+      "type": "short_answer",
+      "courseId": "course-nju-bio",
+      "nodeId": "node-bio-3",
+      "yearTag": "2026模拟",
+      "difficulty": 4,
+      "prompt": "简述竞争性抑制与非竞争性抑制对酶动力学参数 $K_m$ 与 $V_{max}$ 的影响及机理差异。",
+      "correctAnswer": "竞争性抑制使表观 $K_m$ 增大、$V_{max}$ 不变；非竞争性抑制使 $K_m$ 不变、$V_{max}$ 降低。",
+      "rubricKeywords": ["竞争性抑制", "Km增大", "Vmax不变", "非竞争性抑制", "Vmax降低"],
+      "gradingRubric": [
+        "竞争性抑制剂与底物竞争活性中心，提高底物浓度可逆转，$K_m$ 增大而 $V_{max}$ 不变（5分）",
+        "非竞争性抑制剂结合活性中心以外位点，降低有效酶量，$V_{max}$ 下降而 $K_m$ 不变（5分）"
+      ],
+      "explanation": "可借助 Lineweaver-Burk 双倒数图区分：竞争性抑制交于纵轴，非竞争性抑制交于横轴。"
+    }
+  ]
+}
+```
+> **Rules**: Always double-escape LaTeX backslashes (`\\frac`, `\\lim`) in JSON; wrap inline math in `$...$` and display math in `$$...$$`; do **NOT** write raw Markdown `**bold**` asterisks in prompts or explanations; for `multi` questions provide an array like `["A", "C", "D"]` (or `"A,C,D"`).
+
+### Format 2: Markdown Pack (Human- & Note-Friendly)
+```markdown
+## 题目 1
+- 题型: single
+- 课程: course-math2
+- 考点: node-m2-1
+- 来源: 2025数二真题
+- 难度: 3
+题干: 当 $x \to 0$ 时，$1 - \cos x$ 与 $a x^2$ 为等价无穷小，则 $a =$（  ）
+A. $\frac{1}{4}$
+B. $\frac{1}{2}$
+C. $1$
+D. $2$
+答案: B
+解析: 由等价无穷小公式 $1 - \cos x \sim \frac{1}{2}x^2$，故 $a = \frac{1}{2}$。
+```
+
+### Format 3: CSV Pack (RFC-4180 Quote-Safe)
+Required header row:
+```csv
+type,courseId,nodeId,sourceTag,prompt,optionA,optionB,optionC,optionD,correctAnswer,explanation
+single,course-politics,node-pol-1,肖1000精选,"马克思主义最鲜明的政治立场是（  ）","科学性","人民性","实践性","发展性",B,"人民至上是马克思主义最鲜明的政治立场。"
+```
+Every imported batch is validated **before** commit by `parseQuestionBankContent` (strict KaTeX compilation with `throwOnError: true`, option/answer consistency check, ID & normalized stem deduplication) and grouped by `sourceTag` for 1-click focused drilling (`startSourceTagQuiz`).
+
+---
+
+## 9. Step-by-Step Extension Recipes
 
 ### Recipe A: Add a New Course, Question Bank, or Flashcard Deck
 1. Create or extend a bank file under `src/data/` (e.g., `src/data/bioPoliticsBank.ts` or a new `src/data/nju634Bank.ts`) exporting typed `Course`, `KnowledgeNode[]`, `Question[]`, and/or `FlashcardItem[]` using `src/types/index.ts`.
@@ -185,18 +294,23 @@ Never weaken these hard safety invariants in `electron/main.ts`, `electron/prelo
 
 ---
 
-## 8. Mandatory Verification Commands
+## 10. Mandatory Verification Commands
 
 Before committing, opening a PR, or reporting completion, ALWAYS run:
 
 ```bash
 npm run typecheck && npm run build && npm run build:electron && npm run build:web
+npm run test:p0 && npm run audit:bank
 ```
 
 Checklist before finishing:
 - [ ] Zero TypeScript errors in both renderer (`tsconfig.json`) and Electron main/preload (`tsconfig.electron.json`).
 - [ ] Both `dist/` (Electron renderer) and `dist-web/` (Web/PWA) build cleanly.
+- [ ] `npm run test:p0` passes 100% (formal zero-start, explicit demo separation, v3→v4 non-destructive migration, pre-switch backup restore).
+- [ ] `npm run audit:bank` passes with 0 errors across all courses, nodes, and KaTeX expressions.
+- [ ] Packaging commands (`dist:mac` / `dist:win`) and CI workflows keep `publish: null` + `--publish never` so CI packaging never crashes requesting `GH_TOKEN`.
 - [ ] Checked UI in **both** Botanical Precision Light and Deep Forest Dark themes.
-- [ ] Zero raw `$...$` leaks and zero double-wrapped `$$$$` in `.latex` fields.
+- [ ] Zero raw `$...$` leaks, zero double-wrapped `$$$$` in `.latex` fields, and zero raw `**` asterisks in question strings.
 - [ ] Zero emojis in UI, `@phosphor-icons/react` icons only.
-- [ ] Zero hardcoded personal paths, API keys, tokens, or company/private identifiers anywhere in tracked files.
+- [ ] Zero hardcoded personal paths, API keys, tokens, or company/internal registry URLs anywhere in tracked files or `package-lock.json`.
+- [ ] Never claim Windows 11 real-hardware verification from a macOS cross-build — record build vs real-hardware status honestly in `docs/VERIFICATION_MATRIX.md`.

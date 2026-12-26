@@ -22,6 +22,7 @@ import {
   MATH2_NODES,
   MATH2_QUESTIONS,
 } from './math2Bank';
+import { SUPPLEMENT_QUESTIONS } from './supplementBank';
 import {
   DEFAULT_STUDY_TITLE_WHITELIST,
   type AiConfig,
@@ -30,12 +31,16 @@ import {
   type DailyContractConfig,
   type DailyStat,
   type DistractionLog,
+  type EssayTemplateItem,
   type ExamReport,
   type FlashcardItem,
   type FocusSessionState,
+  type FormulaItem,
+  type FSRSState,
   type FullMockExamReport,
   type HeatmapDayEntry,
   type KnowledgeNode,
+  type LongSentenceItem,
   type MistakeItem,
   type Question,
   type StudentProfile,
@@ -44,6 +49,19 @@ import {
   type SupervisionConfig,
   type WebhookConfig,
 } from '../types';
+
+export const OFFICIAL_CATALOG_REVISION = 260;
+
+export interface OfficialCatalogResources {
+  revision: number;
+  courses: Course[];
+  nodes: KnowledgeNode[];
+  questions: Question[];
+  flashcards: FlashcardItem[];
+  formulas: FormulaItem[];
+  longSentences: LongSentenceItem[];
+  essayTemplates: EssayTemplateItem[];
+}
 
 function formatLocalDate(date: Date): string {
   const y = date.getFullYear();
@@ -68,6 +86,30 @@ function offsetIso(daysOffset: number, hoursOffset = 0, base: Date = new Date())
     0
   );
   return d.toISOString();
+}
+
+function createFreshNodeFsrs(baseDifficulty: number, now: Date): FSRSState {
+  return {
+    stability: 0,
+    difficultyScore: Number.isFinite(baseDifficulty) ? baseDifficulty : 5.2,
+    nextReviewAt: offsetIso(7, 0, now),
+    lastReviewedAt: undefined,
+    reps: 0,
+    lapses: 0,
+    state: 'new',
+  };
+}
+
+function createFreshFlashcardFsrs(baseDifficulty: number, now: Date): FSRSState {
+  return {
+    stability: 0,
+    difficultyScore: Number.isFinite(baseDifficulty) ? baseDifficulty : 5.2,
+    nextReviewAt: now.toISOString(),
+    lastReviewedAt: undefined,
+    reps: 0,
+    lapses: 0,
+    state: 'new',
+  };
 }
 
 export function createDefaultSupervisionConfig(): SupervisionConfig {
@@ -147,13 +189,14 @@ export function createDefaultAiConfig(): AiConfig {
   return {
     provider: 'builtin',
     geminiApiKey: '',
-    geminiModel: 'gemini-2.5-flash',
+    geminiModel: 'gemini-flash-latest',
     openaiBaseUrl: 'https://api.openai.com/v1',
     openaiApiKey: '',
     openaiModel: 'gpt-4o-mini',
     geminiCliCommand: 'gemini',
     enableMultimodalGrading: true,
     fallbackToBuiltin: true,
+    connectionStatus: 'connected',
   };
 }
 
@@ -225,8 +268,88 @@ export function createInitialFocusState(): FocusSessionState {
 }
 
 /**
- * Generates a realistic, deterministic 60-day progressive pre-launch heatmap history
- * (showing warmup ramp-up -> steady habit -> disciplined Kaoyan streak).
+ * Returns a fresh clone of the complete official study resource catalog
+ * (4 courses, 38 syllabus nodes, full question pool, 269 flashcards,
+ * 56 formulas, 32 long sentences, 8 essay templates) with zero personal
+ * history attached (mastery=0, fresh FSRS `new` cards).
+ */
+export function getOfficialCatalogResources(
+  now: Date = new Date()
+): OfficialCatalogResources {
+  const courses: Course[] = [
+    { ...MATH2_COURSE },
+    { ...ENG1_COURSE },
+    { ...NJU_BIO_COURSE },
+    { ...POLITICS_COURSE },
+  ];
+
+  const nodes: KnowledgeNode[] = [
+    ...MATH2_NODES,
+    ...ENG1_NODES,
+    ...NJU_BIO_NODES,
+    ...POLITICS_NODES,
+  ].map((n) => ({
+    ...n,
+    keyPoints: [...n.keyPoints],
+    formulasOrTerms: n.formulasOrTerms ? [...n.formulasOrTerms] : undefined,
+    tags: [...n.tags],
+    mastery: 0,
+    fsrs: createFreshNodeFsrs(n.fsrs.difficultyScore, now),
+  }));
+
+  const questions: Question[] = [
+    ...MATH2_QUESTIONS,
+    ...ENG1_QUESTIONS,
+    ...NJU_BIO_QUESTIONS,
+    ...POLITICS_QUESTIONS,
+    ...SUPPLEMENT_QUESTIONS,
+  ].map((q) => ({
+    ...q,
+    options: q.options ? [...q.options] : undefined,
+    rubricKeywords: q.rubricKeywords ? [...q.rubricKeywords] : undefined,
+    gradingRubric: q.gradingRubric ? [...q.gradingRubric] : undefined,
+    passage: q.passage
+      ? { ...q.passage, paragraphs: [...q.passage.paragraphs] }
+      : undefined,
+  }));
+
+  const flashcards: FlashcardItem[] = [
+    ...ENG1_VOCAB_FLASHCARDS,
+    ...MATH2_FORMULA_FLASHCARDS,
+    ...BIO_TERM_FLASHCARDS,
+  ].map((c) => ({
+    ...c,
+    tags: [...c.tags],
+    fsrs: createFreshFlashcardFsrs(c.fsrs.difficultyScore, now),
+  }));
+
+  const formulas: FormulaItem[] = MATH2_FORMULAS.map((f) => ({ ...f }));
+  const longSentences: LongSentenceItem[] = ENG1_LONG_SENTENCES.map((s) => ({
+    ...s,
+    clauseBreakdown: [...s.clauseBreakdown],
+    scoringPoints: [...s.scoringPoints],
+  }));
+  const essayTemplates: EssayTemplateItem[] = ENG1_ESSAY_TEMPLATES.map((t) => ({
+    ...t,
+    structure: [...t.structure],
+    highScoreSentences: [...t.highScoreSentences],
+  }));
+
+  return {
+    revision: OFFICIAL_CATALOG_REVISION,
+    courses,
+    nodes,
+    questions,
+    flashcards,
+    formulas,
+    longSentences,
+    essayTemplates,
+  };
+}
+
+/**
+ * Generates a realistic, deterministic 60-day progressive demo heatmap history
+ * (ONLY used inside explicit `createDemoStudyState()`).
  */
 function buildSixtyDayHeatmap(now: Date): Record<string, HeatmapDayEntry> {
   const history: Record<string, HeatmapDayEntry> = {};
@@ -237,10 +360,8 @@ function buildSixtyDayHeatmap(now: Date): Record<string, HeatmapDayEntry> {
     const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
     const weekday = dt.getDay(); // 0=Sun .. 6=Sat
 
-    // Deterministic gentle variation
     const wave = ((dayIndex * 17 + 13) % 11) - 5; // -5..+5
 
-    // Two realistic low-intensity / rest days early on
     if (dayIndex === 6 || dayIndex === 19) {
       history[dateKey] = {
         focusMinutes: 25,
@@ -252,28 +373,19 @@ function buildSixtyDayHeatmap(now: Date): Record<string, HeatmapDayEntry> {
       continue;
     }
 
-    // Progressive ramp from ~95m early -> ~175m mid -> ~215m recent
     const progressRatio = dayIndex / 58;
     const weekendBoost = weekday === 0 || weekday === 6 ? 25 : 0;
     const focusMinutes = Math.max(
       45,
       Math.min(285, Math.round(92 + progressRatio * 118 + weekendBoost + wave * 6))
     );
-    const tasksDone = Math.max(
-      2,
-      Math.min(6, Math.round(focusMinutes / 42))
-    );
+    const tasksDone = Math.max(2, Math.min(6, Math.round(focusMinutes / 42)));
     const vocabDone = Math.max(
       14,
       Math.min(52, Math.round(18 + progressRatio * 20 + (wave % 4) * 3))
     );
     const quizzesDone =
-      weekday === 0
-        ? 2
-        : dayIndex % 3 === 0 || dayIndex >= 46
-          ? 1
-          : 0;
-    // Two early discipline breakages before entering strict Lv.3 zero-breakage groove
+      weekday === 0 ? 2 : dayIndex % 3 === 0 || dayIndex >= 46 ? 1 : 0;
     const breakages = dayIndex === 12 || dayIndex === 31 ? 1 : 0;
 
     history[dateKey] = {
@@ -285,7 +397,6 @@ function buildSixtyDayHeatmap(now: Date): Record<string, HeatmapDayEntry> {
     };
   }
 
-  // Today starts fresh so real-time study actions immediately light up today's heatmap cell
   history[offsetDateKey(0, now)] = {
     focusMinutes: 0,
     tasksDone: 0,
@@ -297,11 +408,146 @@ function buildSixtyDayHeatmap(now: Date): Record<string, HeatmapDayEntry> {
   return history;
 }
 
-export function createInitialStudyState(now: Date = new Date()): StudyAppState {
+/**
+ * NEW DEFAULT: Clean formal zero-start study profile.
+ * Preserves 100% of the official resource library (courses, 38 nodes, full question
+ * pool, 269 flashcards, 56 formulas, 32 long sentences, 8 essay templates) with ZERO
+ * fabricated study history, streaks, mistakes, exam reports, or fake overdue tasks.
+ */
+export function createFreshFormalStudyState(now: Date = new Date()): StudyAppState {
+  const today = offsetDateKey(0, now);
+  const catalog = getOfficialCatalogResources(now);
+
+  const studentProfile: StudentProfile = {
+    name: '林青禾',
+    school: '西南大学',
+    major: '农学与生物科学方向',
+    grade: '本科大三',
+    motto: '目标南京大学生物学，数二英一筑根基；学必有测，测必闭环。',
+    streakDays: 0,
+    disciplineScore: 100,
+    targetUniversity: '南京大学',
+    targetMajor: '生物学',
+    examTargetDate: '2027-12-18',
+    examCohort: '28 考研',
+    studyStage: 'foundation',
+  };
+
+  // Fresh starter tasks for today only: all pending, actualMinutes=0, zero fake overdue tasks
+  const tasks: StudyTask[] = [
+    {
+      id: 'task-starter-1',
+      date: today,
+      category: 'new_learn',
+      status: 'pending',
+      plannedMinutes: 45,
+      actualMinutes: 0,
+      courseId: 'course-math2',
+      nodeId: 'node-m2-1',
+      title: '首日启航：函数极限与连续核心概念精学',
+      description:
+        '精读泰勒展开与等价无穷小使用边界，完成后发起首次随堂验真建立个人 FSRS 基线。',
+      priority: 1,
+      scheduledSlot: '08:30-09:15',
+    },
+    {
+      id: 'task-starter-2',
+      date: today,
+      category: 'new_learn',
+      status: 'pending',
+      plannedMinutes: 40,
+      actualMinutes: 0,
+      courseId: 'course-eng1',
+      nodeId: 'node-e1-1',
+      title: '首日启航：考研英语一高频核心词与熟词僻义入门',
+      description:
+        '在闪卡记忆舱完成今日晨读背词契约，并建立个人词汇 FSRS 间隔曲线。',
+      priority: 1,
+      scheduledSlot: '14:00-14:40',
+    },
+    {
+      id: 'task-starter-3',
+      date: today,
+      category: 'practice',
+      status: 'pending',
+      plannedMinutes: 35,
+      actualMinutes: 0,
+      courseId: 'course-math2',
+      nodeId: 'node-m2-2',
+      title: '基础热身：导数与微分定义随堂检测',
+      description:
+        '动手在演草纸完成基础求导训练，记录真实薄弱点进入个人错题本。',
+      priority: 2,
+      scheduledSlot: '15:00-15:35',
+    },
+    {
+      id: 'task-starter-4',
+      date: today,
+      category: 'new_learn',
+      status: 'pending',
+      plannedMinutes: 30,
+      actualMinutes: 0,
+      courseId: 'course-nju-bio',
+      nodeId: 'node-bio-1',
+      title: '专业课摸底：蛋白质结构与功能核心考纲梳理',
+      description:
+        '熟悉南京大学生物学专业课知识框架，为后续系统精读做好铺垫。',
+      priority: 2,
+      scheduledSlot: '19:00-19:30',
+    },
+  ];
+
+  return {
+    version: 4,
+    profileMode: 'formal',
+    catalogRevision: OFFICIAL_CATALOG_REVISION,
+    onboardingCompleted: false,
+    hostsBlockActive: false,
+    theme: 'light',
+    studentProfile,
+    courses: catalog.courses,
+    nodes: catalog.nodes,
+    tasks,
+    questions: catalog.questions,
+    mistakes: [],
+    examReports: [],
+    fullMockReports: [],
+    distractionLogs: [],
+    breakageLogs: [],
+    dailyStats: [],
+    flashcards: catalog.flashcards,
+    formulas: catalog.formulas,
+    longSentences: catalog.longSentences,
+    essayTemplates: catalog.essayTemplates,
+    dailyVocabGoal: 30,
+    vocabReviewedToday: 0,
+    heatmapHistory: {},
+    ambientSound: 'off',
+    ambientVolume: 0.45,
+    supervision: createDefaultSupervisionConfig(),
+    aiConfig: createDefaultAiConfig(),
+    webhookConfig: createDefaultWebhookConfig(), // STRICTLY enabled: false
+    webhookLogs: [],
+    dailyContract: createDefaultDailyContractConfig(),
+    cloudSyncConfig: createDefaultCloudSyncConfig(),
+    focus: createInitialFocusState(),
+    activeQuiz: null,
+    examLockQuiz: null,
+    lastSyncedAt: now.toISOString(),
+  };
+}
+
+/**
+ * EXPLICIT OPT-IN DEMO PROFILE: Rich showcase archive with 60-day heatmap,
+ * 28-day streak, 8 curated sample mistakes, 4 historical exam reports,
+ * 102.5 Math II mock report, staggered mastery/FSRS states, and webhook disabled.
+ */
+export function createDemoStudyState(now: Date = new Date()): StudyAppState {
   const today = offsetDateKey(0, now);
   const yesterday = offsetDateKey(-1, now);
   const tomorrow = offsetDateKey(1, now);
   const dayPlus2 = offsetDateKey(2, now);
+  const catalog = getOfficialCatalogResources(now);
 
   const studentProfile: StudentProfile = {
     name: '林青禾',
@@ -318,14 +564,6 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     studyStage: 'foundation',
   };
 
-  // Clone bank arrays cleanly so mutations never pollute module constants
-  const courses: Course[] = [
-    { ...MATH2_COURSE },
-    { ...ENG1_COURSE },
-    { ...NJU_BIO_COURSE },
-    { ...POLITICS_COURSE },
-  ];
-
   const nodes: KnowledgeNode[] = [
     ...MATH2_NODES.map((n) => ({ ...n, fsrs: { ...n.fsrs } })),
     ...ENG1_NODES.map((n) => ({ ...n, fsrs: { ...n.fsrs } })),
@@ -334,7 +572,7 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
   ];
 
   // Calibrate 2 overdue/relearning core nodes so live FSRS retrievability starts below 70%
-  // and immediately demonstrates the FSRS Memory Rescue alert bar on fresh launch.
+  // in demo mode to showcase the FSRS Memory Rescue alert bar.
   for (const node of nodes) {
     if (node.id === 'node-m2-6') {
       node.fsrs = {
@@ -359,23 +597,19 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     }
   }
 
-  const questions: Question[] = [
-    ...MATH2_QUESTIONS,
-    ...ENG1_QUESTIONS,
-    ...NJU_BIO_QUESTIONS,
-    ...POLITICS_QUESTIONS,
-  ];
-
   const flashcards: FlashcardItem[] = [
     ...ENG1_VOCAB_FLASHCARDS.map((c) => ({ ...c, fsrs: { ...c.fsrs } })),
     ...MATH2_FORMULA_FLASHCARDS.map((c) => ({ ...c, fsrs: { ...c.fsrs } })),
     ...BIO_TERM_FLASHCARDS.map((c) => ({ ...c, fsrs: { ...c.fsrs } })),
   ];
 
-  // Calibrate 4 lapsed relearning vocab cards below 70% retrievability for realistic FSRS rescue
   let calibratedRescueCards = 0;
   for (const card of flashcards) {
-    if (card.deck === 'english_vocab' && card.fsrs.state === 'relearning' && calibratedRescueCards < 4) {
+    if (
+      card.deck === 'english_vocab' &&
+      card.fsrs.state === 'relearning' &&
+      calibratedRescueCards < 4
+    ) {
       card.fsrs = {
         ...card.fsrs,
         stability: 0.85 + calibratedRescueCards * 0.08,
@@ -388,11 +622,7 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     }
   }
 
-  const formulas = MATH2_FORMULAS.map((f) => ({ ...f }));
-  const longSentences = ENG1_LONG_SENTENCES.map((s) => ({ ...s }));
-  const essayTemplates = ENG1_ESSAY_TEMPLATES.map((t) => ({ ...t }));
-
-  // Curated 8 cross-subject mistakes (4 Math II + 2 English I + 2 NJU Biology)
+  // Curated 8 cross-subject sample mistakes (4 Math II + 2 English I + 2 NJU Biology)
   const mistakes: MistakeItem[] = [
     {
       id: 'mistake-seed-1',
@@ -508,7 +738,6 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     },
   ];
 
-  // Realistic initial task schedule (1 overdue rollover sample + 6 balanced today tasks + upcoming)
   const tasks: StudyTask[] = [
     {
       id: 'task-overdue-1',
@@ -666,7 +895,6 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     },
   ];
 
-  // 4 Historical Weekly/Monthly Exam Reports showing realistic growth trend: 68 -> 76 -> 82 -> 86
   const examReports: ExamReport[] = [
     {
       id: 'report-hist-4',
@@ -797,7 +1025,6 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
 
   const heatmapHistory = buildSixtyDayHeatmap(now);
 
-  // Sync last 7 days of dailyStats cleanly with heatmapHistory for chart consistency
   const recentQuizScores: Array<number | null> = [81, 83, null, 86, 82, 85, null];
   const recentDistractions = [2, 1, 1, 0, 1, 1, 0];
   const dailyStats: DailyStat[] = [-6, -5, -4, -3, -2, -1, 0].map((offset, idx) => {
@@ -812,7 +1039,10 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
       distractionCount: recentDistractions[idx],
       distractionMinutes: recentDistractions[idx] * 2,
       quizAvgScore: recentQuizScores[idx],
-      masteryDelta: offset === 0 ? 0 : Math.max(1, Math.min(4, Math.round((hm?.tasksDone || 2) * 0.7))),
+      masteryDelta:
+        offset === 0
+          ? 0
+          : Math.max(1, Math.min(4, Math.round((hm?.tasksDone || 2) * 0.7))),
     };
   });
 
@@ -858,15 +1088,17 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
   ];
 
   return {
-    version: 3,
-    onboardingCompleted: false, // 首次打开展示 3 步 28 考研配置向导（支持一键完成/跳过）
+    version: 4,
+    profileMode: 'demo',
+    catalogRevision: OFFICIAL_CATALOG_REVISION,
+    onboardingCompleted: true,
     hostsBlockActive: false,
     theme: 'light',
     studentProfile,
-    courses,
+    courses: catalog.courses,
     nodes,
     tasks,
-    questions,
+    questions: catalog.questions,
     mistakes,
     examReports,
     fullMockReports,
@@ -874,9 +1106,9 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     breakageLogs: [],
     dailyStats,
     flashcards,
-    formulas,
-    longSentences,
-    essayTemplates,
+    formulas: catalog.formulas,
+    longSentences: catalog.longSentences,
+    essayTemplates: catalog.essayTemplates,
     dailyVocabGoal: 30,
     vocabReviewedToday: 0,
     heatmapHistory,
@@ -884,7 +1116,7 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     ambientVolume: 0.45,
     supervision: createDefaultSupervisionConfig(),
     aiConfig: createDefaultAiConfig(),
-    webhookConfig: createDefaultWebhookConfig(),
+    webhookConfig: createDefaultWebhookConfig(), // STRICTLY enabled: false
     webhookLogs: [],
     dailyContract: createDefaultDailyContractConfig(),
     cloudSyncConfig: createDefaultCloudSyncConfig(),
@@ -893,6 +1125,13 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     examLockQuiz: null,
     lastSyncedAt: now.toISOString(),
   };
+}
+
+/**
+ * Default initial state factory — returns a clean formal zero-start profile.
+ */
+export function createInitialStudyState(now: Date = new Date()): StudyAppState {
+  return createFreshFormalStudyState(now);
 }
 
 // Backward-compatible alias used across storage.ts and useStudyStore.tsx

@@ -4,6 +4,30 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.6.0] - 2026-12-26
+
+Production Reliability, Honesty & Sustainable 357-Day Study Upgrade: **P0 Formal Zero-Start Profile vs Demo Separation + Non-Destructive v3→v4 Migration + Honest Multimodal OCR Disclosure**, **P1 GitHub Actions Auto-Packaging Fix (Runs `51908191397` & `51908155124`) + Honest Verification Matrix**, and **P2 Full Question-Bank Audit & Supplementation + Sustainable Batch Import/Export Pipeline (JSON / Markdown / CSV)**.
+
+### Added
+- **P0 正式零记录新档 vs 演示体验档案严格分离与 v3→v4 无损升级 (`src/types/index.ts`, `src/data/seedData.ts`, `src/services/storage.ts`, `src/store/useStudyStore.tsx`, `scripts/test-p0-migration.mjs`)**：
+  - 全新安装默认采用 `createFreshFormalStudyState()`（`profileMode: 'formal'`、`version: 4`、`catalogRevision: 260`）：学习打卡、错题、模考与热力图全部零记录起步，同时 100% 保留全部课程考纲、全量官方题库、269 张闪卡与公式/长难句/作文模板；`webhookConfig.enabled` 默认严格为 `false`。
+  - 新增显式 opt-in `createDemoStudyState()`（`profileMode: 'demo'`）及切换前本地安全备份（`savePreSwitchBackup` / `restorePreSwitchBackup`），在首次向导 Step 1、顶部琥珀提示条（`AppShell.tsx`）、侧边栏档位徽标（`Sidebar.tsx`）与设置页档案控制区提供一键切换与零损恢复；零记录仪表盘与学情档案全面适配纯净空态（零 `NaN`、零模拟假数据）。
+  - `storage.ts` 升级至 `CURRENT_SCHEMA_VERSION = 4`，同时兼容读取 `v4` 与旧版 `v3` 存储，对老用户已有真实学习进度、自定义课程/笔记/错题与 API 配置实行严格无损迁移，并按 ID 自动追加合并新版官方补强题库；新增可复现自动化测试脚本 `npm run test:p0`。
+- **P0 拍照识题与演草纸批改多模态视觉能力诚实披露 (`OnboardingWizard.tsx`, `SettingsView.tsx`, `ExamCenterView.tsx`)**：
+  - 在首次向导 Step 3、AI 引擎设置卡片、错题本「拍纸质错题入库」弹窗及数学主观题 `Ctrl+V` 演草纸区域显式说明：真实拍照识题与手写演草纸批改需配置支持多模态视觉能力的外部模型，未配置时离线模式不做虚假识图并明确标注 **`离线规则兜底（未进行真实图片 OCR）`**。
+- **P2 全量题库深度校审、考纲补强与可持续批量补题管线 (`src/data/math2Bank.ts`, `src/data/english1Bank.ts`, `src/data/bioPoliticsBank.ts`, `src/data/supplementBank.ts`, `src/services/questionBankImport.ts`, `src/components/exam/QuestionBankManagerModal.tsx`, `scripts/audit-question-bank.mjs`, `docs/QUESTION_BANK_AUDIT.md`)**：
+  - 新增 `npm run audit:bank` 自动化校审脚本，逐题复核原有 156 道题库并修正全部格式与内容缺陷：数学二修复 5 处题目及 9 处节点/公式裸露 `**`（全部 60 题独立复算 0 数学错误）；英语一修复 `q-e1-40` 评分档位倒置、3 处 `highlightSentence` 标点失配、`Silicon Valley` 大小写及 22 处反引号格式；南大生物学修复 `q-bio-26` 裸露 `**` 并规范 4 题行内 KaTeX；考研政治修复 4 题裸露 `**`。
+  - 新增 `supplementBank.ts` 补强 **64 道高收益考研题**，官方题库从 **156 题扩充至 220 题**（全部 38 个考纲节点均 ≥ 4 题）：数学二 `60 → 80 题`（单选 35 / 多选 13 / 解答 32）、英语一 `42 → 58 题`（补强完形 4 / 长难句 2 / 新题型 3 / 翻译 3 / 作文 4）、南大生物学 `30 → 46 题`（补强酶动力学、表观遗传、信号转导、细胞周期与实验设计题）、考研政治 `24 → 36 题`（覆盖全部 8 模块高频多选与分析题）；全量通过 **2,965 处 KaTeX 表达式**（`throwOnError: true`）与 **119 处纯 `.latex` 字段** 0 报错校审（详查 `docs/QUESTION_BANK_AUDIT.md`）。
+  - 测评中心新增 **「题库管理与批量补题」** 弹窗，支持 **JSON / Markdown / CSV** 批量导入（实时 KaTeX 校验预览 + 自动去重 + 按套卷 `sourceTag` 一键开练）及一键导出分享，配合 `AGENTS.md` 中的标准格式定义支持 Antigravity 持续批量扩题。
+- **P1 诚实验证矩阵与协作指南升级 (`docs/VERIFICATION_MATRIX.md`, `AGENTS.md`, `WINDOWS_GUIDE.md`, `MAC_GUIDE.md`, `README.md`)**：
+  - 新增 `docs/VERIFICATION_MATRIX.md`，严格区分「macOS 本机已实测项（构建、迁移测试、题库校审、CI Tag 模拟打包、二进制结构与 SHA-256、macOS 隔离启动持久化、Playwright 双主题 E2E）」与「Windows 11 实体机未实测验收清单与远端 GitHub Actions 待触发说明」。
+  - `AGENTS.md` 同步升级至 `v2.6.0`，补充 P0 档案/迁移/隐私安全红线与 P2 批量导入 JSON / Markdown / CSV 完整 Schema 规范。
+
+### Fixed
+- **P1 修复 Windows 11 与 macOS GitHub Actions 自动打包 `GH_TOKEN` 崩溃 (`electron-builder.yml`, `package.json`, `.github/workflows/release-all.yml`, `.github/workflows/build-windows.yml`)**：
+  - 根因定位（Runs `51908191397` & `51908155124`）：`electron-builder` 在检测到 CI / Tag 上下文后自动尝试发布 GitHub Release，因未传入 `GH_TOKEN` 而在打包完成后报错退出。
+  - 实施四层修复：`electron-builder.yml` 顶层增加 `publish: null`；`package.json` 的 `dist:win` / `dist:mac` 显式附加 `--publish never`；`.github/workflows/release-all.yml` 与 `.github/workflows/build-windows.yml` 的打包步骤显式传入 `--publish never`、`CSC_IDENTITY_AUTO_DISCOVERY: "false"` 与 `GH_TOKEN: ""`，仅由下游 `publish-release` 通过 `GITHUB_TOKEN` 执行 `softprops/action-gh-release@v2`，同时为 `sha256sum` 添加 `nullglob` 与空列表防错保护。
+
 ## [2.5.0] - 2026-12-26
 
 P3 Open-Source & Antigravity AI Collaboration Infrastructure upgrade: **GitHub Releases Online Update Checker**, **Automated Multi-Platform Tag Release CI**, and **AI Collaboration & Tri-Platform Docs (`AGENTS.md`, `CONTRIBUTING_WITH_AI.md`)**.
