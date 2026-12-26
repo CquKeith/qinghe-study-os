@@ -1,5 +1,7 @@
 import type {
   ActiveWindowInfo,
+  CloudSyncHttpRequest,
+  CloudSyncHttpResponse,
   DesktopBridgeAPI,
   DesktopNotificationPayload,
   EnforceFocusAction,
@@ -703,6 +705,307 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
         return { ok: false };
       }
     },
+
+    cloudSyncRequest: async (
+      req: CloudSyncHttpRequest
+    ): Promise<CloudSyncHttpResponse> => {
+      const ALLOWED_METHODS = new Set<CloudSyncHttpRequest['method']>([
+        'GET',
+        'PUT',
+        'POST',
+        'PATCH',
+        'MKCOL',
+      ]);
+      const MAX_RESPONSE_BYTES = 15 * 1024 * 1024;
+      const TIMEOUT_MS = 20_000;
+
+      if (!req || typeof req !== 'object') {
+        return {
+          ok: false,
+          status: 0,
+          bodyText: '',
+          message: '云同步请求参数不合法。',
+        };
+      }
+
+      const cleanUrl = String(req.url ?? '').trim();
+      if (!/^https?:\/\//i.test(cleanUrl)) {
+        return {
+          ok: false,
+          status: 0,
+          bodyText: '',
+          message: '云同步请求地址必须以 https:// 或 http:// 开头。',
+        };
+      }
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(cleanUrl);
+        if (
+          (parsedUrl.protocol !== 'https:' &&
+            parsedUrl.protocol !== 'http:') ||
+          !parsedUrl.hostname
+        ) {
+          return {
+            ok: false,
+            status: 0,
+            bodyText: '',
+            message: '云同步请求地址格式不合法，请检查完整 URL。',
+          };
+        }
+      } catch {
+        return {
+          ok: false,
+          status: 0,
+          bodyText: '',
+          message: '云同步请求地址格式不合法，请检查完整 URL。',
+        };
+      }
+
+      const normalizedMethod = String(req.method ?? '')
+        .trim()
+        .toUpperCase() as CloudSyncHttpRequest['method'];
+      if (!ALLOWED_METHODS.has(normalizedMethod)) {
+        return {
+          ok: false,
+          status: 0,
+          bodyText: '',
+          message: `不支持的云同步 HTTP 方法（${String(req.method ?? '')}），仅允许 GET / PUT / POST / PATCH / MKCOL。`,
+        };
+      }
+
+      const fetchFn = typeof fetch === 'function' ? fetch : null;
+      if (!fetchFn) {
+        return {
+          ok: false,
+          status: 0,
+          bodyText: '',
+          message: '当前浏览器环境不支持 fetch，请改用青禾学律桌面端同步。',
+        };
+      }
+
+      const FORBIDDEN_BROWSER_HEADERS = new Set([
+        'user-agent',
+        'host',
+        'origin',
+        'referer',
+      ]);
+      const requestHeaders: Record<string, string> = {};
+      if (req.headers && typeof req.headers === 'object') {
+        for (const [rawKey, rawVal] of Object.entries(req.headers)) {
+          const key = String(rawKey ?? '').trim();
+          if (
+            !key ||
+            /[\r\n\0]/.test(key) ||
+            typeof rawVal !== 'string' ||
+            FORBIDDEN_BROWSER_HEADERS.has(key.toLowerCase())
+          ) {
+            continue;
+          }
+          requestHeaders[key] = rawVal.replace(/[\r\n\0]/g, '').trim();
+        }
+      }
+
+      const canAttachBody =
+        (normalizedMethod === 'PUT' ||
+          normalizedMethod === 'POST' ||
+          normalizedMethod === 'PATCH') &&
+        typeof req.body === 'string';
+
+      const controller =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutTimer = controller
+        ? setTimeout(() => controller.abort(), TIMEOUT_MS)
+        : null;
+
+      try {
+        const response = await fetchFn(parsedUrl.toString(), {
+          method: normalizedMethod,
+          headers: requestHeaders,
+          mode: 'cors',
+          credentials: 'omit',
+          cache: 'no-store',
+          ...(canAttachBody ? { body: req.body } : {}),
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+
+        const contentLengthHeader = response.headers.get('content-length');
+        if (contentLengthHeader) {
+          const declaredBytes = Number(contentLengthHeader);
+          if (
+            Number.isFinite(declaredBytes) &&
+            declaredBytes > MAX_RESPONSE_BYTES
+          ) {
+            try {
+              await response.body?.cancel();
+            } catch {
+              // Ignore body cancel failure
+            }
+            return {
+              ok: false,
+              status: response.status,
+              bodyText: '',
+              message: '云端响应体积超过 15 MB 安全上限，已中止读取。',
+            };
+          }
+        }
+
+        let bodyText = '';
+        if (response.body && typeof response.body.getReader === 'function') {
+          const reader = response.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let totalBytes = 0;
+
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!value || value.byteLength === 0) continue;
+              totalBytes += value.byteLength;
+              if (totalBytes > MAX_RESPONSE_BYTES) {
+                await reader.cancel().catch(() => undefined);
+                return {
+                  ok: false,
+                  status: response.status,
+                  bodyText: '',
+                  message: '云端响应体积超过 15 MB 安全上限，已中止读取。',
+                };
+              }
+              chunks.push(value);
+            }
+          } finally {
+            reader.releaseLock();
+          }
+
+          if (chunks.length > 0) {
+            const merged = new Uint8Array(totalBytes);
+            let offset = 0;
+            for (const chunk of chunks) {
+              merged.set(chunk, offset);
+              offset += chunk.byteLength;
+            }
+            bodyText = new TextDecoder('utf-8').decode(merged);
+          }
+        } else {
+          bodyText = await response.text().catch(() => '');
+          const byteLen =
+            typeof TextEncoder !== 'undefined'
+              ? new TextEncoder().encode(bodyText).byteLength
+              : bodyText.length * 2;
+          if (byteLen > MAX_RESPONSE_BYTES) {
+            return {
+              ok: false,
+              status: response.status,
+              bodyText: '',
+              message: '云端响应体积超过 15 MB 安全上限，已中止读取。',
+            };
+          }
+        }
+
+        if (!response.ok) {
+          let detail = '';
+          const trimmed = bodyText.trim();
+          if (trimmed.startsWith('{')) {
+            try {
+              const parsed: unknown = JSON.parse(trimmed);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                const record = parsed as Record<string, unknown>;
+                for (const item of [
+                  record.message,
+                  record.error_description,
+                  record.error,
+                  record.msg,
+                ]) {
+                  if (typeof item === 'string' && item.trim()) {
+                    detail = item.trim();
+                    break;
+                  }
+                }
+              }
+            } catch {
+              // Fall back to plain snippet
+            }
+          }
+          if (!detail) {
+            detail = bodyText
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 180);
+          }
+          const statusPart = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+          return {
+            ok: false,
+            status: response.status,
+            bodyText,
+            message: detail ? `${statusPart}：${detail}` : statusPart,
+          };
+        }
+
+        return {
+          ok: true,
+          status: response.status,
+          bodyText,
+          message: `请求成功（HTTP ${response.status}）`,
+        };
+      } catch (error) {
+        const isAbort =
+          typeof error === 'object' &&
+          error !== null &&
+          'name' in error &&
+          (error as { name?: unknown }).name === 'AbortError';
+        if (isAbort) {
+          return {
+            ok: false,
+            status: 0,
+            bodyText: '',
+            message: '云同步请求超时（超过 20 秒），请检查网络连接或服务端地址。',
+          };
+        }
+
+        const detail = error instanceof Error ? error.message : String(error);
+        const likelyCors =
+          error instanceof TypeError ||
+          /failed to fetch|load failed|networkerror|cors/i.test(detail);
+        const isGitHubApi = parsedUrl.hostname.toLowerCase() === 'api.github.com';
+        const isLikelyWebDav =
+          !isGitHubApi &&
+          (normalizedMethod === 'MKCOL' ||
+            normalizedMethod === 'PUT' ||
+            /jianguoyun|webdav|\/dav(\/|$)/i.test(cleanUrl));
+
+        if (likelyCors && isLikelyWebDav) {
+          return {
+            ok: false,
+            status: 0,
+            bodyText: '',
+            message: `浏览器预览模式被跨域策略（CORS）拦截，坚果云 / WebDAV 服务器不支持网页直接跨域读写。请改用青禾学律桌面端（.exe / macOS，内置无跨域原生同步通道），或在浏览器模式下切换为「GitHub 私有 Gist」直接同步。（${detail}）`,
+          };
+        }
+
+        if (likelyCors && isGitHubApi) {
+          return {
+            ok: false,
+            status: 0,
+            bodyText: '',
+            message: `浏览器连接 GitHub Gist API 失败，请检查网络连接或代理配置后重试，或使用桌面端同步。（${detail}）`,
+          };
+        }
+
+        return {
+          ok: false,
+          status: 0,
+          bodyText: '',
+          message: likelyCors
+            ? `浏览器预览模式可能被目标服务器跨域策略（CORS）拦截。请改用青禾学律桌面端（内置无跨域同步通道），或使用支持浏览器直连的「GitHub 私有 Gist」。（${detail}）`
+            : `云同步请求失败（浏览器模式）：${detail}`,
+        };
+      } finally {
+        if (timeoutTimer) {
+          clearTimeout(timeoutTimer);
+        }
+      }
+    },
   };
 }
 
@@ -850,6 +1153,12 @@ export const desktopBridge: DesktopBridgeAPI = {
     typeof window.qingheDesktop!.showDesktopNotification === 'function'
       ? window.qingheDesktop!.showDesktopNotification(payload)
       : fallbackBridge.showDesktopNotification(payload),
+
+  cloudSyncRequest: (req) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.cloudSyncRequest === 'function'
+      ? window.qingheDesktop!.cloudSyncRequest(req)
+      : fallbackBridge.cloudSyncRequest(req),
 };
 
 export default desktopBridge;

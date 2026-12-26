@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import type {
+  CloudSyncHttpRequest,
   DesktopBridgeAPI,
   DesktopNotificationPayload,
   EnforceFocusAction,
@@ -113,6 +114,9 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   showDesktopNotification: (payload: DesktopNotificationPayload) =>
     ipcRenderer.invoke('notify:show', payload),
+
+  cloudSyncRequest: (req: CloudSyncHttpRequest) =>
+    ipcRenderer.invoke('cloud:request', req),
 };
 
 contextBridge.exposeInMainWorld('qingheDesktop', desktopBridgeApi);

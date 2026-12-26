@@ -13,16 +13,20 @@ import {
   Eye,
   EyeSlash,
   Function as FunctionIcon,
+  Headphones,
   Keyboard,
   Lightbulb,
   Lightning,
   MagnifyingGlass,
+  Pause,
+  Play,
   Plus,
   Repeat,
   Sparkle,
   SpeakerHigh,
   SpeakerSlash,
   Star,
+  Stop,
   Target,
   Translate,
   Trophy,
@@ -49,7 +53,29 @@ export interface FlashcardViewProps {
 }
 
 type SpeechAccent = 'en-GB' | 'en-US';
+type EarPlaySpeed = 0.8 | 1.0 | 1.2;
 type ExplorerFilter = 'all' | 'due' | 'secondary';
+
+const EAR_SPEED_OPTIONS: readonly EarPlaySpeed[] = [0.8, 1.0, 1.2];
+
+function cleanTextForSpeech(raw: string): string {
+  return raw
+    .replace(/\$\$([\s\S]*?)\$\$/g, ' $1 ')
+    .replace(/\$([^$]+)\$/g, ' $1 ')
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '$1 除以 $2')
+    .replace(/\\lim/g, '极限')
+    .replace(/\\int/g, '积分')
+    .replace(/\\sum/g, '求和')
+    .replace(/\\to/g, '趋近于')
+    .replace(/\\infty/g, '无穷大')
+    .replace(/\\neq/g, '不等于')
+    .replace(/\\le/g, '小于等于')
+    .replace(/\\ge/g, '大于等于')
+    .replace(/\\[a-zA-Z]+/g, ' ')
+    .replace(/[{}^_\\|`*#]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 interface DeckMeta {
   id: FlashcardDeckKind;
@@ -243,6 +269,14 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showFormulaOnFront, setShowFormulaOnFront] = useState(false);
 
+  // Ear-Training Auto-Listening Mode (磨耳朵自动连播听背模式)
+  const [earModeActive, setEarModeActive] = useState(false);
+  const [earPaused, setEarPaused] = useState(false);
+  const [earSpeed, setEarSpeed] = useState<EarPlaySpeed>(1.0);
+  const [earLoop, setEarLoop] = useState(true);
+  const [earPhaseLabel, setEarPhaseLabel] = useState('');
+  const [earProgressText, setEarProgressText] = useState('');
+
   // Per-deck session state
   const [queueIds, setQueueIds] = useState<string[]>([]);
   const [sessionTotal, setSessionTotal] = useState(0);
@@ -265,6 +299,18 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
 
   const hintTimerRef = useRef<number | null>(null);
   const initializedDeckRef = useRef<FlashcardDeckKind | null>(null);
+  const earRunIdRef = useRef(0);
+  const earTimersRef = useRef<Set<number>>(new Set());
+  const earPausedRef = useRef(false);
+  const earSpeedRef = useRef<EarPlaySpeed>(1.0);
+  const earLoopRef = useRef(true);
+  const earAccentRef = useRef<SpeechAccent>('en-GB');
+  const earResumeWaitersRef = useRef<Array<() => void>>([]);
+
+  earPausedRef.current = earPaused;
+  earSpeedRef.current = earSpeed;
+  earLoopRef.current = earLoop;
+  earAccentRef.current = accent;
 
   const speechSupported = useMemo(
     () =>
@@ -316,21 +362,39 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     setIsSpeaking(false);
   }, [speechSupported]);
 
+  // Stop Ear-Training Auto-Listening Mode cleanly (zero leaked timers or speech)
+  const stopEarMode = useCallback(() => {
+    earRunIdRef.current += 1;
+    earTimersRef.current.forEach((timerId) => {
+      window.clearTimeout(timerId);
+    });
+    earTimersRef.current.clear();
+
+    const waiters = earResumeWaitersRef.current.splice(0);
+    waiters.forEach((resolve) => resolve());
+
+    stopSpeaking();
+    setEarModeActive(false);
+    setEarPaused(false);
+    setEarPhaseLabel('');
+    setEarProgressText('');
+  }, [stopSpeaking]);
+
   useEffect(() => {
     return () => {
-      stopSpeaking();
+      stopEarMode();
       if (hintTimerRef.current !== null) {
         window.clearTimeout(hintTimerRef.current);
       }
     };
-  }, [stopSpeaking]);
+  }, [stopEarMode]);
 
   // Initialize queue whenever activeDeck changes (or on first mount)
   useEffect(() => {
     if (initializedDeckRef.current === activeDeck) return;
     initializedDeckRef.current = activeDeck;
 
-    stopSpeaking();
+    stopEarMode();
     const init = buildInitialSessionQueue(dueFlashcardsByDeck[activeDeck]);
     setQueueIds(init.ids);
     setSessionTotal(init.ids.length);
@@ -344,7 +408,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     setExplorerFilter('all');
     setVisibleLimit(INITIAL_VISIBLE_LIMIT);
     setLastRatedHint(null);
-  }, [activeDeck, dueFlashcardsByDeck, stopSpeaking]);
+  }, [activeDeck, dueFlashcardsByDeck, stopEarMode]);
 
   // Keep queue ids valid if cards are ever deleted/reset
   const validQueueIds = useMemo(
@@ -390,6 +454,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         return;
       }
 
+      if (earModeActive) {
+        stopEarMode();
+      }
+
       try {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(cleaned);
@@ -426,7 +494,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         });
       }
     },
-    [accent, pushToast, speechSupported]
+    [accent, earModeActive, pushToast, speechSupported, stopEarMode]
   );
 
   // Transient subtle rating feedback chip
@@ -440,11 +508,335 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     }, 2400);
   }, []);
 
+  // Ear-Training Async Speech & Leak-Free Wait Helpers
+  const waitIfEarPaused = useCallback((runId: number): Promise<boolean> => {
+    if (earRunIdRef.current !== runId) return Promise.resolve(false);
+    if (!earPausedRef.current) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      earResumeWaitersRef.current.push(() => {
+        resolve(earRunIdRef.current === runId);
+      });
+    });
+  }, []);
+
+  const waitEarDuration = useCallback(
+    async (runId: number, totalMs: number): Promise<boolean> => {
+      let remaining = totalMs;
+      while (remaining > 0) {
+        const alive = await waitIfEarPaused(runId);
+        if (!alive || earRunIdRef.current !== runId) return false;
+        const slice = Math.min(200, remaining);
+        await new Promise<void>((resolve) => {
+          const timerId = window.setTimeout(() => {
+            earTimersRef.current.delete(timerId);
+            resolve();
+          }, slice);
+          earTimersRef.current.add(timerId);
+        });
+        if (earRunIdRef.current !== runId) return false;
+        if (!earPausedRef.current) {
+          remaining -= slice;
+        }
+      }
+      return earRunIdRef.current === runId;
+    },
+    [waitIfEarPaused]
+  );
+
+  const speakEarUtterance = useCallback(
+    async (
+      runId: number,
+      rawText: string,
+      targetLang: 'en-GB' | 'en-US' | 'zh-CN'
+    ): Promise<boolean> => {
+      const cleaned = cleanTextForSpeech(rawText);
+      if (!cleaned) return earRunIdRef.current === runId;
+
+      const aliveBefore = await waitIfEarPaused(runId);
+      if (!aliveBefore || earRunIdRef.current !== runId) return false;
+      if (!speechSupported) return false;
+
+      return new Promise<boolean>((resolve) => {
+        let settled = false;
+        let fallbackTimer: number | null = null;
+
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          if (fallbackTimer !== null) {
+            window.clearTimeout(fallbackTimer);
+            earTimersRef.current.delete(fallbackTimer);
+          }
+          setIsSpeaking(false);
+          resolve(ok && earRunIdRef.current === runId);
+        };
+
+        try {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(cleaned);
+          utterance.lang = targetLang;
+          utterance.rate = earSpeedRef.current;
+          utterance.pitch = 1.0;
+
+          const voices = window.speechSynthesis.getVoices();
+          if (voices.length > 0) {
+            const lowerTarget = targetLang.toLowerCase();
+            const langPrefix = lowerTarget.slice(0, 2);
+            const matchedVoice =
+              voices.find(
+                (v) => v.lang.toLowerCase() === lowerTarget && v.localService
+              ) ??
+              voices.find((v) => v.lang.toLowerCase() === lowerTarget) ??
+              voices.find(
+                (v) =>
+                  v.lang.toLowerCase().startsWith(langPrefix) && v.localService
+              ) ??
+              voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+            if (matchedVoice) {
+              utterance.voice = matchedVoice;
+            }
+          }
+
+          utterance.onstart = () => {
+            if (earRunIdRef.current === runId) {
+              setIsSpeaking(true);
+            }
+          };
+          utterance.onend = () => finish(true);
+          utterance.onerror = () => finish(true);
+
+          const maxWaitMs = Math.max(
+            4500,
+            Math.min(26000, Math.round((cleaned.length * 420) / earSpeedRef.current))
+          );
+          fallbackTimer = window.setTimeout(() => {
+            finish(true);
+          }, maxWaitMs);
+          earTimersRef.current.add(fallbackTimer);
+
+          setIsSpeaking(true);
+          window.speechSynthesis.speak(utterance);
+        } catch {
+          finish(false);
+        }
+      });
+    },
+    [speechSupported, waitIfEarPaused]
+  );
+
+  const toggleEarPause = useCallback(() => {
+    if (!earModeActive) return;
+    if (earPausedRef.current) {
+      earPausedRef.current = false;
+      setEarPaused(false);
+      const waiters = earResumeWaitersRef.current.splice(0);
+      waiters.forEach((resolve) => resolve());
+    } else {
+      earPausedRef.current = true;
+      setEarPaused(true);
+      stopSpeaking();
+    }
+  }, [earModeActive, stopSpeaking]);
+
+  const startEarMode = useCallback(() => {
+    if (!speechSupported) {
+      pushToast({
+        kind: 'warning',
+        title: '当前环境不支持语音合成',
+        detail: '请在 Chrome / Edge / Electron 桌面版中使用磨耳朵自动连播模式。',
+      });
+      return;
+    }
+
+    // Build playlist from current visible queue, or fallback to full active deck
+    let playlistIds: string[] = [];
+    if (validQueueIds.length > 0) {
+      playlistIds = [...validQueueIds];
+      if (pinnedCardId && cardById.has(pinnedCardId) && !playlistIds.includes(pinnedCardId)) {
+        playlistIds.unshift(pinnedCardId);
+      }
+    } else if (activeDeckCards.length > 0) {
+      playlistIds = activeDeckCards.map((c) => c.id);
+      setQueueIds(playlistIds);
+      setSessionTotal(playlistIds.length);
+      setSessionDone(0);
+      setSessionGoodCount(0);
+      setSessionMode('practice');
+    }
+
+    if (playlistIds.length === 0) {
+      pushToast({
+        kind: 'info',
+        title: '当前卡组暂无可连播闪卡',
+        detail: '请切换到含词卡的卡组，或先新建自定义闪卡。',
+      });
+      return;
+    }
+
+    // Cancel any existing playback cleanly
+    stopEarMode();
+    const runId = earRunIdRef.current + 1;
+    earRunIdRef.current = runId;
+    earPausedRef.current = false;
+    setEarModeActive(true);
+    setEarPaused(false);
+    setPinnedCardId(null);
+
+    void (async () => {
+      let cursor = 0;
+
+      while (earRunIdRef.current === runId) {
+        const cardId = playlistIds[cursor];
+        const card = cardById.get(cardId);
+        if (!card) {
+          cursor += 1;
+          if (cursor >= playlistIds.length) {
+            if (earLoopRef.current) {
+              cursor = 0;
+              continue;
+            }
+            break;
+          }
+          continue;
+        }
+
+        // Bring this card to the front of the stage cleanly
+        setPinnedCardId(null);
+        setQueueIds([
+          ...playlistIds.slice(cursor),
+          ...playlistIds.slice(0, cursor),
+        ]);
+        setIsFlipped(false);
+        setEarProgressText(`第 ${cursor + 1} / ${playlistIds.length} 张`);
+
+        // Tiny render settle before speaking
+        if (!(await waitEarDuration(runId, 220))) break;
+
+        if (card.deck === 'english_vocab') {
+          setEarPhaseLabel('英文领读 (1/2)');
+          if (!(await speakEarUtterance(runId, card.front, earAccentRef.current))) {
+            break;
+          }
+          if (!(await waitEarDuration(runId, 380))) break;
+
+          setEarPhaseLabel('英文复读 (2/2)');
+          if (!(await speakEarUtterance(runId, card.front, earAccentRef.current))) {
+            break;
+          }
+
+          setEarPhaseLabel('脑中检索释义 (1.6s)…');
+          if (!(await waitEarDuration(runId, 1600))) break;
+
+          setIsFlipped(true);
+          if (!(await waitEarDuration(runId, 260))) break;
+
+          const zhMeaning = card.secondaryMeaning
+            ? `${card.back}。熟词僻义：${card.secondaryMeaning}`
+            : card.back;
+          setEarPhaseLabel('中文释义 & 熟词僻义');
+          if (!(await speakEarUtterance(runId, zhMeaning, 'zh-CN'))) {
+            break;
+          }
+
+          setEarPhaseLabel('记忆沉淀，准备切下一张…');
+          if (!(await waitEarDuration(runId, 1800))) break;
+        } else if (card.deck === 'bio_term') {
+          setEarPhaseLabel('朗读生物学术语');
+          if (!(await speakEarUtterance(runId, card.front, 'zh-CN'))) break;
+
+          setEarPhaseLabel('脑中回忆定义 (1.6s)…');
+          if (!(await waitEarDuration(runId, 1600))) break;
+
+          setIsFlipped(true);
+          if (!(await waitEarDuration(runId, 260))) break;
+
+          setEarPhaseLabel('朗读核心定义与原理');
+          if (!(await speakEarUtterance(runId, card.back, 'zh-CN'))) break;
+
+          setEarPhaseLabel('记忆沉淀，准备切下一张…');
+          if (!(await waitEarDuration(runId, 1800))) break;
+        } else {
+          // math_formula & custom decks
+          const frontSpeech =
+            card.deck === 'math_formula'
+              ? parseMathPrompt(card.front).title
+              : card.front;
+          const isPureEnglishFront = /^[A-Za-z0-9\s,'"-]+$/.test(
+            frontSpeech.trim()
+          );
+
+          setEarPhaseLabel(
+            card.deck === 'math_formula' ? '朗读公式定理名称' : '朗读闪卡正面'
+          );
+          if (
+            !(await speakEarUtterance(
+              runId,
+              frontSpeech,
+              isPureEnglishFront ? earAccentRef.current : 'zh-CN'
+            ))
+          ) {
+            break;
+          }
+
+          setEarPhaseLabel('脑中默写条件 (1.6s)…');
+          if (!(await waitEarDuration(runId, 1600))) break;
+
+          setIsFlipped(true);
+          if (!(await waitEarDuration(runId, 260))) break;
+
+          const backSpeech =
+            card.deck === 'math_formula'
+              ? splitMathBack(card.back).core
+              : card.back;
+          setEarPhaseLabel('朗读背面核心解析');
+          if (!(await speakEarUtterance(runId, backSpeech, 'zh-CN'))) break;
+
+          setEarPhaseLabel('记忆沉淀，准备切下一张…');
+          if (!(await waitEarDuration(runId, 1800))) break;
+        }
+
+        // Advance to next card
+        cursor += 1;
+        if (cursor >= playlistIds.length) {
+          if (earLoopRef.current) {
+            cursor = 0;
+          } else {
+            break;
+          }
+        }
+      }
+
+      if (earRunIdRef.current === runId) {
+        setEarModeActive(false);
+        setEarPaused(false);
+        setEarPhaseLabel('');
+        setEarProgressText('');
+        setIsSpeaking(false);
+        flashFeedback('磨耳朵自动连播已完成本轮听背');
+      }
+    })();
+  }, [
+    activeDeckCards,
+    cardById,
+    flashFeedback,
+    pinnedCardId,
+    pushToast,
+    speakEarUtterance,
+    speechSupported,
+    stopEarMode,
+    validQueueIds,
+    waitEarDuration,
+  ]);
+
   // Handle FSRS 1-4 rating
   const handleRate = useCallback(
     (rating: FSRSRating) => {
       if (!currentCard) return;
-      stopSpeaking();
+      if (earModeActive) {
+        stopEarMode();
+      } else {
+        stopSpeaking();
+      }
 
       const updated = reviewFlashcardCard(currentCard.id, rating);
       const nextPreview = predictedIntervals?.[rating] ?? '已更新';
@@ -501,13 +893,17 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         );
       }
     },
-    [currentCard, flashFeedback, isPinnedOutsideQueue, predictedIntervals, reviewFlashcardCard, stopSpeaking]
+    [currentCard, earModeActive, flashFeedback, isPinnedOutsideQueue, predictedIntervals, reviewFlashcardCard, stopEarMode, stopSpeaking]
   );
 
   // Jump straight to any card from Explorer
   const handleSelectCard = useCallback(
     (card: FlashcardItem) => {
-      stopSpeaking();
+      if (earModeActive) {
+        stopEarMode();
+      } else {
+        stopSpeaking();
+      }
       setIsFlipped(false);
       if (validQueueIds.includes(card.id)) {
         setPinnedCardId(null);
@@ -516,13 +912,17 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         setPinnedCardId(card.id);
       }
     },
-    [stopSpeaking, validQueueIds]
+    [earModeActive, stopEarMode, stopSpeaking, validQueueIds]
   );
 
   // Cycle current queue forward/backward without rating (peek mode)
   const handleStepQueue = useCallback(
     (direction: 'prev' | 'next') => {
-      stopSpeaking();
+      if (earModeActive) {
+        stopEarMode();
+      } else {
+        stopSpeaking();
+      }
       setIsFlipped(false);
       if (isPinnedOutsideQueue) {
         setPinnedCardId(null);
@@ -538,12 +938,16 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
         return [clean[clean.length - 1], ...clean.slice(0, -1)];
       });
     },
-    [cardById, isPinnedOutsideQueue, stopSpeaking, validQueueIds.length]
+    [cardById, earModeActive, isPinnedOutsideQueue, stopEarMode, stopSpeaking, validQueueIds.length]
   );
 
   // Continue practicing 15 more new/due cards OR enter free review mode
   const handleLoadExtraPractice = useCallback(() => {
-    stopSpeaking();
+    if (earModeActive) {
+      stopEarMode();
+    } else {
+      stopSpeaking();
+    }
     const now = new Date();
     const remainingDue = dueFlashcardsByDeck[activeDeck];
     let nextBatch: FlashcardItem[];
@@ -577,7 +981,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
           : `已开启巩固复习模式 · 优先抽取遗忘风险最高的 ${ids.length} 张卡`
       );
     }
-  }, [activeDeck, activeDeckCards, dueFlashcardsByDeck, flashFeedback, stopSpeaking]);
+  }, [activeDeck, activeDeckCards, dueFlashcardsByDeck, earModeActive, flashFeedback, stopEarMode, stopSpeaking]);
 
   // Global keyboard shortcuts (Space flip, 1-4 rate, R speak, Esc closes modal)
   useEffect(() => {
@@ -962,6 +1366,147 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,64fr)_minmax(0,36fr)] lg:items-start">
         {/* LEFT COLUMN (~64%): Interactive Flip Flashcard Stage */}
         <section className="flex min-w-0 flex-col gap-3.5">
+          {/* 磨耳朵自动连播听背模式 Control Dock */}
+          <div className="qh-card flex flex-wrap items-center justify-between gap-2.5 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border transition ${
+                  earModeActive
+                    ? 'border-[var(--qh-accent)] bg-[var(--qh-accent)] text-white'
+                    : 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                }`}
+              >
+                <Headphones
+                  size={16}
+                  weight={earModeActive ? 'fill' : 'duotone'}
+                  className={earModeActive && !earPaused ? 'animate-pulse' : ''}
+                />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[13px] font-semibold text-[var(--qh-ink)]">
+                    磨耳朵连播
+                  </span>
+                  {earModeActive ? (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap ${
+                        earPaused
+                          ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                          : 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                      }`}
+                    >
+                      {!earPaused && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-[var(--qh-accent)] qh-pulse-dot" />
+                      )}
+                      <span>
+                        {earPaused ? '已暂停' : earPhaseLabel || '连播中'}
+                        {earProgressText ? ` · ${earProgressText}` : ''}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-[var(--qh-ink-muted)]">
+                      {activeDeck === 'english_vocab'
+                        ? '英文连读 2 遍 → 1.6s 思考 → 自动翻面读中文与熟词僻义'
+                        : activeDeck === 'bio_term'
+                          ? '术语朗读 → 1.6s 思考 → 自动翻面读南大核心定义'
+                          : '正面朗读 → 1.6s 思考 → 自动翻面读背面解析'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Speed Pills (0.8x / 1.0x / 1.2x) */}
+              <div
+                className="inline-flex items-center gap-0.5 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-0.5"
+                role="group"
+                aria-label="磨耳朵连播语速"
+              >
+                {EAR_SPEED_OPTIONS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => setEarSpeed(spd)}
+                    className={`font-mono-num rounded-[6px] px-2 py-1 text-[11px] font-semibold transition ${
+                      earSpeed === spd
+                        ? 'bg-[var(--qh-accent)] text-white shadow-xs'
+                        : 'text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                    }`}
+                  >
+                    {spd.toFixed(1)}x
+                  </button>
+                ))}
+              </div>
+
+              {/* Loop Toggle */}
+              <button
+                type="button"
+                onClick={() => setEarLoop((prev) => !prev)}
+                aria-pressed={earLoop}
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[9px] border px-2.5 py-1.5 text-[11.5px] font-medium transition ${
+                  earLoop
+                    ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                    : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                }`}
+              >
+                <Repeat size={13} weight={earLoop ? 'bold' : 'regular'} />
+                <span>循环播放</span>
+              </button>
+
+              {/* Pause / Resume Button (visible when active) */}
+              {earModeActive && (
+                <button
+                  type="button"
+                  onClick={toggleEarPause}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-[11.5px] font-semibold text-[var(--qh-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-surface-subtle)]"
+                >
+                  {earPaused ? (
+                    <>
+                      <Play size={13} weight="fill" className="text-[var(--qh-accent)]" />
+                      <span>继续</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pause size={13} weight="fill" className="text-[var(--qh-warn)]" />
+                      <span>暂停</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {/* Primary Start / Stop Toggle Button */}
+              <button
+                type="button"
+                disabled={!speechSupported || activeDeckCards.length === 0}
+                onClick={() => {
+                  if (earModeActive) {
+                    stopEarMode();
+                  } else {
+                    startEarMode();
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] px-3 py-1.5 text-xs font-semibold shadow-xs transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
+                  earModeActive
+                    ? 'border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] text-[var(--qh-danger)] hover:opacity-90'
+                    : 'bg-[var(--qh-accent)] text-white hover:bg-[var(--qh-accent-hover)]'
+                }`}
+              >
+                {earModeActive ? (
+                  <>
+                    <Stop size={13} weight="fill" />
+                    <span>停止连播</span>
+                  </>
+                ) : (
+                  <>
+                    <Play size={13} weight="fill" />
+                    <span>开启磨耳朵连播</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
           {currentCard ? (
             <div className="qh-card flex flex-col overflow-hidden">
               {/* Crisp Card Stage Header */}

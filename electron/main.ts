@@ -26,6 +26,8 @@ import {
   restoreHostsFileSync,
 } from './monitor';
 import type {
+  CloudSyncHttpRequest,
+  CloudSyncHttpResponse,
   DesktopNotificationPayload,
   EnforceFocusAction,
   ExamLockPayload,
@@ -46,6 +48,15 @@ const EMERGENCY_SHORTCUT_PRIMARY = 'Control+Shift+Alt+E';
 const EMERGENCY_SHORTCUT_MAC = 'Command+Shift+Alt+E';
 const EXAM_LOCK_WATCHDOG_MS = 800;
 const WEBHOOK_TIMEOUT_MS = 10_000;
+const CLOUD_SYNC_TIMEOUT_MS = 20_000;
+const CLOUD_SYNC_MAX_RESPONSE_BYTES = 15 * 1024 * 1024;
+const CLOUD_SYNC_ALLOWED_METHODS = new Set<CloudSyncHttpRequest['method']>([
+  'GET',
+  'PUT',
+  'POST',
+  'PATCH',
+  'MKCOL',
+]);
 
 let mainWindow: BrowserWindow | null = null;
 let hudWindow: BrowserWindow | null = null;
@@ -2050,6 +2061,278 @@ function handleShowDesktopNotification(
 }
 
 // ============================================================================
+// v2.4.0 CORS-Free Cloud Sync HTTP Channel (WebDAV & GitHub Private Gist)
+// ============================================================================
+
+function sanitizeCloudSyncHeaders(
+  headers?: Record<string, string>
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  let hasUserAgent = false;
+
+  if (headers && typeof headers === 'object') {
+    for (const [rawKey, rawVal] of Object.entries(headers)) {
+      const key = String(rawKey ?? '').trim();
+      if (!key || /[\r\n\0]/.test(key) || typeof rawVal !== 'string') {
+        continue;
+      }
+      const val = rawVal.replace(/[\r\n\0]/g, '').trim();
+      if (key.toLowerCase() === 'user-agent') {
+        hasUserAgent = true;
+      }
+      result[key] = val;
+    }
+  }
+
+  if (!hasUserAgent) {
+    result['User-Agent'] = 'QingHe-StudyOS/2.4.0';
+  }
+  return result;
+}
+
+function extractCloudSyncErrorDetail(rawText: string): string {
+  const parsed = parseJsonObjectSafe(rawText);
+  if (parsed) {
+    const candidates = [
+      parsed.message,
+      parsed.error_description,
+      parsed.error,
+      parsed.msg,
+      parsed.errmsg,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim();
+      }
+    }
+  }
+  return rawText
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
+}
+
+function isAbortLikeError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
+}
+
+async function readResponseTextWithCap(
+  response: Awaited<ReturnType<typeof fetch>>,
+  maxBytes: number
+): Promise<{ ok: true; text: string } | { ok: false; message: string }> {
+  const contentLengthHeader = response.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declaredBytes = Number(contentLengthHeader);
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore stream cancel errors
+      }
+      return {
+        ok: false,
+        message: '云端响应体积超过 15 MB 安全上限，已中止读取。',
+      };
+    }
+  }
+
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return {
+            ok: false,
+            message: '云端响应体积超过 15 MB 安全上限，已中止读取。',
+          };
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (chunks.length === 0) {
+      return { ok: true, text: '' };
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return {
+      ok: true,
+      text: new TextDecoder('utf-8').decode(merged),
+    };
+  }
+
+  const rawText = await response.text().catch(() => '');
+  if (Buffer.byteLength(rawText, 'utf8') > maxBytes) {
+    return {
+      ok: false,
+      message: '云端响应体积超过 15 MB 安全上限，已中止读取。',
+    };
+  }
+  return { ok: true, text: rawText };
+}
+
+async function handleCloudSyncRequest(
+  req: CloudSyncHttpRequest
+): Promise<CloudSyncHttpResponse> {
+  if (!req || typeof req !== 'object') {
+    return {
+      ok: false,
+      status: 0,
+      bodyText: '',
+      message: '云同步请求参数不合法。',
+    };
+  }
+
+  const cleanUrl = String(req.url ?? '').trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    return {
+      ok: false,
+      status: 0,
+      bodyText: '',
+      message: '云同步请求地址必须以 https:// 或 http:// 开头。',
+    };
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(cleanUrl);
+    if (
+      (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') ||
+      !parsedUrl.hostname
+    ) {
+      return {
+        ok: false,
+        status: 0,
+        bodyText: '',
+        message: '云同步请求地址格式不合法，请检查完整 URL。',
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      bodyText: '',
+      message: '云同步请求地址格式不合法，请检查完整 URL。',
+    };
+  }
+
+  const normalizedMethod = String(req.method ?? '')
+    .trim()
+    .toUpperCase() as CloudSyncHttpRequest['method'];
+  if (!CLOUD_SYNC_ALLOWED_METHODS.has(normalizedMethod)) {
+    return {
+      ok: false,
+      status: 0,
+      bodyText: '',
+      message: `不支持的云同步 HTTP 方法（${String(req.method ?? '')}），仅允许 GET / PUT / POST / PATCH / MKCOL。`,
+    };
+  }
+
+  const canAttachBody =
+    (normalizedMethod === 'PUT' ||
+      normalizedMethod === 'POST' ||
+      normalizedMethod === 'PATCH') &&
+    typeof req.body === 'string';
+
+  const controller = new AbortController();
+  const timeoutTimer = setTimeout(() => {
+    controller.abort();
+  }, CLOUD_SYNC_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(parsedUrl.toString(), {
+      method: normalizedMethod,
+      headers: sanitizeCloudSyncHeaders(req.headers),
+      ...(canAttachBody ? { body: req.body } : {}),
+      signal: controller.signal,
+    });
+
+    const capped = await readResponseTextWithCap(
+      response,
+      CLOUD_SYNC_MAX_RESPONSE_BYTES
+    );
+    if (!capped.ok) {
+      return {
+        ok: false,
+        status: response.status,
+        bodyText: '',
+        message: capped.message,
+      };
+    }
+
+    if (!response.ok) {
+      const detail = extractCloudSyncErrorDetail(capped.text);
+      const statusPart = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+      return {
+        ok: false,
+        status: response.status,
+        bodyText: capped.text,
+        message: detail ? `${statusPart}：${detail}` : statusPart,
+      };
+    }
+
+    return {
+      ok: true,
+      status: response.status,
+      bodyText: capped.text,
+      message: `请求成功（HTTP ${response.status}）`,
+    };
+  } catch (error) {
+    if (isAbortLikeError(error)) {
+      return {
+        ok: false,
+        status: 0,
+        bodyText: '',
+        message: '云同步请求超时（超过 20 秒），请检查网络连接或服务端地址。',
+      };
+    }
+    const baseMessage = error instanceof Error ? error.message : String(error);
+    const causeObj =
+      error instanceof Error && 'cause' in error
+        ? (error as Error & { cause?: unknown }).cause
+        : undefined;
+    const causeMessage =
+      causeObj instanceof Error
+        ? causeObj.message
+        : typeof causeObj === 'string'
+          ? causeObj
+          : '';
+    const detail =
+      causeMessage && !baseMessage.includes(causeMessage)
+        ? `${baseMessage} (${causeMessage})`
+        : baseMessage;
+    return {
+      ok: false,
+      status: 0,
+      bodyText: '',
+      message: `云同步网络请求失败：${detail}`,
+    };
+  } finally {
+    clearTimeout(timeoutTimer);
+  }
+}
+
+// ============================================================================
 // IPC Registration
 // ============================================================================
 
@@ -2165,6 +2448,10 @@ function registerIpcHandlers(): void {
       return handleShowDesktopNotification(payload);
     }
   );
+
+  ipcMain.handle('cloud:request', async (_event, req: CloudSyncHttpRequest) => {
+    return handleCloudSyncRequest(req);
+  });
 }
 
 // ============================================================================

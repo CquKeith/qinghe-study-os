@@ -23,6 +23,7 @@ import {
   testAiConnection,
 } from '../services/aiAgent';
 import { ambientAudioEngine } from '../services/ambientAudio';
+import { pullStateFromCloud, pushStateToCloud } from '../services/cloudSync';
 import { desktopBridge } from '../services/desktopBridge';
 import {
   buildParsedDocFromSelectedChapters,
@@ -38,9 +39,11 @@ import {
 import {
   assembleAfterClassQuiz,
   assembleExamLockQuiz,
+  assembleFullMockExam,
   assembleMistakeDrillQuiz,
   assembleMonthlyExam,
   assembleWeeklyExam,
+  buildFullMockExamReport,
   calculateRetrievability,
   isFlashcardDue,
   isNodeDue,
@@ -86,6 +89,7 @@ import {
   type AmbientSoundType,
   type AnswerRecord,
   type BreakageLog,
+  type CloudSyncConfig,
   type Course,
   type CourseBreakdownItem,
   type CourseCategory,
@@ -102,6 +106,9 @@ import {
   type FlashcardItem,
   type FSRSRating,
   type FSRSState,
+  type FullMockExamPaper,
+  type FullMockExamReport,
+  type FullMockSubject,
   type HeatmapDayEntry,
   type HudStatePayload,
   type KnowledgeNode,
@@ -134,7 +141,7 @@ import {
   type WorkloadMetrics,
 } from '../types';
 
-export type ExamSubTab = 'after_class' | 'weekly' | 'monthly' | 'mistakes';
+export type ExamSubTab = 'after_class' | 'weekly' | 'monthly' | 'full_mock' | 'mistakes';
 
 export interface ExamLockViewModel {
   active: boolean;
@@ -170,6 +177,9 @@ export interface StudyContextValue {
   isRunningDiagnostic: boolean;
   isIngestingPaperMistake: boolean;
   isSendingWebhook: boolean;
+  isCloudSyncing: boolean;
+  activeFullMock: FullMockExamPaper | null;
+  lastFullMockGradedAnswers: Record<string, AnswerRecord>;
   lastDiagnosticResult: AiDiagnosticResult | null;
 
   // Navigation & UI chrome state
@@ -298,6 +308,12 @@ export interface StudyContextValue {
     isExamLock?: boolean
   ) => Promise<{ session: QuizSession; report: ExamReport | null }>;
   closeActiveQuiz: () => void;
+  startFullMockExam: (subject: FullMockSubject) => FullMockExamPaper;
+  closeFullMockExam: () => void;
+  submitFullMockExam: (
+    answersInput: QuizSubmissionInput,
+    durationUsedMinutes: number
+  ) => Promise<FullMockExamReport>;
   markMistakeResolved: (mistakeId: string, resolved?: boolean) => void;
   startMistakeDrill: (courseId?: string) => void;
   ingestPaperMistake: (
@@ -319,6 +335,9 @@ export interface StudyContextValue {
   updateWebhookConfig: (patch: Partial<WebhookConfig>) => void;
   sendTestWebhook: () => Promise<WebhookDeliveryLog>;
   sendDailyWebhookReport: () => Promise<WebhookDeliveryLog>;
+  updateCloudSyncConfig: (patch: Partial<CloudSyncConfig>) => void;
+  pushCloudSyncNow: () => Promise<{ ok: boolean; gistId?: string; message: string }>;
+  pullCloudSyncNow: () => Promise<{ ok: boolean; message: string }>;
   updateDailyContract: (patch: Partial<DailyContractConfig>) => void;
   startMemoryRescueDrill: () => {
     launched: 'quiz' | 'flashcards' | 'none';
@@ -713,6 +732,13 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isRunningDiagnostic, setIsRunningDiagnostic] = useState(false);
   const [isIngestingPaperMistake, setIsIngestingPaperMistake] = useState(false);
   const [isSendingWebhook, setIsSendingWebhook] = useState(false);
+  const [isCloudSyncing, setIsCloudSyncing] = useState(false);
+  const [activeFullMock, setActiveFullMock] = useState<FullMockExamPaper | null>(null);
+  const activeFullMockRef = useRef<FullMockExamPaper | null>(null);
+  activeFullMockRef.current = activeFullMock;
+  const [lastFullMockGradedAnswers, setLastFullMockGradedAnswers] = useState<
+    Record<string, AnswerRecord>
+  >({});
   const [lastDiagnosticResult, setLastDiagnosticResult] =
     useState<AiDiagnosticResult | null>(null);
   const webVaultFilesRef = useRef<Map<string, File>>(new Map());
@@ -3189,6 +3215,226 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     setState((prev) => ({ ...prev, activeQuiz: null }));
   }, []);
 
+  // ============================================================================
+  // v2.4.0 Full 3-Hour Kaoyan Mock Exam Actions
+  // ============================================================================
+
+  const startFullMockExam = useCallback(
+    (subject: FullMockSubject): FullMockExamPaper => {
+      const current = stateRef.current;
+      const paper = assembleFullMockExam(subject, current.questions, current.nodes);
+      setActiveFullMock(paper);
+      setLastFullMockGradedAnswers({});
+      pushToast({
+        kind: 'info',
+        title: `已开启 ${paper.examWindowLabel} 全真模拟考场`,
+        detail: `${paper.title} · 共 ${paper.questions.length} 题（南大复试线 ${paper.passLine} / 稳进线 ${paper.safeLine}）`,
+      });
+      return paper;
+    },
+    [pushToast]
+  );
+
+  const closeFullMockExam = useCallback(() => {
+    setActiveFullMock(null);
+    setLastFullMockGradedAnswers({});
+  }, []);
+
+  const submitFullMockExam = useCallback(
+    async (
+      answersInput: QuizSubmissionInput,
+      durationUsedMinutes: number
+    ): Promise<FullMockExamReport> => {
+      const paper = activeFullMockRef.current;
+      if (!paper) {
+        throw new Error('当前没有进行中的 3 小时全真模拟考试');
+      }
+
+      const current = stateRef.current;
+      setIsGrading(true);
+
+      try {
+        const normalizedInputs: Record<
+          string,
+          { userAnswer: string | string[]; imageDataUrl?: string }
+        > = {};
+        for (const question of paper.questions) {
+          const entry = answersInput?.[question.id];
+          if (entry && typeof entry === 'object' && 'userAnswer' in entry) {
+            normalizedInputs[question.id] = {
+              userAnswer: entry.userAnswer ?? '',
+              imageDataUrl: entry.imageDataUrl,
+            };
+          } else {
+            normalizedInputs[question.id] = {
+              userAnswer: '',
+            };
+          }
+        }
+
+        const passPct = Math.round(
+          (paper.passLine / Math.max(1, paper.maxScore)) * 100
+        );
+        const gradingSummary = await gradeQuizWithAi(
+          paper.questions,
+          normalizedInputs,
+          current.aiConfig,
+          passPct
+        );
+        const gradedAnswers = gradingSummary.answers;
+        const finalAttribution = gradingSummary.attribution;
+        const submittedAt = new Date().toISOString();
+
+        setLastFullMockGradedAnswers(gradedAnswers);
+
+        const nodeScores = new Map<string, number[]>();
+        for (const q of paper.questions) {
+          const rec = gradedAnswers[q.id];
+          if (!rec) continue;
+          const arr = nodeScores.get(q.nodeId) ?? [];
+          arr.push(rec.score);
+          nodeScores.set(q.nodeId, arr);
+        }
+
+        const updatedNodes = current.nodes.map((node) => {
+          const scores = nodeScores.get(node.id);
+          if (!scores || scores.length === 0) return node;
+          const avg = Math.round(
+            scores.reduce((a, b) => a + b, 0) / scores.length
+          );
+          const rating = scoreToFSRSRating(avg);
+          return {
+            ...node,
+            mastery: updateNodeMastery(node.mastery, avg, rating),
+            fsrs: updateFSRSState(node.fsrs, rating),
+          };
+        });
+
+        const nextMistakes = [...current.mistakes];
+        for (const q of paper.questions) {
+          const rec = gradedAnswers[q.id];
+          if (!rec) continue;
+          const existingIdx = nextMistakes.findIndex((m) => m.questionId === q.id);
+
+          if (!rec.isCorrect) {
+            const nextReview = new Date(
+              Date.now() + 24 * 60 * 60 * 1000
+            ).toISOString();
+            const resolvedTag =
+              rec.errorTag || errorReasonToTag(rec.errorReason, q.subjectKind);
+            if (existingIdx >= 0) {
+              nextMistakes[existingIdx] = {
+                ...nextMistakes[existingIdx],
+                wrongAnswer: rec.userAnswer,
+                errorTag: resolvedTag,
+                aiDiagnosis: rec.aiFeedback,
+                wrongCount: nextMistakes[existingIdx].wrongCount + 1,
+                resolved: false,
+                lastWrongAt: submittedAt,
+                nextReviewAt: nextReview,
+              };
+            } else {
+              nextMistakes.unshift({
+                id: makeId('mistake'),
+                questionId: q.id,
+                courseId: q.courseId,
+                nodeId: q.nodeId,
+                wrongAnswer: rec.userAnswer,
+                errorTag: resolvedTag,
+                aiDiagnosis: rec.aiFeedback,
+                wrongCount: 1,
+                resolved: false,
+                lastWrongAt: submittedAt,
+                nextReviewAt: nextReview,
+              });
+            }
+          } else if (existingIdx >= 0 && rec.score >= 85) {
+            nextMistakes[existingIdx] = {
+              ...nextMistakes[existingIdx],
+              resolved: true,
+            };
+          }
+        }
+
+        const safeDurationMinutes = Math.max(
+          1,
+          Math.min(paper.durationMinutes, Math.round(durationUsedMinutes || 1))
+        );
+        const report = buildFullMockExamReport(
+          paper,
+          gradedAnswers,
+          updatedNodes,
+          safeDurationMinutes
+        );
+
+        const tKey = formatDateKey();
+        const scaledPct = Math.round(
+          (report.scaledScore / Math.max(1, report.maxScore)) * 100
+        );
+        const passedNju = report.scaledScore >= report.passLine;
+
+        setState((prev) => {
+          const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
+            quizzesDone: 1,
+            focusMinutes: safeDurationMinutes,
+          });
+          const nextStats = prev.dailyStats.map((d) =>
+            d.date === tKey
+              ? {
+                  ...d,
+                  focusMinutes: d.focusMinutes + safeDurationMinutes,
+                  quizAvgScore:
+                    d.quizAvgScore !== null
+                      ? Math.round((d.quizAvgScore + scaledPct) / 2)
+                      : scaledPct,
+                  masteryDelta: d.masteryDelta + (passedNju ? 3 : 1),
+                }
+              : d
+          );
+
+          return {
+            ...prev,
+            nodes: updatedNodes,
+            mistakes: nextMistakes,
+            dailyStats: nextStats,
+            heatmapHistory: nextHeatmap,
+            fullMockReports: [report, ...prev.fullMockReports].slice(0, 30),
+            dailyContract:
+              prev.dailyContract.lastEveningCompletedDate === tKey
+                ? prev.dailyContract
+                : {
+                    ...prev.dailyContract,
+                    lastEveningCompletedDate: tKey,
+                  },
+            aiConfig: applyAiAttributionToConfig(prev.aiConfig, finalAttribution),
+            lastAiAttribution: finalAttribution ?? prev.lastAiAttribution,
+          };
+        });
+
+        pushToast({
+          kind:
+            report.scaledScore >= report.safeLine
+              ? 'success'
+              : passedNju
+                ? 'info'
+                : 'warning',
+          title: `全真模拟折算得分：${report.scaledScore} / ${report.maxScore}`,
+          detail:
+            report.scaledScore >= report.safeLine
+              ? `已突破南京大学生物学稳进线（${report.safeLine} 分）！错题与热力图已同步归档。`
+              : passedNju
+                ? `已过南大复试线（${report.passLine} 分），距稳进线（${report.safeLine} 分）差 ${(report.safeLine - report.scaledScore).toFixed(1)} 分。`
+                : `距南大复试线（${report.passLine} 分）差 ${(report.passLine - report.scaledScore).toFixed(1)} 分，已生成 Top-3 提分专题与错题记录。`,
+        });
+
+        return report;
+      } finally {
+        setIsGrading(false);
+      }
+    },
+    [pushToast]
+  );
+
   const markMistakeResolved = useCallback((mistakeId: string, resolved = true) => {
     setState((prev) => ({
       ...prev,
@@ -3441,6 +3687,181 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       return log;
     } finally {
       setIsSendingWebhook(false);
+    }
+  }, [pushToast]);
+
+  // ============================================================================
+  // v2.4.0 Cross-Device Cloud Sync (WebDAV Jianguoyun / GitHub Private Gist)
+  // ============================================================================
+
+  const updateCloudSyncConfig = useCallback((patch: Partial<CloudSyncConfig>) => {
+    setState((prev) => ({
+      ...prev,
+      cloudSyncConfig: {
+        ...prev.cloudSyncConfig,
+        ...patch,
+      },
+    }));
+  }, []);
+
+  const pushCloudSyncNow = useCallback(async (): Promise<{
+    ok: boolean;
+    gistId?: string;
+    message: string;
+  }> => {
+    const current = stateRef.current;
+    setIsCloudSyncing(true);
+    try {
+      // Never embed local cloud credentials inside the remote backup JSON snapshot
+      const sanitizedForCloud: StudyAppState = {
+        ...current,
+        cloudSyncConfig: {
+          ...current.cloudSyncConfig,
+          webdavPassword: '',
+          githubToken: '',
+        },
+      };
+      const serialized = exportStateToJson(sanitizedForCloud);
+      const res = await pushStateToCloud(current.cloudSyncConfig, serialized);
+      const nowIso = new Date().toISOString();
+
+      setState((prev) => ({
+        ...prev,
+        cloudSyncConfig: {
+          ...prev.cloudSyncConfig,
+          gistId: res.gistId || prev.cloudSyncConfig.gistId,
+          lastSyncAt: nowIso,
+          lastSyncDirection: 'push',
+          lastSyncStatus: res.ok ? 'ok' : 'error',
+          lastSyncMessage: res.message,
+        },
+      }));
+
+      pushToast({
+        kind: res.ok ? 'success' : 'warning',
+        title: res.ok ? '云端学习快照上传成功' : '云端上传未成功',
+        detail: res.message,
+      });
+      return res;
+    } catch (err) {
+      const msg = `云同步上传异常：${err instanceof Error ? err.message : String(err)}`;
+      const nowIso = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        cloudSyncConfig: {
+          ...prev.cloudSyncConfig,
+          lastSyncAt: nowIso,
+          lastSyncDirection: 'push',
+          lastSyncStatus: 'error',
+          lastSyncMessage: msg,
+        },
+      }));
+      pushToast({
+        kind: 'danger',
+        title: '云端上传失败',
+        detail: msg,
+      });
+      return { ok: false, message: msg };
+    } finally {
+      setIsCloudSyncing(false);
+    }
+  }, [pushToast]);
+
+  const pullCloudSyncNow = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    const current = stateRef.current;
+    setIsCloudSyncing(true);
+    try {
+      const res = await pullStateFromCloud(current.cloudSyncConfig);
+      const nowIso = new Date().toISOString();
+
+      if (!res.ok || !res.rawJson) {
+        setState((prev) => ({
+          ...prev,
+          cloudSyncConfig: {
+            ...prev.cloudSyncConfig,
+            lastSyncAt: nowIso,
+            lastSyncDirection: 'pull',
+            lastSyncStatus: 'error',
+            lastSyncMessage: res.message,
+          },
+        }));
+        pushToast({
+          kind: 'warning',
+          title: '云端快照拉取失败',
+          detail: res.message,
+        });
+        return { ok: false, message: res.message };
+      }
+
+      const parsed = parseImportedStateJson(res.rawJson);
+      if (!parsed.ok || !parsed.state) {
+        const errMsg = parsed.error || '云端备份 JSON 结构校验未通过，已保留本机数据。';
+        setState((prev) => ({
+          ...prev,
+          cloudSyncConfig: {
+            ...prev.cloudSyncConfig,
+            lastSyncAt: nowIso,
+            lastSyncDirection: 'pull',
+            lastSyncStatus: 'error',
+            lastSyncMessage: errMsg,
+          },
+        }));
+        pushToast({
+          kind: 'danger',
+          title: '云端快照解析失败',
+          detail: errMsg,
+        });
+        return { ok: false, message: errMsg };
+      }
+
+      const successMsg = `${res.message} 已恢复 ${parsed.state.courses.length} 门课程、${parsed.state.nodes.length} 个知识点与 ${parsed.state.fullMockReports.length} 份全真模考记录。`;
+      const restored: StudyAppState = {
+        ...parsed.state,
+        // Preserve local device's working cloud sync config & credentials
+        cloudSyncConfig: {
+          ...current.cloudSyncConfig,
+          lastSyncAt: nowIso,
+          lastSyncDirection: 'pull',
+          lastSyncStatus: 'ok',
+          lastSyncMessage: successMsg,
+        },
+      };
+
+      setState(restored);
+      setActiveFullMock(null);
+      setLastFullMockGradedAnswers({});
+      ambientAudioEngine.setVolume(restored.ambientVolume);
+
+      pushToast({
+        kind: 'success',
+        title: '已从云端恢复学习档案',
+        detail: successMsg,
+      });
+      return { ok: true, message: successMsg };
+    } catch (err) {
+      const msg = `云同步拉取异常：${err instanceof Error ? err.message : String(err)}`;
+      const nowIso = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        cloudSyncConfig: {
+          ...prev.cloudSyncConfig,
+          lastSyncAt: nowIso,
+          lastSyncDirection: 'pull',
+          lastSyncStatus: 'error',
+          lastSyncMessage: msg,
+        },
+      }));
+      pushToast({
+        kind: 'danger',
+        title: '云端恢复失败',
+        detail: msg,
+      });
+      return { ok: false, message: msg };
+    } finally {
+      setIsCloudSyncing(false);
     }
   }, [pushToast]);
 
@@ -4674,6 +5095,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     clearPersistedState();
     webVaultFilesRef.current.clear();
     setLastDiagnosticResult(null);
+    setActiveFullMock(null);
+    setLastFullMockGradedAnswers({});
     const fresh = createInitialSeedWithHonestAi();
     setState(fresh);
     setSelectedCourseId(fresh.courses[0]?.id ?? null);
@@ -4700,6 +5123,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isRunningDiagnostic,
       isIngestingPaperMistake,
       isSendingWebhook,
+      isCloudSyncing,
+      activeFullMock,
+      lastFullMockGradedAnswers,
       lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
@@ -4783,6 +5209,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       submitQuiz,
       submitExam: submitQuiz,
       closeActiveQuiz,
+      startFullMockExam,
+      closeFullMockExam,
+      submitFullMockExam,
       markMistakeResolved,
       startMistakeDrill,
       ingestPaperMistake,
@@ -4794,6 +5223,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       updateWebhookConfig,
       sendTestWebhook,
       sendDailyWebhookReport,
+      updateCloudSyncConfig,
+      pushCloudSyncNow,
+      pullCloudSyncNow,
       updateDailyContract,
       startMemoryRescueDrill,
       sendMemoryRescueNotificationNow,
@@ -4828,6 +5260,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       isRunningDiagnostic,
       isIngestingPaperMistake,
       isSendingWebhook,
+      isCloudSyncing,
+      activeFullMock,
+      lastFullMockGradedAnswers,
       lastDiagnosticResult,
       activeRoute,
       setActiveRoute,
@@ -4902,6 +5337,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       saveDraftAnswer,
       submitQuiz,
       closeActiveQuiz,
+      startFullMockExam,
+      closeFullMockExam,
+      submitFullMockExam,
       markMistakeResolved,
       startMistakeDrill,
       ingestPaperMistake,
@@ -4913,6 +5351,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       updateWebhookConfig,
       sendTestWebhook,
       sendDailyWebhookReport,
+      updateCloudSyncConfig,
+      pushCloudSyncNow,
+      pullCloudSyncNow,
       updateDailyContract,
       startMemoryRescueDrill,
       sendMemoryRescueNotificationNow,

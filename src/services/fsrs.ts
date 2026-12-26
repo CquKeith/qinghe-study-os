@@ -1,8 +1,14 @@
 import type {
+  AnswerRecord,
   Course,
   FlashcardItem,
   FSRSRating,
   FSRSState,
+  FullMockExamPaper,
+  FullMockExamReport,
+  FullMockSection,
+  FullMockSectionScore,
+  FullMockSubject,
   KnowledgeNode,
   MistakeItem,
   Question,
@@ -483,5 +489,449 @@ export function assembleExamLockQuiz(
     startedAt: new Date().toISOString(),
     status: 'in_progress',
     triggerReason: reason,
+  };
+}
+
+// ============================================================================
+// v2.4.0 Full 3-Hour Kaoyan Mock Exam & NJU Biology Score Benchmarks
+// ============================================================================
+
+export const NJU_BIOLOGY_BENCHMARKS = {
+  overall: {
+    university: '南京大学',
+    major: '生物学',
+    maxScore: 500,
+    passLine: 340,
+    safeLine: 375,
+    label: '340+ 复试线 / 375+ 稳进线',
+    politicsTarget: '70+',
+    majorCourseTarget: '125+',
+  },
+  math2_150: {
+    subject: 'math2_150' as FullMockSubject,
+    title: '考研数学二全真模拟（150 分 · 180 分钟）',
+    shortTitle: '考研数学二',
+    maxScore: 150,
+    passLine: 90,
+    safeLine: 115,
+    durationMinutes: 180,
+    examWindowLabel: '08:30–11:30',
+    window: '08:30–11:30',
+  },
+  english1_100: {
+    subject: 'english1_100' as FullMockSubject,
+    title: '考研英语一全真模拟（100 分 · 180 分钟）',
+    shortTitle: '考研英语一',
+    maxScore: 100,
+    passLine: 55,
+    safeLine: 72,
+    durationMinutes: 180,
+    examWindowLabel: '14:00–17:00',
+    window: '14:00–17:00',
+  },
+} as const;
+
+function pickDiverseQuestions(
+  candidates: Question[],
+  seen: Set<string>,
+  limit: number,
+  nodeMasteryMap: Map<string, number>
+): Question[] {
+  if (limit <= 0) return [];
+  const available = candidates.filter((q) => !seen.has(q.id));
+  if (available.length === 0) return [];
+
+  // Sort primarily by lower mastery (high ROI practice) with slight jitter for fresh papers
+  const ranked = available
+    .map((q) => ({
+      q,
+      rank: (nodeMasteryMap.get(q.nodeId) ?? 72) + Math.random() * 14,
+    }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((item) => item.q);
+
+  const picked: Question[] = [];
+  const usedNodes = new Set<string>();
+
+  // First pass: maximize chapter/node diversity
+  for (const q of ranked) {
+    if (picked.length >= limit) break;
+    if (usedNodes.has(q.nodeId)) continue;
+    usedNodes.add(q.nodeId);
+    seen.add(q.id);
+    picked.push(q);
+  }
+
+  // Second pass: fill remaining slots if needed
+  if (picked.length < limit) {
+    for (const q of ranked) {
+      if (picked.length >= limit) break;
+      if (seen.has(q.id)) continue;
+      seen.add(q.id);
+      picked.push(q);
+    }
+  }
+
+  return picked;
+}
+
+/**
+ * Assemble a realistic 3-hour full-scale Kaoyan mock exam paper
+ * (Math II 150 pts / 08:30–11:30, or English I 100 pts / 14:00–17:00).
+ */
+export function assembleFullMockExam(
+  subject: FullMockSubject,
+  questions: Question[],
+  nodes: KnowledgeNode[]
+): FullMockExamPaper {
+  const benchmark = NJU_BIOLOGY_BENCHMARKS[subject];
+  const nodeMasteryMap = new Map(nodes.map((n) => [n.id, n.mastery]));
+  const seen = new Set<string>();
+
+  if (subject === 'math2_150') {
+    const mathPool = questions.filter(
+      (q) => q.subjectKind === 'math2' || q.courseId === 'course-math2'
+    );
+    const pool = mathPool.length > 0 ? mathPool : questions;
+
+    const singlePool = pool.filter((q) => q.type === 'single');
+    const multiPool = pool.filter((q) => q.type === 'multi');
+    const subjPool = pool.filter(
+      (q) => q.type === 'short_answer' || q.type === 'feynman'
+    );
+
+    const sec1Qs = pickDiverseQuestions(singlePool, seen, 6, nodeMasteryMap);
+    if (sec1Qs.length < 6) {
+      sec1Qs.push(
+        ...pickDiverseQuestions(pool, seen, 6 - sec1Qs.length, nodeMasteryMap)
+      );
+    }
+
+    const sec2Qs = pickDiverseQuestions(multiPool, seen, 4, nodeMasteryMap);
+    if (sec2Qs.length < 4) {
+      sec2Qs.push(
+        ...pickDiverseQuestions(pool, seen, 4 - sec2Qs.length, nodeMasteryMap)
+      );
+    }
+
+    const sec3Qs = pickDiverseQuestions(subjPool, seen, 4, nodeMasteryMap);
+    if (sec3Qs.length < 4) {
+      sec3Qs.push(
+        ...pickDiverseQuestions(pool, seen, 4 - sec3Qs.length, nodeMasteryMap)
+      );
+    }
+
+    const sections: FullMockSection[] = [
+      {
+        id: 'sec-m2-single',
+        label: '第一部分 · 单选题',
+        weightPoints: 50,
+        questionIds: sec1Qs.map((q) => q.id),
+      },
+      {
+        id: 'sec-m2-multi',
+        label: '第二部分 · 多选与概念辨析',
+        weightPoints: 30,
+        questionIds: sec2Qs.map((q) => q.id),
+      },
+      {
+        id: 'sec-m2-subjective',
+        label: '第三部分 · 综合解答与证明',
+        weightPoints: 70,
+        questionIds: sec3Qs.map((q) => q.id),
+      },
+    ];
+
+    return {
+      id: makeId('fmock-m2'),
+      subject: 'math2_150',
+      title: benchmark.title,
+      examWindowLabel: benchmark.examWindowLabel,
+      durationMinutes: benchmark.durationMinutes,
+      maxScore: benchmark.maxScore,
+      passLine: benchmark.passLine,
+      safeLine: benchmark.safeLine,
+      sections,
+      questions: [...sec1Qs, ...sec2Qs, ...sec3Qs],
+    };
+  }
+
+  // English I (100 pts, 180 min, 14:00–17:00)
+  const engPool = questions.filter(
+    (q) => q.subjectKind === 'english1' || q.courseId === 'course-eng1'
+  );
+  const pool = engPool.length > 0 ? engPool : questions;
+
+  // Section 2: Reading comprehension (2 full passages, 6-8 Qs) - pick passages first so they remain cohesive
+  const passageGroupsMap = new Map<string, Question[]>();
+  for (const q of pool) {
+    const pTitle = q.passage?.title?.trim();
+    if (!pTitle) continue;
+    const list = passageGroupsMap.get(pTitle) ?? [];
+    list.push(q);
+    passageGroupsMap.set(pTitle, list);
+  }
+
+  const rankedPassages = Array.from(passageGroupsMap.entries())
+    .map(([title, qs]) => {
+      const avgMastery =
+        qs.reduce((acc, q) => acc + (nodeMasteryMap.get(q.nodeId) ?? 72), 0) /
+        Math.max(1, qs.length);
+      return {
+        title,
+        qs,
+        score: avgMastery + Math.random() * 18 - (qs.length >= 3 && qs.length <= 4 ? 10 : 0),
+      };
+    })
+    .sort((a, b) => a.score - b.score);
+
+  const sec2Qs: Question[] = [];
+  for (const entry of rankedPassages.slice(0, 2)) {
+    for (const q of entry.qs) {
+      if (sec2Qs.length >= 8) break;
+      if (!seen.has(q.id)) {
+        seen.add(q.id);
+        sec2Qs.push(q);
+      }
+    }
+  }
+  if (sec2Qs.length < 6) {
+    const fallbackReading = pool.filter(
+      (q) => Boolean(q.passage) || q.nodeId === 'node-e1-3' || q.nodeId === 'node-e1-4'
+    );
+    sec2Qs.push(
+      ...pickDiverseQuestions(fallbackReading, seen, 6 - sec2Qs.length, nodeMasteryMap)
+    );
+  }
+
+  // Section 1: Vocabulary & cloze discrimination (4 Qs -> 15 pts)
+  const vocabPrimary = pool.filter(
+    (q) => !q.passage && q.nodeId === 'node-e1-1'
+  );
+  const vocabSecondary = pool.filter(
+    (q) =>
+      !q.passage &&
+      (q.nodeId === 'node-e1-5' ||
+        ((q.type === 'single' || q.type === 'multi') &&
+          q.nodeId !== 'node-e1-7' &&
+          q.nodeId !== 'node-e1-8'))
+  );
+  const sec1Qs = pickDiverseQuestions(vocabPrimary, seen, 3, nodeMasteryMap);
+  if (sec1Qs.length < 4) {
+    sec1Qs.push(
+      ...pickDiverseQuestions(
+        [...vocabPrimary, ...vocabSecondary],
+        seen,
+        4 - sec1Qs.length,
+        nodeMasteryMap
+      )
+    );
+  }
+
+  // Section 3: Long sentences & English-to-Chinese translation (2 Qs -> 15 pts)
+  const transPrimary = pool.filter(
+    (q) =>
+      !q.passage &&
+      (q.nodeId === 'node-e1-6' || q.nodeId === 'node-e1-2') &&
+      (q.type === 'short_answer' || q.type === 'feynman')
+  );
+  const transSecondary = pool.filter(
+    (q) => !q.passage && (q.nodeId === 'node-e1-6' || q.nodeId === 'node-e1-2')
+  );
+  const sec3Qs = pickDiverseQuestions(transPrimary, seen, 2, nodeMasteryMap);
+  if (sec3Qs.length < 2) {
+    sec3Qs.push(
+      ...pickDiverseQuestions(
+        transSecondary,
+        seen,
+        2 - sec3Qs.length,
+        nodeMasteryMap
+      )
+    );
+  }
+
+  // Section 4: Part A & Part B Essay Writing (2 Qs -> 30 pts)
+  const partAWriting = pool.filter(
+    (q) => q.nodeId === 'node-e1-7' && (q.type === 'short_answer' || q.type === 'feynman')
+  );
+  const partBWriting = pool.filter(
+    (q) => q.nodeId === 'node-e1-8' && (q.type === 'feynman' || q.type === 'short_answer')
+  );
+  const writingFallback = pool.filter(
+    (q) =>
+      q.nodeId === 'node-e1-7' ||
+      q.nodeId === 'node-e1-8' ||
+      q.type === 'short_answer' ||
+      q.type === 'feynman'
+  );
+  const sec4Qs: Question[] = [];
+  sec4Qs.push(...pickDiverseQuestions(partAWriting, seen, 1, nodeMasteryMap));
+  sec4Qs.push(...pickDiverseQuestions(partBWriting, seen, 1, nodeMasteryMap));
+  if (sec4Qs.length < 2) {
+    sec4Qs.push(
+      ...pickDiverseQuestions(
+        writingFallback,
+        seen,
+        2 - sec4Qs.length,
+        nodeMasteryMap
+      )
+    );
+  }
+
+  const sections: FullMockSection[] = [
+    {
+      id: 'sec-e1-vocab',
+      label: 'Section I · 词汇与完形辨析',
+      weightPoints: 15,
+      questionIds: sec1Qs.map((q) => q.id),
+    },
+    {
+      id: 'sec-e1-reading',
+      label: 'Section II · 阅读理解',
+      weightPoints: 40,
+      questionIds: sec2Qs.map((q) => q.id),
+    },
+    {
+      id: 'sec-e1-translation',
+      label: 'Section III · 长难句与英译汉',
+      weightPoints: 15,
+      questionIds: sec3Qs.map((q) => q.id),
+    },
+    {
+      id: 'sec-e1-writing',
+      label: 'Section IV · 大小作文写作',
+      weightPoints: 30,
+      questionIds: sec4Qs.map((q) => q.id),
+    },
+  ];
+
+  return {
+    id: makeId('fmock-e1'),
+    subject: 'english1_100',
+    title: benchmark.title,
+    examWindowLabel: benchmark.examWindowLabel,
+    durationMinutes: benchmark.durationMinutes,
+    maxScore: benchmark.maxScore,
+    passLine: benchmark.passLine,
+    safeLine: benchmark.safeLine,
+    sections,
+    questions: [...sec1Qs, ...sec2Qs, ...sec3Qs, ...sec4Qs],
+  };
+}
+
+/**
+ * Compute exact scaled section scores, NJU Biology benchmark gap diagnostics,
+ * and Top-3 ROI topics for a completed 3-hour Full Mock Exam.
+ */
+export function buildFullMockExamReport(
+  paper: FullMockExamPaper,
+  answers: Record<string, AnswerRecord>,
+  nodes: KnowledgeNode[],
+  durationUsedMinutes: number
+): FullMockExamReport {
+  const questionMap = new Map(paper.questions.map((q) => [q.id, q]));
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+  const sectionScores: FullMockSectionScore[] = [];
+  const topicLostPoints = new Map<string, { title: string; lostPoints: number }>();
+
+  for (const section of paper.sections) {
+    const qIds = section.questionIds;
+    const count = Math.max(1, qIds.length);
+    const pointsPerQuestion = section.weightPoints / count;
+
+    let scoreSum = 0;
+    for (const qId of qIds) {
+      const rec = answers[qId];
+      const qScore = rec ? Math.max(0, Math.min(100, rec.score)) : 0;
+      scoreSum += qScore;
+
+      const lost = ((100 - qScore) / 100) * pointsPerQuestion;
+      if (lost > 0.05) {
+        const q = questionMap.get(qId);
+        const node = q ? nodeMap.get(q.nodeId) : undefined;
+        const topicKey = q?.nodeId || section.id;
+        const topicTitle = node?.title || section.label;
+        const existing = topicLostPoints.get(topicKey) ?? {
+          title: topicTitle,
+          lostPoints: 0,
+        };
+        existing.lostPoints += lost;
+        topicLostPoints.set(topicKey, existing);
+      }
+    }
+
+    const avgPct = qIds.length > 0 ? scoreSum / qIds.length : 0;
+    const accuracy = Math.round(avgPct);
+    const earned = Math.min(
+      section.weightPoints,
+      Math.max(0, Math.round((avgPct / 100) * section.weightPoints * 10) / 10)
+    );
+
+    sectionScores.push({
+      label: section.label,
+      earned,
+      total: section.weightPoints,
+      accuracy,
+    });
+  }
+
+  const rawScaledTotal = sectionScores.reduce((acc, s) => acc + s.earned, 0);
+  const scaledScore = Math.min(
+    paper.maxScore,
+    Math.max(0, Math.round(rawScaledTotal * 10) / 10)
+  );
+
+  // Top-3 ROI topics ranked by weighted points recoverable
+  const rankedLost = Array.from(topicLostPoints.values())
+    .sort((a, b) => b.lostPoints - a.lostPoints)
+    .slice(0, 3)
+    .map((item) => `${item.title}（可提分 +${item.lostPoints.toFixed(1)}）`);
+
+  const topRoiTopics =
+    rankedLost.length > 0
+      ? rankedLost
+      : paper.questions
+          .map((q) => nodeMap.get(q.nodeId))
+          .filter((n): n is KnowledgeNode => Boolean(n))
+          .sort((a, b) => a.mastery - b.mastery)
+          .filter((n, idx, arr) => arr.findIndex((x) => x.id === n.id) === idx)
+          .slice(0, 3)
+          .map((n) => `${n.title}（高分巩固防遗忘）`);
+
+  const subjectShort =
+    paper.subject === 'math2_150' ? '考研数学二' : '考研英语一';
+  const weakestSection = [...sectionScores].sort(
+    (a, b) => a.accuracy - b.accuracy
+  )[0];
+  const overallBench = NJU_BIOLOGY_BENCHMARKS.overall;
+
+  let njuGapSummary: string;
+  if (scaledScore >= paper.safeLine) {
+    const surplus = (scaledScore - paper.safeLine).toFixed(1);
+    njuGapSummary = `已超南京大学生物学${subjectShort}稳进线（${paper.safeLine} 分）+${surplus} 分，进入初试总分 ${overallBench.label} 的稳进梯队！建议保持 ${paper.examWindowLabel} 限时节奏，重点守住「${weakestSection?.label || '高权重板块'}」细节分。`;
+  } else if (scaledScore >= paper.passLine) {
+    const overPass = (scaledScore - paper.passLine).toFixed(1);
+    const toSafe = (paper.safeLine - scaledScore).toFixed(1);
+    njuGapSummary = `已站稳南京大学生物学${subjectShort}复试线（${paper.passLine} 分，高出 ${overPass} 分），距离稳进线（${paper.safeLine} 分）尚差 ${toSafe} 分；优先突破「${weakestSection?.label || '薄弱板块'}」与 Top-3 提分专题，即可有力支撑总分 ${overallBench.safeLine}+ 稳进目标。`;
+  } else {
+    const toPass = (paper.passLine - scaledScore).toFixed(1);
+    const toSafe = (paper.safeLine - scaledScore).toFixed(1);
+    njuGapSummary = `距南京大学生物学${subjectShort}复试线（${paper.passLine} 分）尚差 ${toPass} 分（距稳进线 ${paper.safeLine} 分差 ${toSafe} 分）。当前最急迫提分区在「${weakestSection?.label || '核心失分板块'}」（正确率 ${weakestSection?.accuracy ?? 0}%），建议立即针对 Top-3 高 ROI 专题强化训练，先守住初试 ${overallBench.passLine}+ 复试底线。`;
+  }
+
+  return {
+    id: makeId('fmock-rpt'),
+    subject: paper.subject,
+    title: paper.title,
+    completedAt: new Date().toISOString(),
+    durationUsedMinutes: Math.max(1, Math.round(durationUsedMinutes)),
+    scaledScore,
+    maxScore: paper.maxScore,
+    passLine: paper.passLine,
+    safeLine: paper.safeLine,
+    sectionScores,
+    njuGapSummary,
+    topRoiTopics,
   };
 }

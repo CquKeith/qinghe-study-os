@@ -12,14 +12,18 @@ import {
   CheckCircle,
   ClipboardText,
   Clock,
+  ClockCountdown,
   Cpu,
   Exam,
+  FlagCheckered,
   Funnel,
+  GraduationCap,
   Image,
   Lightbulb,
   Lightning,
   ListChecks,
   MagnifyingGlass,
+  MathOperations,
   Notebook,
   Plus,
   Printer,
@@ -27,7 +31,9 @@ import {
   Sparkle,
   Target,
   Timer,
+  Translate,
   Trash,
+  TrendUp,
   Trophy,
   UploadSimple,
   Warning,
@@ -55,6 +61,7 @@ import {
   calculateRetrievability,
   getCriticalMemoryNodes,
   isNodeDue,
+  NJU_BIOLOGY_BENCHMARKS,
 } from '../../services/fsrs';
 import {
   type ExamSubTab,
@@ -74,6 +81,7 @@ import type {
   WordLookupResult,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { FullMockExamModal } from './FullMockExamModal';
 
 export interface ExamCenterViewProps {
   initialTab?: ExamSubTab;
@@ -514,9 +522,11 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
     setExamSubTab,
     isGrading,
     isIngestingPaperMistake,
+    activeFullMock,
     unresolvedMistakes,
     startAfterClassQuiz,
     startExam,
+    startFullMockExam,
     startMistakeDrill,
     ingestPaperMistake,
     startVariantQuestionsQuiz,
@@ -1320,6 +1330,13 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
       </div>
     );
   };
+
+  // ============================================================================
+  // Fullscreen 3-Hour Kaoyan Full Mock Exam Hall Overlay (v2.4.0)
+  // ============================================================================
+  if (activeFullMock) {
+    return <FullMockExamModal />;
+  }
 
   // ============================================================================
   // Dedicated English I Reading Comprehension 6-Passage Split-View Runner
@@ -2464,7 +2481,7 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
   }
 
   // ============================================================================
-  // 4-Tab Exam Center Hub View
+  // 5-Tab Exam Center Hub View
   // ============================================================================
   const SUB_TABS: Array<{
     id: ExamSubTab;
@@ -2486,6 +2503,12 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
       id: 'monthly',
       label: '月考模拟',
       icon: <Trophy size={16} weight="duotone" />,
+    },
+    {
+      id: 'full_mock',
+      label: '全真模拟考场（3h）',
+      icon: <ClockCountdown size={16} weight="duotone" />,
+      badge: state.fullMockReports.length,
     },
     {
       id: 'mistakes',
@@ -3075,6 +3098,517 @@ export function ExamCenterView({ initialTab, onNavigate }: ExamCenterViewProps) 
           )}
         </div>
       )}
+
+      {/* ==================================================================== */}
+      {/* TAB 3.5: 3 小时考研全真模拟考场 + 南大生物学目标分数线对照 (full_mock) */}
+      {/* ==================================================================== */}
+      {examSubTab === 'full_mock' && (() => {
+        const sortedFullMocks = [...state.fullMockReports].sort(
+          (a, b) =>
+            new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()
+        );
+        const latestMathMock = sortedFullMocks.find(
+          (r) => r.subject === 'math2_150'
+        );
+        const latestEnglishMock = sortedFullMocks.find(
+          (r) => r.subject === 'english1_100'
+        );
+        const mathBench = NJU_BIOLOGY_BENCHMARKS.math2_150;
+        const engBench = NJU_BIOLOGY_BENCHMARKS.english1_100;
+        const overallBench = NJU_BIOLOGY_BENCHMARKS.overall;
+
+        // Projected NJU Biology initial total score combining real 3h mock scores + target baseline for politics (70) & biology major (125)
+        const mathForTotal = latestMathMock?.scaledScore ?? mathBench.passLine;
+        const engForTotal = latestEnglishMock?.scaledScore ?? engBench.passLine;
+        const projectedTotal = Number(
+          (mathForTotal + engForTotal + 70 + 125).toFixed(1)
+        );
+
+        const renderHorizontalBenchmark = (opts: {
+          label: string;
+          sublabel: string;
+          score: number | null;
+          maxScore: number;
+          passLine: number;
+          safeLine: number;
+        }) => {
+          const safeMax = Math.max(1, opts.maxScore);
+          const scoreVal = opts.score ?? 0;
+          const scorePct = Math.max(0, Math.min(100, (scoreVal / safeMax) * 100));
+          const passPct = Math.max(0, Math.min(100, (opts.passLine / safeMax) * 100));
+          const safePct = Math.max(0, Math.min(100, (opts.safeLine / safeMax) * 100));
+          const fillClass =
+            opts.score === null
+              ? 'bg-[var(--qh-border-strong)]'
+              : scoreVal >= opts.safeLine
+                ? 'bg-[var(--qh-accent)]'
+                : scoreVal >= opts.passLine
+                  ? 'bg-[var(--qh-warn)]'
+                  : 'bg-[var(--qh-danger)]';
+
+          return (
+            <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[var(--qh-ink)]">
+                    {opts.label}
+                  </div>
+                  <div className="text-[11px] text-[var(--qh-ink-muted)]">
+                    {opts.sublabel}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 font-mono-num">
+                  {opts.score !== null ? (
+                    <>
+                      <span className="text-base font-bold text-[var(--qh-ink)]">
+                        {opts.score}
+                      </span>
+                      <span className="text-xs text-[var(--qh-ink-muted)]">
+                        / {opts.maxScore}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
+                          scoreVal >= opts.safeLine
+                            ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                            : scoreVal >= opts.passLine
+                              ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                              : 'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] text-[var(--qh-danger)]'
+                        }`}
+                      >
+                        {scoreVal >= opts.safeLine
+                          ? `稳线 +${(scoreVal - opts.safeLine).toFixed(1)}`
+                          : scoreVal >= opts.passLine
+                            ? `过复试线 · 距稳线 -${(opts.safeLine - scoreVal).toFixed(1)}`
+                            : `距复试线 -${(opts.passLine - scoreVal).toFixed(1)}`}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-[11px] text-[var(--qh-ink-muted)]">
+                      待首考摸底
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="relative h-3 w-full overflow-visible rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)]">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${fillClass}`}
+                  style={{ width: `${opts.score === null ? 0 : scorePct}%` }}
+                />
+                <div
+                  className="absolute -top-1 -bottom-1 w-0.5 bg-[var(--qh-warn)]"
+                  style={{ left: `${passPct}%` }}
+                  title={`复试线 ${opts.passLine}`}
+                />
+                <div
+                  className="absolute -top-1 -bottom-1 w-0.5 bg-[var(--qh-accent)]"
+                  style={{ left: `${safePct}%` }}
+                  title={`稳进线 ${opts.safeLine}`}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--qh-ink-secondary)]">
+                <span className="font-mono-num">0</span>
+                <div className="flex flex-wrap items-center gap-3 font-mono-num">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-[var(--qh-warn)]" />
+                    复试线 {opts.passLine}+
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-[var(--qh-accent)]" />
+                    稳线 {opts.safeLine}+
+                  </span>
+                </div>
+                <span className="font-mono-num">{opts.maxScore}</span>
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <div className="space-y-6">
+            {/* 2 Exam Launch Cards (Math II 150 + English I 100) */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {/* Launch Card 1: Math II 150 / 180 min */}
+              <div className="qh-card flex flex-col justify-between p-6 space-y-5">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                      <MathOperations size={14} weight="duotone" />
+                      <span>上午场 · {mathBench.examWindowLabel} 节奏</span>
+                    </span>
+                    <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-ink-secondary)]">
+                      150 分 · 180 分钟
+                    </span>
+                  </div>
+
+                  <div>
+                    <h2 className="text-lg font-semibold tracking-tight text-[var(--qh-ink)]">
+                      考研数学二全真模拟（150 分 · 180 分钟 · 08:30–11:30 节奏）
+                    </h2>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                      严格仿真数二题型配分（单选 50 分 + 多选与概念辨析 30 分 + 综合解答与证明 70 分），主观解答题支持演草纸拍照 /{' '}
+                      <kbd className="font-mono-num rounded border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-1 py-0.5 text-[10.5px]">
+                        {pasteShortcut}
+                      </kbd>{' '}
+                      粘贴截图按考研步骤分批改。
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
+                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
+                        南大复试线
+                      </div>
+                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-warn)]">
+                        {mathBench.passLine}+
+                      </div>
+                    </div>
+                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
+                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
+                        南大稳进线
+                      </div>
+                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-accent-ink)]">
+                        {mathBench.safeLine}+
+                      </div>
+                    </div>
+                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
+                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
+                        最近一次
+                      </div>
+                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-ink)]">
+                        {latestMathMock
+                          ? `${latestMathMock.scaledScore} 分`
+                          : '待首考'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => startFullMockExam('math2_150')}
+                  className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99]"
+                >
+                  <FlagCheckered size={16} weight="fill" />
+                  <span>进入数学二 3 小时全真模拟考场</span>
+                </button>
+              </div>
+
+              {/* Launch Card 2: English I 100 / 180 min */}
+              <div className="qh-card flex flex-col justify-between p-6 space-y-5">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                      <Translate size={14} weight="duotone" />
+                      <span>下午场 · {engBench.examWindowLabel} 节奏</span>
+                    </span>
+                    <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-ink-secondary)]">
+                      100 分 · 180 分钟
+                    </span>
+                  </div>
+
+                  <div>
+                    <h2 className="text-lg font-semibold tracking-tight text-[var(--qh-ink)]">
+                      考研英语一全真模拟（100 分 · 180 分钟 · 14:00–17:00 节奏）
+                    </h2>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                      完整覆盖词汇完形（15 分）、两篇真题风格双栏精读理解（40 分，支持划词查词收闪卡）、长难句英译汉（15 分）与大小作文写作（30 分），交卷即出南大单科过线诊断。
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
+                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
+                        南大复试线
+                      </div>
+                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-warn)]">
+                        {engBench.passLine}+
+                      </div>
+                    </div>
+                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
+                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
+                        南大稳进线
+                      </div>
+                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-accent-ink)]">
+                        {engBench.safeLine}+
+                      </div>
+                    </div>
+                    <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-2.5">
+                      <div className="text-[10.5px] text-[var(--qh-ink-muted)]">
+                        最近一次
+                      </div>
+                      <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--qh-ink)]">
+                        {latestEnglishMock
+                          ? `${latestEnglishMock.scaledScore} 分`
+                          : '待首考'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => startFullMockExam('english1_100')}
+                  className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.99]"
+                >
+                  <FlagCheckered size={16} weight="fill" />
+                  <span>进入英语一 3 小时全真模拟考场</span>
+                </button>
+              </div>
+            </div>
+
+            {/* NJU Biology Target Score Benchmark Comparison Panel */}
+            <section className="qh-card p-6 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                      <GraduationCap size={14} weight="fill" />
+                      <span>南京大学生物学目标分数线对照面板</span>
+                    </span>
+                    <span className="font-mono-num text-xs text-[var(--qh-ink-muted)]">
+                      历史参考标尺 · 实时联动全真模考成绩
+                    </span>
+                  </div>
+                  <h3 className="text-base font-semibold text-[var(--qh-ink)]">
+                    南京大学 · 生物学初试单科与总分对照标尺
+                  </h3>
+                </div>
+
+                {/* Historical NJU Biology Benchmark Pills */}
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num">
+                  <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-1 font-semibold text-[var(--qh-ink)]">
+                    英语一 55+ / 稳线 72+
+                  </span>
+                  <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-1 font-semibold text-[var(--qh-ink)]">
+                    数学二 90+ / 稳线 115+
+                  </span>
+                  <span className="rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-1 font-semibold text-[var(--qh-accent-ink)]">
+                    总分 340+ / 稳线 375+
+                  </span>
+                </div>
+              </div>
+
+              {/* 3 Horizontal Benchmark Progress Bars */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                {renderHorizontalBenchmark({
+                  label: '考研数学二（150 分制）',
+                  sublabel: latestMathMock
+                    ? `最近模考：${latestMathMock.completedAt.slice(0, 10)}`
+                    : '尚未完成数学二 3h 全真模拟',
+                  score: latestMathMock ? latestMathMock.scaledScore : null,
+                  maxScore: mathBench.maxScore,
+                  passLine: mathBench.passLine,
+                  safeLine: mathBench.safeLine,
+                })}
+
+                {renderHorizontalBenchmark({
+                  label: '考研英语一（100 分制）',
+                  sublabel: latestEnglishMock
+                    ? `最近模考：${latestEnglishMock.completedAt.slice(0, 10)}`
+                    : '尚未完成英语一 3h 全真模拟',
+                  score: latestEnglishMock ? latestEnglishMock.scaledScore : null,
+                  maxScore: engBench.maxScore,
+                  passLine: engBench.passLine,
+                  safeLine: engBench.safeLine,
+                })}
+
+                {renderHorizontalBenchmark({
+                  label: '南大生物学初试总分推演（500 分制）',
+                  sublabel: `含政治 ${overallBench.politicsTarget} & 生物专业课 ${overallBench.majorCourseTarget} 目标基准`,
+                  score: sortedFullMocks.length > 0 ? projectedTotal : null,
+                  maxScore: overallBench.maxScore,
+                  passLine: overallBench.passLine,
+                  safeLine: overallBench.safeLine,
+                })}
+              </div>
+
+              {/* Recent Full Mock Reports & Top-3 ROI Topics */}
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--qh-ink)]">
+                    <TrendUp
+                      size={16}
+                      weight="duotone"
+                      className="text-[var(--qh-accent)]"
+                    />
+                    <span>
+                      近期 3 小时全真模拟档案与 Top-3 高 ROI 提分靶点（共{' '}
+                      {sortedFullMocks.length} 场）
+                    </span>
+                  </h4>
+                  <span className="text-[11px] text-[var(--qh-ink-muted)]">
+                    每次交卷自动更新 FSRS 稳定度与错题池
+                  </span>
+                </div>
+
+                {sortedFullMocks.length === 0 ? (
+                  <div className="rounded-[12px] border border-dashed border-[var(--qh-border-strong)] bg-[var(--qh-surface-subtle)] p-6 text-center text-xs text-[var(--qh-ink-secondary)]">
+                    暂无 3 小时全真模拟记录。点击上方任意一张模拟卷卡片即可进入闭卷考场，交卷后自动生成南大目标线对照诊断与 Top-3 提分靶点。
+                  </div>
+                ) : (
+                  <div className="space-y-3.5">
+                    {sortedFullMocks.slice(0, 6).map((report) => {
+                      const isMath = report.subject === 'math2_150';
+                      const pct = Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          (report.scaledScore / Math.max(1, report.maxScore)) * 100
+                        )
+                      );
+                      const passPct = Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          (report.passLine / Math.max(1, report.maxScore)) * 100
+                        )
+                      );
+                      const safePct = Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          (report.safeLine / Math.max(1, report.maxScore)) * 100
+                        )
+                      );
+
+                      return (
+                        <div
+                          key={report.id}
+                          className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-4 space-y-3.5"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                                  {isMath ? (
+                                    <MathOperations size={12} weight="duotone" />
+                                  ) : (
+                                    <Translate size={12} weight="duotone" />
+                                  )}
+                                  <span>{isMath ? '考研数学二' : '考研英语一'}</span>
+                                </span>
+                                <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
+                                  {report.completedAt.slice(0, 10)} · 实考{' '}
+                                  {report.durationUsedMinutes} 分钟
+                                </span>
+                              </div>
+                              <div className="text-sm font-semibold text-[var(--qh-ink)]">
+                                {report.title}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <div className="text-right font-mono-num">
+                                <span className="text-xl font-bold text-[var(--qh-ink)]">
+                                  {report.scaledScore}
+                                </span>
+                                <span className="text-xs text-[var(--qh-ink-muted)]">
+                                  {' '}
+                                  / {report.maxScore}
+                                </span>
+                              </div>
+                              <span
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap ${
+                                  report.scaledScore >= report.safeLine
+                                    ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                                    : report.scaledScore >= report.passLine
+                                      ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                                      : 'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] text-[var(--qh-danger)]'
+                                }`}
+                              >
+                                {report.scaledScore >= report.safeLine
+                                  ? '达稳进线'
+                                  : report.scaledScore >= report.passLine
+                                    ? '过复试线'
+                                    : '未过复试线'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Visual Benchmark Track */}
+                          <div className="relative h-2.5 w-full overflow-visible rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)]">
+                            <div
+                              className={`h-full rounded-full ${
+                                report.scaledScore >= report.safeLine
+                                  ? 'bg-[var(--qh-accent)]'
+                                  : report.scaledScore >= report.passLine
+                                    ? 'bg-[var(--qh-warn)]'
+                                    : 'bg-[var(--qh-danger)]'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                            <div
+                              className="absolute -top-0.5 -bottom-0.5 w-0.5 bg-[var(--qh-warn)]"
+                              style={{ left: `${passPct}%` }}
+                              title={`复试线 ${report.passLine}`}
+                            />
+                            <div
+                              className="absolute -top-0.5 -bottom-0.5 w-0.5 bg-[var(--qh-accent)]"
+                              style={{ left: `${safePct}%` }}
+                              title={`稳进线 ${report.safeLine}`}
+                            />
+                          </div>
+
+                          {/* Section Accuracy Pills */}
+                          {report.sectionScores.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {report.sectionScores.map((sec) => (
+                                <span
+                                  key={sec.label}
+                                  className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1 text-[11px] text-[var(--qh-ink-secondary)]"
+                                >
+                                  <span>{sec.label}</span>
+                                  <strong className="font-mono-num text-[var(--qh-ink)]">
+                                    {sec.earned}/{sec.total}
+                                  </strong>
+                                  <span className="font-mono-num text-[var(--qh-ink-muted)]">
+                                    ({sec.accuracy}%)
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* NJU Gap Diagnosis + Top-3 ROI Topics */}
+                          <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                            <div className="rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--qh-ink-secondary)] md:col-span-6">
+                              <span className="font-semibold text-[var(--qh-ink)]">
+                                南大目标线诊断：
+                              </span>
+                              <MathText text={report.njuGapSummary} />
+                            </div>
+                            <div className="rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2.5 md:col-span-6">
+                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                                <Target size={13} weight="fill" />
+                                <span>Top-3 高 ROI 提分靶点</span>
+                              </div>
+                              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                {report.topRoiTopics.map((topic, tIdx) => (
+                                  <span
+                                    key={`${topic}-${tIdx}`}
+                                    className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--qh-ink)]"
+                                  >
+                                    <span className="font-mono-num font-bold text-[var(--qh-accent-ink)]">
+                                      #{tIdx + 1}
+                                    </span>
+                                    <MathText text={topic} />
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        );
+      })()}
 
       {/* ==================================================================== */}
       {/* TAB 4: 考研错题本 & 历史成绩 (mistakes)                               */}

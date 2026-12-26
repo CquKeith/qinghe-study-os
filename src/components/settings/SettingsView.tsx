@@ -14,14 +14,20 @@ import {
   CheckCircle,
   ClockCountdown,
   CloudArrowDown,
+  CloudArrowUp,
+  CloudCheck,
   CloudRain,
+  CloudSlash,
+  Copy,
   Cpu,
   DownloadSimple,
   Eye,
   EyeSlash,
   FileText,
+  FolderSimple,
   Globe,
   GlobeSimpleX,
+  HardDrive,
   Headphones,
   Info,
   Key,
@@ -63,6 +69,7 @@ import {
   type ActiveRoute,
   type AiProvider,
   type AmbientSoundType,
+  type CloudSyncProvider,
   type SupervisionLevel,
   type WebhookEventType,
   type WebhookProvider,
@@ -152,6 +159,32 @@ const WEBHOOK_EVENT_LABELS: Record<WebhookEventType, string> = {
   breakage_alert: '破戒告警',
   idle_reminder: '催学提醒',
 };
+
+const CLOUD_SYNC_PROVIDERS: Array<{
+  id: CloudSyncProvider;
+  label: string;
+  badge: string;
+  description: string;
+}> = [
+  {
+    id: 'none',
+    label: '仅存本机',
+    badge: '默认离线',
+    description: '全部学习进度与错题仅保存在当前设备，零外部网络同步请求',
+  },
+  {
+    id: 'webdav',
+    label: 'WebDAV（坚果云免费版）',
+    badge: '国内直连',
+    description: '桌面端 Node 原生直连坚果云免费额度，Mac / Win11 双机秒同步',
+  },
+  {
+    id: 'github_gist',
+    label: 'GitHub 私有 Gist',
+    badge: '桌面 + Web 通用',
+    description: '免自建服务器，私有加密 Gist 托管，桌面端与 Web 在线版直接互通',
+  },
+];
 
 function formatWebhookTime(iso: string): string {
   try {
@@ -314,6 +347,7 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     isRunningDiagnostic,
     lastDiagnosticResult,
     isSendingWebhook,
+    isCloudSyncing,
     morningContractDone,
     eveningContractDone,
     memoryRescueItems,
@@ -334,6 +368,9 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     sendDailyWebhookReport,
     updateDailyContract,
     sendMemoryRescueNotificationNow,
+    updateCloudSyncConfig,
+    pushCloudSyncNow,
+    pullCloudSyncNow,
     setAutoLaunch,
     toggleHostsBlock,
     reopenOnboarding,
@@ -345,13 +382,25 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     pushToast,
   } = useStudyStore();
 
-  const { supervision, aiConfig, webhookConfig, webhookLogs, dailyContract } = state;
+  const {
+    supervision,
+    aiConfig,
+    webhookConfig,
+    webhookLogs,
+    dailyContract,
+    cloudSyncConfig,
+  } = state;
 
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showOpenaiKey, setShowOpenaiKey] = useState(false);
   const [showWebhookUrl, setShowWebhookUrl] = useState(false);
+  const [showWebdavPassword, setShowWebdavPassword] = useState(false);
+  const [showGithubToken, setShowGithubToken] = useState(false);
+  const [confirmCloudPull, setConfirmCloudPull] = useState(false);
+  const [copiedGistId, setCopiedGistId] = useState(false);
   const [sendingRescueNotify, setSendingRescueNotify] = useState(false);
   const [webhookSectionPulse, setWebhookSectionPulse] = useState(false);
+  const [cloudSectionPulse, setCloudSectionPulse] = useState(false);
   const [diagnosticPrompt, setDiagnosticPrompt] = useState(
     DEFAULT_DIAGNOSTIC_PROMPT
   );
@@ -376,8 +425,12 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
     } catch {
       targetId = null;
     }
-    if (!targetId && typeof window !== 'undefined' && window.location.hash === '#webhook-settings') {
-      targetId = 'webhook-settings';
+    if (!targetId && typeof window !== 'undefined') {
+      if (window.location.hash === '#webhook-settings') {
+        targetId = 'webhook-settings';
+      } else if (window.location.hash === '#cloud-sync-settings') {
+        targetId = 'cloud-sync-settings';
+      }
     }
     if (!targetId) return;
 
@@ -388,6 +441,9 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
         if (targetId === 'webhook-settings') {
           setWebhookSectionPulse(true);
           window.setTimeout(() => setWebhookSectionPulse(false), 1800);
+        } else if (targetId === 'cloud-sync-settings') {
+          setCloudSectionPulse(true);
+          window.setTimeout(() => setCloudSectionPulse(false), 1800);
         }
       }
     });
@@ -2936,6 +2992,478 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                 )}
               </div>
             )}
+          </div>
+        </div>
+      </section>
+
+      {/* Section 4.5: Zero-Cost Cross-Device Cloud Sync (WebDAV Jianguoyun / GitHub Private Gist) */}
+      <section
+        id="cloud-sync-settings"
+        className={`qh-card p-6 space-y-5 transition ${
+          cloudSectionPulse ? 'border-[#1B7F5C] ring-2 ring-[#1B7F5C]/25' : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            {cloudSyncConfig.provider === 'none' ? (
+              <CloudSlash
+                size={20}
+                weight="duotone"
+                className="text-[#52665E] shrink-0 mt-0.5"
+              />
+            ) : (
+              <CloudCheck
+                size={20}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0 mt-0.5"
+              />
+            )}
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                跨设备免费云同步（WebDAV 坚果云 / GitHub 私有 Gist）
+              </h2>
+              <p className="text-[12.5px] text-[#52665E] mt-0.5 leading-relaxed">
+                零服务器成本，在 Win11 桌面端、Mac 桌面端与 Web 在线版间自由同步 28 考研大纲、FSRS 复习曲线、错题本与 3 小时全真模考成绩；上传快照时自动剥离本地密码与 Token
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-1 rounded-full border whitespace-nowrap shrink-0 ${
+              isCloudSyncing
+                ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                : cloudSyncConfig.provider === 'none'
+                  ? 'bg-[#EFF4F0] text-[#52665E] border-[#DCE5DF]'
+                  : cloudSyncConfig.lastSyncStatus === 'ok'
+                    ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                    : cloudSyncConfig.lastSyncStatus === 'error'
+                      ? 'bg-[#FCECEC] text-[#B32626] border-[#F3BEBE]'
+                      : 'bg-[#FEF6E7] text-[#9A5507] border-[#F2D6A2]'
+            }`}
+          >
+            {isCloudSyncing ? (
+              <>
+                <ArrowsClockwise size={12} className="animate-spin" />
+                <span>正在同步云端快照...</span>
+              </>
+            ) : cloudSyncConfig.provider === 'none' ? (
+              <>
+                <HardDrive size={12} weight="duotone" />
+                <span>仅存本机</span>
+              </>
+            ) : cloudSyncConfig.lastSyncStatus === 'ok' ? (
+              <>
+                <span className="w-1.5 h-1.5 rounded-full bg-[#1B7F5C]" />
+                <span>
+                  上次{cloudSyncConfig.lastSyncDirection === 'pull' ? '拉取' : '上传'}成功
+                </span>
+              </>
+            ) : cloudSyncConfig.lastSyncStatus === 'error' ? (
+              <>
+                <WarningCircle size={12} weight="fill" />
+                <span>上次同步异常</span>
+              </>
+            ) : (
+              <span>
+                已选 {cloudSyncConfig.provider === 'webdav' ? '坚果云 WebDAV' : 'GitHub 私有 Gist'} · 待首次同步
+              </span>
+            )}
+          </span>
+        </div>
+
+        {/* 3-Way Provider Selector */}
+        <div
+          className="grid grid-cols-1 md:grid-cols-3 gap-2.5"
+          role="radiogroup"
+          aria-label="跨设备云同步方式选择"
+        >
+          {CLOUD_SYNC_PROVIDERS.map((item) => {
+            const selected = cloudSyncConfig.provider === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => {
+                  setConfirmCloudPull(false);
+                  updateCloudSyncConfig({
+                    provider: item.id,
+                    ...(item.id === 'webdav' && !cloudSyncConfig.webdavUrl.trim()
+                      ? { webdavUrl: 'https://dav.jianguoyun.com/dav/' }
+                      : {}),
+                  });
+                }}
+                className={`flex flex-col justify-between gap-2 rounded-[12px] border p-3.5 text-left transition active:scale-[0.99] qh-focus-ring ${
+                  selected
+                    ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                    : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9] hover:bg-[#FAFDFB]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-[13px] font-semibold ${
+                      selected ? 'text-[#15694B]' : 'text-[#14241E]'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                  <span
+                    className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                      selected
+                        ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                        : 'bg-[#EFF4F0] text-[#52665E] border-[#DCE5DF]'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-[#52665E] leading-relaxed">
+                  {item.description}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Provider Specific Credential Inputs */}
+        {cloudSyncConfig.provider === 'none' && (
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] px-4 py-3 text-[12px] text-[#52665E] leading-relaxed flex items-start gap-2.5">
+            <Info size={16} weight="duotone" className="text-[#1B7F5C] shrink-0 mt-0.5" />
+            <span>
+              当前为纯本机模式。切换到上方「WebDAV（坚果云免费版）」或「GitHub 私有 Gist」后，即可零成本在实验室电脑、寝室 Win11 与浏览器之间一键云端互通学习档案。
+            </span>
+          </div>
+        )}
+
+        {cloudSyncConfig.provider === 'webdav' && (
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-4">
+            {!isElectron && (
+              <div className="rounded-[10px] border border-[#F2D6A2] bg-[#FEF6E7] px-3.5 py-2.5 text-[12px] text-[#9A5507] flex items-start gap-2">
+                <Warning size={15} weight="fill" className="shrink-0 mt-0.5" />
+                <span>
+                  当前运行于浏览器 Web 版：坚果云 WebDAV 服务器默认限制浏览器跨域（CORS）。建议在{' '}
+                  <strong>Electron 桌面版（Mac / Win11）</strong>中使用坚果云 WebDAV，或切至{' '}
+                  <strong>GitHub 私有 Gist</strong> 在桌面端与 Web 版间无缝互通。
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="cloud-webdav-url"
+                  className="flex items-center justify-between gap-2 text-[12.5px] font-semibold text-[#14241E]"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <LinkSimple size={14} weight="duotone" className="text-[#1B7F5C]" />
+                    <span>WebDAV 服务器地址</span>
+                  </span>
+                  {cloudSyncConfig.webdavUrl !== 'https://dav.jianguoyun.com/dav/' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateCloudSyncConfig({
+                          webdavUrl: 'https://dav.jianguoyun.com/dav/',
+                        })
+                      }
+                      className="text-[11px] font-medium text-[#1B7F5C] hover:underline"
+                    >
+                      填入坚果云默认地址
+                    </button>
+                  )}
+                </label>
+                <input
+                  id="cloud-webdav-url"
+                  type="url"
+                  value={cloudSyncConfig.webdavUrl}
+                  onChange={(e) =>
+                    updateCloudSyncConfig({ webdavUrl: e.target.value })
+                  }
+                  placeholder="https://dav.jianguoyun.com/dav/"
+                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="cloud-webdav-path"
+                  className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#14241E]"
+                >
+                  <FolderSimple size={14} weight="duotone" className="text-[#1B7F5C]" />
+                  <span>远端快照路径</span>
+                </label>
+                <input
+                  id="cloud-webdav-path"
+                  type="text"
+                  value={cloudSyncConfig.webdavFilePath}
+                  onChange={(e) =>
+                    updateCloudSyncConfig({ webdavFilePath: e.target.value })
+                  }
+                  placeholder="QingHeStudyOS/study-state.json"
+                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="cloud-webdav-username"
+                  className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#14241E]"
+                >
+                  <UserCheck size={14} weight="duotone" className="text-[#1B7F5C]" />
+                  <span>坚果云账号（登录邮箱）</span>
+                </label>
+                <input
+                  id="cloud-webdav-username"
+                  type="text"
+                  autoComplete="username"
+                  value={cloudSyncConfig.webdavUsername}
+                  onChange={(e) =>
+                    updateCloudSyncConfig({ webdavUsername: e.target.value })
+                  }
+                  placeholder="example@email.com"
+                  className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="cloud-webdav-password"
+                  className="flex items-center justify-between gap-2 text-[12.5px] font-semibold text-[#14241E]"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Key size={14} weight="duotone" className="text-[#1B7F5C]" />
+                    <span>第三方应用密码</span>
+                  </span>
+                  <span className="text-[11px] font-normal text-[#7C8F87]">
+                    非登录密码 · 仅存本机
+                  </span>
+                </label>
+                <div className="relative">
+                  <input
+                    id="cloud-webdav-password"
+                    type={showWebdavPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={cloudSyncConfig.webdavPassword}
+                    onChange={(e) =>
+                      updateCloudSyncConfig({ webdavPassword: e.target.value })
+                    }
+                    placeholder="填写坚果云生成的第三方应用密码"
+                    className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowWebdavPassword((v) => !v)}
+                    aria-label={showWebdavPassword ? '隐藏应用密码' : '显示应用密码'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E] transition"
+                  >
+                    {showWebdavPassword ? <EyeSlash size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {cloudSyncConfig.provider === 'github_gist' && (
+          <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-7 space-y-1.5">
+              <label
+                htmlFor="cloud-github-token"
+                className="flex items-center justify-between gap-2 text-[12.5px] font-semibold text-[#14241E]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Key size={14} weight="duotone" className="text-[#1B7F5C]" />
+                  <span>GitHub Personal Access Token（仅需 gist 权限）</span>
+                </span>
+                <span className="text-[11px] font-normal text-[#7C8F87]">
+                  默认隐藏 · 绝不上传云端
+                </span>
+              </label>
+              <div className="relative">
+                <input
+                  id="cloud-github-token"
+                  type={showGithubToken ? 'text' : 'password'}
+                  value={cloudSyncConfig.githubToken}
+                  onChange={(e) =>
+                    updateCloudSyncConfig({ githubToken: e.target.value })
+                  }
+                  placeholder="ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                  className="w-full pr-10 pl-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGithubToken((v) => !v)}
+                  aria-label={showGithubToken ? '隐藏 GitHub Token' : '显示 GitHub Token'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7C8F87] hover:text-[#14241E] transition"
+                >
+                  {showGithubToken ? <EyeSlash size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="md:col-span-5 space-y-1.5">
+              <label
+                htmlFor="cloud-github-gist-id"
+                className="flex items-center justify-between gap-2 text-[12.5px] font-semibold text-[#14241E]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Globe size={14} weight="duotone" className="text-[#1B7F5C]" />
+                  <span>私有 Gist ID（可选）</span>
+                </span>
+                {cloudSyncConfig.gistId.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(
+                        cloudSyncConfig.gistId.trim()
+                      );
+                      setCopiedGistId(true);
+                      window.setTimeout(() => setCopiedGistId(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1B7F5C] hover:underline"
+                  >
+                    {copiedGistId ? (
+                      <>
+                        <Check size={12} weight="bold" />
+                        <span>已复制</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={12} />
+                        <span>复制 ID</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </label>
+              <input
+                id="cloud-github-gist-id"
+                type="text"
+                value={cloudSyncConfig.gistId}
+                onChange={(e) =>
+                  updateCloudSyncConfig({ gistId: e.target.value })
+                }
+                placeholder="首次上传留空自动创建；换设备时粘贴已有 ID"
+                className="w-full px-3 py-2 rounded-[10px] bg-white border border-[#DCE5DF] font-mono-num text-[12.5px] text-[#14241E] placeholder:text-[#7C8F87] focus:outline-none focus:border-[#1B7F5C]"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Sync Action Buttons + Live Status Readout */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={cloudSyncConfig.provider === 'none' || isCloudSyncing}
+              onClick={() => {
+                setConfirmCloudPull(false);
+                void pushCloudSyncNow();
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[13px] font-semibold whitespace-nowrap transition active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isCloudSyncing ? (
+                <ArrowsClockwise size={15} className="animate-spin" />
+              ) : (
+                <CloudArrowUp size={16} weight="duotone" />
+              )}
+              <span>上传到云端快照</span>
+            </button>
+
+            {!confirmCloudPull ? (
+              <button
+                type="button"
+                disabled={cloudSyncConfig.provider === 'none' || isCloudSyncing}
+                onClick={() => setConfirmCloudPull(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#DCE5DF] text-[13px] font-semibold text-[#14241E] whitespace-nowrap transition active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <CloudArrowDown size={16} weight="duotone" className="text-[#1B7F5C]" />
+                <span>从云端拉取恢复</span>
+              </button>
+            ) : (
+              <div className="inline-flex flex-wrap items-center gap-2 rounded-[10px] border border-[#F2D6A2] bg-[#FEF6E7] px-3 py-1.5">
+                <span className="text-[12px] font-medium text-[#9A5507]">
+                  将用云端快照覆盖本机进度（保留本机同步密钥）？
+                </span>
+                <button
+                  type="button"
+                  disabled={isCloudSyncing}
+                  onClick={() => {
+                    setConfirmCloudPull(false);
+                    void pullCloudSyncNow();
+                  }}
+                  className="px-2.5 py-1 rounded-[7px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[11.5px] font-semibold whitespace-nowrap transition"
+                >
+                  确认拉取恢复
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmCloudPull(false)}
+                  className="px-2.5 py-1 rounded-[7px] bg-white border border-[#DCE5DF] text-[#52665E] text-[11.5px] font-medium whitespace-nowrap"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+          </div>
+
+          {cloudSyncConfig.lastSyncAt && (
+            <span className="font-mono-num text-[11.5px] text-[#7C8F87]">
+              最近同步：{formatWebhookTime(cloudSyncConfig.lastSyncAt)}
+            </span>
+          )}
+        </div>
+
+        {/* Live Sync Result Banner */}
+        {cloudSyncConfig.lastSyncMessage && (
+          <div
+            className={`rounded-[10px] border px-3.5 py-2.5 text-[12px] leading-relaxed flex items-start gap-2 ${
+              cloudSyncConfig.lastSyncStatus === 'ok'
+                ? 'border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B]'
+                : 'border-[#F3BEBE] bg-[#FCECEC] text-[#B32626]'
+            }`}
+          >
+            {cloudSyncConfig.lastSyncStatus === 'ok' ? (
+              <CheckCircle size={15} weight="fill" className="shrink-0 mt-0.5" />
+            ) : (
+              <WarningCircle size={15} weight="fill" className="shrink-0 mt-0.5" />
+            )}
+            <div className="min-w-0">
+              <span className="font-semibold">
+                {cloudSyncConfig.lastSyncDirection === 'pull'
+                  ? '云端拉取恢复：'
+                  : '云端快照上传：'}
+              </span>
+              <span>{cloudSyncConfig.lastSyncMessage}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Helpful Chinese Setup Guide for Jianguoyun App Password & Web/Desktop Sync */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
+          <div className="rounded-[11px] border border-[#DCE5DF] bg-[#F7F9F7] p-3.5 space-y-1.5 text-[12px]">
+            <div className="font-semibold text-[#14241E] flex items-center gap-1.5">
+              <ShieldCheck size={14} weight="duotone" className="text-[#1B7F5C]" />
+              <span>坚果云 WebDAV 应用密码配置指引（桌面端推荐）</span>
+            </div>
+            <ol className="list-decimal list-inside space-y-1 text-[#52665E] leading-relaxed">
+              <li>登录网页版坚果云 → 右上角「账户信息」→「安全选项」→「第三方应用管理」。</li>
+              <li>点击「添加应用」（名称如 青禾学律）生成专属「应用密码」（切勿直接填登录密码）。</li>
+              <li>在 Mac / Win11 桌面版填入邮箱、应用密码与同一路径，点击上传/拉取即可双向同步。</li>
+            </ol>
+          </div>
+
+          <div className="rounded-[11px] border border-[#DCE5DF] bg-[#F7F9F7] p-3.5 space-y-1.5 text-[12px]">
+            <div className="font-semibold text-[#14241E] flex items-center gap-1.5">
+              <Globe size={14} weight="duotone" className="text-[#1B7F5C]" />
+              <span>GitHub 私有 Gist 跨端同步指引（桌面 + Web 通用）</span>
+            </div>
+            <ol className="list-decimal list-inside space-y-1 text-[#52665E] leading-relaxed">
+              <li>打开 GitHub → Settings → Developer settings → Personal access tokens (classic)。</li>
+              <li>新建 Token 时<strong>仅勾选 gist 权限</strong>即可，复制后粘贴到上方输入框。</li>
+              <li>首次点击「上传到云端快照」会自动创建私有 Gist 并回填 Gist ID；在另一台设备或 Web 版填入相同 Token 与 Gist ID 即可一键恢复。</li>
+            </ol>
           </div>
         </div>
       </section>

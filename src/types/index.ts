@@ -669,6 +669,84 @@ export interface DesktopNotificationPayload {
   tag?: string;
 }
 
+// ============================================================================
+// v2.4.0 Full 3-Hour Kaoyan Mock Exam, NJU Biology Benchmarks & Cloud Sync
+// ============================================================================
+
+export type FullMockSubject = 'math2_150' | 'english1_100';
+
+export interface FullMockSection {
+  id: string;
+  label: string;
+  weightPoints: number;
+  questionIds: string[];
+}
+
+export interface FullMockExamPaper {
+  id: string;
+  subject: FullMockSubject;
+  title: string;
+  examWindowLabel: string;
+  durationMinutes: number;
+  maxScore: number;
+  passLine: number;
+  safeLine: number;
+  sections: FullMockSection[];
+  questions: Question[];
+}
+
+export interface FullMockSectionScore {
+  label: string;
+  earned: number;
+  total: number;
+  accuracy: number;
+}
+
+export interface FullMockExamReport {
+  id: string;
+  subject: FullMockSubject;
+  title: string;
+  completedAt: string;
+  durationUsedMinutes: number;
+  scaledScore: number;
+  maxScore: number;
+  passLine: number;
+  safeLine: number;
+  sectionScores: FullMockSectionScore[];
+  njuGapSummary: string;
+  topRoiTopics: string[];
+}
+
+export type CloudSyncProvider = 'none' | 'webdav' | 'github_gist';
+
+export interface CloudSyncConfig {
+  provider: CloudSyncProvider;
+  webdavUrl: string;
+  webdavUsername: string;
+  webdavPassword: string;
+  webdavFilePath: string;
+  githubToken: string;
+  gistId: string;
+  lastSyncAt?: string;
+  lastSyncDirection?: 'push' | 'pull';
+  lastSyncStatus?: 'ok' | 'error';
+  lastSyncMessage?: string;
+}
+
+export interface CloudSyncHttpRequest {
+  url: string;
+  method: 'GET' | 'PUT' | 'POST' | 'PATCH' | 'MKCOL';
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+export interface CloudSyncHttpResponse {
+  ok: boolean;
+  status: number;
+  bodyText: string;
+  message: string;
+}
+
 export interface StudyAppState {
   version: number;
   onboardingCompleted: boolean;
@@ -681,6 +759,7 @@ export interface StudyAppState {
   questions: Question[];
   mistakes: MistakeItem[];
   examReports: ExamReport[];
+  fullMockReports: FullMockExamReport[];
   distractionLogs: DistractionLog[];
   breakageLogs: BreakageLog[];
   dailyStats: DailyStat[];
@@ -698,6 +777,7 @@ export interface StudyAppState {
   webhookConfig: WebhookConfig;
   webhookLogs: WebhookDeliveryLog[];
   dailyContract: DailyContractConfig;
+  cloudSyncConfig: CloudSyncConfig;
   focus: FocusSessionState;
   activeQuiz: QuizSession | null;
   examLockQuiz: QuizSession | null;
@@ -832,6 +912,9 @@ export interface DesktopBridgeAPI {
   showDesktopNotification: (
     payload: DesktopNotificationPayload
   ) => Promise<{ ok: boolean }>;
+  cloudSyncRequest: (
+    req: CloudSyncHttpRequest
+  ) => Promise<CloudSyncHttpResponse>;
 }
 
 // ============================================================================

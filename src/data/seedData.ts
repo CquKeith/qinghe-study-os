@@ -25,6 +25,7 @@ import {
 import {
   DEFAULT_STUDY_TITLE_WHITELIST,
   type AiConfig,
+  type CloudSyncConfig,
   type Course,
   type DailyContractConfig,
   type DailyStat,
@@ -32,6 +33,7 @@ import {
   type ExamReport,
   type FlashcardItem,
   type FocusSessionState,
+  type FullMockExamReport,
   type HeatmapDayEntry,
   type KnowledgeNode,
   type MistakeItem,
@@ -177,6 +179,18 @@ export function createDefaultDailyContractConfig(): DailyContractConfig {
     eveningQuizTime: '21:00',
     enableMemoryRescueAlerts: true,
     memoryRescueThreshold: 70,
+  };
+}
+
+export function createDefaultCloudSyncConfig(): CloudSyncConfig {
+  return {
+    provider: 'none',
+    webdavUrl: 'https://dav.jianguoyun.com/dav/',
+    webdavUsername: '',
+    webdavPassword: '',
+    webdavFilePath: 'QingHeStudyOS/study-state.json',
+    githubToken: '',
+    gistId: '',
   };
 }
 
@@ -802,6 +816,47 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     };
   });
 
+  const fullMockReports: FullMockExamReport[] = [
+    {
+      id: 'fmock-seed-1',
+      subject: 'math2_150',
+      title: '考研数学二全真模拟 · 摸底基线卷（150 分 · 180 分钟）',
+      completedAt: offsetIso(-10, -2, now),
+      durationUsedMinutes: 168,
+      scaledScore: 102.5,
+      maxScore: 150,
+      passLine: 90,
+      safeLine: 115,
+      sectionScores: [
+        {
+          label: '第一部分 · 单选题',
+          earned: 36.5,
+          total: 50,
+          accuracy: 73,
+        },
+        {
+          label: '第二部分 · 多选与概念辨析',
+          earned: 21,
+          total: 30,
+          accuracy: 70,
+        },
+        {
+          label: '第三部分 · 综合解答与证明',
+          earned: 45,
+          total: 70,
+          accuracy: 64,
+        },
+      ],
+      njuGapSummary:
+        '已站稳南京大学生物学考研数学二复试线（90 分，高出 12.5 分），距离稳进线（115 分）尚差 12.5 分；优先突破「第三部分 · 综合解答与证明」与 Top-3 提分专题，即可有力支撑初试总分 375+ 稳进目标。',
+      topRoiTopics: [
+        '中值定理与导数应用（可提分 +11.2）',
+        '不定积分方法（可提分 +8.8）',
+        '特征值与二次型（可提分 +7.5）',
+      ],
+    },
+  ];
+
   return {
     version: 3,
     onboardingCompleted: false, // 首次打开展示 3 步 28 考研配置向导（支持一键完成/跳过）
@@ -814,6 +869,7 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     questions,
     mistakes,
     examReports,
+    fullMockReports,
     distractionLogs,
     breakageLogs: [],
     dailyStats,
@@ -831,6 +887,7 @@ export function createInitialStudyState(now: Date = new Date()): StudyAppState {
     webhookConfig: createDefaultWebhookConfig(),
     webhookLogs: [],
     dailyContract: createDefaultDailyContractConfig(),
+    cloudSyncConfig: createDefaultCloudSyncConfig(),
     focus: createInitialFocusState(),
     activeQuiz: null,
     examLockQuiz: null,

@@ -4,6 +4,22 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [2.4.0] - 2026-12-26
+
+P2 Exam-Simulation & Cross-Device Mastery upgrade: **Full 3-Hour Kaoyan Mock Exam Hall + NJU Biology Score Benchmarks**, **Hands-Free Audio Loop Flashcard Mode**, and **Free Cross-Device Cloud Sync (Jianguoyun WebDAV & GitHub Private Gist)**.
+
+### Added
+- **3 小时考研全真模拟考场与南大生物学目标分数线对照 (`src/components/exam/FullMockExamModal.tsx`, `ExamCenterView.tsx`, `src/services/fsrs.ts`, `useStudyStore.tsx`)**：
+  - 测评中心新增「全真模拟考场（3h）」标签页，内置 **考研数学二全真模拟（150 分 · 180 分钟 · 08:30–11:30 节奏，单选 50 分 / 多选概念 30 分 / 解答证明 70 分）** 与 **考研英语一全真模拟（100 分 · 180 分钟 · 14:00–17:00 节奏，词汇完形 15 分 / 阅读理解 40 分 / 长难句翻译 15 分 / 大小作文 30 分）**。
+  - 全屏模拟考场支持 180 分钟实时倒计时（含暂停与低余时提醒）、分模块题型导航、KaTeX 公式渲染、英语阅读分屏查词加闪卡，以及数学主观题 `Ctrl+V` / `⌘V` 粘贴与上传演草纸批改。
+  - 交卷后即时生成 **南京大学生物学目标分数线对照诊断报告**（对照 `英语一 55+ / 稳线 72+`、`数学二 90+ / 稳线 115+`、`总分 340+ / 稳线 375+`），可视化展示分题型得分率与 Top-3 高 ROI 提分考点，并自动归档至历次全真模考成绩与错题/热力图记录。
+- **闪卡「磨耳朵自动连播听背模式」 (`src/components/flashcards/FlashcardView.tsx`)**：
+  - 闪卡背诵台新增「磨耳朵连播」控台（开启/停止、暂停/继续、`0.8x` / `1.0x` / `1.2x` 倍速与循环播放）。
+  - 自动按「英文读词 2 遍（英/美音）→ 停顿 1.6s → 自动翻面 → 中文朗读核心释义与熟词僻义 → 停顿 1.8s → 顺滑切换下一张」节奏解放双手听背；兼容生物名词与数学公式卡（自动清洗 LaTeX 读音），切换卡组或退出时彻底清理语音队列与定时器。
+- **跨设备免费云同步：WebDAV 坚果云 / GitHub 私有 Gist (`electron/main.ts`, `electron/preload.ts`, `src/services/desktopBridge.ts`, `src/services/cloudSync.ts`, `SettingsView.tsx`, `useStudyStore.tsx`)**：
+  - Electron 主进程新增无 CORS 限制的 `cloud:request` IPC（校验协议与 `GET`/`PUT`/`POST`/`PATCH`/`MKCOL` 方法、20 秒超时与 15 MB 响应上限），Web 端支持直连 GitHub 私有 Gist 并为 WebDAV 跨域场景提供清晰提示。
+  - 支持 **WebDAV（默认预填坚果云 `https://dav.jianguoyun.com/dav/`、UTF-8 Basic Auth 与自动 `MKCOL` 建目录）** 与 **GitHub 私有 Gist（自动创建/更新 `qinghe-study-os-backup.json`）**，上传快照前自动脱敏本地敏感凭据，拉取恢复时保留本机云同步凭证；设置页新增独立配置卡片与一键「上传到云端快照」/「从云端拉取恢复」。
+
 ## [2.3.0] - 2026-12-26
 
 P1 Strong Social Supervision & Daily Contracts upgrade: **Guardian Remote Supervision Webhook (Feishu / WeCom / DingTalk / Custom JSON)**, **Morning Vocab & Evening Review Daily Study Contracts**, and **FSRS Memory Rescue Alerts + Native OS Desktop Notifications**.

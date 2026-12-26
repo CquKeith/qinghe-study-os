@@ -1,5 +1,6 @@
 import {
   createDefaultAiConfig,
+  createDefaultCloudSyncConfig,
   createDefaultDailyContractConfig,
   createDefaultSupervisionConfig,
   createDefaultWebhookConfig,
@@ -10,7 +11,10 @@ import {
   DEFAULT_STUDY_TITLE_WHITELIST,
   type AiConfig,
   type AiConnectionStatus,
+  type CloudSyncConfig,
+  type CloudSyncProvider,
   type DailyContractConfig,
+  type FullMockExamReport,
   type StudyAppState,
   type WebhookConfig,
   type WebhookDeliveryLog,
@@ -223,6 +227,79 @@ function normalizeHydratedDailyContract(
   };
 }
 
+const VALID_CLOUD_SYNC_PROVIDERS = new Set<CloudSyncProvider>([
+  'none',
+  'webdav',
+  'github_gist',
+]);
+
+function normalizeHydratedCloudSyncConfig(
+  raw?: Partial<CloudSyncConfig>
+): CloudSyncConfig {
+  const defaults = createDefaultCloudSyncConfig();
+  const merged = { ...defaults, ...(raw || {}) };
+  const provider: CloudSyncProvider = VALID_CLOUD_SYNC_PROVIDERS.has(
+    merged.provider as CloudSyncProvider
+  )
+    ? (merged.provider as CloudSyncProvider)
+    : defaults.provider;
+
+  return {
+    provider,
+    webdavUrl:
+      typeof merged.webdavUrl === 'string' && merged.webdavUrl.trim().length > 0
+        ? merged.webdavUrl.trim()
+        : defaults.webdavUrl,
+    webdavUsername:
+      typeof merged.webdavUsername === 'string' ? merged.webdavUsername : '',
+    webdavPassword:
+      typeof merged.webdavPassword === 'string' ? merged.webdavPassword : '',
+    webdavFilePath:
+      typeof merged.webdavFilePath === 'string' && merged.webdavFilePath.trim().length > 0
+        ? merged.webdavFilePath.trim()
+        : defaults.webdavFilePath,
+    githubToken:
+      typeof merged.githubToken === 'string' ? merged.githubToken : '',
+    gistId: typeof merged.gistId === 'string' ? merged.gistId.trim() : '',
+    lastSyncAt:
+      typeof merged.lastSyncAt === 'string' ? merged.lastSyncAt : undefined,
+    lastSyncDirection:
+      merged.lastSyncDirection === 'push' || merged.lastSyncDirection === 'pull'
+        ? merged.lastSyncDirection
+        : undefined,
+    lastSyncStatus:
+      merged.lastSyncStatus === 'ok' || merged.lastSyncStatus === 'error'
+        ? merged.lastSyncStatus
+        : undefined,
+    lastSyncMessage:
+      typeof merged.lastSyncMessage === 'string'
+        ? merged.lastSyncMessage
+        : undefined,
+  };
+}
+
+function normalizeHydratedFullMockReports(
+  raw: unknown,
+  fallback: FullMockExamReport[]
+): FullMockExamReport[] {
+  if (!Array.isArray(raw)) return fallback;
+  return raw
+    .filter((entry): entry is FullMockExamReport => {
+      if (!entry || typeof entry !== 'object') return false;
+      const e = entry as Partial<FullMockExamReport>;
+      return (
+        typeof e.id === 'string' &&
+        (e.subject === 'math2_150' || e.subject === 'english1_100') &&
+        typeof e.title === 'string' &&
+        typeof e.completedAt === 'string' &&
+        typeof e.scaledScore === 'number' &&
+        typeof e.maxScore === 'number' &&
+        Array.isArray(e.sectionScores)
+      );
+    })
+    .slice(0, 30);
+}
+
 export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v3_kaoyan28';
 export const CURRENT_SCHEMA_VERSION = 3;
 
@@ -280,6 +357,7 @@ function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppS
     webhookConfig: normalizeHydratedWebhookConfig(raw.webhookConfig),
     webhookLogs: normalizeHydratedWebhookLogs(raw.webhookLogs),
     dailyContract: normalizeHydratedDailyContract(raw.dailyContract),
+    cloudSyncConfig: normalizeHydratedCloudSyncConfig(raw.cloudSyncConfig),
     localVaultPath:
       typeof raw.localVaultPath === 'string' && raw.localVaultPath.trim().length > 0
         ? raw.localVaultPath.trim()
@@ -312,6 +390,10 @@ function hydrateState(raw: Partial<StudyAppState> | null | undefined): StudyAppS
     questions: Array.isArray(raw.questions) ? raw.questions : seed.questions,
     mistakes: Array.isArray(raw.mistakes) ? raw.mistakes : seed.mistakes,
     examReports: Array.isArray(raw.examReports) ? raw.examReports : seed.examReports,
+    fullMockReports: normalizeHydratedFullMockReports(
+      raw.fullMockReports,
+      seed.fullMockReports
+    ),
     distractionLogs: Array.isArray(raw.distractionLogs)
       ? raw.distractionLogs
       : seed.distractionLogs,
@@ -379,6 +461,7 @@ function compactPayloadForQuota(state: StudyAppState): StudyAppState {
     breakageLogs: state.breakageLogs.slice(0, 30),
     webhookLogs: state.webhookLogs.slice(0, 20),
     examReports: state.examReports.slice(0, 20),
+    fullMockReports: state.fullMockReports.slice(0, 20),
     localVaultFiles: Array.isArray(state.localVaultFiles)
       ? state.localVaultFiles.slice(0, 200)
       : undefined,
