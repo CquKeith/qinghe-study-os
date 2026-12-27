@@ -87,6 +87,7 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
   } | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [pendingImport, setPendingImport] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const profileSectionPulse = pulsingSectionId === 'profile-backup-settings';
@@ -181,17 +182,18 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
   };
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      if (text) {
-        importStateJson(text);
-      }
-    };
-    reader.readAsText(file);
+    setPendingImport(e.target.files?.[0] ?? null);
     e.target.value = '';
+  };
+
+  const confirmImport = async () => {
+    if (!pendingImport) return;
+    setPendingImport(null);
+    try {
+      importStateJson(await pendingImport.text());
+    } catch {
+      pushToast({ kind: 'danger', title: '无法读取备份文件，请重新选择文件。' });
+    }
   };
 
   return (
@@ -483,6 +485,20 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
                 className="hidden"
               />
             </div>
+
+            {pendingImport && (
+              <div role="alert" className="rounded-lg border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] p-3 text-sm text-[var(--qh-ink)]">
+                <p className="break-all">导入「{pendingImport.name}」会替换当前档案。建议先导出 JSON 备份。</p>
+                <div className="mt-2 flex gap-3">
+                  <button type="button" className="qh-focus-ring rounded-lg bg-[#1B7F5C] px-3 py-2 text-white" onClick={confirmImport}>
+                    确认导入
+                  </button>
+                  <button type="button" className="qh-focus-ring px-3 py-2" onClick={() => setPendingImport(null)}>
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* 3 Crystal-Clear Profile Mode & Recovery Controls */}
             <div className="pt-3 border-t border-[#EFF4F0] space-y-2.5">

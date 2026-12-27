@@ -637,7 +637,7 @@ export const FullMockExamModal: React.FC = () => {
 
         if (source === 'paste') {
           setPasteNotice(
-            `已通过 ${pasteShortcut} 粘贴演草纸截图，交卷后自动按考研步骤分批改`
+            `已通过 ${pasteShortcut} 粘贴演草纸截图。建议同时填写文字答案。`
           );
           if (pasteTimerRef.current !== null) {
             window.clearTimeout(pasteTimerRef.current);
@@ -667,7 +667,7 @@ export const FullMockExamModal: React.FC = () => {
           source: 'scratchpad',
         },
       }));
-      setPasteNotice('已将内置演草纸画板截图附入本题，交卷后自动参与步骤分批改');
+      setPasteNotice('已将演草纸附入本题。建议同时填写文字答案。');
       if (pasteTimerRef.current !== null) {
         window.clearTimeout(pasteTimerRef.current);
       }
@@ -1645,9 +1645,9 @@ export const FullMockExamModal: React.FC = () => {
                             />
                             <span>
                               <strong className="text-[var(--qh-warn)]">
-                                离线规则兜底提示：
+                                请填写文字答案。
                               </strong>
-                              当前未接入外部多模态视觉模型，交卷时无法真正读取手写照片内容，将结合你的文字作答与内置采分规则评分（不影响演草纸留存）。
+                              当前只按文字评分，图片会保留，仅交图片会得 0 分。
                             </span>
                           </div>
                         )}

@@ -525,6 +525,7 @@ export interface StudentProfile {
 }
 
 export interface OnboardingPatch {
+  startFirstLesson?: boolean;
   profileMode?: ProfileMode;
   targetUniversity?: string;
   targetMajor?: string;
@@ -1042,6 +1043,8 @@ export interface CloudSyncHttpResponse {
 export interface StudyAppState {
   version: number;
   profileMode: ProfileMode;
+  /** Absent until offered, ISO time while learning, null once dismissed or finished. */
+  firstLessonStartedAt?: string | null;
   catalogRevision?: number;
   onboardingCompleted: boolean;
   hostsBlockActive?: boolean;

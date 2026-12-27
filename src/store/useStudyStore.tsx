@@ -25,6 +25,7 @@ import {
   hasMeaningfulUserProgress,
   loadPersistedState,
   savePersistedState,
+  trySavePersistedState,
 } from '../services/storage';
 import type {
   ActiveRoute,
@@ -79,7 +80,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [state, setState] = useState<StudyAppState>(() =>
     createInitialSeedWithHonestAi()
   );
-  const [isHydrated, setIsHydrated] = useState(false);
+  const [loadStatus, setLoadStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const isHydrated = loadStatus === 'ready';
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [todayKey, setTodayKey] = useState(() => formatDateKey());
   const [platform, setPlatform] = useState('web');
   const [isGeneratingCourse, setIsGeneratingCourse] = useState(false);
 
@@ -586,6 +590,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => clearTimeout(timer);
   }, [
     isHydrated,
+    todayKey,
     state.flashcards,
     state.vocabReviewedToday,
     state.dailyVocabGoal,
@@ -603,25 +608,14 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     let alive = true;
     void (async () => {
       try {
-        const [loaded, plat] = await Promise.all([
+        const [normalizedLoaded, plat] = await Promise.all([
           loadPersistedState(),
           desktopBridge.getPlatform().catch(() => 'web'),
         ]);
         if (!alive) return;
         setPlatform(plat);
         refreshPreSwitchBackupRef.current();
-        if (loaded) {
-          const tKey = formatDateKey();
-          const lastSyncDate = loaded.lastSyncedAt
-            ? formatDateKey(new Date(loaded.lastSyncedAt))
-            : tKey;
-          const normalizedLoaded =
-            lastSyncDate !== tKey
-              ? {
-                  ...loaded,
-                  vocabReviewedToday: loaded.heatmapHistory?.[tKey]?.vocabDone ?? 0,
-                }
-              : loaded;
+        if (normalizedLoaded) {
           setState(normalizedLoaded);
           ambientAudioEngine.setVolume(normalizedLoaded.ambientVolume);
           if (normalizedLoaded.courses.length > 0) {
@@ -648,8 +642,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
           ambientAudioEngine.setVolume(stateRef.current.ambientVolume);
           setSelectedCourseId((prev) => prev ?? stateRef.current.courses[0]?.id ?? null);
         }
-      } finally {
-        if (alive) setIsHydrated(true);
+        setLoadStatus('ready');
+      } catch {
+        // Never let the initial seed autosave over an unreadable archive.
+        if (alive) setLoadStatus('failed');
       }
     })();
     return () => {
@@ -657,24 +653,54 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (!isHydrated) return;
+    const refreshDate = () => {
+      const dateKey = formatDateKey();
+      if (dateKey === todayKey) return;
+      setTodayKey(dateKey);
+      setState((prev) => ({
+        ...prev,
+        // An open page's counter belongs to the previous day, even if it just autosaved.
+        vocabReviewedToday: prev.heatmapHistory[dateKey]?.vocabDone ?? 0,
+      }));
+    };
+    refreshDate();
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const timer = setTimeout(refreshDate, midnight.getTime() - now.getTime());
+    window.addEventListener('focus', refreshDate);
+    document.addEventListener('visibilitychange', refreshDate);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', refreshDate);
+      document.removeEventListener('visibilitychange', refreshDate);
+    };
+  }, [isHydrated, todayKey]);
+
   const pendingSaveRef = useRef(false);
+  const persistLatest = useCallback(async () => {
+    pendingSaveRef.current = false;
+    const snapshot = stateRef.current;
+    const saved = await trySavePersistedState(snapshot);
+    if (snapshot === stateRef.current) {
+      pendingSaveRef.current = !saved;
+      setSaveFailed(!saved);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isHydrated) return;
     pendingSaveRef.current = true;
-    const timer = setTimeout(() => {
-      pendingSaveRef.current = false;
-      void savePersistedState(state);
-    }, 220);
+    const timer = setTimeout(persistLatest, 220);
     return () => clearTimeout(timer);
-  }, [state, isHydrated]);
+  }, [state, isHydrated, persistLatest]);
 
   useEffect(() => {
     if (!isHydrated || typeof window === 'undefined') return;
     const flushPendingSave = () => {
       if (!pendingSaveRef.current) return;
-      pendingSaveRef.current = false;
-      void savePersistedState(stateRef.current);
+      void persistLatest();
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -689,7 +715,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       window.removeEventListener('beforeunload', flushPendingSave);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [isHydrated]);
+  }, [isHydrated, persistLatest]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -706,8 +732,6 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   // ============================================================================
   // Derived Selectors & HUD Sync
   // ============================================================================
-
-  const todayKey = formatDateKey();
 
   const daysUntilExam = useMemo(() => {
     const target = state.studentProfile.examTargetDate || '2027-12-18';
@@ -752,7 +776,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       state.nodes.filter(
         (n) => n.fsrs.state !== 'new' && n.fsrs.reps > 0 && isNodeDue(n)
       ),
-    [state.nodes]
+    [state.nodes, todayKey]
   );
 
   const hasRealStudyProgress = useMemo(
@@ -842,7 +866,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         state.flashcards,
         state.dailyContract.memoryRescueThreshold
       ),
-    [state.nodes, state.flashcards, state.dailyContract.memoryRescueThreshold]
+    [state.nodes, state.flashcards, state.dailyContract.memoryRescueThreshold, todayKey]
   );
 
   const hudPayload: HudStatePayload = useMemo(() => {
@@ -967,6 +991,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStudentProfile: profileSlice.updateStudentProfile,
       completeOnboarding: profileSlice.completeOnboarding,
       reopenOnboarding: profileSlice.reopenOnboarding,
+      setFirstLessonActive: profileSlice.setFirstLessonActive,
       resetToFormalProfile: profileSlice.resetToFormalProfile,
       loadDemoProfile: profileSlice.loadDemoProfile,
       restorePreSwitchBackup: profileSlice.restorePreSwitchBackup,
@@ -1121,7 +1146,38 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     ]
   );
 
-  return <StudyContext.Provider value={value}>{children}</StudyContext.Provider>;
+  if (!isHydrated) {
+    return (
+      <main className="grid min-h-screen place-items-center p-5 text-[var(--qh-ink)]">
+        {loadStatus === 'failed' ? (
+          <div role="alert" className="qh-card max-w-md space-y-4 p-6">
+            <h1 className="text-lg font-semibold">暂时无法读取学习档案</h1>
+            <p className="text-sm leading-relaxed text-[var(--qh-ink-secondary)]">
+              已暂停自动保存，避免覆盖原来的学习记录。请检查存储权限和软件版本后重试。若仍无法读取，请保留本地数据，先别清理缓存或卸载。
+            </p>
+            <button type="button" onClick={() => window.location.reload()}
+              className="qh-focus-ring rounded-lg bg-[#1B7F5C] px-4 py-2 text-sm text-white">
+              重新读取
+            </button>
+          </div>
+        ) : <p role="status">正在读取学习档案…</p>}
+      </main>
+    );
+  }
+
+  return (
+    <StudyContext.Provider value={value}>
+      {children}
+      {saveFailed && (
+        <div role="alert" className="fixed inset-x-3 bottom-3 z-[10000] mx-auto flex max-w-xl items-center gap-3 rounded-xl border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] p-3 text-sm text-[var(--qh-danger)] shadow-lg">
+          <span>最新进度尚未保存。请先别关闭，检查存储空间或在设置中导出 JSON 备份。</span>
+          <button type="button" className="qh-focus-ring shrink-0 font-semibold underline" onClick={persistLatest}>
+            重试保存
+          </button>
+        </div>
+      )}
+    </StudyContext.Provider>
+  );
 };
 
 export function useStudyStore(): StudyContextValue {

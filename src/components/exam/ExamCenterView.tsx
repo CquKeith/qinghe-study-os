@@ -341,11 +341,12 @@ export function ExamCenterView({
 
               <button
                 type="button"
+                disabled={!unresolvedMistakes.length}
                 onClick={() => startMistakeDrill()}
-                className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[#F3BEBE] bg-[#FCECEC] px-3.5 py-2 text-sm font-medium text-[#C43131] transition hover:bg-[#F9DADA] active:scale-[0.98]"
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[#F3BEBE] bg-[#FCECEC] px-3.5 py-2 text-sm font-medium text-[#C43131] transition hover:bg-[#F9DADA] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Repeat size={16} weight="bold" />
-                <span>一键刷错题</span>
+                <span>{unresolvedMistakes.length ? '一键刷错题' : '暂无待练错题'}</span>
                 {unresolvedMistakes.length > 0 && (
                   <span className="font-mono-num rounded-full bg-[#C43131] px-1.5 py-0.5 text-[11px] font-semibold text-white">
                     {unresolvedMistakes.length}

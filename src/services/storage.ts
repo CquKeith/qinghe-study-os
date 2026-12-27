@@ -37,6 +37,13 @@ import {
   normalizeGeminiBaseUrl,
 } from './aiAgent';
 import { desktopBridge } from './desktopBridge';
+import { formatDateKey, getVocabReviewedForDate } from './planner';
+import {
+  CURRENT_SCHEMA_VERSION,
+  MIN_MIGRATABLE_SCHEMA_VERSION,
+  isSupportedStateVersion,
+  isValidStudyAppStateObject,
+} from './studyArchive';
 import {
   clearIdbStores,
   deleteStateFromIdb,
@@ -70,7 +77,7 @@ const memoryFallbackStorage: StorageLike = {
 
 function resolveStorage(override?: StorageLike): StorageLike {
   if (override) return override;
-  if (typeof window !== 'undefined' && window.localStorage) {
+  if (typeof window !== 'undefined') {
     return window.localStorage;
   }
   return memoryFallbackStorage;
@@ -414,7 +421,7 @@ export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v4_kaoyan28';
 export const LEGACY_V3_STORAGE_KEY = 'qinghe_study_os_state_v3_kaoyan28';
 export const LOCAL_META_POINTER_KEY = 'qinghe_study_os_meta_v4';
 export const PRE_SWITCH_BACKUP_KEY = 'qinghe_study_os_pre_switch_backup_v4';
-export const CURRENT_SCHEMA_VERSION = 4;
+export { CURRENT_SCHEMA_VERSION };
 /** Best-effort localStorage mirror ceiling (3.5 MiB) to avoid 5MB browser quota overflow */
 export const LOCAL_STORAGE_MIRROR_LIMIT_BYTES = Math.floor(3.5 * 1024 * 1024);
 
@@ -429,8 +436,6 @@ export interface LocalStorageMetaPointer {
   lastSyncedAt: string;
   sizeBytes: number;
 }
-
-const MIN_MIGRATABLE_SCHEMA_VERSION = 3;
 
 const LEGACY_UNMIGRATABLE_KEYS = [
   'qinghe_study_os_state_v2_kaoyan28',
@@ -471,6 +476,7 @@ function getOfficialCatalogFingerprints() {
 export function hasMeaningfulUserProgress(state: StudyAppState): boolean {
   if (!state) return false;
 
+  if (state.activeQuiz || state.examLockQuiz || state.installedArsenalPacks?.length) return true;
   if ((state.studentProfile?.streakDays ?? 0) > 0) return true;
   if ((state.vocabReviewedToday ?? 0) > 0) return true;
   if (Array.isArray(state.mistakes) && state.mistakes.length > 0) return true;
@@ -681,8 +687,8 @@ export function migrateAndHydrateState(
     return null;
   }
 
-  // Only reject ancient pre-Kaoyan28 v1/v2 payloads; seamlessly migrate v3 -> v4
-  if (typeof raw.version !== 'number' || raw.version < MIN_MIGRATABLE_SCHEMA_VERSION) {
+  if (typeof raw.version !== 'number' || raw.version < MIN_MIGRATABLE_SCHEMA_VERSION ||
+      raw.version > CURRENT_SCHEMA_VERSION) {
     return null;
   }
 
@@ -872,39 +878,6 @@ export function migrateAndHydrateState(
   };
 }
 
-/**
- * Strip heavy base64 images from archived answers if browser localStorage hits quota limits.
- */
-function compactPayloadForQuota(state: StudyAppState): StudyAppState {
-  const stripQuizImages = (quiz: StudyAppState['activeQuiz']) => {
-    if (!quiz) return null;
-    const cleanedAnswers = Object.fromEntries(
-      Object.entries(quiz.answers || {}).map(([k, rec]) => [
-        k,
-        rec.imageDataUrl ? { ...rec, imageDataUrl: undefined } : rec,
-      ])
-    );
-    return { ...quiz, answers: cleanedAnswers };
-  };
-
-  return {
-    ...state,
-    activeQuiz: stripQuizImages(state.activeQuiz),
-    examLockQuiz: null,
-    distractionLogs: state.distractionLogs.slice(0, 30),
-    breakageLogs: state.breakageLogs.slice(0, 30),
-    webhookLogs: state.webhookLogs.slice(0, 20),
-    examReports: state.examReports.slice(0, 20),
-    fullMockReports: state.fullMockReports.slice(0, 20),
-    interviewRecords: Array.isArray(state.interviewRecords)
-      ? state.interviewRecords.slice(0, 20)
-      : [],
-    localVaultFiles: Array.isArray(state.localVaultFiles)
-      ? state.localVaultFiles.slice(0, 200)
-      : undefined,
-  };
-}
-
 // ============================================================================
 // Pre-Switch Safety Snapshot Helpers (Formal Archive Protection)
 // ============================================================================
@@ -919,37 +892,24 @@ export function savePreSwitchBackup(
   state: StudyAppState,
   storageOverride?: StorageLike
 ): boolean {
-  const store = resolveStorage(storageOverride);
-  const envelope: PreSwitchBackupEnvelope = {
-    savedAt: new Date().toISOString(),
-    version: CURRENT_SCHEMA_VERSION,
-    state: {
-      ...state,
-      version: CURRENT_SCHEMA_VERSION,
-      profileMode: 'formal',
-    },
-  };
-
   try {
+    const store = resolveStorage(storageOverride);
+    const envelope: PreSwitchBackupEnvelope = {
+      savedAt: new Date().toISOString(),
+      version: CURRENT_SCHEMA_VERSION,
+      state: { ...state, version: CURRENT_SCHEMA_VERSION, profileMode: 'formal' },
+    };
+    // A truncated snapshot must never authorize replacing the live profile.
     store.setItem(PRE_SWITCH_BACKUP_KEY, JSON.stringify(envelope));
     return true;
   } catch {
-    try {
-      const compactedEnvelope: PreSwitchBackupEnvelope = {
-        ...envelope,
-        state: compactPayloadForQuota(envelope.state),
-      };
-      store.setItem(PRE_SWITCH_BACKUP_KEY, JSON.stringify(compactedEnvelope));
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 }
 
-export function loadPreSwitchBackup(
+export function readPreSwitchSnapshot(
   storageOverride?: StorageLike
-): StudyAppState | null {
+): { state: StudyAppState; clearIfUnchanged: () => void } | null {
   try {
     const store = resolveStorage(storageOverride);
     const raw = store.getItem(PRE_SWITCH_BACKUP_KEY);
@@ -965,25 +925,31 @@ export function loadPreSwitchBackup(
       typeof parsed.state === 'object'
         ? (parsed.state as Partial<StudyAppState>)
         : (parsed as Partial<StudyAppState>);
-    const hydrated = migrateAndHydrateState({
+    const hydrated = hydrateStoredState({
       ...candidate,
       profileMode: 'formal',
     });
-    return hydrated;
+    return {
+      state: hydrated,
+      clearIfUnchanged: () => {
+        try {
+          if (store.getItem(PRE_SWITCH_BACKUP_KEY) === raw) clearPreSwitchBackup(store);
+        } catch {
+          // Retain the snapshot if we cannot verify its identity after saving.
+        }
+      },
+    };
   } catch {
     return null;
   }
 }
 
+export function loadPreSwitchBackup(storageOverride?: StorageLike): StudyAppState | null {
+  return readPreSwitchSnapshot(storageOverride)?.state ?? null;
+}
+
 export function hasPreSwitchBackup(storageOverride?: StorageLike): boolean {
-  try {
-    const store = resolveStorage(storageOverride);
-    const raw = store.getItem(PRE_SWITCH_BACKUP_KEY);
-    if (!raw) return false;
-    return loadPreSwitchBackup(storageOverride) !== null;
-  } catch {
-    return false;
-  }
+  return loadPreSwitchBackup(storageOverride) !== null;
 }
 
 export function clearPreSwitchBackup(storageOverride?: StorageLike): void {
@@ -1080,66 +1046,56 @@ function syncAntiFlickerPointerOnLoad(state: StudyAppState): void {
   }
 }
 
+export function hydrateStoredState(raw: Partial<StudyAppState>): StudyAppState {
+  if (!isSupportedStateVersion(raw?.version)) {
+    throw new Error('学习档案版本缺失或当前版本不支持。');
+  }
+  if (!isValidStudyAppStateObject(raw)) {
+    throw new Error('学习档案缺少有效的个人资料、课程、知识点、任务或题库。');
+  }
+  const hydrated = migrateAndHydrateState(raw);
+  if (!hydrated) throw new Error('学习档案结构无效。');
+  hydrated.vocabReviewedToday = getVocabReviewedForDate(hydrated, formatDateKey());
+  return hydrated;
+}
+
 function readLegacyLocalStorageState(store: StorageLike): StudyAppState | null {
+  // A damaged v4 archive or a dangling IDB pointer cannot be superseded by an older v3.
+  const raw = store.getItem(LOCAL_STORAGE_KEY) ?? store.getItem(LEGACY_V3_STORAGE_KEY);
+  if (raw === null) return null;
+  let parsed: Partial<StudyAppState> & { __qhIdbPointer?: boolean };
   try {
-    const rawV4 = store.getItem(LOCAL_STORAGE_KEY);
-    if (rawV4) {
-      const parsedV4 = JSON.parse(rawV4) as Partial<StudyAppState> & {
-        __qhIdbPointer?: boolean;
-      };
-      if (parsedV4 && !parsedV4.__qhIdbPointer) {
-        const hydratedV4 = migrateAndHydrateState(parsedV4);
-        if (hydratedV4) return hydratedV4;
-      }
-    }
+    parsed = JSON.parse(raw);
   } catch {
-    // Continue to legacy v3 check
+    throw new Error('本地学习档案 JSON 已损坏。');
   }
-
-  try {
-    const rawV3 = store.getItem(LEGACY_V3_STORAGE_KEY);
-    if (rawV3) {
-      const parsedV3 = JSON.parse(rawV3) as Partial<StudyAppState>;
-      const migratedV3 = migrateAndHydrateState(parsedV3);
-      if (migratedV3) return migratedV3;
-    }
-  } catch {
-    // Ignore malformed v3 JSON
+  if (parsed?.__qhIdbPointer) {
+    throw new Error('未找到本地索引指向的 IndexedDB 学习档案。');
   }
-
-  return null;
+  return hydrateStoredState(parsed);
 }
 
 export async function loadPersistedState(): Promise<StudyAppState | null> {
   // 1) In Electron runtime, load directly from disk JSON (`qinghe-study-state.json`) via IPC
   if (desktopBridge.isElectron()) {
-    try {
-      const bridgeState = await desktopBridge.loadState();
-      const hydrated = migrateAndHydrateState(bridgeState);
-      if (hydrated) return hydrated;
-    } catch {
-      // Fallback to browser storage below
-    }
+    const bridgeState = await desktopBridge.loadState();
+    if (bridgeState !== null) return hydrateStoredState(bridgeState);
   }
 
   // 2) In Web/Browser runtime, prioritize native IndexedDB (`qinghe_study_os_idb_v1`)
-  const idbAvailable = isIndexedDbAvailable();
+  const idbAvailable = isIndexedDbAvailable({ throwOnAccessError: true });
   if (idbAvailable) {
-    try {
-      const idbRaw = await readStateFromIdb();
-      const hydratedIdb = migrateAndHydrateState(idbRaw);
-      if (hydratedIdb) {
-        syncAntiFlickerPointerOnLoad(hydratedIdb);
-        return hydratedIdb;
-      }
-    } catch {
-      // Gracefully fall back to localStorage below
+    const idbRaw = await readStateFromIdb();
+    if (idbRaw !== null) {
+      const hydratedIdb = hydrateStoredState(idbRaw);
+      syncAntiFlickerPointerOnLoad(hydratedIdb);
+      return hydratedIdb;
     }
   }
 
-  // 3) IDB empty or unavailable -> load localStorage v4 / legacy v3 and auto-migrate into IDB
+  // 3) IDB confirmed empty or unsupported: only now consider legacy v4/v3 archives.
   const store = getBrowserLocalStorage();
-  if (!store) return null;
+  if (!store) throw new Error('无法访问浏览器本地存储。');
 
   const migratedFromLocal = readLegacyLocalStorageState(store);
   if (!migratedFromLocal) return null;
@@ -1170,104 +1126,53 @@ export async function loadPersistedState(): Promise<StudyAppState | null> {
 }
 
 export async function savePersistedState(state: StudyAppState): Promise<void> {
+  await trySavePersistedState(state);
+}
+
+/** Only the store read first at the next launch can confirm a successful save. */
+export async function trySavePersistedState(state: StudyAppState): Promise<boolean> {
+  const now = new Date();
   const payload: StudyAppState = {
     ...state,
     version: CURRENT_SCHEMA_VERSION,
     catalogRevision: state.catalogRevision ?? OFFICIAL_CATALOG_REVISION,
-    lastSyncedAt: new Date().toISOString(),
+    vocabReviewedToday: getVocabReviewedForDate(state, formatDateKey(now)),
+    lastSyncedAt: now.toISOString(),
   };
 
-  // Electron desktop keeps native local JSON file persistence unchanged
-  if (desktopBridge.isElectron()) {
-    try {
-      await desktopBridge.saveState(payload);
-      return;
-    } catch {
-      // Fall through to browser storage fallback
-    }
-  }
-
-  let serialized = '';
-  let sizeBytes = 0;
   try {
-    serialized = JSON.stringify(payload);
-    sizeBytes = estimateUtf8ByteLength(serialized);
-  } catch {
-    serialized = '';
-    sizeBytes = 0;
-  }
-
-  // 1) Write lossless full state to IndexedDB + maintain 7-day rolling daily backup
-  let savedToIdb = false;
-  if (isIndexedDbAvailable()) {
-    try {
-      savedToIdb = await writeStateToIdb(payload);
-      if (savedToIdb) {
-        await upsertIdbRollingBackup(payload, {
-          precomputedSizeBytes: sizeBytes > 0 ? sizeBytes : undefined,
-        }).catch(() => null);
-      }
-    } catch {
-      savedToIdb = false;
+    if (desktopBridge.isElectron()) {
+      return (await desktopBridge.saveState(payload)).ok === true;
     }
-  }
 
-  const store = getBrowserLocalStorage();
-  if (!store) return;
-
-  // Always maintain lightweight theme/profile pointer for first-paint anti-flicker
-  writeLightweightMetaPointer(store, payload, sizeBytes);
-
-  // 2) Mirror full JSON to localStorage ONLY when < 3.5MB; swallow QuotaExceededError cleanly
-  if (serialized && sizeBytes < LOCAL_STORAGE_MIRROR_LIMIT_BYTES) {
-    try {
+    const serialized = JSON.stringify(payload);
+    const store = getBrowserLocalStorage();
+    if (!isIndexedDbAvailable({ throwOnAccessError: true })) {
+      if (!store) return false;
       store.setItem(LOCAL_STORAGE_KEY, serialized);
-      return;
-    } catch {
-      // Handle QuotaExceededError gracefully without losing data or throwing
-      try {
-        for (const legacyKey of LEGACY_UNMIGRATABLE_KEYS) {
-          store.removeItem(legacyKey);
-        }
-        if (savedToIdb) {
-          // IDB holds the complete lossless payload; keep lightweight pointer in primary key
-          // so index.html theme anti-flicker script stays in sync with < 250 bytes
-          writeLightweightMetaPointer(store, payload, sizeBytes, {
-            updatePrimaryKey: true,
-          });
-        } else {
-          const compacted = compactPayloadForQuota(payload);
-          store.setItem(LOCAL_STORAGE_KEY, JSON.stringify(compacted));
-        }
-      } catch {
-        // Ignore quota errors in restricted / full localStorage environments
-      }
-      return;
+      return true;
     }
-  }
 
-  // 3) Large payload (>= 3.5MB): skip full localStorage mirror to prevent 5MB overflow
-  try {
-    for (const legacyKey of LEGACY_UNMIGRATABLE_KEYS) {
-      store.removeItem(legacyKey);
-    }
-    if (savedToIdb) {
-      writeLightweightMetaPointer(store, payload, sizeBytes, {
-        updatePrimaryKey: true,
-      });
-    } else {
-      const compacted = compactPayloadForQuota(payload);
-      const compactedJson = JSON.stringify(compacted);
-      if (estimateUtf8ByteLength(compactedJson) < LOCAL_STORAGE_MIRROR_LIMIT_BYTES) {
-        store.setItem(LOCAL_STORAGE_KEY, compactedJson);
-      } else {
-        writeLightweightMetaPointer(store, payload, sizeBytes, {
-          updatePrimaryKey: true,
-        });
+    if (!(await writeStateToIdb(payload))) return false;
+    const sizeBytes = estimateUtf8ByteLength(serialized);
+    await upsertIdbRollingBackup(payload, { precomputedSizeBytes: sizeBytes }).catch(() => null);
+
+    // A pointer is safe only after the lossless IndexedDB transaction has committed.
+    if (store) {
+      let mirrored = false;
+      if (sizeBytes < LOCAL_STORAGE_MIRROR_LIMIT_BYTES) {
+        try {
+          store.setItem(LOCAL_STORAGE_KEY, serialized);
+          mirrored = true;
+        } catch {
+          // The complete archive is already in IndexedDB.
+        }
       }
+      writeLightweightMetaPointer(store, payload, sizeBytes, { updatePrimaryKey: !mirrored });
     }
+    return true;
   } catch {
-    // Gracefully swallow QuotaExceededError
+    return false;
   }
 }
 
@@ -1396,27 +1301,11 @@ export function parseImportedStateJson(raw: string): {
 } {
   try {
     const parsed = JSON.parse(raw) as Partial<StudyAppState>;
-    if (!parsed || !Array.isArray(parsed.courses) || !Array.isArray(parsed.nodes)) {
-      return {
-        ok: false,
-        error: 'JSON 结构无效：缺少 courses 或 nodes 学习数据字段。',
-      };
+    // Manual import also supports complete v1/v2 exports. Never downgrade a newer archive.
+    if (parsed?.version === 1 || parsed?.version === 2) {
+      parsed.version = CURRENT_SCHEMA_VERSION;
     }
-    const normalized: Partial<StudyAppState> = {
-      ...parsed,
-      version:
-        typeof parsed.version === 'number' && parsed.version >= MIN_MIGRATABLE_SCHEMA_VERSION
-          ? parsed.version
-          : CURRENT_SCHEMA_VERSION,
-    };
-    const hydrated = migrateAndHydrateState(normalized);
-    if (!hydrated) {
-      return {
-        ok: false,
-        error: 'JSON 结构无效：无法解析课程与知识点档案。',
-      };
-    }
-    return { ok: true, state: hydrated };
+    return { ok: true, state: hydrateStoredState(parsed) };
   } catch (err) {
     return {
       ok: false,

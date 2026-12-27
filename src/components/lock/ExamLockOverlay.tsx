@@ -731,7 +731,9 @@ export function ExamLockOverlay() {
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 text-[11px] text-[#7C8F87]">
                               <Camera size={14} />
-                              支持上传演草纸照片或 {pasteShortcut} 粘贴截图辅助 AI 批改
+                              {state.aiConfig.provider === 'builtin' || !state.aiConfig.enableMultimodalGrading
+                                ? '请填写文字答案。图片会保留，仅交图片会得 0 分。'
+                                : `支持上传演草纸照片或 ${pasteShortcut} 粘贴截图辅助 AI 批改`}
                             </span>
                             <div>
                               <input

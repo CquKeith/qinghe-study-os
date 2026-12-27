@@ -498,6 +498,105 @@ describe('Wave 7 (v3.3.0) Native IndexedDB persistence engine (`qinghe_study_os_
     );
   });
 
+  it('does not replace the primary and today’s snapshot with stale v3 after a transient IDB read failure', async () => {
+    const idb = createMemoryIdbHarness();
+    const local = createQuotaStorage();
+    Object.defineProperty(globalThis, 'window', {
+      value: { localStorage: local, indexedDB: idb.factory },
+      configurable: true,
+    });
+    const legacy = createFreshFormalStudyState();
+    legacy.studentProfile.streakDays = 3;
+    local.setItem(LEGACY_V3_STORAGE_KEY, JSON.stringify({ ...legacy, version: 3 }));
+    const { state, expectedImageA, expectedImageB } = buildHeavyStateOver6MB();
+    await savePersistedState(state);
+    const [snapshot] = await listIdbRollingBackups();
+
+    idb.faults.failRead = true;
+    await expect(loadPersistedState().then((s) => s?.studentProfile.streakDays)).rejects.toThrow();
+    idb.faults.failRead = false;
+
+    const recovered = await loadPersistedState();
+    const backup = await loadIdbRollingBackup(snapshot.fileName);
+    for (const saved of [recovered, backup.state]) {
+      expect(saved?.studentProfile.streakDays).toBe(42);
+      expect(saved?.activeQuiz?.answers[state.questions[0].id]?.imageDataUrl).toBe(expectedImageA);
+      expect(saved?.activeQuiz?.answers[state.questions[1].id]?.imageDataUrl).toBe(expectedImageB);
+    }
+  });
+
+  it('distinguishes an empty database from a failed open, damaged primary or unsupported version', async () => {
+    const idb = createMemoryIdbHarness({ failOpen: true });
+    const local = createQuotaStorage();
+    Object.defineProperty(globalThis, 'window', {
+      value: { localStorage: local, indexedDB: idb.factory },
+      configurable: true,
+    });
+    await expect(loadPersistedState()).rejects.toThrow();
+    idb.faults.failOpen = false;
+    await expect(loadPersistedState()).resolves.toBeNull();
+
+    const primary = idb.databases.get(IDB_DATABASE_NAME)!.stores.get(IDB_STATE_STORE)!;
+    local.setItem(LOCAL_STORAGE_KEY, JSON.stringify(createFreshFormalStudyState()));
+    for (const damaged of [{ version: 4 }, { version: 5, courses: [], nodes: [] }]) {
+      primary.set(IDB_PRIMARY_STATE_KEY, damaged);
+      await expect(loadPersistedState().then((s) => s?.version)).rejects.toThrow();
+      expect(primary.get(IDB_PRIMARY_STATE_KEY)).toEqual(damaged);
+    }
+  });
+
+  it('lets a retry open IDB after the browser threw synchronously', async () => {
+    const { factory } = createMemoryIdbHarness();
+    const open = factory.open;
+    factory.open = () => { throw new DOMException('Storage denied', 'SecurityError'); };
+    Object.defineProperty(globalThis, 'window', {
+      value: { localStorage: createQuotaStorage(), indexedDB: factory },
+      configurable: true,
+    });
+    await expect(loadPersistedState()).rejects.toThrow();
+    factory.open = open;
+    await expect(loadPersistedState()).resolves.toBeNull();
+  });
+
+  it('does not use legacy v3 when a newer local archive is damaged or points to missing IDB data', async () => {
+    const local = createQuotaStorage();
+    Object.defineProperty(globalThis, 'window', {
+      value: { localStorage: local },
+      configurable: true,
+    });
+    local.setItem(LEGACY_V3_STORAGE_KEY, JSON.stringify({ ...createFreshFormalStudyState(), version: 3 }));
+    for (const raw of ['{', '{"__qhIdbPointer":true}', '{"version":4}']) {
+      local.setItem(LOCAL_STORAGE_KEY, raw);
+      await expect(loadPersistedState().then((s) => s?.version)).rejects.toThrow();
+      expect(local.getItem(LOCAL_STORAGE_KEY)).toBe(raw);
+    }
+  });
+
+  it('does not substitute a browser mirror when Electron fails to read the primary file', async () => {
+    const local = createQuotaStorage();
+    local.setItem(LOCAL_STORAGE_KEY, JSON.stringify(createFreshFormalStudyState()));
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        localStorage: local,
+        qingheDesktop: {
+          isElectron: () => true,
+          loadState: async () => { throw new Error('disk read failed'); },
+        },
+      },
+      configurable: true,
+    });
+    await expect(loadPersistedState().then((s) => s?.version)).rejects.toThrow('disk read failed');
+  });
+
+  it.each(['indexedDB', 'localStorage'])('stops when access to %s is denied', async (key) => {
+    const restrictedWindow = { localStorage: createQuotaStorage() };
+    Object.defineProperty(restrictedWindow, key, {
+      get() { throw new DOMException('Storage denied', 'SecurityError'); },
+    });
+    Object.defineProperty(globalThis, 'window', { value: restrictedWindow, configurable: true });
+    await expect(loadPersistedState()).rejects.toThrow();
+  });
+
   it('auto-migrates legacy localStorage v3 and v4 archives losslessly into IDB when IDB is empty, then prioritizes IDB', async () => {
     const idb = createMemoryIdbHarness();
     const local = createQuotaStorage();
@@ -691,18 +790,17 @@ describe('Wave 7 (v3.3.0) Native IndexedDB persistence engine (`qinghe_study_os_
     expect(directList).toHaveLength(7);
   });
 
-  it('falls back cleanly to localStorage when IDB fails and stays immune to QuotaExceededError', async () => {
-    // 1) IDB open fails -> falls back transparently to localStorage
-    const brokenIdb = createMemoryIdbHarness({ failOpen: true });
+  it('supports localStorage without IDB and stays immune to QuotaExceededError', async () => {
+    // An unsupported API is distinct from a failed read of an existing database.
     const normalLocal = createQuotaStorage();
 
     Object.defineProperty(globalThis, 'indexedDB', {
-      value: brokenIdb.factory,
+      value: undefined,
       configurable: true,
       writable: true,
     });
     Object.defineProperty(globalThis, 'window', {
-      value: { localStorage: normalLocal, indexedDB: brokenIdb.factory },
+      value: { localStorage: normalLocal },
       configurable: true,
       writable: true,
     });

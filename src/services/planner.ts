@@ -3,6 +3,7 @@ import type {
   ExamReport,
   KnowledgeNode,
   MistakeItem,
+  StudyAppState,
   StudyStage,
   StudyTask,
   SupervisionConfig,
@@ -129,6 +130,13 @@ export function formatDateKey(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getVocabReviewedForDate(state: StudyAppState, dateKey: string): number {
+  const recorded = state.heatmapHistory[dateKey]?.vocabDone;
+  if (recorded != null) return recorded;
+  // Legacy profiles may only have the counter from the day they were saved.
+  return formatDateKey(new Date(state.lastSyncedAt)) === dateKey ? state.vocabReviewedToday : 0;
+}
+
 export function addDays(dateKey: string, days: number): string {
   const [y, m, d] = dateKey.split('-').map(Number);
   const dt = new Date(y, (m || 1) - 1, (d || 1) + days);
@@ -157,18 +165,39 @@ function getDayShortLabel(dateKey: string, todayKey: string): string {
   return `${m}/${d} ${WEEKDAY_LABELS[dt.getDay()]}`;
 }
 
-function assignTimeSlot(minutesBefore: number, duration: number): string {
-  // Start scheduling blocks from 08:30 (Kaoyan rhythm), breaking for lunch 12:00-14:00 & dinner 17:30-19:00
-  let startMin = 8 * 60 + 30 + minutesBefore;
-  if (startMin >= 12 * 60 && startMin < 14 * 60) {
-    startMin += 120;
-  } else if (startMin >= 17 * 60 + 30 && startMin < 19 * 60) {
-    startMin += 90;
+function createSlotAllocator(tasks: StudyTask[]) {
+  // Budget totals cannot locate a free interval when a day already has fixed appointments.
+  type Interval = [start: number, end: number];
+  const breaks: Interval[] = [[12 * 60, 14 * 60], [17 * 60 + 30, 19 * 60]];
+  const occupied = new Map<string, Interval[]>();
+  for (const task of tasks) {
+    if (task.status === 'skipped' || !task.scheduledSlot) continue;
+    const match = /^(\d\d):(\d\d)-(\d\d):(\d\d)$/.exec(task.scheduledSlot);
+    if (!match) continue;
+    const [, h1, m1, h2, m2] = match.map(Number);
+    const start = h1 * 60 + m1;
+    const end = h2 * 60 + m2;
+    if (end <= start || h2 >= 24 || m1 >= 60 || m2 >= 60) continue;
+    const day = occupied.get(task.date) ?? [...breaks];
+    day.push([start, end]);
+    occupied.set(task.date, day);
   }
-  const endMin = Math.min(22 * 60 + 30, startMin + duration);
-  const fmt = (total: number) =>
-    `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-  return `${fmt(startMin)}-${fmt(endMin)}`;
+
+  const fmt = (minutes: number) =>
+    `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  return (date: string, duration: number): string | undefined => {
+    const day = occupied.get(date) ?? [...breaks];
+    let start = 8 * 60 + 30;
+    for (const [from, to] of day.sort((a, b) => a[0] - b[0])) {
+      if (start + duration <= from) break;
+      start = Math.max(start, to);
+    }
+    const end = start + duration;
+    if (end > 22 * 60 + 30) return undefined;
+    day.push([start, end]);
+    occupied.set(date, day);
+    return `${fmt(start)}-${fmt(end)}`;
+  };
 }
 
 export function calculateWorkloadMetrics(
@@ -284,6 +313,7 @@ export function generateDailySchedule(
 ): { tasks: StudyTask[]; addedCount: number; summary: string } {
   const courseMap = new Map(courses.map((c) => [c.id, c]));
   const tasks = [...existingTasks];
+  const reserveSlot = createSlotAllocator(existingTasks);
   const budget = Math.max(60, config.dailyBudgetMinutes || 240);
 
   const dayMinutesMap = new Map<string, number>();
@@ -492,6 +522,8 @@ export function generateDailySchedule(
         const targetDate = addDays(startDate, d);
         const used = dayMinutesMap.get(targetDate) ?? 0;
         if (used + cand.minutes <= budget) {
+          const scheduledSlot = reserveSlot(targetDate, cand.minutes);
+          if (!scheduledSlot) continue;
           const newTask: StudyTask = {
             id: makeTaskId('plan'),
             date: targetDate,
@@ -504,7 +536,7 @@ export function generateDailySchedule(
             title: cand.title,
             description: cand.description,
             priority: cand.priority,
-            scheduledSlot: assignTimeSlot(used, cand.minutes),
+            scheduledSlot,
           };
           tasks.push(newTask);
           dayMinutesMap.set(targetDate, used + cand.minutes);
@@ -537,6 +569,7 @@ export function scheduleCourseNodes(
   startDate: string = formatDateKey()
 ): StudyTask[] {
   const budget = Math.max(60, budgetMinutes || 240);
+  const reserveSlot = createSlotAllocator(existingTasks);
   const dayMinutesMap = new Map<string, number>();
 
   for (const t of existingTasks) {
@@ -575,7 +608,7 @@ export function scheduleCourseNodes(
       title: `新知精学：${node.title}`,
       description: `《${course.shortName}》自选考研大纲拆解节点 · ${node.chapter}`,
       priority: i === 0 ? 1 : 2,
-      scheduledSlot: assignTimeSlot(usedOnLearnDay, learnMinutes),
+      scheduledSlot: reserveSlot(chosenDate, learnMinutes),
     });
     dayMinutesMap.set(chosenDate, usedOnLearnDay + learnMinutes);
 
@@ -594,7 +627,7 @@ export function scheduleCourseNodes(
         title: `随堂刷题：${node.title}`,
         description: `巩固《${course.shortName}》核心考点，完成后自动更新 FSRS 记忆曲线。`,
         priority: 2,
-        scheduledSlot: assignTimeSlot(usedPractice, 25),
+        scheduledSlot: reserveSlot(practiceDate, 25),
       });
       dayMinutesMap.set(practiceDate, usedPractice + 25);
     }
@@ -644,7 +677,8 @@ export function rescheduleOverdueTasks(
     .filter((t) => overdueIds.has(t.id))
     .sort((a, b) => a.priority - b.priority || a.date.localeCompare(b.date));
 
-  const reassigned = new Map<string, { date: string; slot: string; from: string }>();
+  const reserveSlot = createSlotAllocator(tasks.filter((t) => !overdueIds.has(t.id)));
+  const reassigned = new Map<string, { date: string; slot?: string; from: string }>();
 
   for (const item of overdueList) {
     let targetDate = todayKey;
@@ -675,7 +709,7 @@ export function rescheduleOverdueTasks(
     const used = dayLoad.get(targetDate) ?? 0;
     reassigned.set(item.id, {
       date: targetDate,
-      slot: assignTimeSlot(used, item.plannedMinutes),
+      slot: reserveSlot(targetDate, item.plannedMinutes),
       from: item.rolledOverFrom || item.date,
     });
     dayLoad.set(targetDate, used + item.plannedMinutes);
@@ -750,6 +784,7 @@ export function rebalanceFromExamReport(
   }
 
   const nextTasks = [...tasks];
+  const reserveSlot = createSlotAllocator(tasks);
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
   report.weakNodeIds.forEach((nodeId, index) => {
@@ -785,7 +820,7 @@ export function rebalanceFromExamReport(
         title: `考后定向攻坚：${node.title}`,
         description: `根据《${report.title}》薄弱诊断自动插入，完成后触发随堂复测。`,
         priority: 1,
-        scheduledSlot: assignTimeSlot(used, duration),
+        scheduledSlot: reserveSlot(targetDate, duration),
       });
       dayLoad.set(targetDate, used + duration);
       adjustments.push(

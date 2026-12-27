@@ -354,9 +354,10 @@ export async function gradeAnswer(
   imageDataUrl?: string
 ): Promise<AnswerRecord> {
   const started = Date.now();
+  const gradingImage = aiConfig.enableMultimodalGrading ? imageDataUrl : undefined;
   if (
     (question.type === 'single' || question.type === 'multi') &&
-    (!imageDataUrl || aiConfig.provider === 'builtin')
+    (!gradingImage || aiConfig.provider === 'builtin')
   ) {
     return {
       ...gradeObjectiveQuestion(question, userAnswer, imageDataUrl),
@@ -364,7 +365,8 @@ export async function gradeAnswer(
     };
   }
 
-  if (aiConfig.provider === 'builtin') {
+  const answerText = (Array.isArray(userAnswer) ? userAnswer.join('、') : userAnswer).trim();
+  if (aiConfig.provider === 'builtin' || (!answerText && !gradingImage)) {
     return {
       ...gradeSubjectiveBuiltin(question, userAnswer, imageDataUrl),
       attribution: makeBuiltinAttribution(undefined, Math.max(2, Date.now() - started)),
@@ -372,16 +374,17 @@ export async function gradeAnswer(
   }
 
   const subjectKind = inferSubjectKind(question);
-  const answerText = Array.isArray(userAnswer)
-    ? userAnswer.join('、')
-    : userAnswer || '（仅上传了演草纸/手写照片）';
-  const prompt = buildMultimodalKaoyanPrompt(question, answerText, Boolean(imageDataUrl));
+  const prompt = buildMultimodalKaoyanPrompt(
+    question,
+    answerText || '（仅上传了演草纸/手写照片）',
+    Boolean(gradingImage)
+  );
 
   try {
     const providerRes = await invokeConfiguredProvider(
       aiConfig,
       prompt,
-      imageDataUrl
+      gradingImage
     );
     const { text } = providerRes;
     const parsed = JSON.parse(stripJsonFence(text)) as {
@@ -407,7 +410,8 @@ export async function gradeAnswer(
       imageDataUrl,
       isCorrect,
       score,
-      aiFeedback: parsed.feedback?.trim() || question.explanation,
+      aiFeedback: (parsed.feedback?.trim() || question.explanation) +
+        (imageDataUrl && !gradingImage ? ' 图片已保留，未识别图片内容，仅按文字评分。' : ''),
       errorReason,
       errorTag,
       stepBreakdown:
@@ -737,7 +741,7 @@ export async function generateExamSummaryWithAttribution(
       }。${
         weakTitles.length > 0
           ? `少量失分集中在「${weakTitles.join('」「')}」，已自动打上考研错因标签并纳入 FSRS 间隔加固。`
-          : '全部 28 考研考点均达稳态掌握，继续稳步推进数学二与英语一主线！'
+          : '这组练习已达标。隔几天再做一次，看看还能不能独立答对。'
       }`
     : `本次「${report.title}」得分 ${report.score} 分（低于 ${report.passThreshold} 分达标线，答对 ${report.correctCount}/${report.totalQuestions} 题）。薄弱环节集中在「${
         weakTitles.join('」「') || '核心计算与主干拆解'

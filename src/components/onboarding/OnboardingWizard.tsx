@@ -203,9 +203,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   open,
   onClose,
 }) => {
-  const { state, platform, todayKey, completeOnboarding } = useStudyStore();
+  const { state, platform, todayKey, completeOnboarding, setActiveRoute } = useStudyStore();
   const isMac = platform === 'darwin';
-  const osShortLabel = isMac ? 'macOS' : 'Win11';
+  const osShortLabel = isMac ? 'macOS' : platform === 'win32' ? 'Win11' : '网页版';
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
@@ -584,14 +584,25 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   };
 
   const handleDismiss = () => {
-    completeOnboarding(buildPatch('builtin'));
+    completeOnboarding();
+    onClose?.();
+  };
+
+  const startLesson = () => {
+    const { targetUniversity, targetMajor, examTargetDate, studyStage, dailyBudgetMinutes } = buildPatch();
+    // Keep existing AI credentials and supervision preferences when reopening the wizard.
+    completeOnboarding({
+      profileMode: 'formal', startFirstLesson: true,
+      targetUniversity, targetMajor, examTargetDate, studyStage, dailyBudgetMinutes,
+    });
+    setActiveRoute('flashcards');
     onClose?.();
   };
 
   const stepsMeta = [
     { num: 1 as const, label: '28 考研目标与节奏' },
-    { num: 2 as const, label: `${osShortLabel} 高强度接管` },
-    { num: 3 as const, label: '接入 Gemini 大脑' },
+    { num: 2 as const, label: '专注设置' },
+    { num: 3 as const, label: '可选 AI 批改' },
   ];
 
   return (
@@ -612,7 +623,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] font-mono-num font-semibold px-2 py-0.5 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]">
-                    青禾学律 · 首次启动向导
+                    青禾学律 · 备考设置
                   </span>
                   <span className="text-[11.5px] font-mono-num text-[#52665E]">
                     第 {step} / 3 步
@@ -622,9 +633,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   id="onboarding-wizard-title"
                   className="mt-1 text-[18px] font-semibold text-[#14241E] tracking-tight"
                 >
-                  {step === 1 && '设定 28 考研目标与每日学习节奏'}
-                  {step === 2 && `确认 ${osShortLabel} 高强度防摸鱼接管策略`}
-                  {step === 3 && '接入 Gemini 大脑（拍照批改数二与英一）'}
+                  {step === 1 && '设定目标，开始第一次学习'}
+                  {step === 2 && `选择专注时的提醒方式 · ${osShortLabel}`}
+                  {step === 3 && '选择批改方式（可稍后设置）'}
                 </h2>
               </div>
             </div>
@@ -678,19 +689,19 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         </div>
 
         {/* Scrollable Step Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
+        <div key={step} className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
           {/* STEP 1: Target & Rhythm */}
           {step === 1 && (
             <>
               <div className="rounded-[12px] border border-[#B9DEC9] bg-[#F2FAF6] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-[12px] font-medium text-[#15694B]">
-                    已为你预填 28 考研档案（西南大学大三 → 冲刺目标）
+                    {profileMode === 'formal' ? '新手引导 · 背一张卡，做一组题，再看学习记录' : '演示档案使用模拟记录'}
                   </div>
                   <div className="mt-1 text-[15px] font-semibold text-[#14241E]">
                     {targetUniversity || '南京大学'} · {targetMajor || '生物学'}
                     <span className="ml-2 text-[12.5px] font-normal text-[#52665E]">
-                      {examTargetDate || '2027-12-18'} 初试 · 长期备考正式启程
+                      {examTargetDate || '2027-12-18'} 初试
                     </span>
                   </div>
                 </div>
@@ -2022,23 +2033,19 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             ) : (
               <span className="inline-flex items-center gap-1.5 text-[12px] text-[#52665E]">
                 <ShieldCheck size={15} weight="duotone" className="text-[#1B7F5C]" />
-                <span>全部配置仅保存在本机，随时可在设置中调整</span>
+                <span>{profileMode === 'formal' ? '无需配置 AI，学习记录会保存在本机' : '演示数据和正式学习记录分开保存'}</span>
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             {step < 3 ? (
               <button
                 type="button"
                 onClick={() => setStep((prev) => (prev === 1 ? 2 : 3))}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink)] text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
               >
-                <span>
-                  {step === 1
-                    ? `下一步：${osShortLabel} 接管配置`
-                    : '下一步：配置 Gemini 大脑'}
-                </span>
+                <span>{step === 1 ? '继续配置专注' : '选择批改方式'}</span>
                 <ArrowRight size={14} />
               </button>
             ) : (
@@ -2049,6 +2056,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               >
                 <CheckCircle size={15} weight="duotone" />
                 <span>完成配置，开启 28 考研</span>
+              </button>
+            )}
+            {step === 1 && profileMode === 'formal' && (
+              <button type="button" onClick={startLesson}
+                className="qh-focus-ring inline-flex items-center gap-1.5 rounded-[10px] bg-[#1B7F5C] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#15694B]">
+                开始新手引导 <ArrowRight size={14} />
               </button>
             )}
           </div>

@@ -1,4 +1,21 @@
-# 青禾学律 · QingHe StudyOS `v3.6.0` 全站逐按钮魔鬼验收报告（Button Audit Report）
+# 青禾学律 · QingHe StudyOS `v3.7.0` 按钮与学习流程验收
+
+## 新手引导与复习
+
+本地 Chrome 全站检查通过 241/241 项，其中按钮操作 237/237 项。控制台错误、页面异常、同源请求失败均为 0。下表另记完整学习流程的实测结果。
+
+| 操作 | 界面记录 |
+| --- | --- |
+| 点「开始新手引导」，翻面评分，再点「做英语随堂题」并交卷 | 引导进入第 3 步，答对 2/3 题，成绩为 67 分，页面提供「查看学习记录」。 |
+| 从报告点「一键刷错题」，重新作答并交卷 | 复测只出现 1 题。答对后显示 1/1 题、100 分。 |
+| 给 3 张闪卡评分，其中 1 张选「忘记重来」，再刷新 | 今日进度显示 3/30。待重学的卡片有「本轮复现」标识，可以继续背词。 |
+| 完成一轮 15 张闪卡 | 页面分别显示本轮完成 15 张、今日累计 15/30 和卡组剩余张数，可继续下一轮或返回今日督学。 |
+
+复测时先构建 Web 版，再运行 `node tests/e2e/quiz-journey.spec.mjs` 检查答卷退出、错题重练和刷新后的历史成绩。闪卡续练与跨日计数用 `npm run test:unit -- src/__tests__/flashcardRound.test.ts` 核对。全站按钮检查仍使用 `npm run test:e2e:buttons`，下方数字只对应历史版本。
+
+---
+
+## 历史记录 · 青禾学律 · QingHe StudyOS `v3.6.0` 全站逐按钮魔鬼验收报告（Button Audit Report）
 
 > **验收红线与零容忍门禁**：全站每一个页面、每一个 Tab、每一个弹窗与每一种终端视口（`1440×900` Light/Dark、`1280×720` Win11 150% DPI 矮屏、`390×844` 手机端、`landing.html`）均由自动化 Playwright 套件（`npm run test:e2e:buttons` → `tests/e2e/button-audit.spec.mjs`）真实点击并验证 DOM / 状态 / 持久化副作用，严格执行 **0 console error · 0 uncaught pageerror · 0 同源 HTTP 4xx/5xx · 0 横向溢出（`scrollWidth <= clientWidth + 2`）· 0 弹窗按钮裁切 · 0 `.katex-error` · 0 原始 `**` Markdown 残留 · 0 `NaN`/`undefined` 文本泄漏 · 严格 6 项一级侧边栏导航（零新增菜单臃肿）· 5 大懒加载路由零白屏且分片 `HTTP 200` · 输入区 `Space`/`?`/`1`/`s` 键盘热键 100% 隔离**。
 

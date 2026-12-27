@@ -131,6 +131,10 @@ export function MistakeBookPanel({
     questionMap,
   ]);
 
+  const hasCourseMistakes = unresolvedMistakes.some(
+    (m) => (courseFilter === 'all' || m.courseId === courseFilter) && questionMap.has(m.questionId)
+  );
+
   const visibleMistakes = useMemo(
     () => filteredMistakes.slice(0, visibleMistakeCount),
     [filteredMistakes, visibleMistakeCount]
@@ -182,15 +186,16 @@ export function MistakeBookPanel({
           <span className="text-xs text-[#52665E]">快速提分行动</span>
           <button
             type="button"
+            disabled={!hasCourseMistakes}
             onClick={() =>
               startMistakeDrill(
                 courseFilter === 'all' ? undefined : courseFilter
               )
             }
-            className="mt-2 inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-3 py-2 text-xs font-medium text-white transition hover:bg-[#15694B]"
+            className="mt-2 inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-3 py-2 text-xs font-medium text-white transition hover:bg-[#15694B] disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Repeat size={14} weight="bold" />
-            <span>一键刷错题</span>
+            <span>{hasCourseMistakes ? '一键刷错题' : '暂无待练错题'}</span>
           </button>
         </div>
       </div>

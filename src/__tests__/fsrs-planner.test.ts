@@ -30,6 +30,7 @@ import {
   generateDailySchedule,
   getSevenDayWorkload,
 } from '../services/planner';
+import { patchHeatmapDay, updateStreakOnActivity } from '../store/slices/storeHelpers';
 import type {
   AnswerRecord,
   FSRSState,
@@ -362,6 +363,70 @@ describe('4-subject 500pt Full Mock assembly & NJU Biology radar ROI', () => {
 });
 
 describe('Stage-aware Kaoyan planner (planner.ts)', () => {
+  it('restarts a broken streak and counts a given date only once even after undo/redo', () => {
+    const { studentProfile, heatmapHistory } = createFreshFormalStudyState();
+    const last = patchHeatmapDay(heatmapHistory, '2026-12-30', { focusMinutes: 10 });
+    const profile = { ...studentProfile, streakDays: 8 };
+    const today = '2027-01-01';
+    const done = patchHeatmapDay(last, today, { setTasksDone: 1 });
+    const first = updateStreakOnActivity(profile, last, done, today);
+    expect(first.streakDays).toBe(1);
+    const undone = updateStreakOnActivity(first, done, last, today);
+    expect(undone.streakDays).toBe(0);
+    const redone = updateStreakOnActivity(undone, last, done, today);
+    expect(redone.streakDays).toBe(1);
+    const another = patchHeatmapDay(done, today, { quizzesDone: 1 });
+    expect(updateStreakOnActivity(redone, done, another, today).streakDays).toBe(1);
+  });
+
+  it('preserves a legacy streak when old daily entries are missing', () => {
+    const { studentProfile, heatmapHistory } = createFreshFormalStudyState();
+    const profile = { ...studentProfile, streakDays: 8 };
+    const today = '2027-01-01';
+    const done = patchHeatmapDay(heatmapHistory, today, { vocabDone: 1 });
+    const first = updateStreakOnActivity(profile, heatmapHistory, done, today);
+    expect(first.streakDays).toBe(8);
+    expect(updateStreakOnActivity(first, done, heatmapHistory, today).streakDays).toBe(8);
+    const tomorrow = addDays(today, 1);
+    const next = patchHeatmapDay(done, tomorrow, { focusMinutes: 1 });
+    expect(updateStreakOnActivity(first, done, next, tomorrow).streakDays).toBe(9);
+  });
+
+  it('fills a seven-day plan around starter tasks and meal breaks without double booking', () => {
+    const now = new Date(2026, 11, 26);
+    const formal = createFreshFormalStudyState(now);
+    const { tasks, addedCount } = generateDailySchedule(
+      applyStageCourseWeights(formal.courses, 'foundation'),
+      formal.nodes,
+      formal.mistakes,
+      formal.tasks,
+      { ...formal.supervision, dailyBudgetMinutes: 360 },
+      formatDateKey(now),
+      7,
+      'foundation'
+    );
+    expect(addedCount).toBeGreaterThan(0);
+    expect(tasks).toEqual(expect.arrayContaining(formal.tasks));
+    const minutes = (time: string) => {
+      const [hours, mins] = time.split(':').map(Number);
+      return hours * 60 + mins;
+    };
+    for (const date of new Set(tasks.map((task) => task.date))) {
+      const day = tasks.filter((task) => task.date === date)
+        .sort((a, b) => a.scheduledSlot!.localeCompare(b.scheduledSlot!));
+      let previousEnd = minutes('08:30');
+      for (const task of day) {
+        const [start, end] = task.scheduledSlot!.split('-').map(minutes);
+        expect(start, `${date} ${task.scheduledSlot}`).toBeGreaterThanOrEqual(previousEnd);
+        expect(end - start).toBe(task.plannedMinutes);
+        expect(end <= minutes('12:00') || start >= minutes('14:00')).toBe(true);
+        expect(end <= minutes('17:30') || start >= minutes('19:00')).toBe(true);
+        expect(end).toBeLessThanOrEqual(minutes('22:30'));
+        previousEnd = end;
+      }
+    }
+  });
+
   it('enforces stage share sums and rebalances course weights across foundation / reinforcement / sprint', () => {
     for (const stage of ['foundation', 'reinforcement', 'sprint'] as const) {
       const s = STAGE_SUBJECT_SHARES[stage];

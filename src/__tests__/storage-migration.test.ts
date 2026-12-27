@@ -16,7 +16,9 @@ import {
   loadPreSwitchBackup,
   migrateAndHydrateState,
   parseImportedStateJson,
+  readPreSwitchSnapshot,
   savePreSwitchBackup,
+  trySavePersistedState,
   type StorageLike,
 } from '../services/storage';
 import type {
@@ -50,6 +52,85 @@ afterEach(() => {
 });
 
 describe('P0 formal zero-start vs explicit demo profile isolation', () => {
+  it('protects a first unfinished quiz and never silently strips its photo to fit a quota', () => {
+    const state = createFreshFormalStudyState();
+    const storage = createMockStorage();
+    expect(savePreSwitchBackup(state, storage)).toBe(true);
+    const previous = new Map(storage._map);
+    const q = state.questions[0];
+    state.activeQuiz = {
+      id: 'initial-quiz', title: '首测', mode: 'after_class', status: 'in_progress',
+      nodeIds: [q.nodeId], questions: [q], passThreshold: 70, startedAt: new Date().toISOString(),
+      answers: {
+        [q.id]: {
+          questionId: q.id, userAnswer: '', imageDataUrl: 'data:image/png;base64,PHOTO',
+          isCorrect: false, score: 0, aiFeedback: '', answeredAt: new Date().toISOString(),
+        },
+      },
+    };
+    expect(hasMeaningfulUserProgress(state)).toBe(true);
+    const write = storage.setItem;
+    storage.setItem = (key, data) => {
+      if (data.includes('base64,PHOTO')) throw new DOMException('full', 'QuotaExceededError');
+      write(key, data);
+    };
+    expect(savePreSwitchBackup(state, storage)).toBe(false);
+    expect(storage._map).toEqual(previous);
+  });
+
+  it('does not clear a newer backup if the previous restore finishes late', () => {
+    const state = createFreshFormalStudyState();
+    const storage = createMockStorage();
+    expect(savePreSwitchBackup(state, storage)).toBe(true);
+    const first = readPreSwitchSnapshot(storage)!;
+    state.studentProfile.streakDays = 42;
+    expect(savePreSwitchBackup(state, storage)).toBe(true);
+    first.clearIfUnchanged();
+    expect(loadPreSwitchBackup(storage)?.studentProfile.streakDays).toBe(42);
+  });
+
+  it('rejects a broken or unsupported import before replacing the current profile', () => {
+    const state = createFreshFormalStudyState();
+    for (const candidate of [
+      { version: 4, courses: [], nodes: [] },
+      { ...state, version: 5 },
+      { ...state, version: '4' },
+      { ...state, nodes: [{}] },
+    ]) {
+      expect(parseImportedStateJson(JSON.stringify(candidate)).ok).toBe(false);
+    }
+  });
+
+  it('does not turn a delayed autosave after midnight into a new day of reviews', async () => {
+    const state = createFreshFormalStudyState(new Date(2025, 0, 2));
+    state.vocabReviewedToday = 14;
+    state.heatmapHistory['2025-01-02'] = {
+      focusMinutes: 0, tasksDone: 0, quizzesDone: 0, vocabDone: 14, breakages: 0,
+    };
+    (globalThis as { window?: unknown }).window = { localStorage: createMockStorage() };
+    expect(await trySavePersistedState(state)).toBe(true);
+    const restored = await loadPersistedState();
+    expect(restored?.vocabReviewedToday).toBe(0);
+    expect(restored?.heatmapHistory['2025-01-02']?.vocabDone).toBe(14);
+  });
+
+  it('reports an unsuccessful primary save and preserves the previous full copy', async () => {
+    const localStorage = createMockStorage();
+    const state = createFreshFormalStudyState();
+    const browser = { localStorage };
+    (globalThis as { window?: unknown }).window = browser;
+    expect(await trySavePersistedState(state)).toBe(true);
+    const previous = new Map(localStorage._map);
+    localStorage.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+    expect(await trySavePersistedState(state)).toBe(false);
+    expect(localStorage._map).toEqual(previous);
+    (globalThis as { window?: unknown }).window = {
+      localStorage: createMockStorage(),
+      qingheDesktop: { isElectron: () => true, saveState: async () => ({ ok: false }) },
+    };
+    expect(await trySavePersistedState(state)).toBe(false);
+  });
+
   it('starts brand-new formal profiles with zero fabricated history and complete study catalog', () => {
     const formal = createFreshFormalStudyState();
     const initial = createInitialStudyState();

@@ -843,12 +843,13 @@ export function ActiveQuizRunnerPanel({
 
   // Live timer while quiz is in progress
   useEffect(() => {
-    if (!activeQuiz || activeQuiz.status !== 'in_progress') return;
+    if (!activeQuiz?.startedAt || activeQuiz.status !== 'in_progress') return;
+    const started = Date.parse(activeQuiz.startedAt);
     const timer = setInterval(() => {
-      setElapsedSec((prev) => prev + 1);
+      setElapsedSec(Math.max(0, Math.round((Date.now() - started) / 1000)));
     }, 1000);
     return () => clearInterval(timer);
-  }, [activeQuiz]);
+  }, [activeQuiz?.startedAt, activeQuiz?.status]);
 
   // Close scratchpad cleanly when quiz finishes grading
   useEffect(() => {
@@ -890,7 +891,7 @@ export function ActiveQuizRunnerPanel({
       false
     );
     flashAttachNotice(
-      '已接收手机局域网扫码传回的演草纸照片，交卷后自动按步骤分批改'
+      '已收到手机传来的演草纸照片。建议同时填写文字答案。'
     );
   }, [incomingLanSnap, saveDraftAnswer, flashAttachNotice]);
 
@@ -933,7 +934,7 @@ export function ActiveQuizRunnerPanel({
         );
         if (source === 'paste') {
           flashAttachNotice(
-            `已通过 ${pasteShortcut} 粘贴演草纸截图，交卷后自动按步骤分批改`
+            `已通过 ${pasteShortcut} 粘贴演草纸截图。建议同时填写文字答案。`
           );
         }
       };
@@ -962,7 +963,7 @@ export function ActiveQuizRunnerPanel({
         false
       );
       flashAttachNotice(
-        '已将演草纸画板白底 PNG 附入本题答卷，交卷后自动按考研步骤分批改'
+        '已将演草纸附入本题答卷。建议同时填写文字答案。'
       );
     },
     [saveDraftAnswer, flashAttachNotice]
@@ -1179,6 +1180,16 @@ export function ActiveQuizRunnerPanel({
   }).length;
 
   const isCompleted = activeQuiz.status === 'completed';
+  const usesBuiltin = state.aiConfig.provider === 'builtin';
+  const objectiveOnly = activeQuiz.questions.every((q) => q.type === 'single' || q.type === 'multi');
+  const handleBack = () => {
+    if (
+      !isCompleted &&
+      (answeredCount > 0 || scratchpadOpen) &&
+      !window.confirm('还没有交卷。返回会清除本次作答和草稿，确定退出吗？')
+    ) return;
+    closeActiveQuiz();
+  };
   const displayReport =
     justSubmittedReport ||
     state.examReports.find(
@@ -1271,7 +1282,7 @@ export function ActiveQuizRunnerPanel({
         {isGrading ? (
           <>
             <ArrowsClockwise size={16} className="animate-spin" />
-            <span>AI 导师逐题批改中...</span>
+            <span>正在评分...</span>
           </>
         ) : (
           <>
@@ -1331,15 +1342,16 @@ export function ActiveQuizRunnerPanel({
             </p>
             <p className="mt-0.5 text-[#52665E]">
               {q.subjectKind === 'english1'
-                ? '请完整写出英文句意译文或提纲段落；Gemini 将按考研英语一 1~5 档评分标准给出采分点与润色建议。'
-                : '请用“因为…所以…关键公式/条件…”的完整逻辑讲清推导过程；AI 将按考研步骤采分点逐项评分。'}
+                ? '请写出完整译文或英文段落，注意主干和上下文。'
+                : '请用自己的话讲清原因、推导过程和结论。'}
+              {usesBuiltin && ' 本地评分依据文字关键词估分，请对照参考答案复核。'}
             </p>
           </div>
         </div>
       )}
 
       {/* Question Prompt (KaTeX) */}
-      <h2 className="mt-5 text-base font-semibold leading-relaxed text-[#14241E]">
+      <h2 data-quiz-question-id={q.id} className="mt-5 text-base font-semibold leading-relaxed text-[#14241E]">
         <MathText text={q.prompt} />
       </h2>
 
@@ -1360,6 +1372,7 @@ export function ActiveQuizRunnerPanel({
                 <button
                   key={letter}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() =>
                     q.type === 'single'
                       ? handleSelectSingle(q.id, letter)
@@ -1481,7 +1494,7 @@ export function ActiveQuizRunnerPanel({
                             : `已配置 ${state.aiConfig.geminiModel}（待设置页验证连通性），支持按 ${pasteShortcut} 粘贴截图进行多模态批改。`
                         : !needsMultimodalSetup
                           ? `已启用外部模型多模态视觉批改，支持直接按 ${pasteShortcut} 粘贴截图按步骤分评阅。`
-                          : `支持粘贴截图留档；当前未配置外部多模态视觉模型，交卷后仅按上方文字与采分规则兜底。`}
+                          : '请在上方输入答案。当前只按文字评分，仅交图片会得 0 分。'}
                       {q.gradingRubric && q.gradingRubric.length > 0
                         ? `（本题含 ${q.gradingRubric.length} 项考研采分步骤）`
                         : ''}
@@ -1583,7 +1596,7 @@ export function ActiveQuizRunnerPanel({
                     </div>
                     <p className="mt-0.5 text-[11px] text-[#52665E]">
                       {needsMultimodalSetup
-                        ? '已附加留档；离线模式下仅依据上方文字作答与考研采分点评阅，不会真实读取图片内容'
+                        ? '图片已留存。当前只按文字评分，仅交图片会得 0 分。'
                         : '已附加到本题答卷，交卷时自动送审按考研步骤分批改'}
                     </p>
                   </div>
@@ -1637,12 +1650,12 @@ export function ActiveQuizRunnerPanel({
             {isGrading ? (
               <>
                 <ArrowsClockwise size={14} className="animate-spin" />
-                <span>AI 正在批改...</span>
+                <span>正在评分...</span>
               </>
             ) : (
               <>
                 <CheckCircle size={15} weight="fill" />
-                <span>提交交卷 · AI 智能批改</span>
+                <span>提交交卷 · 立即评分</span>
               </>
             )}
           </button>
@@ -1658,7 +1671,8 @@ export function ActiveQuizRunnerPanel({
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={closeActiveQuiz}
+            disabled={isGrading}
+            onClick={handleBack}
             className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs font-medium text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E]"
           >
             <ArrowLeft size={14} />
@@ -1716,7 +1730,7 @@ export function ActiveQuizRunnerPanel({
           )}
           <div className="font-mono-num flex items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs font-semibold text-[#14241E]">
             <Timer size={15} className="text-[#1B7F5C]" />
-            <span>{formatDuration(elapsedSec)}</span>
+            <span>{formatDuration(isCompleted && displayReport ? displayReport.durationSeconds : elapsedSec)}</span>
           </div>
           <div className="font-mono-num rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs text-[#52665E]">
             及格线{' '}
@@ -1784,10 +1798,12 @@ export function ActiveQuizRunnerPanel({
                       ? `本次阅卷引擎：${getExamAttributionTitle(gradingAttr)}${latency}`
                       : isFallback
                         ? `本次阅卷引擎：内置离线引擎（原因：${gradingAttr.fallbackReason}）`
-                        : `本次阅卷引擎：内置离线引擎（考研采分规则评阅）${latency}`}
+                        : objectiveOnly
+                          ? '已在本机核对选项，无需配置 AI。'
+                          : '已在本机评分。主观题按关键词估分，请对照参考答案复核。'}
                   </span>
                 </div>
-                {!gradingAttr.isLiveExternal && onNavigate && (
+                {!gradingAttr.isLiveExternal && (isFallback || !objectiveOnly) && onNavigate && (
                   <button
                     type="button"
                     onClick={() => onNavigate('settings')}
@@ -1834,7 +1850,7 @@ export function ActiveQuizRunnerPanel({
                 weight="duotone"
                 className="text-[#1B7F5C]"
               />
-              <span>逐题 AI 考研步骤分批改与解析</span>
+              <span>逐题答案与解析</span>
             </h3>
 
             {activeQuiz.questions.map((q, idx) => {
@@ -1974,7 +1990,7 @@ export function ActiveQuizRunnerPanel({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex items-center gap-1 font-semibold text-[#1B7F5C]">
                           <Sparkle size={13} weight="fill" />
-                          AI 考研导师批改评语与解析：
+                          {record?.attribution?.isLiveExternal ? 'AI 批改' : '本地评分与解析'}
                         </span>
                         {renderExamAttributionPill(record?.attribution)}
                       </div>
@@ -2222,10 +2238,10 @@ export function ActiveQuizRunnerPanel({
                   weight="duotone"
                   className="text-[#1B7F5C]"
                 />
-                <span>考研闭环验收机制</span>
+                <span>{usesBuiltin ? '本地评分，无需配置 AI' : '交卷后查看评分'}</span>
               </div>
               <p className="mt-1.5 leading-relaxed">
-                交卷后自动更新每个知识点的 FSRS 稳定度与掌握度；答错题自动归入考研错题本并标注错因标签，纳入周测 30% 回测池。
+                答错的题会自动记入错题本。重练时答对且单题达到 85 分，就会归档。
               </p>
             </div>
           </div>

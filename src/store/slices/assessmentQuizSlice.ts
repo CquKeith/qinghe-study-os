@@ -51,6 +51,7 @@ import {
   makeId,
   normalizePromptKey,
   patchHeatmapDay,
+  recordQuizActivity,
   updateStreakOnActivity,
   upsertDailyStat,
   type ExamSubTab,
@@ -173,9 +174,20 @@ export function useAssessmentQuizSlice({
         );
         setExamSubTab('monthly');
       } else {
+        // An empty drill must not fall back to unrelated questions from the bank.
+        const pendingIds = new Set(
+          current.mistakes
+            .filter((m) => !m.resolved && (!options?.courseId || m.courseId === options.courseId))
+            .map((m) => m.questionId)
+        );
+        const available = current.questions.filter((q) => pendingIds.has(q.id));
+        if (!available.length) {
+          pushToast({ kind: 'info', title: '暂无待练错题', detail: '可先做一组随堂练习。' });
+          return;
+        }
         session = assembleMistakeDrillQuiz(
           current.mistakes,
-          current.questions,
+          available,
           current.supervision.passThreshold,
           options?.courseId,
           6
@@ -186,7 +198,7 @@ export function useAssessmentQuizSlice({
       setState((prev) => ({ ...prev, activeQuiz: session }));
       setActiveRoute('exam');
     },
-    [setActiveRoute, setExamSubTab, setState, stateRef, triggerExamLockRef]
+    [pushToast, setActiveRoute, setExamSubTab, setState, stateRef, triggerExamLockRef]
   );
 
   const startMistakeDrill = useCallback(
@@ -304,9 +316,7 @@ export function useAssessmentQuizSlice({
             ...prev,
             questions: [...newQuestions, ...prev.questions],
             mistakes: [taggedMistake, ...prev.mistakes],
-            heatmapHistory: patchHeatmapDay(prev.heatmapHistory, dateKey, {
-              quizzesDone: 1,
-            }),
+            ...recordQuizActivity(prev, dateKey),
             aiConfig: applyAiAttributionToConfig(
               prev.aiConfig,
               enrichedResult.attribution
@@ -713,13 +723,10 @@ export function useAssessmentQuizSlice({
         },
       };
 
-      const dateKey = formatDateKey();
+      // Adding a new card is not a review. Count it when the learner rates it.
       setState((prev) => ({
         ...prev,
         flashcards: [created, ...prev.flashcards],
-        heatmapHistory: patchHeatmapDay(prev.heatmapHistory, dateKey, {
-          vocabDone: 1,
-        }),
       }));
 
       pushToast({
@@ -776,6 +783,7 @@ export function useAssessmentQuizSlice({
         throw new Error('当前没有进行中的测评会话');
       }
 
+      const submittedAt = new Date().toISOString();
       setIsGrading(true);
       setState((prev) =>
         isExamLock && prev.examLockQuiz
@@ -811,9 +819,8 @@ export function useAssessmentQuizSlice({
         const totalScore = gradingSummary.totalScore;
         const correctCount = records.filter((r) => r.isCorrect).length;
         const passed = gradingSummary.passed;
-        const submittedAt = new Date().toISOString();
         const durationSeconds = Math.max(
-          15,
+          0,
           Math.round(
             (new Date(submittedAt).getTime() -
               new Date(targetSession.startedAt).getTime()) /
@@ -1373,19 +1380,9 @@ export function useAssessmentQuizSlice({
           : [];
         const deduped = existing.filter((item) => item.id !== record.id);
         const nextRecords = [record, ...deduped].slice(0, 50);
-        const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
-          quizzesDone: 1,
-        });
-        const nextProfile = updateStreakOnActivity(
-          prev.studentProfile,
-          prev.heatmapHistory,
-          nextHeatmap,
-          tKey
-        );
         return {
           ...prev,
-          studentProfile: nextProfile,
-          heatmapHistory: nextHeatmap,
+          ...recordQuizActivity(prev, tKey),
           interviewRecords: nextRecords,
           aiConfig: applyAiAttributionToConfig(
             prev.aiConfig,

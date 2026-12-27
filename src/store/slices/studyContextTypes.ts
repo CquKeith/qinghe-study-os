@@ -200,9 +200,10 @@ export interface StudyContextValue {
   updateStudentProfile: (patch: Partial<StudentProfile>) => void;
   completeOnboarding: (patch?: OnboardingPatch) => void;
   reopenOnboarding: () => void;
+  setFirstLessonActive: (active: boolean) => void;
   resetToFormalProfile: (options?: { preserveConfig?: boolean }) => void;
   loadDemoProfile: () => void;
-  restorePreSwitchBackup: () => boolean;
+  restorePreSwitchBackup: () => Promise<boolean>;
 
   // Courses & Curriculum actions
   addCustomCourse: (input: CourseImportInput) => Promise<CourseImportResult>;

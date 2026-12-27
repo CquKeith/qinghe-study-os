@@ -86,8 +86,7 @@ function sendRawChunkedPost(options: {
     );
 
     req.on('error', (err) => {
-      // Server intentionally destroys socket once 413 is flushed on chunked overflow;
-      // only reject if we never received a status response.
+      // A socket error without the complete 413 response is a failure.
       if (!settled) {
         settled = true;
         reject(err);
@@ -547,6 +546,7 @@ describe('Wave 9 (v3.5.0) Real Loopback BrowserBridgeManager Protocol & Security
       totalBytes: BROWSER_BRIDGE_MAX_BODY_BYTES + 256 * 1024,
     });
     expect(oversizeChunkedRes.statusCode).toBe(413);
+    expect(JSON.parse(oversizeChunkedRes.bodyText)).toMatchObject({ ok: false });
 
     // Zero callbacks fired on all rejected attempts above
     expect(captured).toHaveLength(0);

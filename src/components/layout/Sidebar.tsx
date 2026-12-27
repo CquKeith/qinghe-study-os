@@ -735,7 +735,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={handleOpenQuickstartGuide}
-            title="打开 3 分钟上手手册与 6 步通关打卡（快捷键 ?）"
+            title="新手引导与上手手册（快捷键 ?）"
             data-testid="sidebar-quickstart-guide-btn"
             className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-[9px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[11.5px] font-medium text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
           >
@@ -745,7 +745,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 weight="duotone"
                 className="text-[var(--qh-accent)] shrink-0"
               />
-              <span>上手手册</span>
+              <span>新手引导</span>
             </span>
             <kbd className="font-mono-num text-[10px] font-semibold px-1 py-0.5 rounded-[5px] bg-[var(--qh-canvas)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)] leading-none shrink-0">
               ?
@@ -863,8 +863,8 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
         <button
           type="button"
           onClick={handleOpenGuide}
-          title="打开 3 分钟上手手册"
-          aria-label="打开上手手册"
+          title="打开新手引导"
+          aria-label="打开新手引导"
           data-testid="mobile-guide-btn"
           className="w-9 h-9 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
         >

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Wave 10 (v3.6.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ * Wave 11 (v3.7.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
  *
  * Serves `dist-web/` on a random loopback port via a built-in Node static server
  * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
@@ -708,7 +708,7 @@ async function main() {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          tag_name: 'v3.6.0',
+          tag_name: 'v3.7.0',
           html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
           body: '',
         }),
@@ -800,8 +800,8 @@ async function main() {
       return 'budget=300m';
     });
 
-    await runStep('OnboardingWizard', 'Step 1 -> Step 2: click 下一步 接管配置', async () => {
-      await page.locator('button', { hasText: /下一步：.*接管配置/ }).click();
+    await runStep('OnboardingWizard', 'Step 1 -> Step 2: click 继续配置专注', async () => {
+      await page.getByRole('button', { name: '继续配置专注' }).click();
       await page.locator('button', { hasText: 'Lv.3 随堂考解锁' }).first().waitFor({ state: 'visible', timeout: 5000 });
       return 'entered Step 2';
     });
@@ -813,7 +813,7 @@ async function main() {
     });
 
     await runStep('OnboardingWizard', 'Step 1 -> Step 2: advance again', async () => {
-      await page.locator('button', { hasText: /下一步：.*接管配置/ }).click();
+      await page.getByRole('button', { name: '继续配置专注' }).click();
       await page.locator('button', { hasText: 'Lv.3 随堂考解锁' }).first().waitFor({ state: 'visible', timeout: 5000 });
       return 're-entered Step 2';
     });
@@ -828,8 +828,8 @@ async function main() {
       return `aria-pressed ${before}->${after}`;
     });
 
-    await runStep('OnboardingWizard', 'Step 2 -> Step 3: click 下一步 配置 Gemini 大脑', async () => {
-      await page.locator('button', { hasText: '下一步：配置 Gemini 大脑' }).click();
+    await runStep('OnboardingWizard', 'Step 2 -> Step 3: click 选择批改方式', async () => {
+      await page.getByRole('button', { name: '选择批改方式' }).click();
       await page.locator('button', { hasText: '暂不配置，先用内置智能引擎体验' }).waitFor({ state: 'visible', timeout: 5000 });
       return 'entered Step 3';
     });
@@ -903,6 +903,85 @@ async function main() {
         }
       );
     }
+
+    await runStep('OnboardingWizard', 'Protect formal progress on read, write and backup failures', async () => {
+      // Keep injected storage faults and the synthetic archive out of the rest of the audit.
+      const key = 'qinghe_study_os_state_v4_kaoyan28';
+      const archive = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), key);
+      archive.studentProfile.streakDays = 42;
+      archive.vocabReviewedToday = 14;
+      // Saving after midnight does not mean yesterday's reviews happened today.
+      archive.lastSyncedAt = new Date(2026, 11, 27, 0, 0).toISOString();
+      archive.heatmapHistory['2026-12-26'] = {
+        vocabDone: 14, focusMinutes: 0, tasksDone: 0, quizzesDone: 0, breakages: 0,
+      };
+      const isolated = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      try {
+        await isolated.route(/^https:/, (route) => route.abort());
+        const probe = await isolated.newPage();
+        await probe.clock.setFixedTime(new Date(2026, 11, 26, 23, 59));
+        probe.setDefaultTimeout(7000);
+        await probe.addInitScript(({ key, archive }) => {
+          if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(archive));
+          const { get, put } = IDBObjectStore.prototype;
+          const { setItem } = Storage.prototype;
+          IDBObjectStore.prototype.get = function (...args) {
+            if (this.name === 'state' && sessionStorage.fail === 'read') throw new Error('read failed');
+            return get.apply(this, args);
+          };
+          IDBObjectStore.prototype.put = function (...args) {
+            if (this.name === 'state' && sessionStorage.fail === 'write') throw new Error('write failed');
+            return put.apply(this, args);
+          };
+          Storage.prototype.setItem = function (name, value) {
+            if (name === 'qinghe_study_os_pre_switch_backup_v4' && sessionStorage.fail === 'backup') {
+              throw new DOMException('full', 'QuotaExceededError');
+            }
+            return setItem.call(this, name, value);
+          };
+        }, { key, archive });
+        const streak = probe.locator('aside').getByText(/连续\s*42\s*天/).first();
+        await probe.goto(`${baseUrl}/index.html`);
+        await streak.waitFor();
+        const counter = probe.locator('[aria-label^="今日闪卡背词进度"]');
+        await counter.getByText(/^14 \/ \d+ 张$/).waitFor();
+        await probe.clock.setFixedTime(new Date(2026, 11, 27, 0, 1));
+        await probe.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await counter.getByText(/^0 \/ \d+ 张$/).waitFor();
+        await probe.evaluate(() => { sessionStorage.fail = 'read'; });
+        await probe.reload();
+        await probe.getByText('暂时无法读取学习档案').waitFor();
+        await probe.waitForTimeout(500); // longer than the autosave debounce
+        assert.equal(await probe.locator('[aria-label="选择初始档案模式"]').count(), 0);
+        await probe.evaluate(() => { sessionStorage.fail = 'write'; });
+        await probe.getByRole('button', { name: '重新读取' }).click();
+        await streak.waitFor();
+        const retry = probe.getByRole('button', { name: '重试保存' });
+        await retry.waitFor();
+        await probe.evaluate(() => { sessionStorage.fail = 'backup'; });
+        await retry.click();
+        await retry.waitFor({ state: 'hidden' });
+        await navigateSidebar(probe, '督学与设置');
+        await probe.locator('[data-settings-tab="profile_version"]').click();
+        const demo = probe.getByRole('button', { name: '载入演示体验档案（含模拟数据）' });
+        await demo.click();
+        await probe.getByText('备份失败，已保留当前正式档案').waitFor();
+        await streak.waitFor();
+        await probe.getByRole('button', { name: '重置为正式零记录新档', exact: true }).click();
+        await probe.getByRole('button', { name: '确认重置为零记录新档' }).click();
+        await streak.waitFor();
+        await probe.evaluate(() => { sessionStorage.removeItem('fail'); });
+        await demo.click();
+        await probe.locator('[data-testid="demo-profile-banner"] button', { hasText: '恢复' }).click();
+        await streak.waitFor();
+        await probe.waitForFunction(() => !localStorage.getItem('qinghe_study_os_pre_switch_backup_v4'));
+        await probe.reload();
+        await streak.waitFor();
+        return '42-day archive survives load retry, save retry, blocked reset, demo and recovery';
+      } finally {
+        await isolated.close();
+      }
+    });
 
     await runStep('OnboardingWizard', 'Switch to Demo profile via Settings -> 载入演示体验档案', async () => {
       await navigateSidebar(page, '督学与设置');
@@ -3051,7 +3130,7 @@ async function main() {
     auditState.defects.length === 0;
 
   const finalReport = {
-    version: '3.6.0',
+    version: '3.7.0',
     startedAt: auditState.startedAt,
     finishedAt: new Date().toISOString(),
     durationMs,

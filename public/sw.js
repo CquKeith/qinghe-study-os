@@ -1,13 +1,12 @@
 /* ============================================================================
- * 青禾学律 · QingHe StudyOS — Offline-First PWA Service Worker (v3.6.0)
+ * 青禾学律 · QingHe StudyOS — Offline-First PWA Service Worker (v3.7.0)
  *
  * Caching policy:
- *  - Cache bucket: `qinghe-study-os-cache-v3.6.0`
+ *  - Cache bucket: `qinghe-study-os-cache-v3.7.0` plus the Web build revision
  *  - Cleans up all stale `qinghe-study-os-cache-*` buckets on `activate`
- *  - Pre-caches app shell (`./`, `./index.html`, `./manifest.webmanifest`)
- *  - Runtime caches same-origin static assets, lazy `/assets/*.js` chunks &
- *    KaTeX fonts (cache-first for immutable hashed assets & fonts;
- *    network-first for HTML navigations)
+ *  - Installs HTML, JS (including lazy chunks), styles and WOFF2 fonts together
+ *  - Serves the matching app shell until an update activates. Other same-origin
+ *    static assets are cached on demand.
  *  - STRICT BYPASS (never intercepted):
  *      * Any non-GET request (POST / PUT / DELETE / PATCH / WebDAV methods)
  *      * Any cross-origin request (Gemini / OpenAI / GitHub / WebDAV / Webhook)
@@ -16,9 +15,12 @@
  * ============================================================================ */
 
 const CACHE_PREFIX = 'qinghe-study-os-cache-';
-const CACHE_NAME = 'qinghe-study-os-cache-v3.6.0';
+const CACHE_NAME = 'qinghe-study-os-cache-v3.7.0';
 
-const APP_SHELL_RELATIVE_URLS = ['./', './index.html', './manifest.webmanifest'];
+const build = self.__QH_PRECACHE;
+const buildCache = build ? `${CACHE_NAME}-${build.revision}` : CACHE_NAME;
+const scope = self.registration.scope;
+const indexUrl = new URL('index.html', scope).href;
 
 const EXTERNAL_BYPASS_HOSTS = new Set([
   'generativelanguage.googleapis.com',
@@ -109,24 +111,16 @@ function isCacheableResponse(response) {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      const scopeUrl = self.registration ? self.registration.scope : self.location.href;
-      await Promise.all(
-        APP_SHELL_RELATIVE_URLS.map(async (rel) => {
-          try {
-            const absUrl = new URL(rel, scopeUrl).href;
-            const res = await fetch(absUrl, { cache: 'no-cache' });
-            if (isCacheableResponse(res)) {
-              await cache.put(absUrl, res.clone());
-            }
-          } catch {
-            // Keep install resilient if an optional shell URL fails while offline
-          }
-        })
-      );
+  // addAll is atomic. Reject incomplete or mixed deployments so the last
+  // working version remains active, even when an asset is rewritten to HTML.
+  const requests = Object.entries(build?.files ?? { 'index.html': '' }).map(
+    ([name, integrity]) => new Request(new URL(name, scope), {
+      integrity,
+      cache: name.endsWith('.html') ? 'no-cache' : 'default',
     })
   );
+  requests.push(new Request(new URL('manifest.webmanifest', scope), { cache: 'no-cache' }));
+  event.waitUntil(caches.open(buildCache).then((cache) => cache.addAll(requests)));
 });
 
 self.addEventListener('activate', (event) => {
@@ -135,7 +129,7 @@ self.addEventListener('activate', (event) => {
       const cacheNames = await caches.keys();
       await Promise.all(
         cacheNames
-          .filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
+          .filter((name) => name.startsWith(CACHE_PREFIX) && name !== buildCache)
           .map((oldName) => caches.delete(oldName))
       );
       await self.clients.claim();
@@ -163,11 +157,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strategy 1: HTML Navigations -> Network-first with cached app shell fallback
+  // Keep installed HTML paired with its own chunk filenames during an update.
   if (isNavigationRequest(request)) {
     event.respondWith(
       (async () => {
-        const cache = await caches.open(CACHE_NAME);
+        const cache = await caches.open(buildCache);
+        const path = url.origin + url.pathname;
+        const html = path === scope ? indexUrl : path;
+        if (build && (html === indexUrl || html === new URL('landing.html', scope).href)) {
+          const installed = await cache.match(html);
+          if (installed) return installed;
+        }
         try {
           const networkResponse = await fetch(request);
           if (isCacheableResponse(networkResponse)) {
@@ -175,13 +175,10 @@ self.addEventListener('fetch', (event) => {
           }
           return networkResponse;
         } catch {
-          const scopeUrl = self.registration ? self.registration.scope : self.location.href;
           const cachedExact = await cache.match(request);
           if (cachedExact) return cachedExact;
-          const cachedIndex = await cache.match(new URL('./index.html', scopeUrl).href);
+          const cachedIndex = await cache.match(indexUrl);
           if (cachedIndex) return cachedIndex;
-          const cachedRoot = await cache.match(new URL('./', scopeUrl).href);
-          if (cachedRoot) return cachedRoot;
           return new Response('当前处于离线模式，应用壳尚未完成首次缓存。', {
             status: 503,
             headers: { 'Content-Type': 'text/plain; charset=utf-8' },
@@ -196,7 +193,7 @@ self.addEventListener('fetch', (event) => {
   if (isCacheableStaticAsset(url)) {
     event.respondWith(
       (async () => {
-        const cache = await caches.open(CACHE_NAME);
+        const cache = await caches.open(buildCache);
         const cached =
           (await cache.match(request, { ignoreVary: true })) ||
           (await cache.match(url.href, { ignoreVary: true }));

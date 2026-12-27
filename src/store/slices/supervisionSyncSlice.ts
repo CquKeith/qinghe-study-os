@@ -12,7 +12,7 @@ import { ambientAudioEngine } from '../../services/ambientAudio';
 import { pullStateFromCloud, pushStateToCloud } from '../../services/cloudSync';
 import { desktopBridge } from '../../services/desktopBridge';
 import { assembleExamLockQuiz } from '../../services/fsrs';
-import { daysBetween, formatDateKey } from '../../services/planner';
+import { daysBetween, formatDateKey, getVocabReviewedForDate } from '../../services/planner';
 import { exportStateToJson, parseImportedStateJson } from '../../services/storage';
 import {
   buildBreakageAlertPayload,
@@ -590,9 +590,10 @@ export function useSupervisionSyncSlice({
         daysBetween(tKey, current.studentProfile.examTargetDate || '2027-12-18')
       );
 
+      const vocabReviewedToday = getVocabReviewedForDate(current, tKey);
       const morningDone =
         contract.lastMorningCompletedDate === tKey ||
-        current.vocabReviewedToday >= Math.max(1, contract.morningVocabTarget || 15);
+        vocabReviewedToday >= Math.max(1, contract.morningVocabTarget || 15);
       const eveningDone =
         contract.lastEveningCompletedDate === tKey ||
         (current.heatmapHistory[tKey]?.quizzesDone ?? 0) > 0 ||
@@ -687,7 +688,7 @@ export function useSupervisionSyncSlice({
           contract.memoryRescueThreshold,
           now
         );
-        const draft = buildDailyStudyReportPayload(current, {
+        const draft = buildDailyStudyReportPayload({ ...current, vocabReviewedToday }, {
           todayKey: tKey,
           daysUntilExam: daysLeft,
           morningContractDone: morningDone,
@@ -743,7 +744,7 @@ export function useSupervisionSyncSlice({
               lastIdleReminderSentDate: tKey,
             },
           }));
-          const draft = buildIdleReminderPayload(current, {
+          const draft = buildIdleReminderPayload({ ...current, vocabReviewedToday }, {
             todayKey: tKey,
             daysUntilExam: daysLeft,
             morningContractDone: morningDone,
@@ -1776,9 +1777,10 @@ export function useSupervisionSyncSlice({
       daysBetween(tKey, current.studentProfile.examTargetDate || '2027-12-18')
     );
     const morningTarget = Math.max(1, current.dailyContract.morningVocabTarget || 15);
+    const vocabReviewedToday = getVocabReviewedForDate(current, tKey);
     const morningDone =
       current.dailyContract.lastMorningCompletedDate === tKey ||
-      current.vocabReviewedToday >= morningTarget;
+      vocabReviewedToday >= morningTarget;
     const eveningDone =
       current.dailyContract.lastEveningCompletedDate === tKey ||
       (current.heatmapHistory[tKey]?.quizzesDone ?? 0) > 0 ||
@@ -1791,7 +1793,7 @@ export function useSupervisionSyncSlice({
 
     setIsSendingWebhook(true);
     try {
-      const draft = buildDailyStudyReportPayload(current, {
+      const draft = buildDailyStudyReportPayload({ ...current, vocabReviewedToday }, {
         todayKey: tKey,
         daysUntilExam: daysLeft,
         morningContractDone: morningDone,

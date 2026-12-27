@@ -693,13 +693,17 @@ export class BrowserBridgeManager {
       totalBytes += buf.length;
       if (totalBytes > BROWSER_BRIDGE_MAX_BODY_BYTES) {
         aborted = true;
+        chunks.length = 0;
         this.sendJson(
           res,
           413,
           { ok: false, error: '请求体超过 8 MB 安全上限，已拒绝接收。' },
           allowedOrigin
         );
-        req.destroy();
+        // Discard in-flight chunks so the client can receive the 413 before the socket closes.
+        // Bound the drain even if the sender never ends its stream.
+        const deadline = setTimeout(() => req.destroy(), 1000);
+        req.once('close', () => clearTimeout(deadline));
         return;
       }
       chunks.push(buf);

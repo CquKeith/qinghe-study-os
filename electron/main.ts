@@ -17,6 +17,7 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { isSupportedStateVersion, isValidStudyAppStateObject } from '../src/services/studyArchive';
 import {
   DEFAULT_WIN11_HOSTS_DOMAINS,
   StudyMonitorEngine,
@@ -1085,18 +1086,32 @@ function setupTray(): void {
 // Atomic JSON State Persistence & 7-Day Rolling Daily Backups
 // ============================================================================
 
-function isValidStudyAppStateObject(
-  candidate: unknown
-): candidate is StudyAppState {
-  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
-    return false;
+function parseRecoverableState(content: string): StudyAppState | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return null;
   }
-  const obj = candidate as Partial<StudyAppState>;
-  return (
-    typeof obj.version === 'number' ||
-    Array.isArray(obj.courses) ||
-    Array.isArray(obj.nodes)
-  );
+  // A newer archive must never be replaced by a snapshot from an older release.
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    'version' in parsed &&
+    !isSupportedStateVersion(parsed.version)
+  ) {
+    throw new Error('当前版本不支持此学习档案，请使用匹配的版本打开。');
+  }
+  return isValidStudyAppStateObject(parsed) ? parsed : null;
+}
+
+// A load may recover the primary. Keep it ordered with restores, saves and their daily snapshots.
+let pendingStateIO = Promise.resolve();
+
+function queueStateIO<T>(operation: () => Promise<T>): Promise<T> {
+  const result = pendingStateIO.then(operation);
+  pendingStateIO = result.then(() => undefined, () => undefined);
+  return result;
 }
 
 async function writeFileAtomically(
@@ -1104,17 +1119,11 @@ async function writeFileAtomically(
   content: string
 ): Promise<void> {
   const dir = path.dirname(filePath);
-  const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  const tempPath = `${filePath}.tmp.${crypto.randomUUID()}`;
   await fs.mkdir(dir, { recursive: true });
   try {
     await fs.writeFile(tempPath, content, 'utf8');
-    try {
-      await fs.rename(tempPath, filePath);
-    } catch {
-      // Fallback for Windows transient AV lock during atomic replace
-      await fs.copyFile(tempPath, filePath);
-      await fs.unlink(tempPath).catch(() => undefined);
-    }
+    await fs.rename(tempPath, filePath);
   } catch (error) {
     await fs.unlink(tempPath).catch(() => undefined);
     throw error;
@@ -1142,44 +1151,41 @@ async function writeRollingDailyBackup(serializedState: string): Promise<void> {
 }
 
 async function recoverFromNewestRollingBackup(
-  primaryFilePath: string
+  primaryFilePath: string,
+  preservePrimary: boolean
 ): Promise<StudyAppState | null> {
   const backupsDir = getRollingBackupsDir();
   let entries: string[];
   try {
     entries = await fs.readdir(backupsDir);
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    entries = [];
   }
 
   const backupFiles = entries
     .filter((name) => ROLLING_BACKUP_FILENAME_RE.test(name))
     .sort((a, b) => b.localeCompare(a));
 
+  if (!preservePrimary && backupFiles.length === 0) return null;
   for (const fileName of backupFiles) {
-    const candidatePath = path.join(backupsDir, fileName);
-    try {
-      const content = await fs.readFile(candidatePath, 'utf8');
-      const parsed: unknown = JSON.parse(content);
-      if (!isValidStudyAppStateObject(parsed)) continue;
+    const canonicalBackupsDir = await fs.realpath(backupsDir);
+    const candidatePath = await fs.realpath(path.join(backupsDir, fileName));
+    if (!isPathInsideRoot(candidatePath, canonicalBackupsDir)) continue;
+    const content = await fs.readFile(candidatePath, 'utf8');
+    const parsed = parseRecoverableState(content);
+    if (!parsed) continue;
 
-      await writeFileAtomically(primaryFilePath, content).catch(() => undefined);
-      if (typeof parsed.supervision?.multiMonitorLockMask === 'boolean') {
-        lastKnownMultiMonitorLockMask = parsed.supervision.multiMonitorLockMask;
-      }
-      if (
-        typeof parsed.localVaultPath === 'string' &&
-        parsed.localVaultPath.trim()
-      ) {
-        await registerAuthorizedVaultRoot(parsed.localVaultPath);
-      }
-      return parsed;
-    } catch {
-      // Skip corrupt backup and continue to next newest snapshot
+    // Keep the primary in place until a valid replacement and a safety copy both exist.
+    if (preservePrimary) {
+      const backupPath = `${primaryFilePath}.corrupt.${Date.now()}.bak`;
+      await fs.copyFile(primaryFilePath, backupPath, fsSync.constants.COPYFILE_EXCL);
     }
+    await writeFileAtomically(primaryFilePath, content);
+    return parsed;
   }
 
-  return null;
+  throw new Error('学习档案已损坏，未找到可用的本地备份，已停止自动保存。');
 }
 
 async function handleListStateBackups(): Promise<StateBackupSnapshotInfo[]> {
@@ -1304,58 +1310,48 @@ async function handleRestoreStateBackup(
   }
 }
 
-async function loadStateFromDisk(): Promise<StudyAppState | null> {
+export function loadStateFromDisk(): Promise<StudyAppState | null> {
+  return queueStateIO(readStateFromDisk);
+}
+
+async function readStateFromDisk(): Promise<StudyAppState | null> {
   const filePath = getStateFilePath();
-  let content: string;
+  let content: string | null = null;
   try {
     content = await fs.readFile(filePath, 'utf8');
   } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
-      return null;
-    }
-    return recoverFromNewestRollingBackup(filePath);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (!isValidStudyAppStateObject(parsed)) {
-      throw new Error('Primary state JSON does not match expected schema');
-    }
-    if (typeof parsed.supervision?.multiMonitorLockMask === 'boolean') {
-      lastKnownMultiMonitorLockMask = parsed.supervision.multiMonitorLockMask;
-    }
-    if (
-      typeof parsed.localVaultPath === 'string' &&
-      parsed.localVaultPath.trim()
-    ) {
-      await registerAuthorizedVaultRoot(parsed.localVaultPath);
-    }
-    return parsed;
-  } catch {
-    // Backup corrupted state file rather than crashing startup, then auto-recover from newest rolling backup
-    try {
-      const backupPath = `${filePath}.corrupt.${Date.now()}.bak`;
-      await fs.rename(filePath, backupPath);
-    } catch {
-      // ignore backup rename failure
-    }
-    return recoverFromNewestRollingBackup(filePath);
+  const primary = content === null ? null : parseRecoverableState(content);
+  const parsed = primary ?? await recoverFromNewestRollingBackup(filePath, content !== null);
+  if (!parsed) return null;
+  if (typeof parsed.supervision?.multiMonitorLockMask === 'boolean') {
+    lastKnownMultiMonitorLockMask = parsed.supervision.multiMonitorLockMask;
   }
+  if (typeof parsed.localVaultPath === 'string' && parsed.localVaultPath.trim()) {
+    await registerAuthorizedVaultRoot(parsed.localVaultPath);
+  }
+  return parsed;
 }
 
-async function saveStateToDisk(
+export async function saveStateToDisk(
   state: StudyAppState
 ): Promise<{ ok: boolean; error?: string }> {
+  if (!isValidStudyAppStateObject(state)) {
+    return { ok: false, error: '学习档案结构或版本无效，已保留原存档。' };
+  }
   const filePath = getStateFilePath();
   try {
-    if (typeof state.supervision?.multiMonitorLockMask === 'boolean') {
-      lastKnownMultiMonitorLockMask = state.supervision.multiMonitorLockMask;
-    }
+    const multiMonitorLockMask = state.supervision?.multiMonitorLockMask;
     const serialized = JSON.stringify(state, null, 2);
-    await writeFileAtomically(filePath, serialized);
-    // Maintain 7-day rolling daily backup snapshots in userData/backups/
-    await writeRollingDailyBackup(serialized).catch(() => undefined);
+    await queueStateIO(async () => {
+      await writeFileAtomically(filePath, serialized);
+      if (typeof multiMonitorLockMask === 'boolean') {
+        lastKnownMultiMonitorLockMask = multiMonitorLockMask;
+      }
+      await writeRollingDailyBackup(serialized).catch(() => undefined);
+    });
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -2789,7 +2785,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('state:restore-backup', async (_event, fileName: string) => {
-    return handleRestoreStateBackup(fileName);
+    return queueStateIO(() => handleRestoreStateBackup(fileName));
   });
 
   ipcMain.handle(

@@ -36,26 +36,17 @@ let cachedDbPromise: Promise<IDBDatabase> | null = null;
 let cachedDbFactory: IDBFactory | null = null;
 
 function resolveIndexedDbFactory(): IDBFactory | null {
-  try {
-    if (typeof window !== 'undefined' && window && 'indexedDB' in window && window.indexedDB) {
-      return window.indexedDB;
-    }
-  } catch {
-    // Accessing window.indexedDB can throw SecurityError in restricted iframes
-  }
-  try {
-    if (typeof globalThis !== 'undefined' && globalThis.indexedDB) {
-      return globalThis.indexedDB;
-    }
-  } catch {
-    // Ignore restricted environments
-  }
-  return null;
+  if (typeof window !== 'undefined' && window.indexedDB) return window.indexedDB;
+  return globalThis.indexedDB ?? null;
 }
 
-export function isIndexedDbAvailable(): boolean {
-  const factory = resolveIndexedDbFactory();
-  return Boolean(factory && typeof factory.open === 'function');
+export function isIndexedDbAvailable(options?: { throwOnAccessError?: boolean }): boolean {
+  try {
+    return typeof resolveIndexedDbFactory()?.open === 'function';
+  } catch (error) {
+    if (options?.throwOnAccessError) throw error;
+    return false;
+  }
 }
 
 export function resetIdbConnectionCache(): void {
@@ -292,19 +283,18 @@ function waitForTransaction(tx: IDBTransaction): Promise<void> {
 export async function readStateFromIdb(
   key: string = IDB_PRIMARY_STATE_KEY
 ): Promise<Partial<StudyAppState> | null> {
-  if (!isIndexedDbAvailable()) return null;
-  try {
-    const db = await openIdbDatabase();
-    const tx = db.transaction(IDB_STATE_STORE, 'readonly');
-    const store = tx.objectStore(IDB_STATE_STORE);
-    const result = await idbRequestToPromise<unknown>(store.get(key));
-    if (isValidStateCandidate(result)) {
-      return result;
-    }
-    return null;
-  } catch {
-    return null;
+  const db = await openIdbDatabase();
+  const tx = db.transaction(IDB_STATE_STORE, 'readonly');
+  const [result] = await Promise.all([
+    idbRequestToPromise<unknown>(tx.objectStore(IDB_STATE_STORE).get(key)),
+    waitForTransaction(tx),
+  ]);
+  // Only a completed read with no record permits legacy migration into this key.
+  if (result === undefined) return null;
+  if (!isValidStateCandidate(result)) {
+    throw new Error('IndexedDB 中的学习档案结构无效。');
   }
+  return result;
 }
 
 export async function writeStateToIdb(

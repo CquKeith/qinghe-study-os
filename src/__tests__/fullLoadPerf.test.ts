@@ -1228,9 +1228,12 @@ describe('Wave 9 (v3.5.0) 357-Day Full-Load Performance & Chaos Resilience Bench
       expect(parsed.error).toBeTruthy();
     }
 
-    // Legacy v1 JSON import gracefully upgrades schema version when courses/nodes arrays exist,
+    // Manual import can upgrade a complete legacy archive,
     // while direct localStorage migration rejects unmigratable v1/v2 keys cleanly
-    const legacyImportHealed = parseImportedStateJson('{"version":1,"courses":[],"nodes":[]}');
+    const legacyImportHealed = parseImportedStateJson(
+      JSON.stringify({ ...createFreshFormalStudyState(), version: 1 })
+    );
+    expect(parseImportedStateJson('{"version":1,"courses":[],"nodes":[]}').ok).toBe(false);
     expect(legacyImportHealed.ok).toBe(true);
     expect(legacyImportHealed.state?.version).toBe(4);
     expect(migrateAndHydrateState({ version: 1, courses: [], nodes: [] })).toBeNull();
@@ -1324,7 +1327,7 @@ describe('Wave 9 (v3.5.0) 357-Day Full-Load Performance & Chaos Resilience Bench
     const healedCalendar = computeMilestoneCalendarSummary(healed!, '2027-12-10');
     assertDeepNoNaN(healedCalendar, 'chaos.healedCalendar');
 
-    // 3. Corrupted truncated JSON in localStorage + empty IDB -> loadPersistedState recovers null without throw
+    // 3. Unreadable local archives are not a fresh install. Leave them intact for recovery.
     const idbClean = createMemoryIdbHarness();
     const corruptLocal = createQuotaStorage();
     corruptLocal.setItem(LOCAL_STORAGE_KEY, '{"version":4,"courses":[{"id":"broken');
@@ -1339,7 +1342,9 @@ describe('Wave 9 (v3.5.0) 357-Day Full-Load Performance & Chaos Resilience Bench
       configurable: true,
       writable: true,
     });
-    await expect(loadPersistedState()).resolves.toBeNull();
+    await expect(loadPersistedState()).rejects.toThrow();
+    expect(corruptLocal.getItem(LOCAL_STORAGE_KEY)).toBe('{"version":4,"courses":[{"id":"broken');
+    expect(corruptLocal.getItem(LEGACY_V3_STORAGE_KEY)).toBe('{corrupted_v3');
 
     // 4. QuotaExceededError chaos: localStorage ALWAYS throws, IDB succeeds losslessly
     resetIdbConnectionCache();

@@ -3,6 +3,7 @@ import { createFreshFormalStudyState } from '../../data/seedData';
 import { DEFAULT_GEMINI_BASE_URL } from '../../services/aiAgent';
 import { calculateRetrievability } from '../../services/fsrs';
 import type { RagBuildSourceItem } from '../../services/localRag';
+import { addDays } from '../../services/planner';
 import type {
   ActiveWindowInfo,
   AiConfig,
@@ -331,6 +332,16 @@ export function upsertDailyStat(
   return [...stats.slice(-13), updater(base)];
 }
 
+export function recordQuizActivity(state: StudyAppState, dateKey: string) {
+  const heatmapHistory = patchHeatmapDay(state.heatmapHistory, dateKey, { quizzesDone: 1 });
+  return {
+    heatmapHistory,
+    studentProfile: updateStreakOnActivity(
+      state.studentProfile, state.heatmapHistory, heatmapHistory, dateKey
+    ),
+  };
+}
+
 export function isHeatmapEntryActive(entry?: HeatmapDayEntry): boolean {
   return Boolean(
     entry &&
@@ -347,13 +358,30 @@ export function updateStreakOnActivity(
   nextHeatmap: Record<string, HeatmapDayEntry>,
   todayKey: string
 ): StudentProfile {
-  if (!isHeatmapEntryActive(prevHeatmap[todayKey]) && isHeatmapEntryActive(nextHeatmap[todayKey])) {
-    return {
-      ...prevProfile,
-      streakDays: Math.max(1, (prevProfile.streakDays || 0) + 1),
-    };
+  const active = isHeatmapEntryActive(nextHeatmap[todayKey]);
+  if (isHeatmapEntryActive(prevHeatmap[todayKey]) === active) return prevProfile;
+
+  const previous = prevProfile.streakDays || 0;
+  if (!active) {
+    if (previous > 1 && !Object.values(nextHeatmap).some(isHeatmapEntryActive)) return prevProfile;
+    // Undoing the day's only completed task must also undo its check-in.
+    return { ...prevProfile, streakDays: Math.max(0, previous - 1) };
   }
-  return prevProfile;
+
+  // A single phone sync can add several days. Extend only a contiguous run.
+  let streakDays = 1;
+  let day = addDays(todayKey, -1);
+  while (isHeatmapEntryActive(nextHeatmap[day]) && !isHeatmapEntryActive(prevHeatmap[day])) {
+    streakDays += 1;
+    day = addDays(day, -1);
+  }
+  if (isHeatmapEntryActive(prevHeatmap[day])) {
+    streakDays += Math.max(1, previous);
+  } else if (previous > 0 && !Object.values(prevHeatmap).some(isHeatmapEntryActive)) {
+    // Old archives without dated activity cannot prove either a gap or an extra day.
+    streakDays = Math.max(streakDays, previous);
+  }
+  return { ...prevProfile, streakDays };
 }
 
 export const DEFAULT_BROWSER_BRIDGE_STATUS: BrowserBridgeStatus = {

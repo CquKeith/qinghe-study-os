@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowCounterClockwise,
   ArrowsClockwise,
@@ -16,6 +16,7 @@ import {
 import { useStudyStore } from '../../store/useStudyStore';
 import type { ActiveRoute } from '../../types';
 import { ViewFallback } from '../common/ViewFallback';
+import { FirstLesson } from '../guide/FirstLesson';
 import { MobileBottomNav, MobileTopBar, Sidebar } from './Sidebar';
 
 const LazyQuickstartGuideModal = React.lazy(() =>
@@ -58,6 +59,10 @@ export const AppShell: React.FC<AppShellProps> = ({
     examLock,
   } = useStudyStore();
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    mainRef.current?.scrollTo(0, 0);
+  }, [activeRoute]);
   const [quickstartOpen, setQuickstartOpen] = useState(false);
   const [interviewSimOpen, setInterviewSimOpen] = useState(false);
   const [swUpdateAvailable, setSwUpdateAvailable] = useState<boolean>(() =>
@@ -363,8 +368,9 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-[var(--qh-canvas)]">
+        <main ref={mainRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-[var(--qh-canvas)]">
           <div className="max-w-[1240px] mx-auto px-3.5 py-4 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] md:px-7 md:py-6 md:pb-28">
+            <FirstLesson />
             {children}
           </div>
         </main>

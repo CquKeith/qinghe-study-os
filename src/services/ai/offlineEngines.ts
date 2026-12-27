@@ -628,22 +628,22 @@ export function gradeSubjectiveBuiltin(
   const answeredAt = new Date().toISOString();
   const subjectKind = inferSubjectKind(question);
   const text = (Array.isArray(userAnswer) ? userAnswer.join(' ') : userAnswer || '').trim();
-  const normalized = text.toLowerCase();
 
-  if (!text && !imageDataUrl) {
+  if (!text) {
     return {
       questionId: question.id,
       userAnswer,
       imageDataUrl,
       isCorrect: false,
       score: 0,
-      aiFeedback:
-        subjectKind === 'math2'
+      aiFeedback: imageDataUrl
+        ? '已保留图片，但离线规则未识别图片内容。请补充文字作答，或启用多模态批改后重试。'
+        : subjectKind === 'math2'
           ? `尚未作答或上传演草纸照片。考研数学二严禁跳步，请至少写清公式代入与关键化简过程。参考解析：${question.explanation}`
           : `尚未作答。建议先梳理核心主干再写出完整表述。参考解析：${question.explanation}`,
       errorReason: 'incomplete',
       errorTag: subjectKind === 'math2' ? '推导缺步' : subjectKind === 'english1' ? '长难句拆解' : '思路卡壳',
-      stepBreakdown: question.gradingRubric?.map((r) => `未作答 · ${r}`),
+      stepBreakdown: imageDataUrl ? undefined : question.gradingRubric?.map((r) => `未作答 · ${r}`),
       answeredAt,
     };
   }
@@ -651,7 +651,24 @@ export function gradeSubjectiveBuiltin(
   const refText = Array.isArray(question.correctAnswer)
     ? question.correctAnswer.join(' ')
     : question.correctAnswer;
+  const imageNote = imageDataUrl ? ' 图片已保留，未识别图片内容，仅按文字评分。' : '';
 
+  // Rubrics may list alternative notations. Keep case, signs and internal spacing significant.
+  if (text === refText.trim()) {
+    return {
+      questionId: question.id,
+      userAnswer,
+      imageDataUrl,
+      isCorrect: true,
+      score: 100,
+      aiFeedback: `文字作答与参考答案一致。${imageNote} 标准解析：${question.explanation}`,
+      stepBreakdown: question.gradingRubric?.map((step) => `参考采分点 · ${step}`),
+      bandEstimate: subjectKind === 'english1' ? estimateEnglishBand(100) : undefined,
+      answeredAt,
+    };
+  }
+
+  const normalized = text.toLowerCase();
   const rubricKeywords =
     question.rubricKeywords && question.rubricKeywords.length > 0
       ? question.rubricKeywords
@@ -680,24 +697,18 @@ export function gradeSubjectiveBuiltin(
     /(因为|所以|导致|从而|因此|首先|其次|相当于|区别|本质|机制|例如|比如)/.test(text);
   const lengthScore = Math.min(1, text.length / (subjectKind === 'english1' ? 60 : 42));
 
-  let rawScore = Math.round(
+  const rawScore = Math.round(
     coverage * 70 + (hasCausalStructure ? 17 : 5) + lengthScore * 13
   );
 
   // Build structured Kaoyan step breakdown
   const stepBreakdown: string[] = [];
   let bandEstimate: string | undefined;
-  let imageNote = '';
 
   if (subjectKind === 'math2') {
-    if (imageDataUrl) {
-      rawScore = Math.max(rawScore, text.length >= 8 ? 84 : 78);
-      imageNote =
-        ' 【已接收数学二演草纸照片：离线规则兜底（未进行真实图片 OCR）已完成采分点核对；在「督学与 AI 设置」填入 Gemini API Key 即可解锁 Gemini 多模态逐行手写公式纠错。】';
-    }
     if (question.gradingRubric && question.gradingRubric.length > 0) {
       question.gradingRubric.forEach((step, idx) => {
-        const hit = imageDataUrl ? idx < 2 || coverage >= 0.45 : coverage >= (idx + 1) / (question.gradingRubric!.length + 0.5);
+        const hit = coverage >= (idx + 1) / (question.gradingRubric!.length + 0.5);
         stepBreakdown.push(`${hit ? '✓ 已体现' : '△ 建议核对'} · 第 ${idx + 1} 采分点：${step}`);
       });
     } else {
@@ -711,11 +722,6 @@ export function gradeSubjectiveBuiltin(
       }
     }
   } else if (subjectKind === 'english1') {
-    if (imageDataUrl) {
-      rawScore = Math.max(rawScore, text.length >= 10 ? 82 : 76);
-      imageNote =
-        ' 【已接收手写翻译/作文照片：离线引擎已给出五档参考估分；接入 Gemini API Key 后可逐句润色语法与地道表达。】';
-    }
     const clampedPreview = Math.max(10, Math.min(100, rawScore));
     bandEstimate = estimateEnglishBand(clampedPreview);
     stepBreakdown.push(`估档参考：${bandEstimate}`);
@@ -731,11 +737,6 @@ export function gradeSubjectiveBuiltin(
       );
     }
   } else {
-    if (imageDataUrl) {
-      rawScore = Math.max(rawScore, text.length >= 10 ? 82 : 76);
-      imageNote =
-        ' 【已接收手写笔记照片：离线智能引擎已完成要点评定，配置 Gemini API Key 后支持逐行识图批改。】';
-    }
     if (question.gradingRubric && question.gradingRubric.length > 0) {
       question.gradingRubric.forEach((r, idx) => {
         const hit = coverage >= (idx + 1) / (question.gradingRubric!.length + 0.6);
@@ -750,7 +751,7 @@ export function gradeSubjectiveBuiltin(
   let errorReason: ErrorReason | undefined;
   if (!isCorrect) {
     errorReason =
-      text.length < 15 && !imageDataUrl
+      text.length < 15
         ? 'incomplete'
         : coverage < 0.35
           ? 'concept'

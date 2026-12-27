@@ -20,7 +20,7 @@ import {
   updateFSRSState,
   updateNodeMastery,
 } from '../../services/fsrs';
-import { formatDateKey } from '../../services/planner';
+import { formatDateKey, getVocabReviewedForDate } from '../../services/planner';
 import type {
   AiRuntimeAttribution,
   AiStreamCallbacks,
@@ -43,6 +43,7 @@ import {
   applyAiAttributionToConfig,
   makeId,
   patchHeatmapDay,
+  recordQuizActivity,
   stripOuterLatexDelimiters,
   updateStreakOnActivity,
   type PushToastFn,
@@ -81,6 +82,18 @@ function sortDueFlashcardsPriority(cards: FlashcardItem[]): FlashcardItem[] {
       new Date(a.fsrs.nextReviewAt).getTime() - new Date(b.fsrs.nextReviewAt).getTime()
     );
   });
+}
+
+// Retries affect the FSRS interval, but the daily target counts distinct cards.
+function dailyCardCredit(card: FlashcardItem, dateKey: string): number {
+  const last = card.fsrs.lastReviewedAt;
+  return last && formatDateKey(new Date(last)) === dateKey ? 0 : 1;
+}
+
+function recordVocabReviews(state: StudyAppState, dateKey: string, count: number) {
+  const history = patchHeatmapDay(state.heatmapHistory, dateKey, {});
+  history[dateKey].vocabDone = getVocabReviewedForDate(state, dateKey) + count;
+  return history;
 }
 
 export function buildLanFsrsDueSnapshot(
@@ -123,7 +136,7 @@ export function buildLanFsrsDueSnapshot(
   return {
     cards,
     totalDue: dueCards.length,
-    reviewedToday: state.vocabReviewedToday || 0,
+    reviewedToday: getVocabReviewedForDate(state, formatDateKey(now)),
     dailyGoal: Math.max(1, state.dailyVocabGoal || 30),
     streakDays: state.studentProfile?.streakDays || 0,
     updatedAt: now.toISOString(),
@@ -160,6 +173,7 @@ function applyFreshPhoneFsrsReviewsToState(
   let accepted = 0;
   let ignored = 0;
   const reviewedCardFronts: string[] = [];
+  const reviewsByDate = new Map<string, number>();
 
   for (const review of freshReviews) {
     const target = cardMap.get(review.cardId);
@@ -175,6 +189,8 @@ function applyFreshPhoneFsrsReviewsToState(
     const numericRating = mapLanFsrsRatingToNumeric(review.rating);
     const updatedCard = reviewFlashcard(target, numericRating, reviewDate);
     cardMap.set(review.cardId, updatedCard);
+    const day = formatDateKey(reviewDate);
+    reviewsByDate.set(day, (reviewsByDate.get(day) ?? 0) + dailyCardCredit(target, day));
     accepted += 1;
     if (!reviewedCardFronts.includes(target.front)) {
       reviewedCardFronts.push(target.front);
@@ -196,13 +212,15 @@ function applyFreshPhoneFsrsReviewsToState(
   const nextFlashcards = prev.flashcards.map((card) => cardMap.get(card.id) ?? card);
   const tKey = formatDateKey(now);
   const morningTarget = Math.max(1, prev.dailyContract.morningVocabTarget || 15);
-  const updatedCount = prev.vocabReviewedToday + accepted;
-  const reachedMorning = updatedCount >= morningTarget;
+  // An offline phone queue can span midnight. Only today's reviews count towards today's goal.
+  let nextHeatmap = prev.heatmapHistory;
+  for (const [day, count] of reviewsByDate) {
+    nextHeatmap = recordVocabReviews({ ...prev, heatmapHistory: nextHeatmap }, day, count);
+  }
+  const updatedCount = nextHeatmap[tKey]?.vocabDone ?? getVocabReviewedForDate(prev, tKey);
   const justCompletedMorning =
-    reachedMorning && prev.dailyContract.lastMorningCompletedDate !== tKey;
-  const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
-    vocabDone: accepted,
-  });
+    reviewsByDate.has(tKey) && updatedCount >= morningTarget &&
+    prev.dailyContract.lastMorningCompletedDate !== tKey;
   const nextProfile = updateStreakOnActivity(
     prev.studentProfile,
     prev.heatmapHistory,
@@ -298,7 +316,7 @@ export function applyPhoneFsrsReviewsPure(
       duplicate,
       ignored: applied.ignored + malformedIgnored,
       remainingDue: applied.remainingDue,
-      reviewedToday: applied.nextState.vocabReviewedToday,
+      reviewedToday: getVocabReviewedForDate(applied.nextState, formatDateKey(now)),
       reviewedCardFronts: applied.reviewedCardFronts,
     },
   };
@@ -318,6 +336,7 @@ export function useFlashcardsFeynmanSlice({
   pushToast,
 }: FlashcardsFeynmanSliceDeps) {
   const processedPhoneReviewIdsRef = useRef<Set<string>>(new Set());
+  const todayKey = formatDateKey();
   const dueFlashcardsByDeck = useMemo<Record<FlashcardDeckKind, FlashcardItem[]>>(() => {
     const now = new Date();
     const grouped: Record<FlashcardDeckKind, FlashcardItem[]> = {
@@ -352,28 +371,28 @@ export function useFlashcardsFeynmanSlice({
       });
     });
     return grouped;
-  }, [state.flashcards]);
+  }, [state.flashcards, todayKey]);
 
   const reviewFlashcardCard = useCallback(
     (cardId: string, rating: FSRSRating): FlashcardItem | null => {
       const current = stateRef.current;
       const target = current.flashcards.find((c) => c.id === cardId);
       if (!target) return null;
-      const updatedCard = reviewFlashcard(target, rating);
-      const tKey = formatDateKey();
+      const now = new Date();
+      const updatedCard = reviewFlashcard(target, rating, now);
+      const tKey = formatDateKey(now);
+      const credit = dailyCardCredit(target, tKey);
       const morningTarget = Math.max(1, current.dailyContract.morningVocabTarget || 15);
-      const nextVocabCount = current.vocabReviewedToday + 1;
+      const nextVocabCount = getVocabReviewedForDate(current, tKey) + credit;
       const justCompletedMorning =
         current.dailyContract.lastMorningCompletedDate !== tKey &&
         nextVocabCount >= morningTarget;
 
       setState((prev) => {
-        const updatedCount = prev.vocabReviewedToday + 1;
+        const nextHeatmap = recordVocabReviews(prev, tKey, credit);
+        const updatedCount = nextHeatmap[tKey].vocabDone;
         const reachedMorning =
           updatedCount >= Math.max(1, prev.dailyContract.morningVocabTarget || 15);
-        const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
-          vocabDone: 1,
-        });
         const nextProfile = updateStreakOnActivity(
           prev.studentProfile,
           prev.heatmapHistory,
@@ -455,7 +474,7 @@ export function useFlashcardsFeynmanSlice({
           duplicate,
           ignored: malformedIgnored,
           remainingDue,
-          reviewedToday: current.vocabReviewedToday,
+          reviewedToday: getVocabReviewedForDate(current, formatDateKey(now)),
           reviewedCardFronts: [],
         };
       }
@@ -493,7 +512,7 @@ export function useFlashcardsFeynmanSlice({
         duplicate,
         ignored: preview.ignored + malformedIgnored,
         remainingDue: preview.remainingDue,
-        reviewedToday: preview.nextState.vocabReviewedToday,
+        reviewedToday: getVocabReviewedForDate(preview.nextState, formatDateKey(now)),
         reviewedCardFronts: preview.reviewedCardFronts,
       };
     },
@@ -770,7 +789,7 @@ export function useFlashcardsFeynmanSlice({
                 }
               : n
           ),
-          heatmapHistory: patchHeatmapDay(prev.heatmapHistory, tKey, { quizzesDone: 1 }),
+          ...recordQuizActivity(prev, tKey),
           dailyContract:
             prev.dailyContract.lastEveningCompletedDate === tKey
               ? prev.dailyContract

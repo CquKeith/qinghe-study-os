@@ -355,13 +355,13 @@ function computeNextBestActions(params: {
     candidates.push({
       id: 'morning-vocab-contract',
       kind: 'morning_vocab',
-      priorityBadge: '早读背词契约',
+      priorityBadge: '今日背词',
       subject: engCourse?.shortName || '考研英语一',
       subjectColor: engCourse?.color,
-      title: `完成今日早读背词契约（还差 ${remainingWords} 词）`,
+      title: `今天再复习 ${remainingWords} 个单词`,
       goal: `今日目标 ${vocabReviewedToday} / ${targetWords} 词 · 高频词群与真题熟词僻义`,
       estimatedMinutes: Math.max(10, Math.min(25, Math.ceil(remainingWords * 0.8))),
-      rationale: `先用短平快的 FSRS 英语一闪卡热身履约，激活记忆状态后再进入数学大块推导更稳妥。`,
+      rationale: '先回想词义，再翻面核对。忘记的词会优先安排复习。',
       courseId: engCourse?.id,
     });
   }
@@ -497,7 +497,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const isMac =
     platform === 'darwin' ||
     (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform));
-  const osShortLabel = isMac ? 'macOS' : 'Win11';
+  const osShortLabel = !isElectron ? '网页版' : isMac ? 'macOS' : 'Windows';
   const cmdShortcutLabel = isMac ? '⌘K' : 'Ctrl+K';
 
   useEffect(() => {
@@ -558,9 +558,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [selectedCategory, todayTasks]);
 
   const todayStat = useMemo(
-    () =>
-      state.dailyStats.find((d) => d.date === todayKey) ||
-      state.dailyStats[state.dailyStats.length - 1],
+    () => state.dailyStats.find((d) => d.date === todayKey),
     [state.dailyStats, todayKey]
   );
 
@@ -1047,6 +1045,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 )}
               </button>
 
+              {state.focus.isActive && (
+                <button
+                  type="button"
+                  onClick={stopFocus}
+                  className="qh-focus-ring inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-white px-3.5 py-2 text-[13.5px] font-medium text-[#52665E] hover:bg-[#FCECEC] hover:text-[#B32626]"
+                >
+                  <Stop size={15} weight="fill" />
+                  结束专注
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onToggleFloatingHud}
@@ -1352,7 +1360,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {primaryNextAction.kind === 'memory_rescue'
                       ? '3 分钟抢救'
                       : primaryNextAction.kind === 'morning_vocab'
-                        ? '去早读背词'
+                        ? '去背闪卡'
                         : primaryNextAction.kind === 'active_focus'
                           ? '进入自习室'
                           : '立即开工'}
@@ -1778,7 +1786,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={() => onNavigate('flashcards')}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12px] font-semibold whitespace-nowrap shrink-0 transition active:scale-[0.98] qh-focus-ring"
               >
-                <span>去早读背词</span>
+                <span>去背闪卡</span>
                 <ArrowRight size={13} weight="bold" />
               </button>
             )}
@@ -2021,7 +2029,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
 
           {/* Categorized Daily Tasks Panel */}
-          <section className="qh-card p-5">
+          <section id="today-study-tasks" tabIndex={-1} className="qh-card p-5 scroll-mt-4">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <h2 className="text-[16px] font-semibold text-[#14241E]">
@@ -2571,7 +2579,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="text-[11.5px] text-[#52665E]">今日专注</div>
                 <div className="mt-1 flex items-baseline gap-1">
                   <span className="font-mono-num text-[20px] font-semibold text-[#1B7F5C] leading-none">
-                    {todayStat?.focusMinutes ?? 0}
+                    {todayStat?.focusMinutes ?? state.heatmapHistory[todayKey]?.focusMinutes ?? 0}
                   </span>
                   <span className="text-[11.5px] text-[#52665E]">分钟</span>
                 </div>

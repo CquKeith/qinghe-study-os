@@ -151,7 +151,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
   onClose,
   onNavigateToRoute,
 }) => {
-  const { state, isElectron, todayWorkload, platform, exportPreExamBooklet } =
+  const { state, isElectron, todayWorkload, platform, exportPreExamBooklet, setFirstLessonActive } =
     useStudyStore();
   const [activeCategory, setActiveCategory] = useState<GuideCategory>('all');
   const [manualChecks, setManualChecks] = useState<Record<string, boolean>>(() =>
@@ -221,9 +221,10 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
       {
         id: 'ai_engine',
         order: 1,
-        title: '连通你的 AI 引擎（优先推荐本机 Gemini CLI）',
+        title: '按需设置外部 AI 批改',
         description:
-          '桌面端优先推荐「本机 Gemini CLI 一键智能配置」（省钱推荐 · Google 账号免费高额度、免 Key 零账单，3 步自动安装登录）；也可填 Gemini / OpenAI Key 一键探通，不配也能离线学习。',
+          '背词、计时和文字练习可直接使用。需要识别手写照片时，再配置支持图片的模型并开启图片批改。',
+        optional: true,
         autoDone: aiReady,
         ctaLabel: '去一键配置 AI',
         route: 'settings',
@@ -778,7 +779,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
                   id="quickstart-guide-title"
                   className="text-[17px] font-semibold tracking-tight text-[var(--qh-ink)]"
                 >
-                  3 分钟上手手册
+                  新手引导与上手手册
                 </h2>
                 <span className="font-mono-num inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] whitespace-nowrap">
                   <Sparkle size={10} weight="fill" className="text-[var(--qh-accent)]" />
@@ -786,7 +787,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
                 </span>
               </div>
               <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
-                不用一个个按钮盲猜，按下面 6 步走一遍，今天就能直接顺手背词、专注计时、刷题查错和防走神。
+                从一张闪卡开始，做完随堂练习，再看看今天的学习记录。
               </p>
             </div>
           </div>
@@ -804,6 +805,14 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5 sm:space-y-6 bg-[var(--qh-canvas)]">
+          {state.profileMode === 'formal' && (
+            <button type="button" onClick={() => {
+              setFirstLessonActive(true);
+              onNavigateToRoute('flashcards');
+            }} className="qh-focus-ring rounded-[10px] bg-[#1B7F5C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#15694B]">
+              重新体验新手引导
+            </button>
+          )}
           {/* Section 1: 6-Step Live Progress Checklist */}
           <section
             aria-label="6 步 3 分钟通关打卡条"

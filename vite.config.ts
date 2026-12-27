@@ -1,14 +1,48 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import path, { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Register after page load as before. Cache lazy chunks without executing them or
+// adding preload tags to the entry page.
+const offlineBundle: Plugin = {
+  name: 'qinghe-offline-bundle',
+  apply: 'build',
+  generateBundle: {
+    order: 'post',
+    handler(_, bundle) {
+      if (process.env.VITE_BUILD_TARGET !== 'web') return;
+      const worker = readFileSync(resolve(__dirname, 'public/sw.js'), 'utf8');
+      const files: Record<string, string> = {};
+      for (const name of Object.keys(bundle).sort()) {
+        if (!/\.(?:html|m?js|css|woff2)$/.test(name)) continue;
+        const file = bundle[name];
+        const bytes = file.type === 'chunk' ? file.code : file.source;
+        files[name] = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
+      }
+      if (!files['index.html']) this.error('Missing workbench HTML for offline install');
+      const revision = createHash('sha256')
+        .update(worker)
+        .update(JSON.stringify(files))
+        .digest('hex')
+        .slice(0, 16);
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sw.js',
+        source: `self.__QH_PRECACHE = ${JSON.stringify({ revision, files })};\n${worker}`,
+      });
+    },
+  },
+};
+
 export default defineConfig({
   base: './',
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), offlineBundle],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),

@@ -59,6 +59,7 @@ import type {
 } from '../../types';
 import { MathText } from '../common/MathText';
 import { ViewFallback } from '../common/ViewFallback';
+import { buildFlashcardRound, ROUND_SIZE } from './flashcardRound';
 
 const LazyArsenalManagerModal = React.lazy(() =>
   import('../curriculum/ArsenalManagerModal').then((m) => ({
@@ -390,7 +391,6 @@ const DECK_META_MAP: Record<FlashcardDeckKind, DeckMeta> = {
 
 const GOAL_PRESETS = [20, 30, 50, 80] as const;
 const INITIAL_VISIBLE_LIMIT = 40;
-const EXTRA_BATCH_SIZE = 15;
 
 interface StateBadgeMeta {
   label: string;
@@ -456,29 +456,6 @@ function formatCompactTitle(card: FlashcardItem): string {
   return card.front;
 }
 
-function buildInitialSessionQueue(
-  dueCards: FlashcardItem[]
-): { ids: string[]; mode: 'due' | 'practice' } {
-  const dueReviewCards = dueCards.filter((c) => c.fsrs.state !== 'new' && c.fsrs.reps > 0);
-  const dueNewCards = dueCards.filter((c) => c.fsrs.state === 'new' || c.fsrs.reps === 0);
-
-  if (dueReviewCards.length > 0) {
-    return {
-      ids: dueReviewCards.map((c) => c.id),
-      mode: 'due',
-    };
-  }
-
-  if (dueNewCards.length > 0) {
-    return {
-      ids: dueNewCards.slice(0, EXTRA_BATCH_SIZE).map((c) => c.id),
-      mode: 'due',
-    };
-  }
-
-  return { ids: [], mode: 'due' };
-}
-
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
@@ -516,6 +493,8 @@ const EMPTY_FORM: CustomCardFormState = {
 export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'english_vocab' }) => {
   const {
     state,
+    todayKey,
+    setActiveRoute,
     dueFlashcardsByDeck,
     reviewFlashcardCard,
     addCustomFlashcard,
@@ -553,6 +532,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
   const [queueIds, setQueueIds] = useState<string[]>([]);
   const [sessionTotal, setSessionTotal] = useState(0);
   const [sessionDone, setSessionDone] = useState(0);
+  const [restoredDone, setRestoredDone] = useState(0);
   const [sessionGoodCount, setSessionGoodCount] = useState(0);
   const [sessionMode, setSessionMode] = useState<'due' | 'practice'>('due');
   const [requeuedIds, setRequeuedIds] = useState<Set<string>>(() => new Set());
@@ -572,7 +552,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
   const [formError, setFormError] = useState<string | null>(null);
 
   const hintTimerRef = useRef<number | null>(null);
-  const initializedDeckRef = useRef<FlashcardDeckKind | null>(null);
+  const initializedDeckRef = useRef<string | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const pendingImportSyncDeckRef = useRef<FlashcardDeckKind | null>(null);
   const spellingInputRef = useRef<HTMLInputElement | null>(null);
   const earRunIdRef = useRef(0);
@@ -665,19 +646,21 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     };
   }, [stopEarMode]);
 
-  // Initialize queue whenever activeDeck changes (or on first mount)
+  // Preserve the live order between ratings, but rebuild when the local day changes.
   useEffect(() => {
-    if (initializedDeckRef.current === activeDeck) return;
-    initializedDeckRef.current = activeDeck;
+    const key = `${todayKey}:${activeDeck}`;
+    if (initializedDeckRef.current === key) return;
+    initializedDeckRef.current = key;
 
     stopEarMode();
-    const init = buildInitialSessionQueue(dueFlashcardsByDeck[activeDeck]);
+    const init = buildFlashcardRound(activeDeckCards, activeDeckDueCards, todayKey);
     setQueueIds(init.ids);
-    setSessionTotal(init.ids.length);
-    setSessionDone(0);
+    setSessionTotal(init.done + init.ids.length);
+    setSessionDone(init.done);
+    setRestoredDone(init.done);
     setSessionGoodCount(0);
-    setSessionMode(init.mode);
-    setRequeuedIds(new Set());
+    setSessionMode('due');
+    setRequeuedIds(new Set(init.retryIds));
     setPinnedCardId(null);
     setIsFlipped(false);
     setSpellingInput('');
@@ -687,7 +670,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     setExplorerFilter('all');
     setVisibleLimit(INITIAL_VISIBLE_LIMIT);
     setLastRatedHint(null);
-  }, [activeDeck, dueFlashcardsByDeck, stopEarMode]);
+  }, [activeDeck, activeDeckCards, activeDeckDueCards, todayKey, stopEarMode]);
 
   // Sync newly imported flashcards into the active queue when import completes
   useEffect(() => {
@@ -700,7 +683,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       const existingSet = new Set(prev);
       const fresh = dueIds.filter((id) => !existingSet.has(id));
       if (fresh.length === 0) return prev;
-      const merged = [...fresh.slice(0, EXTRA_BATCH_SIZE), ...prev];
+      const merged = [...fresh.slice(0, ROUND_SIZE), ...prev];
       setSessionTotal(merged.length + sessionDone);
       return merged;
     });
@@ -961,6 +944,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       setQueueIds(playlistIds);
       setSessionTotal(playlistIds.length);
       setSessionDone(0);
+      setRestoredDone(0);
       setSessionGoodCount(0);
       setSessionMode('practice');
     }
@@ -1268,13 +1252,13 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     let nextMode: 'due' | 'practice' = 'due';
 
     if (remainingDue.length > 0) {
-      nextBatch = remainingDue.slice(0, EXTRA_BATCH_SIZE);
+      nextBatch = remainingDue.slice(0, ROUND_SIZE);
       nextMode = 'due';
     } else {
       // All due cards completed: pick 15 cards ordered by lowest FSRS retrievability
       nextBatch = [...activeDeckCards]
         .sort((a, b) => calculateRetrievability(a.fsrs, now) - calculateRetrievability(b.fsrs, now))
-        .slice(0, EXTRA_BATCH_SIZE);
+        .slice(0, ROUND_SIZE);
       nextMode = 'practice';
     }
 
@@ -1282,6 +1266,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     setQueueIds(ids);
     setSessionTotal(ids.length);
     setSessionDone(0);
+    setRestoredDone(0);
     setSessionGoodCount(0);
     setSessionMode(nextMode);
     setRequeuedIds(new Set());
@@ -1696,11 +1681,12 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       setFormState(EMPTY_FORM);
 
       if (targetDeck !== activeDeck) {
-        initializedDeckRef.current = targetDeck;
+        initializedDeckRef.current = `${todayKey}:${targetDeck}`;
         setActiveDeck(targetDeck);
         setQueueIds([created.id]);
         setSessionTotal(1);
         setSessionDone(0);
+        setRestoredDone(0);
         setSessionGoodCount(0);
         setSessionMode('due');
         setPinnedCardId(null);
@@ -1711,7 +1697,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       }
       setIsFlipped(false);
     },
-    [activeDeck, addCustomFlashcard, formState]
+    [activeDeck, addCustomFlashcard, formState, todayKey]
   );
 
   // Derived stage card details
@@ -1749,7 +1735,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     return true;
   }, [currentCard]);
 
-  const remainingDueAfterBatch = Math.max(0, activeDeckDueCards.length - validQueueIds.length);
+  const dueIds = useMemo(() => new Set(activeDeckDueCards.map((card) => card.id)), [activeDeckDueCards]);
+  const remainingDueAfterBatch = activeDeckDueCards.length - validQueueIds.filter((id) => dueIds.has(id)).length;
+  const extraCount = Math.min(ROUND_SIZE, activeDeckDueCards.length || activeDeckCards.length);
+  const newlyCompleted = sessionDone - restoredDone;
 
   return (
     <div className="space-y-5">
@@ -1771,9 +1760,28 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                 FSRS v4.5 动态间隔记忆
               </span>
             </div>
-            <p className="mt-1.5 text-xs text-[var(--qh-ink-secondary)]">
-              主动回忆优先 · 支持英语一真题熟词僻义与英/美真人朗读、数二 KaTeX 公式默写、南大生物学名词精背。
-            </p>
+            {currentCard && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    stageRef.current?.scrollIntoView({ block: 'start' });
+                    (studyMode === 'spelling' && spellingInputRef.current
+                      ? spellingInputRef.current : stageRef.current)?.focus({ preventScroll: true });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-[10px] bg-[var(--qh-accent)] px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-[var(--qh-accent-hover)]"
+                >
+                  <Play size={13} weight="fill" />
+                  {sessionDone || requeuedIds.size ? '继续' : '开始'}
+                  {studyMode === 'spelling' ? '默写' : activeDeck === 'english_vocab' ? '背词' : '复习'}
+                </button>
+                <p className="text-xs text-[var(--qh-ink-secondary)]">
+                  {studyMode === 'spelling'
+                    ? '读提示，写出答案后按回车。'
+                    : '先回想答案，点卡片翻面，再选记得有多牢。'}
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -2138,7 +2146,12 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
           </div>
 
           {currentCard ? (
-            <div className="qh-card flex flex-col overflow-hidden">
+            <div
+              id="lesson-flashcard"
+              ref={stageRef}
+              tabIndex={-1}
+              className="qh-card flex scroll-mt-3 flex-col overflow-hidden"
+            >
               {/* Crisp Card Stage Header */}
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-3.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -3365,11 +3378,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
             </div>
           ) : (
             /* ================= DECK ROUND COMPLETION CELEBRATION ================= */
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25 }}
-              className="qh-card flex min-h-[340px] sm:min-h-[465px] flex-col items-center justify-center p-6 text-center sm:p-10"
+            <div
+              id="lesson-flashcard"
+              tabIndex={-1}
+              className="qh-card flex min-h-[340px] scroll-mt-3 sm:min-h-[465px] flex-col items-center justify-center p-6 text-center sm:p-10"
             >
               <span className="inline-flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
                 <Trophy size={34} weight="duotone" />
@@ -3377,17 +3389,16 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
 
               <span className="mt-4 inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-0.5 text-[11.5px] font-semibold text-[var(--qh-accent-ink)]">
                 <CheckCircle size={13} weight="fill" />
-                本轮队列已完成
+                {activeDeckMeta.label}
               </span>
 
               <h2 className="mt-3 text-[22px] font-bold tracking-tight text-[var(--qh-ink)]">
-                「{activeDeckMeta.label}」待复习队列已清空
+                {sessionDone ? `本轮完成 ${sessionDone} 张` : `「${activeDeckMeta.label}」暂时不用复习`}
               </h2>
               <p className="mt-1.5 max-w-[460px] text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
-                FSRS 算法已根据你的记忆流畅度重新计算下一次最佳复习时间。
                 {activeDeckDueCards.length > 0
-                  ? `当前卡组还有 ${activeDeckDueCards.length} 张待背新卡，可立即继续加练。`
-                  : '本卡组当前所有到期任务均已完成，可开启智能巩固复习模式继续强化。'}
+                  ? `这个卡组还有 ${activeDeckDueCards.length} 张待学。可以先回今日督学，也可以继续下一轮。`
+                  : '下次到期的卡片会优先出现。现在可以回今日督学，或再巩固一轮。'}
               </p>
 
               {/* Session Summary Metrics */}
@@ -3400,9 +3411,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                 </div>
                 <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3 py-3">
                   <div className="font-mono-num text-xl font-bold text-[var(--qh-accent-ink)]">
-                    {sessionDone > 0 ? `${Math.round((sessionGoodCount / sessionDone) * 100)}%` : '100%'}
+                    {newlyCompleted > 0 ? `${Math.round((sessionGoodCount / newlyCompleted) * 100)}%` : '—'}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-[var(--qh-ink-muted)]">良好 / 秒答率</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--qh-ink-muted)]">
+                    {restoredDone ? '续练良好 / 秒答率' : '良好 / 秒答率'}
+                  </div>
                 </div>
                 <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3 py-3">
                   <div className="font-mono-num text-xl font-bold text-[var(--qh-ink)]">
@@ -3419,7 +3432,15 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                   className="inline-flex items-center gap-2 rounded-[10px] bg-[var(--qh-accent)] px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)]"
                 >
                   <Lightning size={15} weight="fill" />
-                  继续加练 15 张新卡 / 复习模式
+                  {activeDeckDueCards.length ? '继续学习' : '巩固复习'} {extraCount} 张
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveRoute('dashboard')}
+                  className="inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-4 py-2.5 text-xs font-semibold text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent)]"
+                >
+                  返回今日督学
+                  <ArrowRight size={13} weight="bold" />
                 </button>
 
                 {nextSuggestedDeck && (
@@ -3433,7 +3454,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                   </button>
                 )}
               </div>
-            </motion.div>
+            </div>
           )}
 
           {/* Compact Keyboard Shortcut Legend Ribbon & Feedback Strip */}
@@ -3518,7 +3539,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                 </span>
               ) : remainingDueAfterBatch > 0 ? (
                 <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
-                  队列外尚余 {remainingDueAfterBatch} 张待背新卡
+                  本轮之外还有 {remainingDueAfterBatch} 张待学
                 </span>
               ) : (
                 <span className="text-[11px] text-[var(--qh-ink-muted)]">
@@ -3547,7 +3568,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                   onClick={handleLoadExtraPractice}
                   className="shrink-0 rounded-[8px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--qh-accent-ink)] hover:opacity-90"
                 >
-                  加练 15 张
+                  加练 {extraCount} 张
                 </button>
               )}
             </div>
@@ -3632,6 +3653,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
               <>
                 {visibleExplorerCards.map((card) => {
                   const isCurrent = currentCard?.id === card.id;
+                  const hideSpelling = isCurrent && studyMode === 'spelling' && !spellingResult;
+                  const hideMeaning = studyMode === 'flip' && (
+                    isCurrent ? !isFlipped : !searchQuery && validQueueIds.includes(card.id)
+                  );
                   const due = isFlashcardDue(card);
                   const stateMeta = getFSRSStateMeta(card.fsrs.state, card.deck);
                   const compactTitle = formatCompactTitle(card);
@@ -3666,7 +3691,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                               title={due ? '待复习 / 新卡' : '记忆稳定中'}
                             />
                             <span className="truncate text-[13px] font-semibold text-[var(--qh-ink)]">
-                              <MathText text={compactTitle} />
+                              {hideSpelling ? '正在默写' : <MathText text={compactTitle} />}
                             </span>
                           </div>
                         </div>
@@ -3691,7 +3716,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                             {card.phonetic}
                           </span>
                         ) : null}
-                        <MathText text={compactBack.replace(/\s*\n+\s*/g, ' ')} />
+                        {hideMeaning || hideSpelling
+                          ? hideSpelling ? '提交后查看答案' : '翻面后查看答案'
+                          : <MathText text={compactBack.replace(/\s*\n+\s*/g, ' ')} />}
                       </div>
                     </button>
                   );

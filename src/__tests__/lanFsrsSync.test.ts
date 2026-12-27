@@ -22,6 +22,50 @@ const TINY_VALID_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 describe('LAN Mobile Companion Bidirectional FSRS Sync', () => {
+  it('keeps the morning goal and phone snapshot on the local day across midnight', () => {
+    const evening = new Date(2026, 11, 31, 23, 59);
+    const morning = new Date(2027, 0, 1, 0, 1);
+    const formal = createFreshFormalStudyState(evening);
+    const processed = new Set<string>();
+    const reviews = formal.flashcards.slice(0, 15).map((card, index) => ({
+      reviewId: `midnight-${index}`,
+      cardId: card.id,
+      rating: 'good' as const,
+      reviewedAt: (index < 14 ? evening : morning).toISOString(),
+    }));
+    const night = applyPhoneFsrsReviewsPure(formal, reviews.slice(0, 14), processed, evening);
+    expect(night.result.reviewedToday).toBe(14);
+    expect(buildLanFsrsDueSnapshot(night.nextState, morning).reviewedToday).toBe(0);
+
+    const first = applyPhoneFsrsReviewsPure(night.nextState, reviews.slice(14), processed, morning);
+    expect(first.result.reviewedToday).toBe(1);
+    expect(first.justCompletedMorning).toBe(false);
+    expect(first.nextState.heatmapHistory[formatDateKey(evening)].vocabDone).toBe(14);
+    expect(first.nextState.heatmapHistory[formatDateKey(morning)].vocabDone).toBe(1);
+    expect(buildLanFsrsDueSnapshot(first.nextState, morning).reviewedToday).toBe(1);
+
+    // The phone can also queue both days offline and send them together after midnight.
+    const queued = applyPhoneFsrsReviewsPure(formal, reviews, new Set(), morning);
+    expect(queued.result.reviewedToday).toBe(1);
+    expect(queued.justCompletedMorning).toBe(false);
+    expect(queued.nextState.heatmapHistory).toEqual(first.nextState.heatmapHistory);
+    expect(queued.nextState.studentProfile.streakDays).toBe(2);
+  });
+
+  it('retains same-day progress from a legacy profile without a heatmap entry', () => {
+    const now = new Date(2026, 11, 31, 8, 30);
+    const state = { ...createFreshFormalStudyState(now), vocabReviewedToday: 14 };
+    const result = applyPhoneFsrsReviewsPure(state, [{
+      reviewId: 'legacy-15',
+      cardId: state.flashcards[0].id,
+      rating: 'good',
+      reviewedAt: now.toISOString(),
+    }], new Set(), now);
+    expect(result.justCompletedMorning).toBe(true);
+    expect(result.nextState.heatmapHistory[formatDateKey(now)].vocabDone).toBe(15);
+    expect(buildLanFsrsDueSnapshot(result.nextState, now).reviewedToday).toBe(15);
+  });
+
   it('serves dual-mode mobile companion HTML with valid JS and zero Tab 1 regression', async () => {
     const receivedPhotos: LanSnapPhotoPayload[] = [];
     const manager = new LanSnapBridgeManager({
