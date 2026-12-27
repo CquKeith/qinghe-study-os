@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ArrowsClockwise,
@@ -73,9 +73,15 @@ import {
   type WindowClassification,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { ViewFallback } from '../common/ViewFallback';
 import { MilestoneDashboardStrip } from '../analytics/MilestoneCalendarCard';
-import { WeeklyReportModal } from '../analytics/WeeklyReportModal';
 import { BotanicalGreenhouseCard } from './BotanicalGreenhouseCard';
+
+const LazyWeeklyReportModal = React.lazy(() =>
+  import('../analytics/WeeklyReportModal').then((m) => ({
+    default: m.WeeklyReportModal,
+  }))
+);
 
 export interface DashboardViewProps {
   onNavigate: (
@@ -2906,10 +2912,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </>
       )}
 
-      <WeeklyReportModal
-        open={weeklyReportOpen}
-        onClose={() => setWeeklyReportOpen(false)}
-      />
+      {weeklyReportOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在生成每周备考战报..." />
+          }
+        >
+          <LazyWeeklyReportModal
+            open
+            onClose={() => setWeeklyReportOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

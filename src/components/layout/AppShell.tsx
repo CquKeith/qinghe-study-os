@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import {
   ArrowCounterClockwise,
   ArrowsClockwise,
@@ -15,9 +15,19 @@ import {
 } from '../../services/pwaService';
 import { useStudyStore } from '../../store/useStudyStore';
 import type { ActiveRoute } from '../../types';
-import { InterviewSimulatorModal } from '../exam/InterviewSimulatorModal';
-import { QuickstartGuideModal } from '../guide/QuickstartGuideModal';
+import { ViewFallback } from '../common/ViewFallback';
 import { MobileBottomNav, MobileTopBar, Sidebar } from './Sidebar';
+
+const LazyQuickstartGuideModal = React.lazy(() =>
+  import('../guide/QuickstartGuideModal').then((m) => ({
+    default: m.QuickstartGuideModal,
+  }))
+);
+const LazyInterviewSimulatorModal = React.lazy(() =>
+  import('../exam/InterviewSimulatorModal').then((m) => ({
+    default: m.InterviewSimulatorModal,
+  }))
+);
 
 export interface AppShellProps {
   activeRoute: ActiveRoute;
@@ -366,17 +376,33 @@ export const AppShell: React.FC<AppShellProps> = ({
       )}
 
       {/* Interactive 3-Minute Quickstart Guide Modal (Triggered by Sidebar / ? / CommandPalette) */}
-      <QuickstartGuideModal
-        open={quickstartOpen && !examLock.active}
-        onClose={() => setQuickstartOpen(false)}
-        onNavigateToRoute={handleQuickstartNavigate}
-      />
+      {quickstartOpen && !examLock.active && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在加载 3 分钟上手指南..." />
+          }
+        >
+          <LazyQuickstartGuideModal
+            open
+            onClose={() => setQuickstartOpen(false)}
+            onNavigateToRoute={handleQuickstartNavigate}
+          />
+        </Suspense>
+      )}
 
       {/* NJU Biology AI Voice Re-Exam Interview Simulator Cabin (Triggered by Sidebar / QuickstartGuide) */}
-      <InterviewSimulatorModal
-        open={interviewSimOpen && !examLock.active}
-        onClose={() => setInterviewSimOpen(false)}
-      />
+      {interviewSimOpen && !examLock.active && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在加载南大复试模拟舱..." />
+          }
+        >
+          <LazyInterviewSimulatorModal
+            open
+            onClose={() => setInterviewSimOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

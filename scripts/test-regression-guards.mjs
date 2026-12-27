@@ -2,7 +2,7 @@
 /**
  * Permanent Anti-Regression Quality Guards (`npm run test:guards`)
  *
- * Encodes all 7 historical user & real-hardware defect classes as permanent,
+ * Encodes all 8 historical user & real-hardware defect classes as permanent,
  * automated CI/Release blockers so none of them can ever silently recur:
  *   Guard 1: GitHub Releases rich localized notes (never bare Full Changelog)
  *   Guard 2: Desktop Gemini CLI augmented PATH + whitelisted setup + secret hygiene
@@ -11,6 +11,7 @@
  *   Guard 5: Question bank / Arsenal / KaTeX / raw `**` zero-defect gate presence
  *   Guard 6: Desktop packaging GH_TOKEN safety + zero privacy/internal registry leaks
  *   Guard 7: Full-site every-button Playwright E2E gate wired in CI
+ *   Guard 8: Bundle Size Budget (main `index-*.js` <= 1.8 MB, vendor/arsenal split, 0 eager preload)
  */
 
 import { execFileSync } from 'node:child_process';
@@ -347,6 +348,97 @@ const tag = `v${version}`;
     pass(
       'Guard 7 (Every-Button E2E)',
       'tests/e2e/button-audit.spec.mjs present, scripted & enforced in ci-quality.yml'
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Guard 8: Bundle Size Budget (index-*.js <= 1.8 MB + vendor/arsenal split + 0 preload)
+// ---------------------------------------------------------------------------
+{
+  const MAX_ENTRY_BYTES = 1887436; // 1.8 MiB hard budget
+  const viteCfg = readText('vite.config.ts') || '';
+  const requiredVendorChunks = [
+    'vendor-three',
+    'vendor-react',
+    'vendor-recharts',
+    'vendor-katex',
+    'vendor-pdfjs',
+    'vendor-motion',
+    'vendor-icons',
+  ];
+  const requiredArsenalChunks = [
+    'arsenal-eng1-vocab',
+    'arsenal-eng1-readings',
+    'arsenal-math2-mother',
+    'arsenal-nju-bio-cards',
+    'arsenal-nju-bio-exp',
+    'arsenal-politics-traps',
+  ];
+  const requiredZeroPreloadPrefixes = [
+    'vendor-three-',
+    ...requiredArsenalChunks.map((c) => `${c}-`),
+  ];
+
+  const missingConfigRules = [
+    ...(!viteCfg.includes('manualChunks') ? ['manualChunks'] : []),
+    ...requiredVendorChunks.filter((c) => !viteCfg.includes(`'${c}'`)),
+    ...requiredArsenalChunks.filter((c) => !viteCfg.includes(`'${c}'`)),
+  ];
+
+  const distAssetsDir = path.join(ROOT, 'dist-web', 'assets');
+  const distHtmlPath = path.join(ROOT, 'dist-web', 'index.html');
+
+  if (missingConfigRules.length > 0) {
+    fail(
+      'Guard 8 (Bundle Size Budget)',
+      `vite.config.ts missing required chunk split rules: ${missingConfigRules.join(', ')}`
+    );
+  } else if (fs.existsSync(distAssetsDir)) {
+    const assetFiles = fs.readdirSync(distAssetsDir);
+    const entryJs = assetFiles.find((f) => /^index-[a-zA-Z0-9_-]+\.js$/.test(f));
+    const missingLazyChunks = requiredZeroPreloadPrefixes.filter(
+      (prefix) => !assetFiles.some((f) => f.startsWith(prefix) && f.endsWith('.js'))
+    );
+    const distHtml = fs.existsSync(distHtmlPath)
+      ? fs.readFileSync(distHtmlPath, 'utf8')
+      : '';
+    const leakedPreloads = requiredZeroPreloadPrefixes.filter((prefix) =>
+      distHtml.includes(prefix)
+    );
+
+    if (!entryJs) {
+      fail('Guard 8 (Bundle Size Budget)', 'dist-web/assets/ is missing main entry index-*.js');
+    } else {
+      const entryBytes = fs.statSync(path.join(distAssetsDir, entryJs)).size;
+      const entryMb = (entryBytes / (1024 * 1024)).toFixed(2);
+      const entryKb = (entryBytes / 1024).toFixed(1);
+      if (entryBytes > MAX_ENTRY_BYTES) {
+        fail(
+          'Guard 8 (Bundle Size Budget)',
+          `${entryJs} is ${entryBytes} bytes (${entryMb} MiB / ${entryKb} KiB), exceeding hard budget ${MAX_ENTRY_BYTES} bytes (1.8 MiB)`
+        );
+      } else if (missingLazyChunks.length > 0) {
+        fail(
+          'Guard 8 (Bundle Size Budget)',
+          `dist-web/assets/ missing isolated lazy chunks: ${missingLazyChunks.join(', ')}`
+        );
+      } else if (leakedPreloads.length > 0) {
+        fail(
+          'Guard 8 (Bundle Size Budget)',
+          `dist-web/index.html eagerly preloads lazy chunks: ${leakedPreloads.join(', ')}`
+        );
+      } else {
+        pass(
+          'Guard 8 (Bundle Size Budget)',
+          `${entryJs} = ${entryBytes} B (${entryMb} MiB <= 1.80 MiB); 7 vendor + 6 arsenal splits intact; 0 eager preload of vendor-three/arsenal-*`
+        );
+      }
+    }
+  } else {
+    pass(
+      'Guard 8 (Bundle Size Budget)',
+      'vite.config.ts preserves all 7 vendor + 6 arsenal chunk rules (dist-web/assets not built yet)'
     );
   }
 }

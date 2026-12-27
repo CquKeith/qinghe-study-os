@@ -4,6 +4,29 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [3.6.0] - 2026-12-27
+
+首屏主包瘦身 71%、A4 数二/英一口袋打印册与 8 大永久防回归门禁：在严格守住「6 项一级主导航零臃肿」的前提下，完成全站 **5 大次级路由 + 17+ 重型弹窗/3D 实验室 + 7 大无循环 Vendor 精细按需拆包**，将首屏主入口 `index-*.js` 从 ~5.2 MB 压降至 **1.44 MiB（1,508.59 kB，直降约 71%）** 并以 **Guard 8（`<= 1.80 MiB` 硬预算）** 永久锁死；上线纯离线 **A4 双栏数二 116 公式与反例口袋打印册** 与 **A4 英一 82 长难句 + 16 篇五档范文口袋打印册**（全量离线 KaTeX MathML 矢量公式零 CDN）；补齐 Chrome/Edge MV3 伴侣扩展与双口袋打印册自动化单测（全仓扩至 **15 套件 / 104 用例**），升级离线 PWA Service Worker 缓存全部懒加载分片（`qinghe-study-os-cache-v3.6.0`），并将全站逐按钮魔鬼 Playwright E2E 扩充至 **240 项检查 / 236 真实按钮交互**（覆盖 5 大懒加载路由零白屏与 chunk `HTTP 200` 实测、三处 A4 口袋打印册 `.html` 真实下载验证）。
+
+### Added
+- **A4 双栏数二 / 英一口袋打印册纯离线导出 (`src/services/exportService.ts`, `src/components/curriculum/panels/ResourceVaultPanels.tsx`, `src/__tests__/exportHandbooks.test.ts`)**：
+  - 新增 `exportMath2FormulaHandbookHtml` / `downloadMath2FormulaHandbook`：一键生成 A4 纵向双栏防跨页断卡打印 HTML，完整收录 **116 条数学二核心公式与高频反例**（含按章节统计目录、离线 KaTeX MathML 矢量公式零外部字体/CDN、醒目红框避坑提示与一键 `window.print()` 打印工具条），0 `NaN`、0 裸露 `**`、0 Emoji。
+  - 新增 `exportEng1PocketHandbookHtml` / `downloadEng1PocketHandbook`：一键生成 A4 纵向打印 HTML，整合 **82 句英语一高难长难句**（主干提炼、从句拆解、精准译文与采分点）与 **16 篇五档高分作文模板**（Part A 8 篇应用文 + Part B 8 篇图画图表大作文框架、功能句与范文），在「课程与资料库」公式宝典、长难句精析与作文模板三处顶栏无缝挂载打印导出按钮。
+- **永久防回归门禁升级至 8 大红线：新增 Guard 8 首屏主包体积预算 (`scripts/test-regression-guards.mjs`)**：
+  - 强制阻断主入口 `dist-web/assets/index-*.js > 1,887,436 B`（`1.80 MiB`）的任何体积膨胀回归，同时校验 `vite.config.ts` 全部 **7 大 Vendor 分片**（`vendor-three`、`vendor-react`、`vendor-recharts`、`vendor-katex`、`vendor-pdfjs`、`vendor-motion`、`vendor-icons`）与 **6 套军火库分片** 完整无缺，且 `dist-web/index.html` 严格零预加载 `vendor-three-*` 与 `arsenal-*`。
+- **MV3 伴侣扩展自动化单测、双口袋打印册单测与 240 项全站逐按钮 E2E 扩容 (`src/__tests__/browserExtension.test.ts`, `src/__tests__/exportHandbooks.test.ts`, `tests/e2e/button-audit.spec.mjs`, `docs/BUTTON_AUDIT_REPORT.md`)**：
+  - 新增 `browserExtension.test.ts`：全面校验 Chrome/Edge MV3 扩展清单声明文件存在性、版本号与 `package.json` 严格同步、最小权限集合（拒绝 `cookies`/`history`/`webRequest`/`<all_urls>` 等侵入权限）、零外部遥测域名、PNG 图标魔数与脚本语法检查。
+  - 新增 `exportHandbooks.test.ts`：全量验证 116 条数二公式 MathML 矢量渲染、82 句英一长难句与 16 篇范文完整输出、空数据边界与零 CDN/零 Emoji/零 `NaN` 卫生契约；全仓 Vitest 单测扩至 **15 套件 / 104 用例**。
+  - 全站 Playwright 逐按钮魔鬼自测扩充至 **240 项检查（236 真实按钮交互）**：新增 **5 大懒加载次级路由零白屏与懒加载 JS chunk `HTTP 200` 实测断言**，以及资料库公式、长难句与作文模板三处 A4 口袋打印册真实 `.html` 下载事件校验。
+
+### Changed
+- **全站路由 / 重型弹窗 / 7 大 Vendor 精细按需懒加载拆包（首屏主包体积直降 ~71%）(`vite.config.ts`, `src/App.tsx`, `src/components/common/ViewFallback.tsx`, `src/components/layout/AppShell.tsx`, `src/components/dashboard/DashboardView.tsx`, `src/components/curriculum/CurriculumView.tsx`, `src/components/exam/ExamCenterView.tsx`, `src/components/analytics/AnalyticsView.tsx`, `src/components/flashcards/FlashcardView.tsx`, `public/sw.js`)**：
+  - `DashboardView` 保持首屏同步直出，`CurriculumView`、`FlashcardView`、`ExamCenterView`、`AnalyticsView`、`SettingsView` 5 大次级路由与 17+ 重型弹窗/实验室全面升级为 `React.lazy` 按需加载，并统一采用纯 CSS Token 零依赖双主题 `ViewFallback`（草本浅色 / 深林夜间零白屏闪烁）。
+  - `vite.config.ts` 新增无循环 7 大 Vendor 精细拆包（`vendor-react`、`vendor-katex`、`vendor-recharts`、`vendor-pdfjs`、`vendor-motion`、`vendor-icons`、`vendor-three`），首屏主入口 `index-*.js` 由 ~5.2 MB 压降至 **1.44 MiB（1,508.59 kB，gzip 514.26 kB）**。
+  - 升级 `public/sw.js` 缓存桶至 `qinghe-study-os-cache-v3.6.0`，支持对懒加载 `/assets/*.js` 静态分片执行 Cache-First 离线缓存并在发版后自动清理旧桶。
+- **全仓版本同步与文档体系对齐 (`package.json`, `package-lock.json`, `browser-extension/manifest.json`, `src/services/updateChecker.ts`, `landing.html`, `src/components/guide/QuickstartGuideModal.tsx`, `AGENTS.md`, `README.md`, `docs/VERIFICATION_MATRIX.md`, `docs/BUTTON_AUDIT_REPORT.md`)**：
+  - 统一同步版本号至 `3.6.0`（0 内网源、0 隐私路径、0 Emoji），同步 `SESSION_CACHE_KEY` 为 `qh_github_latest_release_cache_v36`；在 `AGENTS.md` 固化 Guard 8 体积预算红线与拆包架构，同步更新《3 分钟上手手册》、`landing.html`、`README.md`、逐按钮审计报告与诚实验证矩阵。
+
 ## [3.5.0] - 2026-12-27
 
 英语一作文精批、整卷智能拆卷、周报长图与 357 天满载稳态：在严格保持「零新增侧边栏一级菜单（6 项主导航精简克制）」的前提下，全新上线「考研英语一 30 分作文限时精批与逐句升格工作台 + 16 篇五档高分模板」、「整套真题 PDF/文本智能拆卷与一键组套开考」、「本周备考战报高颜值长图 PNG 本地导出（零水印发微信复盘）」，将基础资料库扩充至 **116 条数二公式与反例**（+60）及 **82 句英一高难长难句**（+50）并上线大列表轻量化分页，完成 **真实 `BrowserBridgeManager` 回环协议单测**、**357 天满载性能与混沌韧性压测（13 套件 96 用例单测）** 及 **全站 225+ 按钮魔鬼 Playwright 回归验收**，同时已将 **`2e8a830` 主题切换与页面关闭（`pagehide`/`beforeunload`）瞬时落盘持久化热修正式打入 `v3.5.0` Windows 11 与 macOS 双端桌面安装包**。

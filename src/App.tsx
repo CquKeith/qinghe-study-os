@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle,
   Info,
@@ -6,25 +6,66 @@ import {
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
-import { AnalyticsView } from './components/analytics/AnalyticsView';
-import { CommandPalette } from './components/common/CommandPalette';
-import { CurriculumView } from './components/curriculum/CurriculumView';
+import { ViewFallback } from './components/common/ViewFallback';
 import { DashboardView } from './components/dashboard/DashboardView';
-import { ExamCenterView } from './components/exam/ExamCenterView';
-import { FlashcardView } from './components/flashcards/FlashcardView';
-import { FocusStudioModal } from './components/focus/FocusStudioModal';
 import { FloatingHudView } from './components/hud/FloatingHudView';
 import { AppShell } from './components/layout/AppShell';
 import { ExamLockOverlay } from './components/lock/ExamLockOverlay';
-import { OnboardingWizard } from './components/onboarding/OnboardingWizard';
-import { SettingsView } from './components/settings/SettingsView';
-import { DownloadModal } from './components/web/DownloadModal';
 import {
   type ExamSubTab,
   StudyProvider,
   useStudyStore,
 } from './store/useStudyStore';
 import type { ActiveRoute, ToastMessage } from './types';
+
+// Lazy-loaded secondary main routes (Dashboard stays eager for instant first paint)
+const LazyCurriculumView = React.lazy(() =>
+  import('./components/curriculum/CurriculumView').then((m) => ({
+    default: m.CurriculumView,
+  }))
+);
+const LazyFlashcardView = React.lazy(() =>
+  import('./components/flashcards/FlashcardView').then((m) => ({
+    default: m.FlashcardView,
+  }))
+);
+const LazyExamCenterView = React.lazy(() =>
+  import('./components/exam/ExamCenterView').then((m) => ({
+    default: m.ExamCenterView,
+  }))
+);
+const LazyAnalyticsView = React.lazy(() =>
+  import('./components/analytics/AnalyticsView').then((m) => ({
+    default: m.AnalyticsView,
+  }))
+);
+const LazySettingsView = React.lazy(() =>
+  import('./components/settings/SettingsView').then((m) => ({
+    default: m.SettingsView,
+  }))
+);
+
+// Lazy-loaded heavy global modals (zero download until opened)
+const LazyCommandPalette = React.lazy(() =>
+  import('./components/common/CommandPalette').then((m) => ({
+    default: m.CommandPalette,
+  }))
+);
+const LazyFocusStudioModal = React.lazy(() =>
+  import('./components/focus/FocusStudioModal').then((m) => ({
+    default: m.FocusStudioModal,
+  }))
+);
+const LazyDownloadModal = React.lazy(() =>
+  import('./components/web/DownloadModal').then((m) => ({
+    default: m.DownloadModal,
+  }))
+);
+const LazyOnboardingWizard = React.lazy(() =>
+  import('./components/onboarding/OnboardingWizard').then((m) => ({
+    default: m.OnboardingWizard,
+  }))
+);
 
 function checkIsHudHash(): boolean {
   if (typeof window === 'undefined') return false;
@@ -155,6 +196,8 @@ function MainAppContent() {
     toggleFloatingHud,
     commandPaletteOpen,
     setCommandPaletteOpen,
+    focusStudioOpen,
+    downloadModalOpen,
     examLock,
     isElectron,
     closeActiveQuiz,
@@ -217,38 +260,74 @@ function MainAppContent() {
             onToggleFloatingHud={handleToggleHud}
           />
         )}
-        {activeRoute === 'curriculum' && (
-          <CurriculumView
-            initialCourseId={selectedCourseId}
-            onNavigate={handleNavigate}
-          />
-        )}
-        {activeRoute === 'flashcards' && <FlashcardView />}
-        {activeRoute === 'exam' && (
-          <ExamCenterView
-            initialTab={examSubTab}
-            onNavigate={(route) => handleNavigate(route)}
-          />
-        )}
-        {activeRoute === 'analytics' && (
-          <AnalyticsView onNavigate={(route) => handleNavigate(route)} />
-        )}
-        {activeRoute === 'settings' && (
-          <SettingsView onNavigate={(route) => handleNavigate(route)} />
+        {activeRoute !== 'dashboard' && (
+          <Suspense fallback={<ViewFallback />}>
+            {activeRoute === 'curriculum' && (
+              <LazyCurriculumView
+                initialCourseId={selectedCourseId}
+                onNavigate={handleNavigate}
+              />
+            )}
+            {activeRoute === 'flashcards' && <LazyFlashcardView />}
+            {activeRoute === 'exam' && (
+              <LazyExamCenterView
+                initialTab={examSubTab}
+                onNavigate={(route) => handleNavigate(route)}
+              />
+            )}
+            {activeRoute === 'analytics' && (
+              <LazyAnalyticsView onNavigate={(route) => handleNavigate(route)} />
+            )}
+            {activeRoute === 'settings' && (
+              <LazySettingsView onNavigate={(route) => handleNavigate(route)} />
+            )}
+          </Suspense>
         )}
       </AppShell>
 
-      {/* Global ⌘K Quick Search & Command Palette */}
-      <CommandPalette />
+      {/* Global ⌘K Quick Search & Command Palette (on-demand lazy chunk) */}
+      {commandPaletteOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在打开快捷命令面板..." />
+          }
+        >
+          <LazyCommandPalette />
+        </Suspense>
+      )}
 
       {/* Fullscreen Immersive Focus Studio with Offline Web Audio Ambience */}
-      <FocusStudioModal />
+      {focusStudioOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在进入沉浸专注舱..." />
+          }
+        >
+          <LazyFocusStudioModal />
+        </Suspense>
+      )}
 
       {/* Desktop App & Web Edition Download / Cross-Device Sync Modal */}
-      <DownloadModal />
+      {downloadModalOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在加载桌面端下载指引..." />
+          }
+        >
+          <LazyDownloadModal />
+        </Suspense>
+      )}
 
       {/* First-Launch 3-Step Kaoyan Onboarding Wizard */}
-      <OnboardingWizard open={!state.onboardingCompleted && !examLock.active} />
+      {!state.onboardingCompleted && !examLock.active && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在准备启航配置向导..." />
+          }
+        >
+          <LazyOnboardingWizard open />
+        </Suspense>
+      )}
 
       {/* Optional in-app draggable Floating HUD in pure browser / web mode */}
       {!isElectron && floatingHudOpen && !examLock.active && (

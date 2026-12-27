@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
- * Wave 9 (v3.5.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ * Wave 10 (v3.6.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
  *
  * Serves `dist-web/` on a random loopback port via a built-in Node static server
  * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
- * clicks and asserts real DOM/state side-effects across >= 220 real buttons/controls
- * (>= 225 checks) across every page, tab, modal (including v3.5.0 English I 30-Point
+ * clicks and asserts real DOM/state side-effects across >= 236 real buttons/controls
+ * (>= 240 checks) across every page, tab, modal (including v3.6.0 5-route lazy
+ * code-splitting zero-white-screen & HTTP 200 chunk checks, A4 two-column Math II &
+ * English I pocket handbook `.html` download checks, v3.5.0 English I 30-Point
  * Timed Essay Grading Studio, Whole-Paper Exam Splitter -> Instant Exam Launch,
  * Weekly Study Report HiDPI PNG Card Light+Dark Export, 116 Formulas / 82 Long
  * Sentences / 16 Essay Templates pagination, strict 6-item primary sidebar guard,
@@ -213,6 +215,7 @@ const auditState = {
   sameOriginFailures: [],
   hygieneDefects: [],
   screenshots: [],
+  loadedJsChunks: new Set(),
 };
 
 function ensureModule(name) {
@@ -318,6 +321,12 @@ function attachPageMonitors(page, baseUrl) {
   page.on('response', (res) => {
     const url = res.url();
     if (!url.startsWith(origin)) return;
+    if (res.status() === 200) {
+      const m = url.match(/\/assets\/([^/?#]+\.js)(?:[?#]|$)/);
+      if (m) {
+        auditState.loadedJsChunks.add(m[1]);
+      }
+    }
     if (res.status() >= 400) {
       auditState.sameOriginFailures.push({
         context: auditState.currentContext,
@@ -562,6 +571,11 @@ async function navigateSidebar(page, routeLabel) {
   await page.waitForTimeout(160);
   const ariaCurrent = await navBtn.getAttribute('aria-current');
   assert.equal(ariaCurrent, 'page', `Sidebar nav "${routeLabel}" did not become aria-current="page"`);
+  // Ensure any React.lazy Suspense skeleton finishes promptly with zero white-screen stall
+  await page
+    .locator('main [data-testid="view-suspense-fallback"]')
+    .waitFor({ state: 'hidden', timeout: 6000 })
+    .catch(() => {});
 }
 
 async function safeDismissDialogs(page) {
@@ -694,7 +708,7 @@ async function main() {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          tag_name: 'v3.5.0',
+          tag_name: 'v3.6.0',
           html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
           body: '',
         }),
@@ -850,6 +864,45 @@ async function main() {
       }
       return `strictly ${count} primary nav routes verified`;
     }, { isButton: false });
+
+    // --- Wave 10 (v3.6.0): 5 Lazy Secondary Routes Zero-White-Screen & HTTP 200 Chunk Assertions ---
+    const lazySecondaryRoutes = [
+      { label: '课程与资料库', chunkPrefix: 'CurriculumView-' },
+      { label: '闪卡背词', chunkPrefix: 'FlashcardView-' },
+      { label: '测评与错题', chunkPrefix: 'ExamCenterView-' },
+      { label: '学情档案', chunkPrefix: 'AnalyticsView-' },
+      { label: '督学与设置', chunkPrefix: 'SettingsView-' },
+    ];
+    for (const lr of lazySecondaryRoutes) {
+      await runStep(
+        'LazyRoutes',
+        `Lazy route "${lr.label}" -> 0 white-screen & ${lr.chunkPrefix}*.js HTTP 200`,
+        async () => {
+          await navigateSidebar(page, lr.label);
+          await page.waitForFunction(
+            () => {
+              const mainEl = document.querySelector('main');
+              if (!mainEl) return false;
+              const stuckFallback = mainEl.querySelector('[data-testid="view-suspense-fallback"]');
+              if (stuckFallback) return false;
+              return (mainEl.innerText || '').trim().length >= 40;
+            },
+            undefined,
+            { timeout: 6000 }
+          );
+          const matchedChunk = Array.from(auditState.loadedJsChunks).find((name) =>
+            name.startsWith(lr.chunkPrefix)
+          );
+          assert.ok(
+            matchedChunk,
+            `Expected lazy chunk "${lr.chunkPrefix}*.js" to load with HTTP 200, seen: [${Array.from(auditState.loadedJsChunks).join(', ')}]`
+          );
+          const textLen = await page.evaluate(() => (document.querySelector('main')?.innerText || '').trim().length);
+          const h = await inspectDomHygiene(page, `LazyRoute-${lr.label}`);
+          return `chunk=${matchedChunk} (HTTP 200), mainText=${textLen} chars, ${h}`;
+        }
+      );
+    }
 
     await runStep('OnboardingWizard', 'Switch to Demo profile via Settings -> 载入演示体验档案', async () => {
       await navigateSidebar(page, '督学与设置');
@@ -1138,6 +1191,16 @@ async function main() {
       return 'collapsed 116 -> 18 cards';
     });
 
+    await runStep('Curriculum', 'Formulas Tab -> export Math II A4 Formula Handbook (.html, 0 errors)', async () => {
+      const btn = page.locator('[data-testid="export-math2-handbook-btn"]');
+      await btn.scrollIntoViewIfNeeded();
+      const dlPromise = page.waitForEvent('download', { timeout: 6000 });
+      await btn.click();
+      const dl = await dlPromise;
+      assert.ok(/\.html$/i.test(dl.suggestedFilename()), `Expected .html download, got ${dl.suggestedFilename()}`);
+      return dl.suggestedFilename();
+    });
+
     await runStep('Curriculum', 'Vault Tab -> 英语一长难句精析 (82 sentences & low-DOM page 1)', async () => {
       await page.locator('[data-vault-tab-btn="sentences"]').click();
       await page.waitForTimeout(200);
@@ -1174,6 +1237,16 @@ async function main() {
       return `82 -> 18 cards, ${h}`;
     });
 
+    await runStep('Curriculum', 'LongSentences Tab -> export English I A4 Pocket Handbook (.html, 0 errors)', async () => {
+      const btn = page.locator('[data-testid="export-eng1-handbook-btn"]');
+      await btn.scrollIntoViewIfNeeded();
+      const dlPromise = page.waitForEvent('download', { timeout: 6000 });
+      await btn.click();
+      const dl = await dlPromise;
+      assert.ok(/\.html$/i.test(dl.suggestedFilename()), `Expected .html download, got ${dl.suggestedFilename()}`);
+      return dl.suggestedFilename();
+    });
+
     await runStep('Curriculum', 'Vault Tab -> 英语一大小作文模板 (verify 16 templates: 8 Part A + 8 Part B)', async () => {
       await page.locator('[data-vault-tab-btn="essays"]').click();
       await page.waitForTimeout(200);
@@ -1191,6 +1264,16 @@ async function main() {
       const partBListCount = await page.locator('main button', { hasText: /Part B 大作文\s*·\s*#\d+/ }).count();
       assert.equal(partBListCount, 8, `Expected 8 Part B template cards, got ${partBListCount}`);
       return inspectDomHygiene(page, 'Curriculum-EssayTemplates-16');
+    });
+
+    await runStep('Curriculum', 'Essay Templates Tab -> export English I A4 Pocket Handbook (.html, 0 errors)', async () => {
+      const btn = page.locator('[data-testid="export-eng1-handbook-btn"]');
+      await btn.scrollIntoViewIfNeeded();
+      const dlPromise = page.waitForEvent('download', { timeout: 6000 });
+      await btn.click();
+      const dl = await dlPromise;
+      assert.ok(/\.html$/i.test(dl.suggestedFilename()), `Expected .html download, got ${dl.suggestedFilename()}`);
+      return dl.suggestedFilename();
     });
 
     // --- Wave 9 (v3.5.0): English I 30-Point Timed Essay Grading & Sentence Upgrade Studio ---
@@ -2487,10 +2570,14 @@ async function main() {
       await page.locator('main').click({ position: { x: 10, y: 10 } });
       await page.keyboard.press('Shift+?');
       const modal = page.locator('[data-testid="quickstart-guide-modal"]');
-      if (!(await modal.isVisible().catch(() => false))) {
+      const openedByHotkey = await modal
+        .waitFor({ state: 'visible', timeout: 2500 })
+        .then(() => true)
+        .catch(() => false);
+      if (!openedByHotkey) {
         await page.locator('[data-testid="sidebar-quickstart-guide-btn"]').click();
+        await modal.waitFor({ state: 'visible', timeout: 5000 });
       }
-      await modal.waitFor({ state: 'visible', timeout: 5000 });
       return inspectDomHygiene(page, 'QuickstartGuideModal', { checkModal: true });
     });
 
@@ -2964,7 +3051,7 @@ async function main() {
     auditState.defects.length === 0;
 
   const finalReport = {
-    version: '3.5.0',
+    version: '3.6.0',
     startedAt: auditState.startedAt,
     finishedAt: new Date().toISOString(),
     durationMs,

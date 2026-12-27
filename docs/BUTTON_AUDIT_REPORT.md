@@ -1,21 +1,22 @@
-# 青禾学律 · QingHe StudyOS `v3.5.0` 全站逐按钮魔鬼验收报告（Button Audit Report）
+# 青禾学律 · QingHe StudyOS `v3.6.0` 全站逐按钮魔鬼验收报告（Button Audit Report）
 
-> **验收红线与零容忍门禁**：全站每一个页面、每一个 Tab、每一个弹窗与每一种终端视口（`1440×900` Light/Dark、`1280×720` Win11 150% DPI 矮屏、`390×844` 手机端、`landing.html`）均由自动化 Playwright 套件（`npm run test:e2e:buttons` → `tests/e2e/button-audit.spec.mjs`）真实点击并验证 DOM / 状态 / 持久化副作用，严格执行 **0 console error · 0 uncaught pageerror · 0 同源 HTTP 4xx/5xx · 0 横向溢出（`scrollWidth <= clientWidth + 2`）· 0 弹窗按钮裁切 · 0 `.katex-error` · 0 原始 `**` Markdown 残留 · 0 `NaN`/`undefined` 文本泄漏 · 严格 6 项一级侧边栏导航（零新增菜单臃肿）· 输入区 `Space`/`?`/`1`/`s` 键盘热键 100% 隔离**。
+> **验收红线与零容忍门禁**：全站每一个页面、每一个 Tab、每一个弹窗与每一种终端视口（`1440×900` Light/Dark、`1280×720` Win11 150% DPI 矮屏、`390×844` 手机端、`landing.html`）均由自动化 Playwright 套件（`npm run test:e2e:buttons` → `tests/e2e/button-audit.spec.mjs`）真实点击并验证 DOM / 状态 / 持久化副作用，严格执行 **0 console error · 0 uncaught pageerror · 0 同源 HTTP 4xx/5xx · 0 横向溢出（`scrollWidth <= clientWidth + 2`）· 0 弹窗按钮裁切 · 0 `.katex-error` · 0 原始 `**` Markdown 残留 · 0 `NaN`/`undefined` 文本泄漏 · 严格 6 项一级侧边栏导航（零新增菜单臃肿）· 5 大懒加载路由零白屏且分片 `HTTP 200` · 输入区 `Space`/`?`/`1`/`s` 键盘热键 100% 隔离**。
 
 ---
 
-## 1. 验收总览（`v3.3.0` → `v3.4.0` → `v3.5.0` 演进）
+## 1. 验收总览（`v3.3.0` → `v3.4.0` → `v3.5.0` → `v3.6.0` 演进）
 
-| 验收维度 | `v3.3.0` 基线 | `v3.4.0` 实测 | `v3.5.0` 终极全量实测 |
-| :--- | :--- | :--- | :--- |
-| **总自动化检查项** | `159 / 159`（100% PASS） | `199 / 199`（100% PASS，221.6s） | **`232 / 232`（100% PASS，135.8s，新增 +33 项）** |
-| **真实按钮 / 控件交互步数** | `156 / 156`（100% PASS） | `196 / 196`（100% PASS） | **`228 / 228`（100% PASS，新增 +32 项 `v3.5.0` 真实按钮/控件交互）** |
-| **侧边栏一级菜单守卫** | 6 项主导航 | 6 项主导航 | **严格 `6 / 6` 项主导航（强断言零臃肿，全部 `v3.5.0` 能力无缝内嵌现有工作区）** |
-| **覆盖核心工作区 & 矮屏弹窗** | 12 模块 · 10 矮屏弹窗 | 12 模块 · 11 矮屏弹窗 | **12 模块 · 13 矮屏弹窗**（新增 `EssayWritingStudioModal`、`QuestionBankManagerModal` Tab 4 整套真题智能拆卷、`WeeklyReportModal` 1080×1840 超清长图 PNG、116 公式 / 82 长难句 / 16 范文分页） |
-| **覆盖视口与双主题** | `1440×900` (Light + Dark) · `1280×720` · `390×844` | `1440×900` (Light + Dark) · `1280×720` · `390×844` + `landing.html` | **`1440×900` (Light + Dark) · `1280×720` · `390×844` + `landing.html` `v3.5.0` 3 视口双主题** |
-| **控制台 / 页面 / 同源资源异常** | `0 / 0 / 0` | `0 / 0 / 0` | **`0 / 0 / 0`** |
-| **DOM 卫生 / 裁切 / KaTeX / 泄漏缺陷** | `0` | `0` | **`0`** |
-| **辅助自动化门禁** | `test:v33` (5/5) · `test:guards` (7/7) | `test:v33` (5/5) · `test:v34` (6/6) · `test:guards` (7/7) | **`test:v33` (5/5) · `test:v34` (6/6) · `test:v35` (6/6) · `test:guards` (7/7)** |
+| 验收维度 | `v3.3.0` 基线 | `v3.4.0` 实测 | `v3.5.0` 实测 | `v3.6.0` 终极全量实测 |
+| :--- | :--- | :--- | :--- | :--- |
+| **总自动化检查项** | `159 / 159`（100%） | `199 / 199`（100%） | `232 / 232`（100%） | **`240 / 240`（100% PASS，新增 +8 项 `v3.6.0` 核心检查）** |
+| **真实按钮 / 控件交互步数** | `156 / 156`（100%） | `196 / 196`（100%） | `228 / 228`（100%） | **`236 / 236`（100% PASS，新增 5 大懒加载路由 + 3 处 A4 口袋打印册下载）** |
+| **首屏主入口体积（Guard 8）** | 未拆包 | 未拆包 | `~5.2 MB` 单块 | **`1.44 MiB`（`1,508.59 kB` / gzip `514.26 kB`，瘦身 -71%，`<= 1.80 MiB`）** |
+| **Vitest 单元测试套组** | 6 套件 | 8 套件 | 13 套件 / 96 用例 | **`15 套件 / 104 用例`（新增 `exportHandbooks.test.ts` + `browserExtension.test.ts`）** |
+| **覆盖核心工作区 & 矮屏弹窗** | 12 模块 · 10 矮屏弹窗 | 12 模块 · 11 矮屏弹窗 | 12 模块 · 13 矮屏弹窗 | **13 模块（含 `LazyRoutes`）· 13 矮屏弹窗** |
+| **覆盖视口与双主题** | `1440×900` · `1280×720` · `390×844` | + `landing.html` | + `landing.html` `v3.5.0` | **`1440×900` (Light + Dark) · `1280×720` · `390×844` + `landing.html` `v3.6.0`** |
+| **控制台 / 页面 / 同源资源异常** | `0 / 0 / 0` | `0 / 0 / 0` | `0 / 0 / 0` | **`0 / 0 / 0`** |
+| **DOM 卫生 / 裁切 / KaTeX / 泄漏缺陷** | `0` | `0` | `0` | **`0`** |
+| **辅助自动化门禁** | `test:v33` · `guards (7/7)` | `test:v34` · `guards (7/7)` | `test:v35` · `guards (7/7)` | **`test:v33`–`test:v35` · `test:guards (8/8，新增 Guard 8 体积预算)`** |
 
 ---
 
@@ -23,13 +24,14 @@
 
 > 下表逐模块记录 `tests/e2e/button-audit.spec.mjs` 真实点击的交互控件、断言副作用及覆盖的视口与主题。
 
-### 2.1 全部 12 大模块实测按钮数与通过率明细
+### 2.1 全部 13 大模块实测按钮数与通过率明细
 
 | 模块 / 工作区 | 实测检查项 | 真实按钮数 | 实测交互范围与核心断言 | 覆盖视口 & 主题 |
 | :--- | :---: | :---: | :--- | :--- |
-| **OnboardingWizard**（首次启动向导、档案隔离与侧边栏零臃肿守卫） | `14 / 14` | `12` | 备考阶段切换（强化/冲刺/基础）、每日预算 `300m`、步骤前进/后退（Step 1 ↔ 2 → 3）、分心黑名单芯片 `B站` 切换、进入正式零记录新档（验证 `连续 0 天`、`0 道错题`、`data-profile-mode="formal"`）、**强断言 `aside nav[aria-label="主导航"] button` 严格等于 `6` 项且路由齐全（`v3.5.0` 零新增一级菜单红线）**、设置页切换演示体验档案、顶栏恢复正式零记录新档 | `1440×900` Light、`1280×720` |
-| **Dashboard**（今日督学作战台 + 本周战报入口） | `17 / 17` | `17` | 侧边栏路由切换、51 周备考里程碑紧凑摘要条（0 `NaN` + 跳转学情周历往返）、极简开工 ↔ 全局作战台切换、青禾温室物种切换（水稻/拟南芥）与 3D 生态缸 ↔ 2D 省电标本切换、悬浮督学条开关、导出考前 A4 折叠公式小册 `.html`、快捷直达沉浸自习室与速查命令面板、**`WeeklyReportModal` 仪表盘入口打开校验 `data:image/png`（`naturalWidth >= 1000`）与 `ESC` 关闭（`v3.5.0`）** | `1440×900` Light、`1280×720`、`390×844` |
-| **Curriculum**（知识树、116 公式 / 82 长难句 / 16 范文分页、作文精批工作台、3D 实验室与 6 套军火库） | `64 / 64` | `64` | 四科卡片切换、节点笔记保存与「排入今日」、FeynmanTutorModal 开关与提问、**数二公式宝典 `116` 条低 DOM 分页（首屏 `18` 张 →「加载更多」`36` 张 →「展开全部」`116` 张全量 0 `.katex-error` →「收起」`18` 张，截图 `05-v35-vault-pagination-1440.png`）**、**英一长难句 `82` 句低 DOM 分页（`18 → 36 → 82 → 18`）**、**英一作文模板 `16` 篇完整切换（Part A `8` 篇 + Part B `8` 篇）**、**`EssayWritingStudioModal`（`v3.5.0`：课程资料库作文 Tab 入口打开、Part A `15:00` ↔ Part B `35:00` 切换、「填入示例草稿」校验实时词数标尺与 Chinglish 预警、textarea 真实键入 `Space`/`?`/`1`/`s` 零误触外层快捷键、「提交精批」校验 4 维 1–5 档评分与逐句升格对照卡、复制升格全文、历史归档回看、`ESC` 关闭，截图 `01-v35-essay-studio-1440.png`）**、Local RAG、BioPathwayLab、ExperimentalDesignLab、Math3dLab 5 场景全覆盖（含场景 4 线代矩阵与场景 5 切平面梯度）、Bio3dAnatomyLab 7 标本全覆盖（含 `80S 核糖体`/`GPCR`/`核小体`）、ArsenalManagerModal 6 套军火库 + 5 政治分析题框架 | `1440×900` Light、`1280×720`、`390×844` |
+| **OnboardingWizard**（首次启动向导、档案隔离与侧边栏零臃肿守卫） | `14 / 14` | `12` | 备考阶段切换（强化/冲刺/基础）、每日预算 `300m`、步骤前进/后退（Step 1 ↔ 2 → 3）、分心黑名单芯片 `B站` 切换、进入正式零记录新档（验证 `连续 0 天`、`0 道错题`、`data-profile-mode="formal"`）、**强断言 `aside nav[aria-label="主导航"] button` 严格等于 `6` 项且路由齐全（零新增一级菜单红线）**、设置页切换演示体验档案、顶栏恢复正式零记录新档 | `1440×900` Light、`1280×720` |
+| **LazyRoutes**（`v3.6.0` 5 大懒加载次级路由零白屏与 HTTP 200 分片实测） | **`5 / 5`** | **`5`** | 依次切换 **课程与资料库（`CurriculumView-*.js`）**、**闪卡背词（`FlashcardView-*.js`）**、**测评与错题（`ExamCenterView-*.js`）**、**学情档案（`AnalyticsView-*.js`）**、**督学与设置（`SettingsView-*.js`）** 5 大 `React.lazy` 次级路由：断言 `<main>` 立即呈现有效业务内容（`innerText >= 40 chars`）、零持久卡死在 `[data-testid="view-suspense-fallback"]`、对应懒加载 chunk 正常返回 **`HTTP 200`** 且 0 横向溢出 | `1440×900` Light |
+| **Dashboard**（今日督学作战台 + 本周战报入口） | `17 / 17` | `17` | 侧边栏路由切换、51 周备考里程碑紧凑摘要条（0 `NaN` + 跳转学情周历往返）、极简开工 ↔ 全局作战台切换、青禾温室物种切换（水稻/拟南芥）与 3D 生态缸 ↔ 2D 省电标本切换、悬浮督学条开关、导出考前 A4 折叠公式小册 `.html`、快捷直达沉浸自习室与速查命令面板、`WeeklyReportModal` 仪表盘入口打开校验 `data:image/png`（`naturalWidth >= 1000`）与 `ESC` 关闭 | `1440×900` Light、`1280×720`、`390×844` |
+| **Curriculum**（知识树、116 公式 / 82 长难句 / 16 范文分页 + **A4 口袋打印册下载**、作文精批工作台、3D 实验室与 6 套军火库） | **`67 / 67`** | **`67`** | 四科卡片切换、节点笔记保存与「排入今日」、FeynmanTutorModal 开关与提问；数二公式宝典 `116` 条低 DOM 分页（`18 → 36 → 116 → 18`）+ **`v3.6.0` 点击 `[data-testid="export-math2-handbook-btn"]` 触发 `.html` 真实下载且 0 报错**；英一长难句 `82` 句低 DOM 分页（`18 → 36 → 82 → 18`）+ **`v3.6.0` 点击 `[data-testid="export-eng1-handbook-btn"]` 触发 `.html` 真实下载且 0 报错**；英一作文模板 `16` 篇（Part A 8 + Part B 8）+ **`v3.6.0` 作文 Tab 再次点击 `[data-testid="export-eng1-handbook-btn"]` 校验 `.html` 下载 0 报错**；`EssayWritingStudioModal`（Part A 15m ↔ Part B 35m、草稿/词数标尺/Chinglish、输入隔离、4 维评分与逐句升格、历史归档、`ESC`）；Local RAG、BioPathwayLab、ExperimentalDesignLab、Math3dLab 5 场景、Bio3dAnatomyLab 7 标本、ArsenalManagerModal 6 套军火库 + 5 政治分析题框架 | `1440×900` Light、`1280×720`、`390×844` |
 | **Flashcards**（FSRS 闪卡背词与拼写默写） | `13 / 13` | `13` | 3 大卡组切换（数学二公式 / 南大生物术语 / 英语一核心词汇）、正面翻面、FSRS 四档评分（`Again` / `Hard` / `Good` / `Easy`）、切换「拼写默写」、点击「提示下一个字母」与「核对拼写」逐字母对比、切回翻卡模式、VocabImportModal 开关 | `1440×900` Light、`1280×720`、`390×844` |
 | **ExamCenter**（测评中心、作文工作台双入口、整卷智能拆卷一键开考、10 分钟计算道场与南大复试模拟舱） | `40 / 40` | `40` | 学科筛选、课后随堂测/演草纸/交卷、周测/月考/全真模拟考场 500 分雷达、FullMockExamModal 180m 开考/暂停/退出、Mistake DNA 15 分钟手术卷、**`EssayWritingStudioModal` 测评中心顶栏双入口打开与 `ESC` 关闭（`v3.5.0`）**、**`QuestionBankManagerModal` Tab 4「整套真题智能拆卷」（`v3.5.0`：切换 Tab 4、点击「填入示例整卷」校验识别 `6` 题与 0 `.katex-error`、编辑框真实键入 `Space`/`?`/`1`/`s` 零误触全局快捷键、单题内联微调保存、单题剔除 `6 → 5` 与「恢复已剔除」`5 → 6`、点击「一键导入套卷并立刻开考」断言弹窗自动关闭并直达活跃考场答题视图、安全退出考场、`ESC` 关闭弹窗）**、CalcSpeedDrillModal 全流程与错题徽标 `+1`、LanSnapModal、InterviewSimulatorModal 3 剧本/作答/评分单归档 | `1440×900` Light、`1280×720`、`390×844` |
 | **Analytics**（学情档案、51 周备考周历与本周战报长图 PNG） | `20 / 20` | `20` | 错因分布 / 各科掌握度（雷达图 ↔ 柱状图）、导出 A4 错题复习卷、导出 Markdown 笔记 `.md`、备份学习数据 `.json`、MilestoneCalendarCard 51 周网格 + 四阶段筛选（18w/16w/11w/6w/51w）+ W1/W20/W51 明细检视、**`WeeklyReportModal`（`v3.5.0`：学情档案入口打开、切换「草本浅色」与「深林夜间」校验 `img[src^="data:image/png"]` 真实加载 `1080×1840` `naturalWidth >= 1000`、截图 `03-v35-weekly-report-light-1440.png` & `04-v35-weekly-report-dark-1440.png`、点击「复制图片到剪贴板」与「下载高颜值长图 PNG」校验 `.png` 下载 0 报错、`ESC` 关闭）** | `1440×900` Light、`1280×720`、`390×844` |
@@ -38,8 +40,8 @@
 | **Persistence**（IndexedDB / 主题 / 军火库刷新持久化） | `1 / 1` | `1` | 切深林夜间主题并执行 `page.reload()`，断言 `data-theme="dark"`、向导不再复现、军火库 `2/6` 徽标与原生 IndexedDB `qinghe_study_os_idb_v1` `state` store 100% 持久化 | `1440×900` Dark → Light |
 | **Viewport1280x720**（Win11 150% DPI 矮屏全路由 + 13 弹窗 + CLI 向导） | `20 / 20` | `20` | 6 大主路由 0 横向溢出 + 下方 2.2 节全部 **13 个核心弹窗**（含 `v3.5.0` `QuestionBankManagerModal` Tab 4 整套真题智能拆卷截图 `02-v35-paper-splitter-1280x720.png`、`EssayWritingStudioModal`、`WeeklyReportModal` 与 `CalcSpeedDrillModal`）四边与按钮 0 裁切 + 设置页「本机 Gemini CLI」展开高级选项 0 溢出 | `1280×720` Light |
 | **Viewport390x844**（手机端 6 路由底栏 + 顶栏 + CLI 向导） | `8 / 8` | `8` | `< 768px` 固定底栏 6 大路由逐一切换 0 横向溢出 + 手机顶栏深浅主题切换 + 手机端设置页 AI Tab「本机 Gemini CLI」展开高级选项 0 溢出 | `390×844` Light + Dark |
-| **Landing**（`landing.html` `v3.5.0` 开源产品展示页） | `9 / 9` | `7` | `1440×900` Light 渲染（截图 `06-v35-landing-v35-1440.png`）、Light ↔ Deep Forest Dark 往返切换、4 大导航锚点（`#features` / `#lab-showcase` / `#download` / `#ai-collab`）与下载区核验、`1280×720` 0 溢出、`390×844` 移动端抽屉菜单开关 | `1440×900` Light + Dark、`1280×720`、`390×844` |
-| **总计（12 大模块全覆盖）** | **`232 / 232`（100%）** | **`228 / 228`** | **0 console error · 0 pageerror · 0 同源 404/5xx · 0 溢出 · 0 按钮裁切 · 0 `.katex-error` · 0 `**` · 0 `NaN` · 严格 6 项主导航** | **3 视口 · 双主题** |
+| **Landing**（`landing.html` `v3.6.0` 开源产品展示页） | `9 / 9` | `7` | `1440×900` Light 渲染（截图 `06-v35-landing-v35-1440.png`）、Light ↔ Deep Forest Dark 往返切换、4 大导航锚点（`#features` / `#lab-showcase` / `#download` / `#ai-collab`）与下载区核验、`1280×720` 0 溢出、`390×844` 移动端抽屉菜单开关 | `1440×900` Light + Dark、`1280×720`、`390×844` |
+| **总计（13 大模块全覆盖）** | **`240 / 240`（100%）** | **`236 / 236`** | **0 console error · 0 pageerror · 0 同源 404/5xx · 0 溢出 · 0 按钮裁切 · 0 `.katex-error` · 0 `**` · 0 `NaN` · 严格 6 项主导航 · 5 懒加载路由 HTTP 200** | **3 视口 · 双主题** |
 
 ### 2.2 全部 13 个核心弹窗 `1280×720`（Win11 150% DPI 矮屏）零裁切专项矩阵
 
@@ -73,9 +75,16 @@
 
 ---
 
-## 3. `v3.5.0` 357 天满载性能压测与真实回环桥接协议实测数据
+## 3. `v3.5.0`–`v3.6.0` 底层质量门禁：15 套件 104 用例单测、首屏瘦身与 357 天满载压测
 
-除 232 项端到端逐按钮 Playwright 回归外，Wave 9 (`v3.5.0`) 补齐了两套高强度底层质量门禁：
+除 240 项端到端逐按钮 Playwright 回归外，Wave 9 (`v3.5.0`) 与 Wave 10 (`v3.6.0`) 构筑了完整的 **15 套件 / 104 用例** Vitest 单元测试与 **Guard 8 首屏体积预算**：
+
+### 3.0 `v3.6.0` Vitest 单元测试全量汇总（`15 套件 / 104 用例`，100% PASS）与 Guard 8 体积实测
+
+- **全量 15 套件 / 104 用例（`npm run test:unit`）**：包含既有 13 套件 96 用例（FSRS/500 分雷达 8、P0 迁移 6、IndexedDB >6MB 5、LAN FSRS 3、导入/DNA/RAG 6、Gemini/复试舱 8、Gemini CLI 15、1,000 种子计算道场 7、作文精批 10、整卷拆卷 7、周报长图 8、真实回环桥 4、357 天满载压测 9）以及 **`v3.6.0` 新增 2 套件 8 用例**：
+  - **`src/__tests__/exportHandbooks.test.ts`（4 用例）**：全量验证数学二 116 条公式与反例离线 KaTeX MathML 矢量渲染、英语一 82 句长难句 + 16 篇范文完整结构、空数据容错与 0 CDN / 0 Emoji / 0 `NaN` / 0 裸露 `**` 卫生红线。
+  - **`src/__tests__/browserExtension.test.ts`（4 用例）**：全量验证 Chrome/Edge MV3 `manifest.json` 与 `package.json` 版本同步（`3.6.0`）、声明文件完整性、最小权限白名单、零遥测域名、PNG 图标魔数与脚本语法检查。
+- **`Guard 8` 首屏主包体积预算实测**：`dist-web/assets/index-*.js` 由 `v3.5.0` ~5.2 MB 瘦身 **-71%** 至 **`1,508.59 kB`（`1.44 MiB`，gzip `514.26 kB`）**，充裕满足 `<= 1.80 MiB`（`1,887,436 B`）硬预算；7 大 Vendor（`vendor-three` / `vendor-react` / `vendor-recharts` / `vendor-katex` / `vendor-pdfjs` / `vendor-motion` / `vendor-icons`）与 6 套军火库分片完整，`dist-web/index.html` 对 `vendor-three-*` 与 `arsenal-*` 严格 **0 预加载**。
 
 ### 3.1 357 天满载性能与混沌韧性压测（`src/__tests__/fullLoadPerf.test.ts`，9/9 PASS）
 
@@ -115,9 +124,9 @@
 
 ---
 
-## 5. 7 大「历史问题 → 永久自动门禁」对照表（`npm run test:guards`）
+## 5. 8 大「历史问题 → 永久自动门禁」对照表（`npm run test:guards`）
 
-为防止任何曾经发生过的真实用户痛点与跨平台缺陷在后续迭代中悄然复发，本仓库通过 `scripts/test-regression-guards.mjs`（接入 `.github/workflows/ci-quality.yml` 强制门禁）将 7 类历史问题永久固化为自动拦截红线：
+为防止任何曾经发生过的真实用户痛点与跨平台缺陷在后续迭代中悄然复发，本仓库通过 `scripts/test-regression-guards.mjs`（接入 `.github/workflows/ci-quality.yml` 强制门禁）将 **8 类**历史问题永久固化为自动拦截红线：
 
 | 门禁编号 | 历史真实问题 / 痛点来源 | 永久自动检查规则（`scripts/test-regression-guards.mjs`） | 涉及关键文件 |
 | :---: | :--- | :--- | :--- |
@@ -128,20 +137,21 @@
 | **Guard 5** | **题库 / 军火库出现重复题干、裸露 `**` Markdown 星号或 KaTeX 渲染报错** | 强制校验 `scripts/audit-question-bank.mjs` 存在且在 `.github/workflows/ci-quality.yml` 中作为阻塞门禁执行 `npm run audit:bank` | `scripts/audit-question-bank.mjs`, `.github/workflows/ci-quality.yml` |
 | **Guard 6** | **CI 打包触发 `electron-builder` 误索要 `GH_TOKEN` 失败**，以及锁文件/源码误混入私有内网源或个人路径 | 校验 `electron-builder.yml` `publish: null`、`package.json` `--publish never`、双工作流 `GH_TOKEN: ""`；全仓扫描 `package-lock.json` 与源码确保 0 内网域名/个人路径泄漏 | `electron-builder.yml`, `package.json`, `.github/workflows/*.yml`, `package-lock.json` |
 | **Guard 7** | **UI 迭代后按钮假响应、矮屏裁切或某模块静默退化** | 强制校验 `tests/e2e/button-audit.spec.mjs` 存在、`package.json` 暴露 `test:e2e:buttons` 且 `.github/workflows/ci-quality.yml` 在每次构建后自动跑完逐按钮 Playwright 验收 | `tests/e2e/button-audit.spec.mjs`, `package.json`, `.github/workflows/ci-quality.yml` |
+| **Guard 8** | **首屏主入口 JS 体积膨胀至 >5 MB 拖慢冷启动**，或 `vendor-three` / 6 套军火库被误预加载进首屏 | 硬性阻断 `dist-web/assets/index-*.js > 1,887,436 B`（`1.80 MiB`，`v3.6.0` 实测 `1.44 MiB` / `-71%`）；强制校验 `vite.config.ts` 7 大 Vendor + 6 套军火库拆包规则与 `dist-web/index.html` 对 `vendor-three-*`/`arsenal-*` 零预加载 | `vite.config.ts`, `src/App.tsx`, `public/sw.js`, `scripts/test-regression-guards.mjs` |
 
 ---
 
 ## 6. 本地复现命令与交付证据索引
 
 ```bash
-# 1. 构建 Web 静态产物（含 index.html + landing.html + 6 个懒加载军火库 chunk + vendor-three）
+# 1. 构建 Web 静态产物（主包 ~1.44 MiB + 7 Vendor + 5 懒加载路由 + 6 懒加载军火库 + sw.js v3.6.0）
 npm run build:web
 
-# 2. 执行全站 232 项（228 真实按钮）魔鬼 Playwright 回归（自动起随机端口服务器并落盘结构化 JSON 报告）
+# 2. 执行全站 240 项（236 真实按钮）魔鬼 Playwright 回归（自动起随机端口服务器并落盘结构化 JSON 报告）
 npm run test:e2e:buttons
 
-# 3. 执行 v3.4.0 / v3.5.0 专项自动化验收与 7 大永久防回归守卫
-npm run test:v34 && npm run test:v35 && npm run test:guards
+# 3. 执行 15 套件 104 用例单测、v3.4.0 / v3.5.0 专项自动化验收与 8 大永久防回归守卫
+npm run test:unit && npm run test:v34 && npm run test:v35 && npm run test:guards
 ```
 
 > 注：Windows 11 实体机专属原生 Win32 API（前台守护、多屏深林遮罩、SmartScreen 放行、`%APPDATA%` 覆盖升级与真机本机 CLI 安装体验）遵循诚实口径原则，详见 [VERIFICATION_MATRIX.md](./VERIFICATION_MATRIX.md) 中标明的待实机核验清单。

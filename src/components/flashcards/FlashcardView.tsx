@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ARSENAL_PACK_CATALOG } from '../../data/arsenal';
 import {
   ArrowCounterClockwise,
@@ -51,8 +58,16 @@ import type {
   FSRSRating,
 } from '../../types';
 import { MathText } from '../common/MathText';
-import { ArsenalManagerModal } from '../curriculum/ArsenalManagerModal';
-import { VocabImportModal } from './VocabImportModal';
+import { ViewFallback } from '../common/ViewFallback';
+
+const LazyArsenalManagerModal = React.lazy(() =>
+  import('../curriculum/ArsenalManagerModal').then((m) => ({
+    default: m.ArsenalManagerModal,
+  }))
+);
+const LazyVocabImportModal = React.lazy(() =>
+  import('./VocabImportModal').then((m) => ({ default: m.VocabImportModal }))
+);
 
 export interface FlashcardViewProps {
   initialDeck?: FlashcardDeckKind;
@@ -4011,35 +4026,51 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       {/* =====================================================================
           4. Anki / Vocab Deck Batch Import Modal
          ===================================================================== */}
-      <VocabImportModal
-        open={importModalOpen}
-        initialDeck={activeDeck}
-        onClose={() => setImportModalOpen(false)}
-        onImported={handleAfterVocabImport}
-      />
+      {importModalOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在加载词表批量导入工具..." />
+          }
+        >
+          <LazyVocabImportModal
+            open
+            initialDeck={activeDeck}
+            onClose={() => setImportModalOpen(false)}
+            onImported={handleAfterVocabImport}
+          />
+        </Suspense>
+      )}
 
       {/* =====================================================================
           5. Official Super Content Arsenal Lazy-Load Modal
          ===================================================================== */}
-      <ArsenalManagerModal
-        open={arsenalModalOpen}
-        initialHighlightPack={
-          activeDeck === 'bio_term' ? 'nju_bio_500_cards' : 'eng1_vocab_1200'
-        }
-        onClose={() => setArsenalModalOpen(false)}
-        onInstalled={(res) => {
-          if (res.addedFlashcards > 0) {
-            const targetDeck: FlashcardDeckKind =
-              res.packId === 'nju_bio_500_cards' ? 'bio_term' : 'english_vocab';
-            pendingImportSyncDeckRef.current = targetDeck;
-            if (targetDeck !== activeDeck) {
-              initializedDeckRef.current = null;
-              setActiveDeck(targetDeck);
-            }
-            flashFeedback(res.message);
+      {arsenalModalOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在加载官方超级军火库..." />
           }
-        }}
-      />
+        >
+          <LazyArsenalManagerModal
+            open
+            initialHighlightPack={
+              activeDeck === 'bio_term' ? 'nju_bio_500_cards' : 'eng1_vocab_1200'
+            }
+            onClose={() => setArsenalModalOpen(false)}
+            onInstalled={(res) => {
+              if (res.addedFlashcards > 0) {
+                const targetDeck: FlashcardDeckKind =
+                  res.packId === 'nju_bio_500_cards' ? 'bio_term' : 'english_vocab';
+                pendingImportSyncDeckRef.current = targetDeck;
+                if (targetDeck !== activeDeck) {
+                  initializedDeckRef.current = null;
+                  setActiveDeck(targetDeck);
+                }
+                flashFeedback(res.message);
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

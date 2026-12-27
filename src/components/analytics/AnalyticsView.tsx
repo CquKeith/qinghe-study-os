@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -74,8 +74,12 @@ import type {
   StudyStage,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { ViewFallback } from '../common/ViewFallback';
 import { MilestoneCalendarCard } from './MilestoneCalendarCard';
-import { WeeklyReportModal } from './WeeklyReportModal';
+
+const LazyWeeklyReportModal = React.lazy(() =>
+  import('./WeeklyReportModal').then((m) => ({ default: m.WeeklyReportModal }))
+);
 
 export interface AnalyticsViewProps {
   onNavigate?: (route: ActiveRoute) => void;
@@ -2965,10 +2969,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
         </div>
       </section>
 
-      <WeeklyReportModal
-        open={weeklyReportOpen}
-        onClose={() => setWeeklyReportOpen(false)}
-      />
+      {weeklyReportOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在生成每周备考战报..." />
+          }
+        >
+          <LazyWeeklyReportModal
+            open
+            onClose={() => setWeeklyReportOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

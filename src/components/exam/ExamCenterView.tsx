@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Calculator,
   ClockCountdown,
@@ -12,11 +19,7 @@ import {
 } from '@phosphor-icons/react';
 import { type ExamSubTab, useStudyStore } from '../../store/useStudyStore';
 import type { ActiveRoute, LanSnapTargetKind } from '../../types';
-import { EssayWritingStudioModal } from '../curriculum/EssayWritingStudioModal';
-import { CalcSpeedDrillModal } from './CalcSpeedDrillModal';
-import { FullMockExamModal } from './FullMockExamModal';
-import { LanSnapModal } from './LanSnapModal';
-import { QuestionBankManagerModal } from './QuestionBankManagerModal';
+import { ViewFallback } from '../common/ViewFallback';
 import {
   ActiveQuizRunnerPanel,
   ReadingPassageRunner,
@@ -34,6 +37,28 @@ import {
   MonthlyExamTabPanel,
   WeeklyExamTabPanel,
 } from './panels/PracticeTabsPanel';
+
+const LazyFullMockExamModal = React.lazy(() =>
+  import('./FullMockExamModal').then((m) => ({ default: m.FullMockExamModal }))
+);
+const LazyCalcSpeedDrillModal = React.lazy(() =>
+  import('./CalcSpeedDrillModal').then((m) => ({
+    default: m.CalcSpeedDrillModal,
+  }))
+);
+const LazyQuestionBankManagerModal = React.lazy(() =>
+  import('./QuestionBankManagerModal').then((m) => ({
+    default: m.QuestionBankManagerModal,
+  }))
+);
+const LazyLanSnapModal = React.lazy(() =>
+  import('./LanSnapModal').then((m) => ({ default: m.LanSnapModal }))
+);
+const LazyEssayWritingStudioModal = React.lazy(() =>
+  import('../curriculum/EssayWritingStudioModal').then((m) => ({
+    default: m.EssayWritingStudioModal,
+  }))
+);
 
 export interface ExamCenterViewProps {
   initialTab?: ExamSubTab;
@@ -177,7 +202,15 @@ export function ExamCenterView({
 
   // Fullscreen 3-Hour Kaoyan Full Mock Exam Hall Overlay (v2.4.0)
   if (activeFullMock) {
-    return <FullMockExamModal />;
+    return (
+      <Suspense
+        fallback={
+          <ViewFallback variant="view" label="正在进入 3 小时全真模拟考场..." />
+        }
+      >
+        <LazyFullMockExamModal />
+      </Suspense>
+    );
   }
 
   const activeQuiz = state.activeQuiz;
@@ -433,30 +466,71 @@ export function ExamCenterView({
       />
 
       {/* Sustainable Question-Bank Manager (JSON / Markdown / CSV Batch Import + SourceTag Drills + Export) */}
-      <QuestionBankManagerModal
-        open={bankModalOpen}
-        onClose={() => setBankModalOpen(false)}
-      />
+      {bankModalOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback
+              variant="modal"
+              label="正在加载题库管理与拆卷中心..."
+            />
+          }
+        >
+          <LazyQuestionBankManagerModal
+            open
+            onClose={() => setBankModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Same-Wi-Fi Phone LAN Snap Bridge Modal */}
-      <LanSnapModal
-        open={Boolean(lanSnapTarget)}
-        targetKind={lanSnapTarget?.kind ?? 'paper_mistake'}
-        onClose={() => setLanSnapTarget(null)}
-        onPhotoReceived={handleLanSnapPhotoReceived}
-      />
+      {Boolean(lanSnapTarget) && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在加载手机局域网快拍..." />
+          }
+        >
+          <LazyLanSnapModal
+            open
+            targetKind={lanSnapTarget?.kind ?? 'paper_mistake'}
+            onClose={() => setLanSnapTarget(null)}
+            onPhotoReceived={handleLanSnapPhotoReceived}
+          />
+        </Suspense>
+      )}
 
       {/* Math II Daily 10-Min Calculation Speed Drill Dojo (v3.4.0) */}
-      <CalcSpeedDrillModal
-        open={calcDrillOpen}
-        onClose={() => setCalcDrillOpen(false)}
-      />
+      {calcDrillOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback
+              variant="modal"
+              label="正在加载每日计算手速道场..."
+            />
+          }
+        >
+          <LazyCalcSpeedDrillModal
+            open
+            onClose={() => setCalcDrillOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Kaoyan English I 30-Point Timed Essay Grading & Upgrade Studio (v3.5.0) */}
-      <EssayWritingStudioModal
-        open={essayStudioOpen}
-        onClose={() => setEssayStudioOpen(false)}
-      />
+      {essayStudioOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback
+              variant="modal"
+              label="正在加载英语一 30 分作文工作台..."
+            />
+          }
+        >
+          <LazyEssayWritingStudioModal
+            open
+            onClose={() => setEssayStudioOpen(false)}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

@@ -25,11 +25,7 @@ import type {
   KnowledgeNode,
   StudyStage,
 } from '../../types';
-import { ArsenalManagerModal } from './ArsenalManagerModal';
-import { BioPathwayLab } from './BioPathwayLab';
-import { EssayWritingStudioModal } from './EssayWritingStudioModal';
-import { ExperimentalDesignLab } from './ExperimentalDesignLab';
-import { FeynmanTutorModal } from './FeynmanTutorModal';
+import { ViewFallback } from '../common/ViewFallback';
 import { AddCourseDrawer } from './panels/AddCourseDrawer';
 import {
   type BioLabSubTab,
@@ -47,6 +43,27 @@ import {
 
 const LazyMath3dLab = React.lazy(() => import('../lab3d/Math3dLab'));
 const LazyBio3dAnatomyLab = React.lazy(() => import('../lab3d/Bio3dAnatomyLab'));
+const LazyBioPathwayLab = React.lazy(() =>
+  import('./BioPathwayLab').then((m) => ({ default: m.BioPathwayLab }))
+);
+const LazyExperimentalDesignLab = React.lazy(() =>
+  import('./ExperimentalDesignLab').then((m) => ({
+    default: m.ExperimentalDesignLab,
+  }))
+);
+const LazyArsenalManagerModal = React.lazy(() =>
+  import('./ArsenalManagerModal').then((m) => ({
+    default: m.ArsenalManagerModal,
+  }))
+);
+const LazyEssayWritingStudioModal = React.lazy(() =>
+  import('./EssayWritingStudioModal').then((m) => ({
+    default: m.EssayWritingStudioModal,
+  }))
+);
+const LazyFeynmanTutorModal = React.lazy(() =>
+  import('./FeynmanTutorModal').then((m) => ({ default: m.FeynmanTutorModal }))
+);
 
 export interface CurriculumViewProps {
   initialCourseId?: string | null;
@@ -467,11 +484,20 @@ export function CurriculumView({
             </div>
           </div>
 
-          {bioLabSubTab === 'pathway' ? (
-            <BioPathwayLab />
-          ) : (
-            <ExperimentalDesignLab />
-          )}
+          <Suspense
+            fallback={
+              <ViewFallback
+                variant="panel"
+                label="正在按需加载南大生物交互实验室..."
+              />
+            }
+          >
+            {bioLabSubTab === 'pathway' ? (
+              <LazyBioPathwayLab />
+            ) : (
+              <LazyExperimentalDesignLab />
+            )}
+          </Suspense>
         </div>
       )}
 
@@ -571,30 +597,55 @@ export function CurriculumView({
       />
 
       {/* Multi-Turn Socratic Feynman AI Tutor Modal */}
-      <FeynmanTutorModal
-        node={feynmanNode}
-        courseName={
-          feynmanNode
-            ? state.courses.find((c) => c.id === feynmanNode.courseId)
+      {feynmanNode && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在打开费曼追问导师..." />
+          }
+        >
+          <LazyFeynmanTutorModal
+            node={feynmanNode}
+            courseName={
+              state.courses.find((c) => c.id === feynmanNode.courseId)
                 ?.shortName
-            : undefined
-        }
-        onClose={() => setFeynmanNode(null)}
-      />
+            }
+            onClose={() => setFeynmanNode(null)}
+          />
+        </Suspense>
+      )}
 
       {/* Official Super Content Arsenal Lazy-Load Modal */}
-      <ArsenalManagerModal
-        open={arsenalModalOpen}
-        onClose={() => setArsenalModalOpen(false)}
-      />
+      {arsenalModalOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在加载官方超级军火库..." />
+          }
+        >
+          <LazyArsenalManagerModal
+            open
+            onClose={() => setArsenalModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Kaoyan English I 30-Point Timed Essay Grading & Upgrade Studio (v3.5.0) */}
-      <EssayWritingStudioModal
-        open={essayStudioOpen}
-        initialKind={essayStudioInit.kind}
-        initialTemplateId={essayStudioInit.templateId}
-        onClose={() => setEssayStudioOpen(false)}
-      />
+      {essayStudioOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback
+              variant="modal"
+              label="正在加载英语一 30 分作文工作台..."
+            />
+          }
+        >
+          <LazyEssayWritingStudioModal
+            open
+            initialKind={essayStudioInit.kind}
+            initialTemplateId={essayStudioInit.templateId}
+            onClose={() => setEssayStudioOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

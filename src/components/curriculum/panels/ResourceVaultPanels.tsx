@@ -14,11 +14,16 @@ import {
   MagnifyingGlass,
   MathOperations,
   PenNib,
+  Printer,
   Quotes,
   Star,
   Translate,
   Warning,
 } from '@phosphor-icons/react';
+import {
+  downloadEng1PocketHandbook,
+  downloadMath2FormulaHandbook,
+} from '../../../services/exportService';
 import { useStudyStore } from '../../../store/useStudyStore';
 import type {
   EssayTemplateItem,
@@ -155,7 +160,7 @@ const ListPaginationFooter: React.FC<ListPaginationFooterProps> = ({
  * ============================================================================ */
 
 export const FormulasVaultPanel: React.FC = () => {
-  const { state, addCustomFlashcard } = useStudyStore();
+  const { state, addCustomFlashcard, pushToast } = useStudyStore();
   const [formulaSearch, setFormulaSearch] = useState('');
   const [formulaChapterFilter, setFormulaChapterFilter] =
     useState<string>('all');
@@ -239,6 +244,17 @@ export const FormulasVaultPanel: React.FC = () => {
     setAddedFormulaIds((prev) => ({ ...prev, [formula.id]: true }));
   };
 
+  const handleExportMath2Handbook = () => {
+    downloadMath2FormulaHandbook(state.formulas, {
+      studentName: state.studentProfile?.name,
+    });
+    pushToast({
+      kind: 'success',
+      title: '已导出数学二 A4 公式打印册',
+      detail: `已收录全部 ${state.formulas.length} 条公式与高频反例，打开 HTML 即可直接打印或另存为 PDF。`,
+    });
+  };
+
   return (
     <div className="space-y-4">
       <div className="qh-card space-y-3.5 p-4">
@@ -273,6 +289,16 @@ export const FormulasVaultPanel: React.FC = () => {
                 className="text-[#B4690E]"
               />
               <span>仅看五星必背</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="export-math2-handbook-btn"
+              onClick={handleExportMath2Handbook}
+              className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#1B7F5C] bg-[#E7F4EE] px-3 py-2 text-xs font-semibold text-[#15694B] transition hover:bg-[#1B7F5C] hover:text-white active:scale-[0.98]"
+            >
+              <Printer size={14} weight="duotone" />
+              <span>导出 A4 公式打印册</span>
             </button>
 
             <span className="font-mono-num text-xs text-[#7C8F87]">
@@ -464,7 +490,7 @@ export const FormulasVaultPanel: React.FC = () => {
  * ============================================================================ */
 
 export const LongSentencesVaultPanel: React.FC = () => {
-  const { state, addCustomFlashcard } = useStudyStore();
+  const { state, addCustomFlashcard, pushToast } = useStudyStore();
   const { copiedKey, copyTextToClipboard } = useClipboardFeedback();
 
   const [sentenceSearch, setSentenceSearch] = useState('');
@@ -548,6 +574,17 @@ export const LongSentencesVaultPanel: React.FC = () => {
     });
   };
 
+  const handleExportEng1Handbook = () => {
+    downloadEng1PocketHandbook(state.longSentences, state.essayTemplates, {
+      studentName: state.studentProfile?.name,
+    });
+    pushToast({
+      kind: 'success',
+      title: '已导出英语一 A4 长难句与作文打印册',
+      detail: `已整合全部 ${state.longSentences.length} 句长难句与 ${state.essayTemplates.length} 篇高分范文，打开 HTML 即可直接打印。`,
+    });
+  };
+
   return (
     <div className="space-y-4">
       <div className="qh-card space-y-3.5 p-4">
@@ -587,6 +624,15 @@ export const LongSentencesVaultPanel: React.FC = () => {
               <span>
                 {hideTranslations ? '自测模式（译文已隐去）' : '隐去译文自测'}
               </span>
+            </button>
+            <button
+              type="button"
+              data-testid="export-eng1-handbook-btn"
+              onClick={handleExportEng1Handbook}
+              className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#1B7F5C] bg-[#E7F4EE] px-3 py-2 text-xs font-semibold text-[#15694B] transition hover:bg-[#1B7F5C] hover:text-white active:scale-[0.98]"
+            >
+              <Printer size={14} weight="duotone" />
+              <span>导出 A4 长难句与作文打印册</span>
             </button>
             <span className="font-mono-num text-xs text-[#7C8F87]">
               {visibleSentences.length < filteredSentences.length
@@ -852,8 +898,19 @@ export const LongSentencesVaultPanel: React.FC = () => {
  * ============================================================================ */
 
 export const EssayTemplatesVaultPanel: React.FC = () => {
-  const { state } = useStudyStore();
+  const { state, pushToast } = useStudyStore();
   const { copiedKey, copyTextToClipboard } = useClipboardFeedback();
+
+  const handleExportEng1Handbook = () => {
+    downloadEng1PocketHandbook(state.longSentences, state.essayTemplates, {
+      studentName: state.studentProfile?.name,
+    });
+    pushToast({
+      kind: 'success',
+      title: '已导出英语一 A4 长难句与作文打印册',
+      detail: `已整合全部 ${state.longSentences.length} 句长难句与 ${state.essayTemplates.length} 篇高分范文，打开 HTML 即可直接打印。`,
+    });
+  };
 
   const [essayKind, setEssayKind] = useState<'part_a' | 'part_b'>('part_a');
   const [selectedEssayId, setSelectedEssayId] = useState<string>('');
@@ -919,6 +976,16 @@ export const EssayTemplatesVaultPanel: React.FC = () => {
               ? '应用文 10 分 · 建议信 / 推荐信 / 通知 / 邀请信标准格式与高分句型'
               : '图画图表大作文 20 分 · 三段五档高分框架与学术论证语料'}
           </span>
+
+          <button
+            type="button"
+            data-testid="export-eng1-handbook-btn"
+            onClick={handleExportEng1Handbook}
+            className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-white px-3.5 py-2 text-xs font-semibold text-[#14241E] transition hover:border-[#1B7F5C] hover:bg-[#E7F4EE] hover:text-[#1B7F5C] active:scale-[0.98]"
+          >
+            <Printer size={15} weight="duotone" className="text-[#1B7F5C]" />
+            <span>导出 A4 长难句与作文打印册</span>
+          </button>
 
           <button
             type="button"

@@ -1,12 +1,13 @@
 /* ============================================================================
- * 青禾学律 · QingHe StudyOS — Offline-First PWA Service Worker (v3.5.0)
+ * 青禾学律 · QingHe StudyOS — Offline-First PWA Service Worker (v3.6.0)
  *
  * Caching policy:
- *  - Cache bucket: `qinghe-study-os-cache-v3.5.0`
+ *  - Cache bucket: `qinghe-study-os-cache-v3.6.0`
  *  - Cleans up all stale `qinghe-study-os-cache-*` buckets on `activate`
  *  - Pre-caches app shell (`./`, `./index.html`, `./manifest.webmanifest`)
- *  - Runtime caches same-origin static assets & KaTeX fonts (cache-first for
- *    immutable hashed assets & fonts; network-first for HTML navigations)
+ *  - Runtime caches same-origin static assets, lazy `/assets/*.js` chunks &
+ *    KaTeX fonts (cache-first for immutable hashed assets & fonts;
+ *    network-first for HTML navigations)
  *  - STRICT BYPASS (never intercepted):
  *      * Any non-GET request (POST / PUT / DELETE / PATCH / WebDAV methods)
  *      * Any cross-origin request (Gemini / OpenAI / GitHub / WebDAV / Webhook)
@@ -15,7 +16,7 @@
  * ============================================================================ */
 
 const CACHE_PREFIX = 'qinghe-study-os-cache-';
-const CACHE_NAME = 'qinghe-study-os-cache-v3.5.0';
+const CACHE_NAME = 'qinghe-study-os-cache-v3.6.0';
 
 const APP_SHELL_RELATIVE_URLS = ['./', './index.html', './manifest.webmanifest'];
 
@@ -99,7 +100,12 @@ function isCacheableStaticAsset(url) {
 }
 
 function isCacheableResponse(response) {
-  return Boolean(response && response.ok && response.status === 200 && response.type === 'basic');
+  return Boolean(
+    response &&
+      response.ok &&
+      response.status === 200 &&
+      (response.type === 'basic' || response.type === 'cors')
+  );
 }
 
 self.addEventListener('install', (event) => {
@@ -186,12 +192,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strategy 2: KaTeX fonts & same-origin static assets -> Cache-first with network backfill
+  // Strategy 2: KaTeX fonts, lazy `/assets/*.js` chunks & same-origin static assets -> Cache-first with network backfill
   if (isCacheableStaticAsset(url)) {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
-        const cached = await cache.match(request);
+        const cached =
+          (await cache.match(request, { ignoreVary: true })) ||
+          (await cache.match(url.href, { ignoreVary: true }));
         if (cached) {
           return cached;
         }

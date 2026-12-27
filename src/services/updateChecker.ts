@@ -1,9 +1,9 @@
 // ============================================================================
-// 青禾学律 · QingHe StudyOS — GitHub Releases Online Update Checker (v3.5.0)
+// 青禾学律 · QingHe StudyOS — GitHub Releases Online Update Checker (v3.6.0)
 // Silent session-cached update discovery that NEVER throws or blocks startup.
 // ============================================================================
 
-export const CURRENT_APP_VERSION = '3.5.0';
+export const CURRENT_APP_VERSION = '3.6.0';
 export const GITHUB_REPO_SLUG = 'CquKeith/qinghe-study-os';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO_SLUG}`;
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
@@ -13,7 +13,7 @@ export const WEB_APP_URL = 'https://cqukeith.github.io/qinghe-study-os/';
 
 const GITHUB_LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases/latest`;
 const UPDATE_CHECK_TIMEOUT_MS = 8_000;
-const SESSION_CACHE_KEY = 'qh_github_latest_release_cache_v35';
+const SESSION_CACHE_KEY = 'qh_github_latest_release_cache_v36';
 
 export interface ReleaseAssetInfo {
   name: string;

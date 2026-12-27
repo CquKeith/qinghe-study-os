@@ -557,6 +557,18 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         ctaLabel: '查公式与长难句',
       },
       {
+        id: 'v36-a4-pocket-handbooks',
+        category: 'ai_vault',
+        categoryLabel: 'AI 与本地资料',
+        title: 'A4 双栏数二 / 英一口袋打印册（纯离线矢量公式）',
+        description:
+          '在「课程与资料库」的公式宝典、长难句精析与作文模板页顶栏一键导出 A4 纵向双栏打印 HTML（分别完整收录 116 条数二公式与高频反例、82 句英一长难句主干拆分 + 16 篇五档范文），内置离线 KaTeX MathML 矢量公式与防跨页断卡排版，浏览器直接打印装订或另存 PDF 随身背。',
+        icon: Printer,
+        shortcuts: [{ label: 'A4 双栏打印 · 116 数二公式 · 82 长难句 + 16 范文' }],
+        route: 'curriculum',
+        ctaLabel: '去导出口袋册',
+      },
+      {
         id: 'v31-local-rag',
         category: 'ai_vault',
         categoryLabel: 'AI 与本地资料',
@@ -660,11 +672,11 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         id: 'v33-idb-pwa-offline',
         category: 'backup_sync',
         categoryLabel: '备份与云同步',
-        title: 'IndexedDB 大容量存储、离线 PWA 与手机底栏导航',
+        title: '极速按需拆包启动、IndexedDB 大容量与离线 PWA',
         description:
-          'Web 端已升级原生 IndexedDB 大容量引擎，装满全部 6 套军火库（1,200 词 + 500 生物卡 + 150 政治陷阱 + 演草纸图）也不会触碰浏览器 5MB 上限，并自动保留 Web 端 7 天滚动快照。支持浏览器一键安装为离线可用 PWA，手机打开自动切换底部 6 路由导航栏，刷题背词零溢出。',
+          'v3.6.0 首屏主包瘦身 71%（<1.5 MB），5 大次级路由、重型弹窗/3D 实验室、7 大 Vendor 与 6 套军火库全部按需懒加载并配双主题零白屏过渡；Web 端采用原生 IndexedDB 大容量引擎与 7 天滚动快照，支持离线 PWA（缓存全部懒加载分片）与手机 6 路由底栏。',
         icon: GlobeHemisphereWest,
-        shortcuts: [{ label: '原生 IndexedDB · 离线 PWA 缓存 · 手机 6 路由底栏' }],
+        shortcuts: [{ label: '主包瘦身 -71% · 原生 IndexedDB · 离线 PWA 缓存' }],
         route: 'settings',
         settingsAnchor: '#profile-backup-settings',
         ctaLabel: '查看存储与备份',
