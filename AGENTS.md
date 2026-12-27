@@ -1,4 +1,4 @@
-# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v3.4.0`)
+# AGENTS.md — AI Coding Guide for 青禾学律 · QingHe StudyOS (`v3.5.0`)
 
 This file is the authoritative engineering manual for AI coding assistants (**Antigravity**, **Gemini CLI**, **Codex**, **Claude Code**, etc.) collaborating on `CquKeith/qinghe-study-os`. Read the relevant sections before editing code so every change preserves visual quality, KaTeX correctness, Web/Desktop parity, Electron OS safety, and the 7 permanent anti-regression redlines.
 
@@ -6,36 +6,36 @@ This file is the authoritative engineering manual for AI coding assistants (**An
 
 ## 1. Project Identity & Tech Stack
 
-- **Product**: **青禾学律 · QingHe StudyOS (`v3.4.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Offline-Installable Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics), featuring a Desktop **Local Gemini CLI 3-Step Smart Setup Wizard**, **6 Lazy Super Content Arsenal Packs (475 Audited Questions / 1,200 Eng1 Vocab / 545+ NJU Bio Cards / 20 Bio Exp Cases / 5 Politics Frameworks)**, **5 Math II 3D Labs + 7 Blender NJU Bio 3D Specimens**, **Math II Daily 10-Min Calculation Speed Drill**, **357-Day / 51-Week Milestone Calendar**, **LAN Phone Bidirectional FSRS Sync**, **Pure-Offline BM25 Local Study RAG**, **NJU Biology AI Voice Re-Exam Interview Simulator**, a **Chrome / Edge Manifest V3 Companion Extension** (`127.0.0.1` loopback), and a standalone **Open-Source Product Showcase (`landing.html`)**.
+- **Product**: **青禾学律 · QingHe StudyOS (`v3.5.0`)** — a 100% Local-First, Tri-Platform (**macOS Apple Silicon + Windows 11 x64 + Offline-Installable Web/PWA**) self-discipline study workbench built for 2028 Kaoyan (Nanjing University Biology: Math II + English I + NJU Biology + Politics), featuring a Desktop **Local Gemini CLI 3-Step Smart Setup Wizard**, **6 Lazy Super Content Arsenal Packs (475 Audited Questions / 1,200 Eng1 Vocab / 545+ NJU Bio Cards / 20 Bio Exp Cases / 5 Politics Frameworks)**, **116 Math II Formulas & Counterexamples + 82 Eng1 Long Sentences + 16 Band-5 Essay Templates**, **English I 30-Pt Timed Essay Grader & Sentence Upgrade Studio**, **Whole-Paper PDF/Text Exam Splitter -> 1-Click Quiz Launch**, **HiDPI 1080×1840 Weekly Report Card PNG Export**, **5 Math II 3D Labs + 7 Blender NJU Bio 3D Specimens**, **Math II Daily 10-Min Calculation Speed Drill**, **357-Day / 51-Week Milestone Calendar**, **LAN Phone Bidirectional FSRS Sync**, **Pure-Offline BM25 Local Study RAG**, **NJU Biology AI Voice Re-Exam Interview Simulator**, a **Chrome / Edge Manifest V3 Companion Extension** (`127.0.0.1` loopback), and a standalone **Open-Source Product Showcase (`landing.html`)**.
 - **Live Web / PWA Workbench**: `https://cqukeith.github.io/qinghe-study-os/`
 - **Live Open-Source Product Showcase**: `https://cqukeith.github.io/qinghe-study-os/landing.html`
 - **GitHub Repository**: `https://github.com/CquKeith/qinghe-study-os`
 - **Stack**:
   - Frontend: React 19, TypeScript 5.7, Vite 6 (multi-page `index.html` + `landing.html`, 7 isolated lazy chunks: `vendor-three` + 6 `arsenal-*` packs), Tailwind CSS v4 (`@tailwindcss/vite`), Three.js 0.188 (`OrbitControls` + `GLTFLoader`), KaTeX 0.19, `pdfjs-dist`, Recharts, `motion`, `@phosphor-icons/react`
-  - Offline Web & Storage: Native IndexedDB (`qinghe_study_os_idb_v1` with `state` + `backups` object stores, non-destructive migration from legacy `localStorage` v3/v4, Web 7-day rolling snapshots, `QuotaExceededError` immunity) + Offline-First Service Worker (`public/sw.js`, `qinghe-study-os-cache-v3.4.0`) + Mobile `<768px` 6-route bottom navigation
-  - Testing, Guards & CI: Vitest 5 (8 deterministic unit test files, 58 tests under `src/__tests__/`), full-site Playwright every-button devil E2E audit (`tests/e2e/button-audit.spec.mjs`, 180+ real buttons × 3 viewports × Light/Dark + `landing.html`), versioned regression suites (`test:p0`, `test:v27`–`test:v34`), 7 Permanent Anti-Regression Guards (`npm run test:guards`), localized Chinese Release Notes generator (`scripts/extract-release-notes.mjs`), and GitHub Actions CI Quality Gate (`.github/workflows/ci-quality.yml`)
+  - Offline Web & Storage: Native IndexedDB (`qinghe_study_os_idb_v1` with `state` + `backups` object stores, non-destructive migration from legacy `localStorage` v3/v4, Web 7-day rolling snapshots, immediate theme-toggle & `pagehide`/`beforeunload` persistence flush `2e8a830`, `QuotaExceededError` immunity) + Offline-First Service Worker (`public/sw.js`, `qinghe-study-os-cache-v3.5.0`) + Mobile `<768px` 6-route bottom navigation
+  - Testing, Guards & CI: Vitest 5 (**13 deterministic unit test suites, 96 tests** under `src/__tests__/`, including live `BrowserBridgeManager` `127.0.0.1` loopback HTTP/CORS/auth tests & 357-day full-load performance/chaos benchmark), full-site Playwright every-button devil E2E audit (`tests/e2e/button-audit.spec.mjs`, **225+ checks / 220+ real buttons** × 3 viewports × Light/Dark + `landing.html` + strict 6-item primary sidebar guard + input keyboard isolation), versioned regression suites (`test:p0`, `test:v27`–`test:v35`), 7 Permanent Anti-Regression Guards (`npm run test:guards`), localized Chinese Release Notes generator (`scripts/extract-release-notes.mjs`), and GitHub Actions CI Quality Gate (`.github/workflows/ci-quality.yml`)
   - Desktop Shell: Electron 34, `esbuild` (`dist-electron/main.cjs` + `dist-electron/preload.cjs`), `electron-builder` 25 (`electron-builder.yml` with `publish: null`)
   - Browser Companion: Chrome / Edge Manifest V3 (`browser-extension/`) talking exclusively to Electron's strict `127.0.0.1` loopback HTTP bridge (`electron/browserBridge.ts`)
   - Persistence: Local-First JSON (`qinghe-study-state.json` + 7-day `backups/` on Electron; IndexedDB `qinghe_study_os_idb_v1` + lightweight theme pointer on Web), pure-offline BM25 Local Study RAG cache (`qh_local_rag_index_v1`), optional zero-cost Cloud Sync (Jianguoyun WebDAV / GitHub Private Gist).
 
 ---
 
-## 2. Directory & File Ownership Map (`v3.3.0` + `v3.4.0` Full Sync)
+## 2. Directory & File Ownership Map (`v3.3.0` + `v3.4.0` + `v3.5.0` Full Sync)
 
 ```text
 qinghe-study-os/
 ├── index.html                   # Primary StudyOS Workbench entry (dist-web/index.html)
-├── landing.html                 # Standalone Botanical Open-Source Product Showcase (dist-web/landing.html)
+├── landing.html                 # Standalone Botanical Open-Source Product Showcase (dist-web/landing.html, v3.5.0)
 ├── vitest.config.ts             # Vitest 5 unit test configuration (@ alias, src/__tests__/**/*.test.ts)
 ├── public/
-│   ├── sw.js                    # v3.3.0/v3.4.0 Offline-First PWA Service Worker (cache bucket: qinghe-study-os-cache-v3.4.0; strict bypass for non-GET / external APIs / loopback bridges)
+│   ├── sw.js                    # Offline-First PWA Service Worker (cache bucket: qinghe-study-os-cache-v3.5.0; strict bypass for non-GET / external APIs / loopback bridges)
 │   ├── manifest.webmanifest     # PWA install manifest (icons, standalone display, theme color)
 │   └── assets/
 │       ├── 3d/                  # 8 Blender 5.3.0 matte-lab .glb models:
 │       │                        #   v3.0 (5): dna_helix, atp_synthase, mitochondria_etc, protein_fold, arabidopsis_terrarium (each <= 500 KB)
 │       │                        #   v3.4 (3): ribosome_80s (129.4 KB), gpcr_complex (211.5 KB), nucleosome (168.4 KB) (each <= 250 KB)
 │       └── media/               # 3 looping VP9 mechanism WebMs (oxphos-proton-pump, lac-operon-switch, polar-double-integral) + 30s qinghe-showcase.webm
-├── browser-extension/           # Chrome / Edge Manifest V3 companion extension (v3.4.0; 127.0.0.1 loopback pairing, Bilibili ?t=N frame capture, admin-free focus tab guard)
+├── browser-extension/           # Chrome / Edge Manifest V3 companion extension (v3.5.0; 127.0.0.1 loopback pairing, Bilibili ?t=N frame capture, admin-free focus tab guard)
 ├── electron/
 │   ├── main.ts                  # Main process: BrowserWindow, HUD, 800ms exam-lock watchdog + multi-monitor curtain,
 │   │                            # powerMonitor idle/power IPC, 7-day rolling daily backups + auto-recovery, tray,
@@ -53,15 +53,20 @@ qinghe-study-os/
 │   ├── landing/                 # Standalone product showcase assets (zero CDN, Light + Deep Forest Dark toggle, 30s VP9 video controls)
 │   │   ├── main.ts              # Theme persistence, chapter-seek showcase video controls, copyable AI quickstart
 │   │   └── landing.css          # Botanical Precision Light + Deep Forest Dark standalone showcase styling
-│   ├── __tests__/               # 8 Fast deterministic Vitest unit test suites (58 tests total, zero external network calls):
-│   │   ├── fsrs-planner.test.ts         # FSRS memory scheduling, 4-subject 500pt mock & radar ROI (0-NaN), stage-aware planner
-│   │   ├── storage-migration.test.ts    # P0 formal vs demo, v3->v4 migration, v2.9–v3.2 extended fields & pre-switch backups
-│   │   ├── storageIdb.test.ts           # v3.3.0 Native IndexedDB >6MB round-trip, legacy localStorage migration, 7-day rolling snapshots, QuotaExceededError immunity
-│   │   ├── lanFsrsSync.test.ts          # v3.3.0 Live loopback LAN Bridge /api/fsrs/due & /api/fsrs/sync auth/400/200/reviewId dedup & FSRS merge
-│   │   ├── import-dna-rag.test.ts       # JSON/MD/CSV question import + KaTeX guard, Anki/TSV/CSV vocab import, Mistake DNA, bilingual BM25 RAG
-│   │   ├── gemini-bridge-interview.test.ts # 12-tier 48-model Auto-Probe, 429/503 parser & failover, QR SVG + BrowserBridge loopback, Interview simulator
-│   │   ├── geminiCliSetup.test.ts       # v3.4.0 macOS/Win11 buildAugmentedPath, zero-secret OAuth stat inspect, npm whitelist & lock, temp PNG finally-unlink, hybrid image routing
-│   │   └── calcDrillEngine.test.ts      # v3.4.0 1,000-seed × 6-category (6,000 questions) independent numerical/algebraic 0-error verification + strict KaTeX + Scene 4/5 math identities
+│   ├── __tests__/               # 13 Fast deterministic Vitest unit test suites (96 tests total, zero external network calls):
+│   │   ├── fsrs-planner.test.ts         # (8) FSRS memory scheduling, 4-subject 500pt mock & radar ROI (0-NaN), stage-aware planner
+│   │   ├── storage-migration.test.ts    # (6) P0 formal vs demo (116 formulas / 82 sentences / 16 essays), v3->v4 migration & pre-switch backups
+│   │   ├── storageIdb.test.ts           # (5) Native IndexedDB >6MB round-trip, legacy localStorage migration, 7-day rolling snapshots, QuotaExceededError immunity
+│   │   ├── lanFsrsSync.test.ts          # (3) Live loopback LAN Bridge /api/fsrs/due & /api/fsrs/sync auth/400/200/reviewId dedup & FSRS merge
+│   │   ├── import-dna-rag.test.ts       # (6) JSON/MD/CSV question import + KaTeX guard, Anki/TSV/CSV vocab import, Mistake DNA, bilingual BM25 RAG
+│   │   ├── gemini-bridge-interview.test.ts # (8) 12-tier 48-model Auto-Probe, 429/503 parser & failover, QR SVG + BrowserBridge, Interview simulator
+│   │   ├── geminiCliSetup.test.ts       # (15) macOS/Win11 buildAugmentedPath, zero-secret OAuth stat inspect, npm whitelist & lock, temp PNG unlink, hybrid routing
+│   │   ├── calcDrillEngine.test.ts      # (7) 1,000-seed × 6-category (6,000 Qs) independent 0-error verification + KaTeX + Scene 4/5 math identities
+│   │   ├── essayGrader.test.ts          # (10) v3.5.0 8 extra Band-5 templates, word-count ruler, Chinglish/spelling diagnostics, honest offline/live 4-dim grading & 30-item archive
+│   │   ├── paperSplitter.test.ts        # (7) v3.5.0 parseWholeExamPaper multi-format splitting, formula-aware options, end-of-paper answer backfill, KaTeX guard & dedup
+│   │   ├── reportCardCanvas.test.ts     # (8) v3.5.0 computeWeeklyReportMetrics (0-NaN zero-start & active), 6 ROI advice branches, Light/Dark 1080×1840 Canvas & clipboard fallback
+│   │   ├── browserBridge.test.ts        # (4) v3.5.0 Real BrowserBridgeManager 127.0.0.1:0 loopback OS binding, 403/401/400/413/200 protocol, token rotation & clean port release
+│   │   └── fullLoadPerf.test.ts         # (9) v3.5.0 357-day full-load (~3.9 MB: 2,000 FSRS + 300 mistakes + 30 mocks + 6 packs + 120 RAG) perf budgets & chaos self-healing
 │   ├── types/
 │   │   ├── index.ts             # Single source of truth for ALL shared TS contracts (incl. LAN FSRS, GeminiCli*, ArsenalPackId 6 packs, Interview*) & DesktopBridgeAPI
 │   │   └── vite-env.d.ts        # Vite & asset module declarations
@@ -69,8 +74,11 @@ qinghe-study-os/
 │   │   └── index.css            # Botanical Precision Light + WCAG-AA Deep Forest Dark CSS tokens, responsive helpers & KaTeX/Recharts overrides
 │   ├── data/
 │   │   ├── seedData.ts          # v4 Formal Zero-Start default + explicit Demo factory + OFFICIAL_CATALOG_REVISION
-│   │   ├── math2Bank.ts         # Math II: 12 nodes, 60 base audited questions (with gradingRubric), 56 FormulaItems
-│   │   ├── english1Bank.ts      # English I: 8 nodes, 42 base audited questions (6 passages), 168 vocab, 32 sentences, 8 essays
+│   │   ├── math2Bank.ts         # Math II: 12 nodes, 60 base audited questions, 116 FormulaItems (56 base + 60 extra)
+│   │   ├── math2FormulasExtra.ts# v3.5.0 +60 high-yield Math II counterexamples & secondary theorems (fm-m2-57..116, pure .latex KaTeX verified)
+│   │   ├── english1Bank.ts      # English I: 8 nodes, 42 base audited questions (6 passages), 168 vocab, 82 sentences (32+50), 16 essays (8+8)
+│   │   ├── eng1SentencesExtra.ts# v3.5.0 +50 high-difficulty Kaoyan Eng1 long sentences across 6 themes (ls-eng-33..82, 0 dupes, 0 raw **)
+│   │   ├── eng1EssaysExtra.ts   # v3.5.0 +8 Band-5 Eng1 essay templates (essay-a-5..8 & essay-b-5..8, ideal Kaoyan word bands, 0 raw **, 0 Emoji)
 │   │   ├── bioPoliticsBank.ts   # NJU Biology (10 nodes / 30 base Q / 45 terms) + Politics (8 nodes / 24 base Q)
 │   │   ├── bioPathwayData.ts    # NJU Bio Lab: 34-node / 40-edge metabolic network, 8 classic perturbations, 12 rate-limiting enzyme quiz slots, 6 base experimental design scenarios
 │   │   ├── lab3dData.ts         # 3D Math II base scenes (3), NJU Bio GLB anatomy models (7 total: 4 v3.0 + 3 v3.4, 30 hotspots), and embedded mechanism WebM metadata (3 nodes)
@@ -91,15 +99,18 @@ qinghe-study-os/
 │   │   │   ├── providers.ts     # Gemini / OpenAI HTTP+SSE streaming clients, 503 retry + failover, Desktop Gemini CLI bridge + v3.4.0 geminiCliHybridImageViaApi hybrid routing
 │   │   │   ├── offlineEngines.ts# Honest offline grading, paper OCR fallback, 160+ word glossary, Feynman offline engine, truncateLatexSafe
 │   │   │   ├── studyTasks.ts    # Live-LLM + offline-fallback orchestrators (syllabus, grading, variants, Feynman, OCR, word lookup)
-│   │   │   └── interviewEngine.ts # askInterviewFollowUpStream & evaluateInterviewSession (streaming + NJU Biology offline fallback)
+│   │   │   ├── interviewEngine.ts # askInterviewFollowUpStream & evaluateInterviewSession (streaming + NJU Biology offline fallback)
+│   │   │   └── essayGrader.ts   # v3.5.0 analyzeEnglishEssay (word ruler + Chinglish/spelling diagnostics) & gradeEnglishEssayStream (live AI + honest offline 4-dim grading & sentence upgrades)
 │   │   ├── aiAgent.ts           # Thin 64-line backward-compatible barrel re-exporting all src/services/ai/* APIs
+│   │   ├── essayArchive.ts      # v3.5.0 Quota-safe localStorage essay practice archive (qh_essay_practice_archive_v1, 30-item cap, corrupt JSON self-healing)
+│   │   ├── reportCardCanvas.ts  # v3.5.0 Pure-frontend 2× HiDPI (1080×1840) Light/Dark Botanical Weekly Report Card PNG generator, downloader & clipboard exporter
 │   │   ├── calcDrillEngine.ts   # v3.4.0 Deterministic mulberry32 + exact Rational arithmetic generator & grader for 6 Math II core calculation categories (19 sub-templates)
 │   │   ├── idbStorage.ts        # v3.3.0 Native IndexedDB wrapper (qinghe_study_os_idb_v1: state + backups object stores, safe fallback)
 │   │   ├── pwaService.ts        # v3.3.0 Web-only Service Worker registration, update discovery (qh:sw-update-available) & SKIP_WAITING activator
 │   │   ├── fsrs.ts              # FSRS memory curve, flashcard scheduling, quiz, 4-subject 3h full mock exam assembly & 500pt NJU radar/ROI summary
 │   │   ├── planner.ts           # Stage-aware dynamic daily scheduler (foundation/reinforcement/sprint)
 │   │   ├── localRag.ts          # Pure-offline bilingual BM25 (k1=1.5, b=0.75) chunker, inverted index, [file · P.X/§Sec] citations & localStorage cache
-│   │   ├── questionBankImport.ts # JSON / Markdown / CSV batch question-bank parser, KaTeX validator & exporter
+│   │   ├── questionBankImport.ts # JSON / Markdown / CSV batch importer + v3.5.0 Whole-Paper Exam Splitter (parseWholeExamPaper, SAMPLE_WHOLE_EXAM_PAPER, formula-aware options, answer backfill & KaTeX guard)
 │   │   ├── vocabImport.ts       # Pure-JS Anki .apkg ZIP & TSV/CSV/TXT deck parser (HTML strip, phonetics, KaTeX Rule B, dedup)
 │   │   ├── mistakeDna.ts        # 5-dimension Mistake DNA auto-tagger, clustering (0-NaN) & 15-min surgical drill assembler
 │   │   ├── documentParser.ts    # Offline pdfjs-dist PDF (up to 120 pages) / MD / TXT parser + chapter extraction
@@ -107,47 +118,47 @@ qinghe-study-os/
 │   │   ├── exportService.ts     # Printable A4 mistake paper HTML, pre-exam 7-day A4 2-column foldable pocket booklet (KaTeX MathML) & Obsidian Markdown export
 │   │   ├── webhookNotifier.ts   # Feishu / WeCom / DingTalk / Custom JSON social supervision webhook sender
 │   │   ├── cloudSync.ts         # Jianguoyun WebDAV & GitHub Private Gist snapshot push/pull (credential sanitization)
-│   │   ├── updateChecker.ts     # Silent session-cached GitHub Releases checker (`v3.4.0`, `qh_github_latest_release_cache_v34`) & semver comparator
+│   │   ├── updateChecker.ts     # Silent session-cached GitHub Releases checker (`v3.5.0`, `qh_github_latest_release_cache_v35`) & semver comparator
 │   │   ├── storage.ts           # v4 local persistence (Electron JSON / Web IndexedDB + non-destructive v3/v4 migration + QuotaExceededError immunity)
 │   │   └── desktopBridge.ts     # Renderer-side Electron IPC wrapper (incl. LAN FSRS, browser-bridge, gemini-cli inspect/install/login) + safe Web fallbacks
 │   ├── store/
-│   │   ├── useStudyStore.tsx    # Lean React Context state orchestrator (incl. LAN FSRS live review listener)
+│   │   ├── useStudyStore.tsx    # Lean React Context state orchestrator (incl. LAN FSRS live listener, startCustomPaperQuiz & 2e8a830 immediate theme/pagehide/beforeunload flush)
 │   │   └── slices/              # Zero-cycle domain slices:
 │   │       ├── profileBackupSlice.ts    # Formal/demo switching, pre-switch backup, Desktop + Web IDB 7-day rolling backups, JSON import/export
 │   │       ├── supervisionSyncSlice.ts  # Foreground monitor, exam lock, AFK idle guard, webhooks, cloud sync, AI probe, browser bridge sync
 │   │       ├── vaultRagArsenalSlice.ts  # Local folder vault scan/read/sync, offline BM25 RAG index/search, 6-pack lazy Arsenal install
-│   │       ├── assessmentQuizSlice.ts   # Quiz/exam/full-mock/Mistake DNA/paper OCR/batch import + interview records
+│   │       ├── assessmentQuizSlice.ts   # Quiz/exam/full-mock/Mistake DNA/paper OCR/batch import + v3.5.0 startCustomPaperQuiz + interview records
 │   │       ├── flashcardsFeynmanSlice.ts# FSRS flashcards, applyPhoneFsrsReviews (idempotent reviewId dedup), Feynman tutor hooks & A4/Obsidian exports
 │   │       ├── storeHelpers.ts          # Shared pure state/date/toast helpers
 │   │       └── studyContextTypes.ts     # Typed StudyContextValue contract
 │   └── components/
-│       ├── layout/              # AppShell.tsx (Demo strip + PWA update banner + Mobile top/bottom 6-route nav + Quickstart ? + InterviewModal), Sidebar.tsx
-│       ├── dashboard/           # DashboardView.tsx (full vs focus_first, v3.4.0 compact 51-week MilestoneDashboardStrip, A4 booklet CTA, contracts), BotanicalGreenhouseCard.tsx
-│       ├── curriculum/          # CurriculumView.tsx + ArsenalManagerModal.tsx (6 packs + 5 Politics analysis frameworks browser/copy), BioPathwayLab.tsx, ExperimentalDesignLab.tsx, MechanismVideoCard.tsx, FeynmanTutorModal.tsx
-│       │   └── panels/          # KnowledgeTreePanel.tsx, ResourceVaultPanels.tsx, LocalFolderRagPanel.tsx, AddCourseDrawer.tsx, curriculumShared.ts
+│       ├── layout/              # AppShell.tsx (Demo strip + PWA update banner + Mobile top/bottom 6-route nav + Quickstart ? + InterviewModal), Sidebar.tsx (STRICTLY 6 primary nav items)
+│       ├── dashboard/           # DashboardView.tsx (full vs focus_first, 51-week strip, v3.5.0 WeeklyReportModal trigger, A4 booklet CTA, contracts), BotanicalGreenhouseCard.tsx
+│       ├── curriculum/          # CurriculumView.tsx + EssayWritingStudioModal.tsx (v3.5.0 30-pt timed essay studio + 4-dim grading + archive), ArsenalManagerModal.tsx (6 packs + 5 Politics frameworks), BioPathwayLab.tsx, ExperimentalDesignLab.tsx, MechanismVideoCard.tsx, FeynmanTutorModal.tsx
+│       │   └── panels/          # KnowledgeTreePanel.tsx, ResourceVaultPanels.tsx (v3.5.0 18/page pagination for 116 formulas & 82 sentences + essay studio CTA), LocalFolderRagPanel.tsx, AddCourseDrawer.tsx, curriculumShared.ts
 │       ├── lab3d/               # ThreeViewportCore.tsx (shared power-safe WebGL viewport), Math3dLab.tsx (5 scenes incl. linear_eigen_quadric & multivar_tangent_grad), Bio3dAnatomyLab.tsx (7 Blender specimens + hotspots), Terrarium3dView.tsx
 │       ├── flashcards/          # FlashcardView.tsx (FSRS studio + Arsenal + 拼写默写 + 磨耳朵 + keyboard flow), VocabImportModal.tsx
-│       ├── exam/                # ExamCenterView.tsx + CalcSpeedDrillModal.tsx (v3.4.0 10-min Math II speed drill + scratchpad + mistake ingest), InterviewSimulatorModal.tsx, LanSnapModal.tsx (Photo + FSRS sync dual-mode), ScratchpadCanvas.tsx, QuestionBankManagerModal.tsx, FullMockExamModal.tsx
-│       │   └── panels/          # ActiveQuizRunnerPanel.tsx (multiSolution 3-column card), FullMockHubPanel.tsx, MistakeBookPanel.tsx, PaperMistakeModal.tsx, PracticeTabsPanel.tsx (incl. CalcSpeedDrill CTA), ExamHistoryPanel.tsx, examShared.ts, ExamSharedBlocks.tsx
-│       ├── analytics/           # AnalyticsView.tsx (60-day heatmap, growth curves, Mistake DNA + v3.4.0 MilestoneCalendarCard), MilestoneCalendarCard.tsx (357-day / 51-week 4-phase milestone calendar)
+│       ├── exam/                # ExamCenterView.tsx (incl. v3.5.0 Essay studio CTA) + CalcSpeedDrillModal.tsx, InterviewSimulatorModal.tsx, LanSnapModal.tsx, ScratchpadCanvas.tsx, QuestionBankManagerModal.tsx (v3.5.0 Tab 4 Whole-Paper PDF/Text Splitter + 1-click quiz launch), FullMockExamModal.tsx
+│       │   └── panels/          # ActiveQuizRunnerPanel.tsx (multiSolution 3-column card), FullMockHubPanel.tsx, MistakeBookPanel.tsx (v3.5.0 18/page pagination for 300+ mistakes), PaperMistakeModal.tsx, PracticeTabsPanel.tsx (CalcSpeedDrill + Essay Studio CTAs), ExamHistoryPanel.tsx, examShared.ts, ExamSharedBlocks.tsx
+│       ├── analytics/           # AnalyticsView.tsx (60-day heatmap, growth curves, Mistake DNA, MilestoneCalendarCard + v3.5.0 WeeklyReportModal trigger), MilestoneCalendarCard.tsx, WeeklyReportModal.tsx (v3.5.0 Light/Dark 1080×1840 PNG preview/copy/download)
 │       ├── settings/            # SettingsView.tsx tab shell + deep-link anchor router
-│       │   └── tabs/            # AppearanceFocusTab.tsx, SupervisionGuardTab.tsx, AiEngineTab.tsx (v3.4.0 3-step Local Gemini CLI smart wizard + 省钱推荐/极速识图 tags + hybrid routing), VaultCloudExtensionTab.tsx, ProfileBackupUpdateTab.tsx, settingsHelpers.ts
+│       │   └── tabs/            # AppearanceFocusTab.tsx, SupervisionGuardTab.tsx, AiEngineTab.tsx (3-step Local Gemini CLI smart wizard + 省钱推荐/极速识图 tags + hybrid routing), VaultCloudExtensionTab.tsx, ProfileBackupUpdateTab.tsx, settingsHelpers.ts
 │       ├── common/              # MathText.tsx (KaTeX renderer), CommandPalette.tsx (Cmd/Ctrl+K + live Local RAG BM25 citations)
 │       ├── focus/               # FocusStudioModal.tsx (fullscreen ring timer + Web Audio mixer + zero-GPU Botanical Greenhouse badge)
 │       ├── hud/                 # FloatingHudView.tsx (frameless Electron always-on-top bar at #/hud)
 │       ├── lock/                # ExamLockOverlay.tsx (Lv.3 fullscreen lock + high-friction escape)
 │       ├── onboarding/          # OnboardingWizard.tsx (3-step setup: Formal zero-start default + Demo opt-in + 48-model search/auto-probe + multimodal/webhook notice)
-│       ├── guide/               # QuickstartGuideModal.tsx (v3.4.0《3 分钟上手手册》: prioritizes Local Gemini CLI one-click setup, covers v3.3/v3.4 playbooks, ? hotkey)
+│       ├── guide/               # QuickstartGuideModal.tsx (v3.5.0《3 分钟上手手册》: Local Gemini CLI priority + v3.5 essay/splitter/report/vault playbooks, ? hotkey)
 │       └── web/                 # DownloadModal.tsx (3-platform edition comparison & JSON export)
 ├── tests/e2e/
-│   └── button-audit.spec.mjs    # Full-site 180+ real-button Playwright devil audit (1440x900 Light/Dark + 1280x720 Win11 + 390x844 mobile + landing.html + IDB reload)
+│   └── button-audit.spec.mjs    # Full-site 225+ check / 220+ real-button Playwright devil audit (1440x900 Light/Dark + 1280x720 Win11 + 390x844 mobile + landing.html + IDB reload + strict 6-nav guard + input shortcut isolation)
 ├── scripts/
 │   ├── blender/                 # Offline Blender 5.3.0 procedural GLB generators: generate_bio_models.py (v3.0) & generate_bio_models_v34.py (v3.4; excluded from Electron packaging)
 │   ├── media/                   # Offline Pillow + FFmpeg VP9/H.264 generator (excluded from Electron packaging)
 │   ├── extract-release-notes.mjs# Automated localized Chinese GitHub Release Notes + download selection matrix extractor from CHANGELOG.md
 │   ├── test-regression-guards.mjs # Permanent 7-Redline Anti-Regression Quality Guards (`npm run test:guards`)
 │   ├── build-win.bat            # Windows 11 local packaging script
-│   ├── test-p0-migration.mjs    # Automated P0 formal/demo isolation & v3->v4 non-destructive migration test
+│   ├── test-p0-migration.mjs    # Automated P0 formal/demo isolation & v3->v4 non-destructive migration test (116 formulas / 82 sentences / 16 essays)
 │   ├── test-v27.mjs             # Automated v2.7.0 monitor daemon, rolling backups, SSE streaming fallback & defaults test
 │   ├── test-v28.mjs             # Automated v2.8.0 live LAN Snap HTTP/QR/security, Anki/vocab parser, Mistake DNA & 12-tier P0 Gemini Auto-Probe test
 │   ├── test-v29.mjs             # Automated v2.9.0 4-subject 500pt full mock & radar, NJU Bio Lab data/KaTeX, Botanical Greenhouse 6-stage growth & A4 foldable booklet test
@@ -155,13 +166,14 @@ qinghe-study-os/
 │   ├── test-v31.mjs             # Automated v3.1.0 live 127.0.0.1 BrowserBridgeManager HTTP/CORS/auth/capture test, MV3 manifest & zip packaging, bilingual BM25 Local RAG & lazy Arsenal isolation
 │   ├── test-v33.mjs             # Automated v3.3.0 IndexedDB engine, PWA sw.js bypass/cache policy, live LAN FSRS HTTP/dedup, mobile bottom nav & modal short-screen checks
 │   ├── test-v34.mjs             # Automated v3.4.0 3 new GLB <= 250 KB checks, calcDrillEngine, politicsTraps150 lazy chunk isolation, geminiCliSetup PATH/3-IPC, MilestoneCalendarCard & BUTTON_AUDIT_REPORT checks
-│   └── audit-question-bank.mjs  # Automated full 475-question + all 6 lazy Arsenal packs + 5 politics frameworks + 7,263 KaTeX audit script
+│   ├── test-v35.mjs             # Automated v3.5.0 116 formulas / 82 sentences / 16 essays, parseWholeExamPaper / analyzeEnglishEssay / computeWeeklyReportMetrics exports, browserBridge & fullLoadPerf test presence, strict 6-item sidebar & BUTTON_AUDIT_REPORT checks
+│   └── audit-question-bank.mjs  # Automated full 475-question + 116 formulas + 82 sentences + 16 essays + 6 lazy Arsenal packs + 5 politics frameworks + 7,714 KaTeX audit script
 ├── docs/
-│   ├── BUTTON_AUDIT_REPORT.md   # Structured full-site 180+ button E2E verification report, caught-and-fixed defect log & 7-Redline mapping
-│   ├── QUESTION_BANK_AUDIT.md   # Full 475-question bank, Politics 150 traps + 5 frameworks & 1,000-seed Calc Speed Drill zero-error audit report
-│   └── VERIFICATION_MATRIX.md   # Honest matrix: macOS local verified (v3.3/v3.4) vs Win11 real-hardware unverified checklist
+│   ├── BUTTON_AUDIT_REPORT.md   # Structured full-site 225+ check / 220+ button E2E verification report, keyboard isolation, 357-day perf summary & 7-Redline mapping
+│   ├── QUESTION_BANK_AUDIT.md   # Full 475-question bank, 116 formulas, 82 long sentences, 16 essays, Politics 150 traps + 5 frameworks & 1,000-seed Calc Speed Drill zero-error audit report
+│   └── VERIFICATION_MATRIX.md   # Honest matrix: macOS local verified (incl. v3.5.0 357-day perf & real BrowserBridge loopback) vs Win11 real-hardware unverified checklist
 └── .github/workflows/
-    ├── ci-quality.yml           # Full CI Quality Gate on push/PR (typecheck, test:unit, test:p0, audit:bank, build:web, test:v27..v34, test:guards, Playwright test:e2e:buttons)
+    ├── ci-quality.yml           # Full CI Quality Gate on push/PR (typecheck, test:unit, test:p0, audit:bank, build:web, test:v27..v35, test:guards, Playwright test:e2e:buttons)
     ├── deploy-web.yml           # Auto-deploys dist-web/ (index.html + landing.html + sw.js) to GitHub Pages on push to main/master
     ├── build-windows.yml        # CI artifact check on windows-latest (--publish never, GH_TOKEN: "")
     └── release-all.yml          # Tag push (v*.*.*) -> parallel Win11 + macOS builds (--publish never, GH_TOKEN: "") -> extracts Chinese Release Notes via extract-release-notes.mjs + packages browser-extension zip + SHA256SUMS.txt -> GitHub Release
@@ -219,7 +231,9 @@ This is one of the most important invariants in the entire repository. Follow bo
 - **Dual Theme Architecture** (`document.documentElement.dataset.theme = 'light' | 'dark'`):
   - **Botanical Precision Light**: `#F7F9F7` canvas, `#FFFFFF` surface, `#EFF4F0` subtle surface, `#DCE5DF` border, `#14241E` primary ink, `#52665E` secondary ink, `#1B7F5C` Botanical Emerald accent.
   - **Deep Forest Dark (WCAG-AA verified)**: `#0D1512` canvas, `#14201B` surface, `#1B2B24` subtle surface, `#273C33` border, `#EBF3EF` primary ink, `#B2C7BD` secondary ink, `#8CA69A` muted ink (`>= 5.50:1` contrast), `#2EA87B` luminous forest emerald accent.
-- **Responsive Viewport Discipline (Mandatory Across All Views & Modals)**:
+- **Responsive Viewport & Navigation Discipline (Mandatory Across All Views & Modals)**:
+  - **Strict Zero-New-Primary-Sidebar-Menu Constraint**: `aside nav[aria-label="主导航"]` and mobile `<768px` bottom navigation MUST stay strictly capped at **6 primary routes** (`dashboard`, `curriculum`, `flashcards`, `exam`, `analytics`, `settings`). Never bloat the primary sidebar with a 7th top-level menu; embed new tools seamlessly inside existing workspaces, tabs, or modals (enforced by Playwright E2E assertion `aside nav[aria-label="主导航"] button === 6` and `scripts/test-v35.mjs`).
+  - **Input Keyboard Isolation & Consistent ESC**: All modal inputs/textareas MUST stop non-Escape key propagation so typing `Space`, `?`, `1`, or `s` NEVER triggers outer shortcuts (Quickstart Guide `?`, Flashcard flip `Space`, Scratchpad `s`), and pressing `Escape` cleanly closes the active modal.
   - Every modal/dialog MUST use `max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden` on its shell and `flex-1 min-h-0 overflow-y-auto` on its scrollable body so primary/submit/close buttons are NEVER clipped on Win11 150% DPI short screens (`1280×720`) or mobile (`390×844`).
   - Zero horizontal page overflow (`scrollWidth <= clientWidth`) at `1440×900`, `1280×720`, and `390×844`.
 - **Non-Negotiable Aesthetic Constraints**:
@@ -272,9 +286,9 @@ Never break these production data-safety and honesty invariants:
 | **红线 2** | **macOS GUI 双击 `.app` / Win11 找不到本机 `gemini` CLI**（缺少交互 Shell PATH），或存在任意命令安装/OAuth 明文读取/临时图片残留风险 | `electron/geminiCliSetup.ts`（`buildAugmentedPath`、`ai:inspect-gemini-cli`、`ai:install-gemini-cli` 白名单 `@google/gemini-cli` + 并发锁、`ai:launch-gemini-cli-login`、`finally` 清理临时 PNG）+ `AiEngineTab.tsx` 3 步向导 | **`Guard 2`** (`test:guards`) + **`src/__tests__/geminiCliSetup.test.ts`**（15 项单测）+ **`test:v34`**：`version >= 3.4.0` 强制阻断缺失增强 PATH、3 安全 IPC、白名单、UI 向导或单测 | 本地发版前 & CI 每次 Push/PR |
 | **红线 3** | **硬编码过时 `gemini-2.5-*` 导致免费 Key 频繁 429/404 死胡同**，或离线规则兜底假装外部 AI 绿灯 | `src/services/ai/geminiModels.ts`（12 槽位跨代际探通、`4.x > 3.x > 2.x` 动态排序、`parseGeminiHttpError` 真实解析 Google JSON 错误）+ `AiRuntimeAttribution` 诚实归因 | **`Guard 3`** (`test:guards`) + **`gemini-bridge-interview.test.ts`** + **`test:v28`**：全量扫描 `src/**/*.ts(x)`，禁止出现非迁移注释的 `gemini-2.5-*` 硬编码默认值 | 本地发版前 & CI 每次 Push/PR |
 | **红线 4** | **首次新装机夹带 28 天/102.5 分模拟演示数据、跨版本升级误清真实存档、哥哥督学 Webhook 默认误开启** | `createFreshFormalStudyState()` + `storage.ts`（v3→v4 无损迁移）+ `idbStorage.ts`（Web 大容量无损迁移）+ `webhookConfig.enabled = false` | **`Guard 4`** (`test:guards`) + **`npm run test:p0`** + **`storage-migration.test.ts`** + **`storageIdb.test.ts`**：强校验 `webhookConfig.enabled: false` 与零记录正式档隔离 | 本地发版前 & CI 每次 Push/PR |
-| **红线 5** | **题库算术错误、KaTeX 公式编译崩溃、裸露 `**` Markdown 星号泄漏、英语阅读高亮句失配、军火库重复题/重复词** | `scripts/audit-question-bank.mjs`（475 题 + 6 套懒加载军火库 + 5 政治分析框架 + 7,263 条 KaTeX `throwOnError: true`）+ `calcDrillEngine.test.ts`（1,000 种子 6,000 题独立验算） | **`Guard 5`** (`test:guards`) + **`npm run audit:bank`** + **`calcDrillEngine.test.ts`**：任何 1 处 KaTeX 错、裸露 `**`、重复题或计算偏差立即非零退出 | 本地发版前 & CI 每次 Push/PR |
+| **红线 5** | **题库算术错误、KaTeX 公式编译崩溃、裸露 `**` Markdown 星号泄漏、英语阅读高亮句失配、军火库重复题/重复词** | `scripts/audit-question-bank.mjs`（475 题 + 116 公式 + 82 长难句 + 16 范文 + 6 套懒加载军火库 + 5 政治分析框架 + 7,714 条 KaTeX `throwOnError: true`）+ `calcDrillEngine.test.ts`（1,000 种子 6,000 题独立验算） | **`Guard 5`** (`test:guards`) + **`npm run audit:bank`** + **`calcDrillEngine.test.ts`**：任何 1 处 KaTeX 错、裸露 `**`、重复题或计算偏差立即非零退出 | 本地发版前 & CI 每次 Push/PR |
 | **红线 6** | **CI 打包 Electron 时误触发自动发布索要 `GH_TOKEN` 导致崩盘**；或 `package-lock.json` / 源码意外混入内网源与个人路径 | `electron-builder.yml`（`publish: null`）+ `package.json`（`--publish never`）+ workflows（`GH_TOKEN: ""`）+ 全仓零内网/隐私词表扫描 | **`Guard 6`** (`test:guards`)：同时校验 5 处打包防呆配置与全仓源码/`package-lock.json` 零内网域名、零个人路径泄漏 | 本地发版前 & CI 每次 Push/PR |
-| **红线 7** | **UI 按钮假响应、Win11 150% DPI (`1280×720`) 矮屏弹窗按钮被裁切、手机 (`390×844`) 横向溢出、深林暗色文字对比度不足** | 全站统一弹窗 `max-h-[92vh] sm:max-h-[90vh] flex-col` + 手机 6 路由底栏 + 深林 WCAG-AA 配色 + `tests/e2e/button-audit.spec.mjs` | **`Guard 7`** (`test:guards`) + **`npm run test:e2e:buttons`**（180+ 真实按钮 × 3 视口 × 双主题 × `landing.html` × 刷新持久化）+ `docs/BUTTON_AUDIT_REPORT.md` | 本地发版前 & CI 每次 Push/PR |
+| **红线 7** | **UI 按钮假响应、Win11 150% DPI (`1280×720`) 矮屏弹窗按钮被裁切、手机 (`390×844`) 横向溢出、深林暗色文字对比度不足、一级导航膨胀或输入区热键误触** | 全站统一弹窗 `max-h-[92vh] sm:max-h-[90vh] flex-col` + 严格 6 项一级主导航 + 输入区快捷键隔离 + 深林 WCAG-AA 配色 + `tests/e2e/button-audit.spec.mjs` | **`Guard 7`** (`test:guards`) + **`npm run test:e2e:buttons`**（225+ 项检查 / 220+ 真实按钮 × 3 视口 × 双主题 × `landing.html` × 刷新持久化）+ `docs/BUTTON_AUDIT_REPORT.md` | 本地发版前 & CI 每次 Push/PR |
 
 ### 发版必跑硬规范（Release Hard Gate）
 
@@ -283,7 +297,7 @@ Never break these production data-safety and honesty invariants:
 1. **五处版本号与缓存桶同步对齐**：`package.json`、`package-lock.json`（仅顶层与 `packages[""]`，严禁引入内网源）、`browser-extension/manifest.json`、`src/services/updateChecker.ts`（`CURRENT_APP_VERSION` + `SESSION_CACHE_KEY`）、`public/sw.js`（`CACHE_NAME` 升版触发客户端刷新缓存）。
 2. **`CHANGELOG.md` 顶部撰写完整中文更新日志**：首段以 `≤ 42` 字清晰中文副标题 + `：` 开头，并执行 `node scripts/extract-release-notes.mjs --tag vX.Y.Z --out /tmp/rn.md --title-out /tmp/rt.txt` 抽查生成的 Release 标题与正文。
 3. **更新用户手册与诚实文档**：同步 `src/components/guide/QuickstartGuideModal.tsx`、`landing.html`、`README.md`、`AGENTS.md`、`docs/QUESTION_BANK_AUDIT.md`、`docs/VERIFICATION_MATRIX.md`（明确区分本机已验 vs Win11 实体机待核验）与 `docs/BUTTON_AUDIT_REPORT.md`。
-4. **本地全量零容忍门禁跑绿**：执行下方第 10 节完整命令（含 `typecheck`、`test:unit`、`test:p0`、`test:v27`–`test:v34`、`audit:bank`、`build` / `build:electron` / `build:web`、`test:guards` 与 `test:e2e:buttons`），全绿后再推送与打 Tag。
+4. **本地全量零容忍门禁跑绿**：执行下方第 10 节完整命令（含 `typecheck`、`test:unit`、`test:p0`、`test:v27`–`test:v35`、`audit:bank`、`build` / `build:electron` / `build:web`、`test:guards` 与 `test:e2e:buttons`），全绿后再推送与打 Tag。
 
 ---
 
@@ -306,7 +320,7 @@ Every batch is validated before commit by `parseQuestionBankContent` (strict KaT
 
 ### Quick Extension Recipes
 - **Add a Lazy Arsenal Pack**: Add file in `src/data/arsenal/`, add union ID to `ArsenalPackId` (`src/types/index.ts`), register in `src/data/arsenal/index.ts`, isolate via `vite.config.ts` `manualChunks`, wire install in `vaultRagArsenalSlice.ts` + `ArsenalManagerModal.tsx`, and add audit checks in `scripts/audit-question-bank.mjs`.
-- **Add a Modal / Route**: Modals MUST include `role="dialog"`, `aria-modal="true"`, `Escape` close, and `max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden` + `min-h-0 flex-1 overflow-y-auto`. Routes MUST be registered in `ActiveRoute`, `Sidebar.tsx` (desktop + mobile bottom nav), `App.tsx`, and `CommandPalette.tsx`.
+- **Add a Modal / Feature Entry**: Do NOT add a 7th primary sidebar route (strictly 6 routes). Modals MUST include `role="dialog"`, `aria-modal="true"`, `Escape` close, input keyboard-shortcut isolation (`Space`/`?`/`1`/`s`), and `max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden` + `min-h-0 flex-1 overflow-y-auto`. Embed new tools inside existing workspaces, tabs, or CommandPalette (`⌘K`).
 - **Add an Electron IPC Handler (Web-Safe)**: Declare on `DesktopBridgeAPI` (`src/types/index.ts`) → implement + validate in `electron/main.ts` → expose in `electron/preload.ts` → provide safe Web fallback in `src/services/desktopBridge.ts`.
 
 ---
@@ -330,6 +344,7 @@ npm run typecheck \
   && npm run test:v31 \
   && npm run test:v33 \
   && npm run test:v34 \
+  && npm run test:v35 \
   && npm run test:guards \
   && npm run test:e2e:buttons
 ```
@@ -337,9 +352,9 @@ npm run typecheck \
 Checklist before finishing:
 - [ ] Zero TypeScript errors in both renderer (`tsconfig.json`, including `src/__tests__/*` and `src/landing/*`) and Electron main/preload (`tsconfig.electron.json`).
 - [ ] Both `dist/` and `dist-web/` (`index.html` + `landing.html` + `sw.js`) build cleanly with `vendor-three` AND all 6 `arsenal-*` packs isolated into lazy chunks (never preloaded in `index.html`).
-- [ ] `npm run test:unit` (8 Vitest suites / 58 tests, including 1,000-seed Math II Calc Speed Drill & Gemini CLI setup) and all versioned suites (`test:p0`, `test:v27`–`test:v34`) pass 100%.
-- [ ] `npm run audit:bank` passes with 0 errors across 475 questions, 1,200 unique Eng1 vocab words, 20 Eng1 reading passages, 125 Math II questions (45 `multiSolution`), 500 unique NJU Bio flashcards, 20 NJU Bio experimental design cases, 150 Politics multi-choice traps + 5 analysis frameworks, 38 nodes, and 7,263 KaTeX expressions.
+- [ ] `npm run test:unit` (**13 Vitest suites / 96 tests**, including real `BrowserBridgeManager` `127.0.0.1` loopback, 357-day full-load perf/chaos benchmark, 1,000-seed Math II Calc Speed Drill, Essay Grader, Paper Splitter, Report Canvas & Gemini CLI setup) and all versioned suites (`test:p0`, `test:v27`–`test:v35`) pass 100%.
+- [ ] `npm run audit:bank` passes with 0 errors across 475 questions, 116 Math II formulas & counterexamples, 82 Eng1 long sentences, 16 Band-5 essay templates, 1,200 unique Eng1 vocab words, 20 Eng1 reading passages, 125 Math II questions (45 `multiSolution`), 500 unique NJU Bio flashcards, 20 NJU Bio experimental design cases, 150 Politics multi-choice traps + 5 analysis frameworks, 38 nodes, 279 raw `.latex` fields, and 7,714 KaTeX expressions.
 - [ ] `npm run test:guards` passes all 7 permanent anti-regression redlines (0 failures).
-- [ ] `npm run test:e2e:buttons` passes all 180+ real-button assertions across `1440×900` (Light & Dark), `1280×720` (Win11 short screen), `390×844` (mobile), `landing.html`, and IndexedDB reload persistence with 0 console errors, 0 horizontal overflow, 0 clipped buttons, 0 `.katex-error`, 0 `**`, and 0 `NaN`.
+- [ ] `npm run test:e2e:buttons` passes all **225+ checks / 220+ real-button assertions** (including strict 6-item primary sidebar guard & input keyboard isolation) across `1440×900` (Light & Dark), `1280×720` (Win11 short screen), `390×844` (mobile), `landing.html`, and IndexedDB reload persistence with 0 console errors, 0 horizontal overflow, 0 clipped buttons, 0 `.katex-error`, 0 `**`, and 0 `NaN`.
 - [ ] Zero emojis in UI, `@phosphor-icons/react` icons only, zero hardcoded personal paths or internal registry URLs anywhere in tracked files or `package-lock.json`.
 - [ ] Never claim Windows 11 real-hardware verification from a macOS cross-build — record build vs real-hardware status honestly in `docs/VERIFICATION_MATRIX.md`.

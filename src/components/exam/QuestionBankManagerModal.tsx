@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowCounterClockwise,
   ArrowRight,
   BookOpenText,
   Check,
@@ -10,31 +11,48 @@ import {
   Export,
   FileCode,
   FileCsv,
+  FilePdf,
   FileText,
   FolderOpen,
   Lightning,
   ListChecks,
+  PencilSimple,
   Play,
+  Scissors,
   Sparkle,
   Stack,
   Tag,
   Trash,
   UploadSimple,
+  Warning,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import { parseUploadedDocument } from '../../services/documentParser';
 import {
+  SAMPLE_WHOLE_EXAM_PAPER,
+  computeWholeExamPaperStats,
+  convertParsedPaperItemsToQuestions,
   exportQuestionBankAsJson,
   exportQuestionBankAsMarkdown,
   getSampleQuestionTemplate,
+  normalizePromptForDedup,
   parseQuestionBankContent,
+  parseWholeExamPaper,
+  revalidateParsedPaperItem,
+  type ParsedPaperQuestionItem,
   type QuestionBankImportFormat,
+  type WholePaperDetectedType,
 } from '../../services/questionBankImport';
 import { useStudyStore } from '../../store/useStudyStore';
 import type { Question, QuestionType } from '../../types';
 import { MathText } from '../common/MathText';
 
-export type QuestionBankManagerTab = 'import' | 'coverage' | 'export';
+export type QuestionBankManagerTab =
+  | 'import'
+  | 'paper_splitter'
+  | 'coverage'
+  | 'export';
 
 export interface QuestionBankManagerModalProps {
   open: boolean;
@@ -47,6 +65,13 @@ const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   multi: '多选题',
   short_answer: '简答 / 计算',
   feynman: '证明 / 写作',
+};
+
+const PAPER_TYPE_LABELS: Record<WholePaperDetectedType, string> = {
+  single: '单选题',
+  multi: '多选题',
+  fill: '填空题',
+  short_answer: '解答 / 简答题',
 };
 
 const FORMAT_META: Record<
@@ -105,7 +130,12 @@ export function QuestionBankManagerModal({
   onClose,
   initialTab = 'import',
 }: QuestionBankManagerModalProps) {
-  const { state, importQuestionsBatch, startSourceTagQuiz } = useStudyStore();
+  const {
+    state,
+    importQuestionsBatch,
+    startSourceTagQuiz,
+    startCustomPaperQuiz,
+  } = useStudyStore();
 
   const [activeTab, setActiveTab] = useState<QuestionBankManagerTab>(initialTab);
   const [format, setFormat] = useState<QuestionBankImportFormat>('json');
@@ -125,6 +155,42 @@ export function QuestionBankManagerModal({
     sourceTag?: string;
   } | null>(null);
 
+  // Tab 4: Whole-Paper Exam Splitter state
+  const [paperRawInput, setPaperRawInput] = useState('');
+  const [paperTitleOverride, setPaperTitleOverride] = useState('');
+  const [paperFileFallbackTitle, setPaperFileFallbackTitle] = useState<string | undefined>(
+    undefined
+  );
+  const [paperCourseId, setPaperCourseId] = useState<string>(
+    () => state.courses[0]?.id || 'course-math2'
+  );
+  const [paperNodeId, setPaperNodeId] = useState<string>(
+    () => state.nodes[0]?.id || 'node-m2-1'
+  );
+  const [paperEdits, setPaperEdits] = useState<
+    Record<string, Partial<ParsedPaperQuestionItem>>
+  >({});
+  const [removedPaperUids, setRemovedPaperUids] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [editingPaperUid, setEditingPaperUid] = useState<string | null>(null);
+  const [paperAnswerDrafts, setPaperAnswerDrafts] = useState<
+    Record<string, string>
+  >({});
+  const [isDraggingPaperFile, setIsDraggingPaperFile] = useState(false);
+  const [isParsingPaperFile, setIsParsingPaperFile] = useState(false);
+  const [paperFileError, setPaperFileError] = useState<string | null>(null);
+  const [paperFileMeta, setPaperFileMeta] = useState<{
+    fileName: string;
+    pageCount: number;
+    charCount: number;
+  } | null>(null);
+  const [paperImportBanner, setPaperImportBanner] = useState<{
+    added: number;
+    skipped: number;
+    title: string;
+  } | null>(null);
+
   // Tab 3: Export & AI Prompt Builder state
   const [exportScope, setExportScope] = useState<string>('all');
   const [promptCourseId, setPromptCourseId] = useState<string>(
@@ -138,12 +204,14 @@ export function QuestionBankManagerModal({
   const [copiedKey, setCopiedKey] = useState<'prompt' | 'export_json' | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const paperFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sync tab on open
   useEffect(() => {
     if (open) {
       setActiveTab(initialTab);
       setFileLoadError(null);
+      setPaperFileError(null);
     }
   }, [open, initialTab]);
 
@@ -162,6 +230,20 @@ export function QuestionBankManagerModal({
     }
   }, [nodesForSelectedCourse, selectedNodeId]);
 
+  const nodesForPaperCourse = useMemo(
+    () => state.nodes.filter((n) => n.courseId === paperCourseId),
+    [state.nodes, paperCourseId]
+  );
+
+  useEffect(() => {
+    if (
+      nodesForPaperCourse.length > 0 &&
+      !nodesForPaperCourse.some((n) => n.id === paperNodeId)
+    ) {
+      setPaperNodeId(nodesForPaperCourse[0].id);
+    }
+  }, [nodesForPaperCourse, paperNodeId]);
+
   // Escape key close + toast shift event
   useEffect(() => {
     if (!open) return;
@@ -169,6 +251,7 @@ export function QuestionBankManagerModal({
       new CustomEvent('qh:drawer-state', { detail: { open: true } })
     );
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         onClose();
@@ -299,6 +382,227 @@ export function QuestionBankManagerModal({
       setRawInput('');
     }
   }, [importQuestionsBatch, preview, sourceTagInput]);
+
+  // Tab 4: Whole-Paper Exam Splitter live parsing, inline editing & PDF extraction
+  const existingPromptsSet = useMemo(
+    () => new Set(state.questions.map((q) => normalizePromptForDedup(q.prompt))),
+    [state.questions]
+  );
+
+  const parsedPaper = useMemo(
+    () =>
+      parseWholeExamPaper(paperRawInput, {
+        defaultCourseId: paperCourseId,
+        defaultNodeId: paperNodeId,
+        defaultSourceTag: paperTitleOverride.trim() || undefined,
+        defaultTitle: paperTitleOverride.trim() || paperFileFallbackTitle,
+        existingQuestions: state.questions,
+        validCourseIds,
+        validNodeIds,
+        nodeToCourseMap,
+      }),
+    [
+      paperRawInput,
+      paperCourseId,
+      paperNodeId,
+      paperTitleOverride,
+      paperFileFallbackTitle,
+      state.questions,
+      validCourseIds,
+      validNodeIds,
+      nodeToCourseMap,
+    ]
+  );
+
+  const workingPaperItems = useMemo(() => {
+    return parsedPaper.items
+      .filter((item) => !removedPaperUids.has(item.uid))
+      .map((item) => {
+        const patch = paperEdits[item.uid];
+        if (!patch) return item;
+        return revalidateParsedPaperItem({ ...item, ...patch }, existingPromptsSet);
+      });
+  }, [parsedPaper.items, removedPaperUids, paperEdits, existingPromptsSet]);
+
+  const workingPaperStats = useMemo(
+    () => computeWholeExamPaperStats(workingPaperItems),
+    [workingPaperItems]
+  );
+
+  const effectivePaperTitle = useMemo(
+    () =>
+      paperTitleOverride.trim() ||
+      parsedPaper.paperTitle ||
+      paperFileFallbackTitle ||
+      '自定义考研真题套卷',
+    [paperTitleOverride, parsedPaper.paperTitle, paperFileFallbackTitle]
+  );
+
+  const readyPaperQuestions = useMemo(() => {
+    if (workingPaperItems.length === 0 || workingPaperStats.katexErrorCount > 0) {
+      return [];
+    }
+    return convertParsedPaperItemsToQuestions(workingPaperItems, {
+      sourceTag: effectivePaperTitle,
+      defaultCourseId: paperCourseId,
+      defaultNodeId: paperNodeId,
+    });
+  }, [
+    workingPaperItems,
+    workingPaperStats.katexErrorCount,
+    effectivePaperTitle,
+    paperCourseId,
+    paperNodeId,
+  ]);
+
+  const handleLoadSamplePaper = useCallback(() => {
+    setPaperRawInput(SAMPLE_WHOLE_EXAM_PAPER);
+    setPaperTitleOverride('');
+    setPaperFileFallbackTitle(undefined);
+    setPaperEdits({});
+    setRemovedPaperUids(new Set());
+    setEditingPaperUid(null);
+    setPaperAnswerDrafts({});
+    setPaperFileError(null);
+    setPaperFileMeta(null);
+    setPaperImportBanner(null);
+  }, []);
+
+  const handleClearPaper = useCallback(() => {
+    setPaperRawInput('');
+    setPaperTitleOverride('');
+    setPaperFileFallbackTitle(undefined);
+    setPaperEdits({});
+    setRemovedPaperUids(new Set());
+    setEditingPaperUid(null);
+    setPaperAnswerDrafts({});
+    setPaperFileError(null);
+    setPaperFileMeta(null);
+    setPaperImportBanner(null);
+  }, []);
+
+  const handleReadPaperFile = useCallback(async (file: File) => {
+    const lower = file.name.toLowerCase();
+    const isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
+    const isText =
+      lower.endsWith('.txt') ||
+      lower.endsWith('.md') ||
+      lower.endsWith('.markdown') ||
+      file.type === 'text/plain' ||
+      file.type === 'text/markdown';
+
+    if (!isPdf && !isText) {
+      setPaperFileError('暂仅支持 .pdf、.txt、.md / .markdown 格式的整套真题试卷。');
+      return;
+    }
+
+    const maxBytes = isPdf ? 25 * 1024 * 1024 : 4 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setPaperFileError(
+        isPdf
+          ? 'PDF 试卷请控制在 25 MB 以内，以便本地快速抽取文本。'
+          : '文本试卷请控制在 4 MB 以内。'
+      );
+      return;
+    }
+
+    setIsParsingPaperFile(true);
+    setPaperFileError(null);
+    setPaperImportBanner(null);
+    try {
+      const parsedDoc = await parseUploadedDocument(file);
+      if (!parsedDoc.extractedText.trim()) {
+        setPaperFileError(
+          '未能从该文件中提取到可读文字（若是纯图片扫描版 PDF，建议先 OCR 复制文字后再粘贴到此处拆卷）。'
+        );
+        return;
+      }
+      const cleanBaseTitle = file.name
+        .replace(/\.(pdf|txt|md|markdown)$/i, '')
+        .trim();
+      setPaperRawInput(parsedDoc.extractedText);
+      setPaperFileFallbackTitle(cleanBaseTitle || undefined);
+      setPaperEdits({});
+      setRemovedPaperUids(new Set());
+      setEditingPaperUid(null);
+      setPaperAnswerDrafts({});
+      setPaperFileMeta({
+        fileName: parsedDoc.fileName,
+        pageCount: parsedDoc.pageCount,
+        charCount: parsedDoc.charCount,
+      });
+    } catch (err) {
+      setPaperFileError(
+        err instanceof Error
+          ? err.message
+          : '本地解析试卷文件失败，请确认文件未损坏且未加密。'
+      );
+    } finally {
+      setIsParsingPaperFile(false);
+    }
+  }, []);
+
+  const handlePatchPaperItem = useCallback(
+    (uid: string, patch: Partial<ParsedPaperQuestionItem>) => {
+      setPaperEdits((prev) => ({
+        ...prev,
+        [uid]: {
+          ...(prev[uid] || {}),
+          ...patch,
+        },
+      }));
+    },
+    []
+  );
+
+  const handleRemovePaperItem = useCallback((uid: string) => {
+    setRemovedPaperUids((prev) => {
+      const next = new Set(prev);
+      next.add(uid);
+      return next;
+    });
+    setEditingPaperUid((prev) => (prev === uid ? null : prev));
+  }, []);
+
+  const handleRemoveDuplicatePaperItems = useCallback(() => {
+    setRemovedPaperUids((prev) => {
+      const next = new Set(prev);
+      for (const item of workingPaperItems) {
+        if (item.isDuplicate) next.add(item.uid);
+      }
+      return next;
+    });
+  }, [workingPaperItems]);
+
+  const handlePaperImportOnly = useCallback(() => {
+    if (readyPaperQuestions.length === 0) return;
+    const result = importQuestionsBatch(readyPaperQuestions, effectivePaperTitle);
+    setPaperImportBanner({
+      added: result.added,
+      skipped: result.skipped,
+      title: effectivePaperTitle,
+    });
+  }, [readyPaperQuestions, importQuestionsBatch, effectivePaperTitle]);
+
+  const handlePaperImportAndStartExam = useCallback(() => {
+    if (readyPaperQuestions.length === 0) return;
+    const primaryCourseId = readyPaperQuestions[0]?.courseId || paperCourseId;
+    const res = startCustomPaperQuiz({
+      title: effectivePaperTitle,
+      courseId: primaryCourseId,
+      questions: readyPaperQuestions,
+      sourceTag: effectivePaperTitle,
+    });
+    if (res.launched) {
+      onClose();
+    }
+  }, [
+    readyPaperQuestions,
+    paperCourseId,
+    startCustomPaperQuiz,
+    effectivePaperTitle,
+    onClose,
+  ]);
 
   // Tab 2: Coverage & SourceTag Packs
   const courseCoverage = useMemo(() => {
@@ -492,6 +796,21 @@ export function QuestionBankManagerModal({
       role="dialog"
       aria-modal="true"
       aria-label="题库管理与批量补题"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') return;
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') return;
+        const target = e.target;
+        if (
+          target instanceof HTMLElement &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          e.stopPropagation();
+          e.nativeEvent.stopPropagation();
+        }
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -521,7 +840,7 @@ export function QuestionBankManagerModal({
               )}
             </div>
             <p className="text-xs text-[var(--qh-ink-secondary)]">
-              支持 JSON / Markdown / CSV 批量补题（实时 KaTeX 语法防错与自动去重）、按套卷一键专项开练、题库导出与 AI 补题模板。
+              支持 JSON / Markdown / CSV 批量补题、整套真题 PDF/文本智能拆卷一键组套开考、实时 KaTeX 防错去重与 AI 补题模板。
             </p>
           </div>
           <button
@@ -534,13 +853,18 @@ export function QuestionBankManagerModal({
           </button>
         </div>
 
-        {/* 3 Crisp Navigation Tabs */}
+        {/* 4 Crisp Navigation Tabs */}
         <div className="shrink-0 flex flex-wrap items-center gap-1.5 sm:gap-2 border-b border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 sm:px-6 py-2.5">
           {[
             {
               id: 'import' as const,
-              label: '批量导入补题（JSON / Markdown / CSV）',
+              label: '批量导入补题',
               icon: <UploadSimple size={15} weight="duotone" />,
+            },
+            {
+              id: 'paper_splitter' as const,
+              label: '整套真题智能拆卷',
+              icon: <Scissors size={15} weight="duotone" />,
             },
             {
               id: 'coverage' as const,
@@ -549,7 +873,7 @@ export function QuestionBankManagerModal({
             },
             {
               id: 'export' as const,
-              label: '导出分享题库 & AI 补题指南',
+              label: '导出与 AI 补题指南',
               icon: <Export size={15} weight="duotone" />,
             },
           ].map((tab) => {
@@ -559,7 +883,7 @@ export function QuestionBankManagerModal({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 py-1.5 text-xs font-medium transition ${
                   active
                     ? 'border-[var(--qh-accent)] bg-[var(--qh-accent)] text-white'
                     : 'border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-ink)]'
@@ -974,6 +1298,628 @@ export function QuestionBankManagerModal({
                             </div>
                           </div>
                         ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 4: Whole-Paper Exam Splitter (PDF / Text -> Instant Exam)  */}
+          {/* ============================================================== */}
+          {activeTab === 'paper_splitter' && (
+            <div className="space-y-4">
+              {/* Post-Import Confirmation Banner (Import-Only flow) */}
+              {paperImportBanner && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-4 py-3">
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle
+                      size={18}
+                      weight="fill"
+                      className="mt-0.5 shrink-0 text-[var(--qh-accent)]"
+                    />
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold text-[var(--qh-accent-ink)]">
+                        套卷已入库：新增{' '}
+                        <span className="font-mono-num">{paperImportBanner.added}</span>{' '}
+                        题
+                        {paperImportBanner.skipped > 0
+                          ? `（自动跳过 ${paperImportBanner.skipped} 道库内重复题）`
+                          : ''}
+                      </p>
+                      <p className="text-[11px] text-[var(--qh-ink-secondary)]">
+                        已归入套卷标签「{paperImportBanner.title}」，可直接点击右侧立刻开考，或在「题库覆盖与套卷开练」随时复刷。
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        startSourceTagQuiz(
+                          paperImportBanner.title,
+                          `套卷专练 · ${paperImportBanner.title}`
+                        );
+                        onClose();
+                      }}
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[var(--qh-accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)]"
+                    >
+                      <Play size={13} weight="fill" />
+                      <span>立即按此套卷开考</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Top Controls: Sample + Local PDF/TXT/MD Upload + Clear */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="min-w-0 space-y-0.5">
+                  <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--qh-ink)]">
+                    <Scissors
+                      size={16}
+                      weight="duotone"
+                      className="shrink-0 text-[var(--qh-accent)]"
+                    />
+                    <span>整套考研真题 PDF / 文本智能拆卷</span>
+                  </h3>
+                  <p className="text-[11.5px] text-[var(--qh-ink-secondary)]">
+                    自动识别大题分节、题号、换行或同行选项、行内与卷尾集中答案解析，逐题微调后可一键直达考场作答。
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={paperFileInputRef}
+                    type="file"
+                    accept=".pdf,.txt,.md,.markdown"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleReadPaperFile(file);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleLoadSamplePaper}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-1.5 text-xs font-semibold text-[var(--qh-accent-ink)] transition hover:brightness-95"
+                  >
+                    <Sparkle size={13} weight="fill" />
+                    <span>填入示例整卷</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isParsingPaperFile}
+                    onClick={() => paperFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-1.5 text-xs font-medium text-[var(--qh-ink)] transition hover:bg-[var(--qh-surface-subtle)] disabled:cursor-wait disabled:opacity-60"
+                  >
+                    <FilePdf size={14} weight="duotone" className="text-[var(--qh-accent)]" />
+                    <span>
+                      {isParsingPaperFile
+                        ? '正在解析本地 PDF...'
+                        : '上传 PDF / TXT / MD'}
+                    </span>
+                  </button>
+                  {paperRawInput.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearPaper}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--qh-ink-secondary)] transition hover:text-[var(--qh-danger)]"
+                    >
+                      <Trash size={13} />
+                      <span>清空</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Paper Metadata Row: Paper Title + Default Course + Default Node */}
+              <div className="grid grid-cols-1 gap-3 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] p-3.5 md:grid-cols-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="paper-splitter-title"
+                    className="block text-[11px] font-semibold text-[var(--qh-ink-secondary)]"
+                  >
+                    套卷名称 / 来源标签（留空自动识别）
+                  </label>
+                  <input
+                    id="paper-splitter-title"
+                    type="text"
+                    value={paperTitleOverride}
+                    onChange={(e) => setPaperTitleOverride(e.target.value)}
+                    placeholder={parsedPaper.paperTitle || '如：2025 考研数学二真题'}
+                    className="qh-focus-ring w-full rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-xs text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="paper-splitter-course"
+                    className="block text-[11px] font-semibold text-[var(--qh-ink-secondary)]"
+                  >
+                    默认归属科目（题干未标注科目时生效）
+                  </label>
+                  <select
+                    id="paper-splitter-course"
+                    value={paperCourseId}
+                    onChange={(e) => setPaperCourseId(e.target.value)}
+                    className="qh-focus-ring w-full rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-xs text-[var(--qh-ink)]"
+                  >
+                    {state.courses.map((course) => (
+                      <option key={course.id} value={course.id}>
+                        {course.shortName || course.name} ({course.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="paper-splitter-node"
+                    className="block text-[11px] font-semibold text-[var(--qh-ink-secondary)]"
+                  >
+                    默认归属考点
+                  </label>
+                  <select
+                    id="paper-splitter-node"
+                    value={paperNodeId}
+                    onChange={(e) => setPaperNodeId(e.target.value)}
+                    className="qh-focus-ring w-full rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-xs text-[var(--qh-ink)]"
+                  >
+                    {nodesForPaperCourse.map((node) => (
+                      <option key={node.id} value={node.id}>
+                        {node.title} ({node.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* PDF File Extraction Pill */}
+              {paperFileMeta && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-2 text-[11.5px] text-[var(--qh-accent-ink)]">
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                    <FilePdf size={14} weight="fill" className="shrink-0" />
+                    <span className="truncate">已本地抽取：{paperFileMeta.fileName}</span>
+                  </span>
+                  <span className="font-mono-num shrink-0">
+                    共 {paperFileMeta.pageCount} 页 · {paperFileMeta.charCount.toLocaleString()} 字
+                  </span>
+                </div>
+              )}
+
+              {/* Dropzone & Whole Paper Paste Area */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingPaperFile(true);
+                }}
+                onDragLeave={() => setIsDraggingPaperFile(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingPaperFile(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) void handleReadPaperFile(file);
+                }}
+                className={`rounded-[12px] border transition ${
+                  isDraggingPaperFile
+                    ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)]'
+                    : 'border-[var(--qh-border)] bg-[var(--qh-surface)]'
+                }`}
+              >
+                <textarea
+                  aria-label="粘贴整套真题试卷文本或拖入 PDF/TXT/MD 文件"
+                  rows={7}
+                  value={paperRawInput}
+                  onChange={(e) => {
+                    setPaperRawInput(e.target.value);
+                    setPaperFileError(null);
+                    setPaperImportBanner(null);
+                    setPaperEdits({});
+                    setRemovedPaperUids(new Set());
+                    setEditingPaperUid(null);
+                    setPaperAnswerDrafts({});
+                  }}
+                  placeholder={
+                    '直接粘贴整套真题/模拟卷文本（支持「一、选择题」「Section I」「1. / 1、 / (1) / Q1.」、换行或同行「A. ... B. ... C. ... D. ...」、行内「【答案】【解析】」或卷尾「参考答案：1.A 2.BC 3.D」），或将本地 .pdf / .txt / .md 试卷拖放到此处...'
+                  }
+                  className="qh-focus-ring block w-full resize-y rounded-[12px] bg-transparent p-3.5 font-mono text-xs leading-relaxed text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)]"
+                />
+              </div>
+
+              {paperFileError && (
+                <div className="flex items-center gap-2 rounded-[10px] border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--qh-danger)]">
+                  <WarningCircle size={15} weight="fill" className="shrink-0" />
+                  <span>{paperFileError}</span>
+                </div>
+              )}
+
+              {/* Live Split Stats + Interactive Per-Question Editor */}
+              {paperRawInput.trim().length > 0 && (
+                <div className="space-y-3 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] p-3.5 sm:p-4">
+                  {/* Live Stats Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--qh-ink)]">
+                        <ListChecks
+                          size={15}
+                          weight="duotone"
+                          className="text-[var(--qh-accent)]"
+                        />
+                        <span>实时拆卷统计</span>
+                      </span>
+                      <span className="font-mono-num rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                        识别 {workingPaperStats.total} 题
+                      </span>
+                      <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)]">
+                        单选 {workingPaperStats.single}
+                      </span>
+                      <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)]">
+                        多选 {workingPaperStats.multi}
+                      </span>
+                      <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)]">
+                        主观 {workingPaperStats.subjective}
+                      </span>
+                      <span
+                        className={`font-mono-num rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                          workingPaperStats.duplicateCount > 0
+                            ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                            : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)]'
+                        }`}
+                      >
+                        重复 {workingPaperStats.duplicateCount}
+                      </span>
+                      <span
+                        className={`font-mono-num rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                          workingPaperStats.katexErrorCount > 0
+                            ? 'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] text-[var(--qh-danger)]'
+                            : 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                        }`}
+                      >
+                        {workingPaperStats.katexErrorCount === 0
+                          ? 'KaTeX 全部通过'
+                          : `KaTeX 报错 ${workingPaperStats.katexErrorCount}`}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {workingPaperStats.duplicateCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveDuplicatePaperItems}
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--qh-warn)] transition hover:brightness-95"
+                        >
+                          <Trash size={12} />
+                          <span>一键剔除重复项</span>
+                        </button>
+                      )}
+                      {removedPaperUids.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setRemovedPaperUids(new Set())}
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--qh-ink-secondary)] transition hover:text-[var(--qh-ink)]"
+                        >
+                          <ArrowCounterClockwise size={12} />
+                          <span>恢复已剔除 ({removedPaperUids.size})</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Parser Warnings */}
+                  {parsedPaper.warnings.length > 0 && workingPaperItems.length === 0 && (
+                    <div className="flex items-start gap-2 rounded-[10px] border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3 py-2.5 text-xs text-[var(--qh-warn)]">
+                      <Warning size={15} weight="fill" className="mt-0.5 shrink-0" />
+                      <div className="space-y-0.5">
+                        {parsedPaper.warnings.map((w, i) => (
+                          <p key={i}>{w}</p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Per-Question Interactive Preview & Inline Micro-Editor */}
+                  {workingPaperItems.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--qh-ink-secondary)]">
+                        <span>
+                          识别套卷：<strong className="font-semibold text-[var(--qh-ink)]">{effectivePaperTitle}</strong>
+                        </span>
+                        <span>点击任意题卡右上角「编辑」可即时修改题干、答案或解析</span>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {workingPaperItems.map((item, idx) => {
+                          const isEditing = editingPaperUid === item.uid;
+                          const answerDisplay = Array.isArray(item.correctAnswer)
+                            ? item.correctAnswer.join(', ')
+                            : item.correctAnswer;
+
+                          return (
+                            <div
+                              key={item.uid}
+                              className={`space-y-2.5 rounded-[10px] border bg-[var(--qh-surface)] p-3.5 transition ${
+                                item.katexError
+                                  ? 'border-[var(--qh-danger-border)]'
+                                  : item.isDuplicate
+                                    ? 'border-[var(--qh-warning-border)]'
+                                    : 'border-[var(--qh-border)]'
+                              }`}
+                            >
+                              {/* Card Header */}
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono-num rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--qh-accent-ink)]">
+                                    第 {idx + 1} 题 · {PAPER_TYPE_LABELS[item.type]}
+                                  </span>
+                                  <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--qh-ink-secondary)]">
+                                    {courseNameMap.get(item.courseId) || item.courseId}
+                                  </span>
+                                  {item.sectionTitle && (
+                                    <span className="max-w-[180px] truncate rounded-full border border-[var(--qh-border)] bg-[var(--qh-canvas)] px-2 py-0.5 text-[10.5px] text-[var(--qh-ink-muted)]">
+                                      {item.sectionTitle}
+                                    </span>
+                                  )}
+                                  {item.isDuplicate && (
+                                    <span className="rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--qh-warn)]">
+                                      库内重复
+                                    </span>
+                                  )}
+                                  {item.answerMissing && (
+                                    <span className="rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--qh-warn)]">
+                                      待补答案
+                                    </span>
+                                  )}
+                                  {item.katexError ? (
+                                    <span className="rounded-full border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--qh-danger)]">
+                                      KaTeX 异常
+                                    </span>
+                                  ) : (
+                                    <span className="rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--qh-accent-ink)]">
+                                      KaTeX 正常
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingPaperUid((prev) => {
+                                        if (prev === item.uid) {
+                                          setPaperAnswerDrafts((drafts) => {
+                                            if (!(item.uid in drafts)) return drafts;
+                                            const next = { ...drafts };
+                                            delete next[item.uid];
+                                            return next;
+                                          });
+                                          return null;
+                                        }
+                                        return item.uid;
+                                      })
+                                    }
+                                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                                      isEditing
+                                        ? 'border-[var(--qh-accent)] bg-[var(--qh-accent)] text-white'
+                                        : 'border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-ink)]'
+                                    }`}
+                                  >
+                                    {isEditing ? (
+                                      <>
+                                        <Check size={12} weight="bold" />
+                                        <span>完成编辑</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <PencilSimple size={12} weight="duotone" />
+                                        <span>编辑</span>
+                                      </>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemovePaperItem(item.uid)}
+                                    aria-label={`剔除第 ${idx + 1} 题`}
+                                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--qh-ink-secondary)] transition hover:border-[var(--qh-danger-border)] hover:text-[var(--qh-danger)]"
+                                  >
+                                    <Trash size={12} />
+                                    <span>剔除</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Inline Edit Form OR Rendered KaTeX Preview */}
+                              {isEditing ? (
+                                <div className="space-y-2.5 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] p-3">
+                                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                    <div className="space-y-1">
+                                      <label
+                                        htmlFor={`paper-type-${item.uid}`}
+                                        className="block text-[11px] font-semibold text-[var(--qh-ink-secondary)]"
+                                      >
+                                        题型
+                                      </label>
+                                      <select
+                                        id={`paper-type-${item.uid}`}
+                                        value={item.type}
+                                        onChange={(e) => {
+                                          const nextType = e.target
+                                            .value as WholePaperDetectedType;
+                                          const needsOptions =
+                                            (nextType === 'single' ||
+                                              nextType === 'multi') &&
+                                            (!item.options ||
+                                              item.options.length < 2);
+                                          handlePatchPaperItem(item.uid, {
+                                            type: nextType,
+                                            ...(needsOptions
+                                              ? {
+                                                  options: [
+                                                    'A. 选项 A',
+                                                    'B. 选项 B',
+                                                    'C. 选项 C',
+                                                    'D. 选项 D',
+                                                  ],
+                                                }
+                                              : {}),
+                                          });
+                                        }}
+                                        className="qh-focus-ring w-full rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-xs text-[var(--qh-ink)]"
+                                      >
+                                        <option value="single">单选题</option>
+                                        <option value="multi">多选题</option>
+                                        <option value="fill">填空题</option>
+                                        <option value="short_answer">解答 / 简答题</option>
+                                      </select>
+                                    </div>
+                                    <div className="space-y-1">
+                                      <label
+                                        htmlFor={`paper-answer-${item.uid}`}
+                                        className="block text-[11px] font-semibold text-[var(--qh-ink-secondary)]"
+                                      >
+                                        参考答案{item.type === 'multi' ? '（多选用逗号或连写，如 A,C）' : ''}
+                                      </label>
+                                      <input
+                                        id={`paper-answer-${item.uid}`}
+                                        type="text"
+                                        value={paperAnswerDrafts[item.uid] ?? answerDisplay}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setPaperAnswerDrafts((prev) => ({
+                                            ...prev,
+                                            [item.uid]: val,
+                                          }));
+                                          handlePatchPaperItem(item.uid, {
+                                            correctAnswer: val,
+                                          });
+                                        }}
+                                        placeholder={
+                                          item.type === 'single'
+                                            ? '如：B'
+                                            : item.type === 'multi'
+                                              ? '如：A,B,D'
+                                              : '填写参考答案（支持 $...$ 公式）'
+                                        }
+                                        className="qh-focus-ring w-full rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-xs text-[var(--qh-ink)]"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="space-y-1">
+                                    <label
+                                      htmlFor={`paper-prompt-${item.uid}`}
+                                      className="block text-[11px] font-semibold text-[var(--qh-ink-secondary)]"
+                                    >
+                                      题干（支持 $...$ / $$...$$ KaTeX 公式）
+                                    </label>
+                                    <textarea
+                                      id={`paper-prompt-${item.uid}`}
+                                      rows={3}
+                                      value={item.prompt}
+                                      onChange={(e) =>
+                                        handlePatchPaperItem(item.uid, {
+                                          prompt: e.target.value,
+                                        })
+                                      }
+                                      className="qh-focus-ring w-full resize-y rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2 font-mono text-xs leading-relaxed text-[var(--qh-ink)]"
+                                    />
+                                  </div>
+
+                                  {(item.type === 'single' || item.type === 'multi') &&
+                                    item.options &&
+                                    item.options.length > 0 && (
+                                      <div className="space-y-1.5">
+                                        <span className="block text-[11px] font-semibold text-[var(--qh-ink-secondary)]">
+                                          选项微调
+                                        </span>
+                                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                          {item.options.map((opt, optIdx) => (
+                                            <input
+                                              key={optIdx}
+                                              type="text"
+                                              aria-label={`选项 ${optIdx + 1}`}
+                                              value={opt}
+                                              onChange={(e) => {
+                                                const nextOpts = [...(item.options || [])];
+                                                nextOpts[optIdx] = e.target.value;
+                                                handlePatchPaperItem(item.uid, {
+                                                  options: nextOpts,
+                                                });
+                                              }}
+                                              className="qh-focus-ring w-full rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 font-mono text-xs text-[var(--qh-ink)]"
+                                            />
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                  <div className="space-y-1">
+                                    <label
+                                      htmlFor={`paper-expl-${item.uid}`}
+                                      className="block text-[11px] font-semibold text-[var(--qh-ink-secondary)]"
+                                    >
+                                      解析 / 思路点拨
+                                    </label>
+                                    <textarea
+                                      id={`paper-expl-${item.uid}`}
+                                      rows={2}
+                                      value={item.explanation}
+                                      onChange={(e) =>
+                                        handlePatchPaperItem(item.uid, {
+                                          explanation: e.target.value,
+                                        })
+                                      }
+                                      className="qh-focus-ring w-full resize-y rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2 font-mono text-xs leading-relaxed text-[var(--qh-ink)]"
+                                    />
+                                  </div>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="whitespace-pre-line text-xs leading-relaxed text-[var(--qh-ink)]">
+                                    <MathText text={item.prompt} />
+                                  </div>
+
+                                  {item.options && item.options.length > 0 && (
+                                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                      {item.options.map((opt, optIdx) => (
+                                        <div
+                                          key={optIdx}
+                                          className="rounded-[7px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-1 text-[11.5px] text-[var(--qh-ink)]"
+                                        >
+                                          <MathText text={opt} />
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-[var(--qh-border)] pt-2 text-[11.5px]">
+                                    <span className="font-semibold text-[var(--qh-accent-ink)]">
+                                      参考答案：
+                                      {answerDisplay ? (
+                                        <MathText text={formatAnswerBrief(item.correctAnswer)} />
+                                      ) : (
+                                        <span className="text-[var(--qh-warn)]">（未识别，请点编辑补全）</span>
+                                      )}
+                                    </span>
+                                    <span className="text-[var(--qh-ink-secondary)]">
+                                      解析：
+                                      <MathText text={item.explanation} />
+                                    </span>
+                                  </div>
+                                </>
+                              )}
+
+                              {item.katexError && (
+                                <div className="flex items-start gap-1.5 rounded-[8px] border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--qh-danger)]">
+                                  <WarningCircle size={14} weight="fill" className="mt-0.5 shrink-0" />
+                                  <span>{item.katexError}</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -1422,6 +2368,50 @@ export function QuestionBankManagerModal({
                     确认导入题库
                     {preview.validQuestions.length > 0
                       ? `（${preview.validQuestions.length} 题）`
+                      : ''}
+                  </span>
+                </button>
+              </div>
+            </>
+          ) : activeTab === 'paper_splitter' ? (
+            <>
+              <div className="font-mono-num text-xs text-[var(--qh-ink-secondary)]">
+                {workingPaperStats.total > 0 ? (
+                  workingPaperStats.katexErrorCount > 0 ? (
+                    <span className="font-semibold text-[var(--qh-danger)]">
+                      请先修复 {workingPaperStats.katexErrorCount} 处 KaTeX 语法错误后再入库开考
+                    </span>
+                  ) : (
+                    <span>
+                      就绪 {readyPaperQuestions.length} 题（单选 {workingPaperStats.single} · 多选{' '}
+                      {workingPaperStats.multi} · 主观 {workingPaperStats.subjective}）
+                    </span>
+                  )
+                ) : (
+                  <span>粘贴整卷文本、上传本地 PDF/TXT/MD，或点击「填入示例整卷」体验</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={readyPaperQuestions.length === 0}
+                  onClick={handlePaperImportOnly}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3.5 py-2 text-xs font-medium text-[var(--qh-ink)] transition hover:bg-[var(--qh-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <CheckCircle size={14} weight="duotone" className="text-[var(--qh-accent)]" />
+                  <span>仅入库到自定义题库</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={readyPaperQuestions.length === 0}
+                  onClick={handlePaperImportAndStartExam}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Play size={14} weight="fill" />
+                  <span>
+                    一键导入套卷并立刻开考
+                    {readyPaperQuestions.length > 0
+                      ? `（${readyPaperQuestions.length} 题）`
                       : ''}
                   </span>
                 </button>

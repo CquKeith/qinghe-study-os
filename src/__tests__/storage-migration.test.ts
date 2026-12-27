@@ -81,9 +81,9 @@ describe('P0 formal zero-start vs explicit demo profile isolation', () => {
     expect(formal.courses).toHaveLength(4);
     expect(formal.nodes).toHaveLength(38);
     expect(formal.flashcards).toHaveLength(269);
-    expect(formal.formulas).toHaveLength(56);
-    expect(formal.longSentences).toHaveLength(32);
-    expect(formal.essayTemplates).toHaveLength(8);
+    expect(formal.formulas).toHaveLength(116);
+    expect(formal.longSentences).toHaveLength(82);
+    expect(formal.essayTemplates).toHaveLength(16);
     expect(formal.questions.length).toBeGreaterThanOrEqual(220);
     expect(new Set(formal.questions.map((q) => q.id)).size).toBe(formal.questions.length);
 

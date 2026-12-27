@@ -1,6 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowsOutSimple,
   Camera,
+  CaretDown,
+  CaretUp,
   CheckCircle,
   Crosshair,
   Dna,
@@ -32,6 +35,8 @@ export interface MistakeBookPanelProps {
   onOpenPaperModal: () => void;
 }
 
+const MISTAKE_PAGE_SIZE = 18;
+
 export function MistakeBookPanel({
   courseFilter,
   onChangeCourseFilter,
@@ -55,6 +60,12 @@ export function MistakeBookPanel({
     'all' | MistakeReasonTag
   >('all');
   const [showResolvedMistakes, setShowResolvedMistakes] = useState(false);
+  const [visibleMistakeCount, setVisibleMistakeCount] =
+    useState(MISTAKE_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleMistakeCount(MISTAKE_PAGE_SIZE);
+  }, [courseFilter, mistakeTagFilter, mistakeReasonFilter, showResolvedMistakes]);
 
   const courseMap = useMemo(
     () => new Map(state.courses.map((c) => [c.id, c])),
@@ -119,6 +130,16 @@ export function MistakeBookPanel({
     mistakeReasonFilter,
     questionMap,
   ]);
+
+  const visibleMistakes = useMemo(
+    () => filteredMistakes.slice(0, visibleMistakeCount),
+    [filteredMistakes, visibleMistakeCount]
+  );
+
+  const remainingMistakesCount = Math.max(
+    0,
+    filteredMistakes.length - visibleMistakes.length
+  );
 
   const avgExamScore = useMemo(() => {
     if (state.examReports.length === 0) return null;
@@ -388,7 +409,8 @@ export function MistakeBookPanel({
             </p>
           </div>
         ) : (
-          filteredMistakes.map((mistake) => {
+          <>
+            {visibleMistakes.map((mistake) => {
             const question = questionMap.get(mistake.questionId);
             const course = courseMap.get(mistake.courseId);
             const node = nodeMap.get(mistake.nodeId);
@@ -546,7 +568,80 @@ export function MistakeBookPanel({
                 </div>
               </div>
             );
-          })
+            })}
+
+            {filteredMistakes.length > MISTAKE_PAGE_SIZE && (
+              <div
+                data-pagination-footer="mistakes"
+                className="qh-card flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              >
+                <div className="font-mono-num text-xs text-[var(--qh-ink-secondary)]">
+                  已渲染{' '}
+                  <span className="font-semibold text-[var(--qh-ink)]">
+                    {visibleMistakes.length}
+                  </span>{' '}
+                  /{' '}
+                  <span className="font-semibold text-[var(--qh-ink)]">
+                    {filteredMistakes.length}
+                  </span>{' '}
+                  道错题
+                  <span className="ml-2 text-[var(--qh-ink-muted)]">
+                    （每页 {MISTAKE_PAGE_SIZE} 道 · 满载 300+ 错题防卡顿分页）
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {remainingMistakesCount > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        data-pagination-action="load-more"
+                        onClick={() =>
+                          setVisibleMistakeCount((prev) =>
+                            Math.min(
+                              filteredMistakes.length,
+                              prev + MISTAKE_PAGE_SIZE
+                            )
+                          )
+                        }
+                        className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+                      >
+                        <CaretDown size={13} weight="bold" />
+                        <span>
+                          加载更多（+
+                          {Math.min(MISTAKE_PAGE_SIZE, remainingMistakesCount)}{' '}
+                          道）
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        data-pagination-action="expand-all"
+                        onClick={() =>
+                          setVisibleMistakeCount(filteredMistakes.length)
+                        }
+                        className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3 py-1.5 text-xs font-medium text-[var(--qh-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] hover:text-[var(--qh-accent-ink)] active:scale-[0.98]"
+                      >
+                        <ArrowsOutSimple size={13} weight="bold" />
+                        <span>展开全部（{filteredMistakes.length} 道）</span>
+                      </button>
+                    </>
+                  )}
+
+                  {visibleMistakes.length > MISTAKE_PAGE_SIZE && (
+                    <button
+                      type="button"
+                      data-pagination-action="collapse"
+                      onClick={() => setVisibleMistakeCount(MISTAKE_PAGE_SIZE)}
+                      className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--qh-ink-secondary)] transition hover:bg-[var(--qh-surface)] hover:text-[var(--qh-ink)] active:scale-[0.98]"
+                    >
+                      <CaretUp size={13} weight="bold" />
+                      <span>收起至前 {MISTAKE_PAGE_SIZE} 道</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

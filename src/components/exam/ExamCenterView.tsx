@@ -6,11 +6,13 @@ import {
   Exam,
   Lightning,
   Notebook,
+  PenNib,
   Repeat,
   Trophy,
 } from '@phosphor-icons/react';
 import { type ExamSubTab, useStudyStore } from '../../store/useStudyStore';
 import type { ActiveRoute, LanSnapTargetKind } from '../../types';
+import { EssayWritingStudioModal } from '../curriculum/EssayWritingStudioModal';
 import { CalcSpeedDrillModal } from './CalcSpeedDrillModal';
 import { FullMockExamModal } from './FullMockExamModal';
 import { LanSnapModal } from './LanSnapModal';
@@ -63,6 +65,14 @@ export function ExamCenterView({
     }
   }, [initialTab, setExamSubTab]);
 
+  useEffect(() => {
+    const onOpenEssayStudio = () => setEssayStudioOpen(true);
+    window.addEventListener('qh:open-essay-studio', onOpenEssayStudio);
+    return () => {
+      window.removeEventListener('qh:open-essay-studio', onOpenEssayStudio);
+    };
+  }, []);
+
   // Shared cross-panel filter & rebalance state
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [rebalancedIds, setRebalancedIds] = useState<Record<string, string[]>>(
@@ -78,6 +88,7 @@ export function ExamCenterView({
   const [bankModalOpen, setBankModalOpen] = useState(false);
   const [paperModalOpen, setPaperModalOpen] = useState(false);
   const [calcDrillOpen, setCalcDrillOpen] = useState(false);
+  const [essayStudioOpen, setEssayStudioOpen] = useState(false);
   const [lanSnapTarget, setLanSnapTarget] = useState<{
     kind: LanSnapTargetKind;
     questionId?: string;
@@ -217,6 +228,7 @@ export function ExamCenterView({
             bankModalOpen ||
             paperModalOpen ||
             calcDrillOpen ||
+            essayStudioOpen ||
             Boolean(lanSnapTarget)
           }
           incomingLanSnap={incomingLanSnap}
@@ -266,6 +278,16 @@ export function ExamCenterView({
               >
                 <Calculator size={16} weight="duotone" />
                 <span>每日 10 分钟计算手速道场</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="exam-open-essay-studio-btn"
+                onClick={() => setEssayStudioOpen(true)}
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2 text-sm font-medium text-[var(--qh-accent-ink)] transition hover:bg-[var(--qh-accent)] hover:text-white active:scale-[0.98]"
+              >
+                <PenNib size={16} weight="duotone" />
+                <span>英语一 30 分作文精批工作台</span>
               </button>
 
               <button
@@ -350,6 +372,7 @@ export function ExamCenterView({
               readingPassages={readingPassages}
               onOpenReadingPassage={(title) => setActivePassageTitle(title)}
               onOpenCalcDrill={() => setCalcDrillOpen(true)}
+              onOpenEssayStudio={() => setEssayStudioOpen(true)}
             />
           )}
 
@@ -427,6 +450,12 @@ export function ExamCenterView({
       <CalcSpeedDrillModal
         open={calcDrillOpen}
         onClose={() => setCalcDrillOpen(false)}
+      />
+
+      {/* Kaoyan English I 30-Point Timed Essay Grading & Upgrade Studio (v3.5.0) */}
+      <EssayWritingStudioModal
+        open={essayStudioOpen}
+        onClose={() => setEssayStudioOpen(false)}
       />
     </>
   );

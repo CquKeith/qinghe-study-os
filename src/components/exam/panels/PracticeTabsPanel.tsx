@@ -9,6 +9,7 @@ import {
   Funnel,
   Lightning,
   MagnifyingGlass,
+  PenNib,
   Trophy,
 } from '@phosphor-icons/react';
 import {
@@ -28,6 +29,7 @@ export interface AfterClassTabPanelProps {
   readingPassages: ReadingPassageGroup[];
   onOpenReadingPassage: (title: string) => void;
   onOpenCalcDrill?: () => void;
+  onOpenEssayStudio?: () => void;
 }
 
 export function AfterClassTabPanel({
@@ -36,6 +38,7 @@ export function AfterClassTabPanel({
   readingPassages,
   onOpenReadingPassage,
   onOpenCalcDrill,
+  onOpenEssayStudio,
 }: AfterClassTabPanelProps) {
   const { state, startAfterClassQuiz } = useStudyStore();
   const [nodeSearch, setNodeSearch] = useState<string>('');
@@ -158,13 +161,53 @@ export function AfterClassTabPanel({
                 </p>
               </div>
 
+                <button
+                  type="button"
+                  onClick={onOpenCalcDrill}
+                  className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+                >
+                  <Calculator size={16} weight="duotone" />
+                  <span>进入每日 10 分钟计算手速道场</span>
+                </button>
+              </div>
+            </section>
+          )}
+
+      {/* English I 30-Point Timed Essay Grading & Sentence Upgrade Studio Launch Card (v3.5.0) */}
+      {(courseFilter === 'all' || courseFilter === 'course-eng1') &&
+        onOpenEssayStudio && (
+          <section className="qh-card border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)]/35 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                    <PenNib size={14} weight="duotone" />
+                    <span>英语一写作专项 · 满分 30 分</span>
+                  </span>
+                  <span className="font-mono-num inline-flex items-center gap-1 text-xs text-[var(--qh-ink-secondary)]">
+                    <ClockCountdown size={13} weight="duotone" />
+                    Part A 15m / Part B 35m
+                  </span>
+                  <span className="text-xs text-[var(--qh-accent-ink)]">
+                    16 套五档母题 · 四维精批与逐句升格
+                  </span>
+                </div>
+                <h2 className="text-base font-semibold text-[var(--qh-ink)]">
+                  英语一 30 分作文限时精批与逐句升格工作台
+                </h2>
+                <p className="text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                  覆盖告示/纪要/邀请/道歉与 2024–2026 新趋势图文表格母题；内置词数红绿标尺、拼写与中式表达即时预警、诚实 AI / 离线四维 1–5 档打分、逐句升格对照及本地 30 篇归档。
+                </p>
+              </div>
+
               <button
                 type="button"
-                onClick={onOpenCalcDrill}
+                data-testid="practice-open-essay-studio-btn"
+                onClick={onOpenEssayStudio}
                 className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
               >
-                <Calculator size={16} weight="duotone" />
-                <span>进入每日 10 分钟计算手速道场</span>
+                <PenNib size={16} weight="duotone" />
+                <span>进入英语一 30 分作文精批工作台</span>
               </button>
             </div>
           </section>

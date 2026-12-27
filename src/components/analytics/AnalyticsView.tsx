@@ -19,6 +19,7 @@ import {
   Fire,
   FirstAidKit,
   GraduationCap,
+  ImageSquare,
   Lightbulb,
   LockKey,
   Printer,
@@ -74,6 +75,7 @@ import type {
 } from '../../types';
 import { MathText } from '../common/MathText';
 import { MilestoneCalendarCard } from './MilestoneCalendarCard';
+import { WeeklyReportModal } from './WeeklyReportModal';
 
 export interface AnalyticsViewProps {
   onNavigate?: (route: ActiveRoute) => void;
@@ -301,6 +303,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
   const [selectedDnaTag, setSelectedDnaTag] = useState<MistakeReasonTag | null>(
     null
   );
+  const [weeklyReportOpen, setWeeklyReportOpen] = useState(false);
 
   // Theme-reactive visual tokens for SVG charts & 5-level Botanical Emerald heatmap
   const palette = useMemo(
@@ -954,12 +957,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
             </p>
           </div>
 
-          {/* Single-line, zero-wrap export action strip */}
-          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap lg:justify-end">
+          {/* Responsive zero-overflow export action strip */}
+          <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap xl:justify-end">
+            <button
+              type="button"
+              data-testid="analytics-weekly-report-btn"
+              onClick={() => setWeeklyReportOpen(true)}
+              className="qh-focus-ring inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)]"
+            >
+              <ImageSquare size={15} weight="duotone" />
+              <span>生成本周战报长图</span>
+            </button>
             <button
               type="button"
               onClick={handleExportMistakePaper}
-              className="qh-focus-ring inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)]"
+              className="qh-focus-ring inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2 text-xs font-semibold text-[var(--qh-accent-ink)] transition hover:border-[var(--qh-accent)]"
             >
               <Printer size={15} weight="duotone" />
               <span>导出 A4 错题复习卷</span>
@@ -2952,6 +2964,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
           )}
         </div>
       </section>
+
+      <WeeklyReportModal
+        open={weeklyReportOpen}
+        onClose={() => setWeeklyReportOpen(false)}
+      />
     </div>
   );
 };

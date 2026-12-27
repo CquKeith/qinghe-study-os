@@ -284,6 +284,18 @@ export interface StudyContextValue {
     sourceTag?: string
   ) => { added: number; skipped: number };
   startSourceTagQuiz: (sourceTag: string, title?: string) => void;
+  startCustomPaperQuiz: (params: {
+    title: string;
+    courseId: string;
+    questions: Question[];
+    sourceTag?: string;
+  }) => {
+    launched: boolean;
+    added: number;
+    skipped: number;
+    count: number;
+    session: QuizSession | null;
+  };
   lookupReadingWord: (
     word: string,
     contextSentence?: string

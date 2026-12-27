@@ -1,8 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowsOutSimple,
   Article,
   BookOpenText,
   Cards,
+  CaretDown,
+  CaretUp,
   Check,
   Copy,
   Eye,
@@ -10,6 +13,7 @@ import {
   ListChecks,
   MagnifyingGlass,
   MathOperations,
+  PenNib,
   Quotes,
   Star,
   Translate,
@@ -57,6 +61,95 @@ function useClipboardFeedback() {
   return { copiedKey, copyTextToClipboard };
 }
 
+const VAULT_PAGE_SIZE = 18;
+
+interface ListPaginationFooterProps {
+  visibleCount: number;
+  totalCount: number;
+  pageSize: number;
+  unitLabel: string;
+  listTestId: string;
+  onLoadMore: () => void;
+  onExpandAll: () => void;
+  onCollapse: () => void;
+}
+
+const ListPaginationFooter: React.FC<ListPaginationFooterProps> = ({
+  visibleCount,
+  totalCount,
+  pageSize,
+  unitLabel,
+  listTestId,
+  onLoadMore,
+  onExpandAll,
+  onCollapse,
+}) => {
+  if (totalCount <= pageSize) return null;
+  const remaining = Math.max(0, totalCount - visibleCount);
+  const nextBatch = Math.min(pageSize, remaining);
+  const isExpanded = visibleCount > pageSize;
+
+  return (
+    <div
+      data-pagination-footer={listTestId}
+      className="qh-card flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+    >
+      <div className="font-mono-num text-xs text-[#52665E]">
+        已渲染{' '}
+        <span className="font-semibold text-[#14241E]">{visibleCount}</span> /{' '}
+        <span className="font-semibold text-[#14241E]">{totalCount}</span>{' '}
+        {unitLabel}
+        <span className="ml-2 text-[#7C8F87]">
+          （每页 {pageSize} {unitLabel} · 低 DOM 流畅分页）
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {remaining > 0 && (
+          <>
+            <button
+              type="button"
+              data-pagination-action="load-more"
+              onClick={onLoadMore}
+              className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#15694B] active:scale-[0.98]"
+            >
+              <CaretDown size={13} weight="bold" />
+              <span>
+                加载更多（+{nextBatch} {unitLabel}）
+              </span>
+            </button>
+            <button
+              type="button"
+              data-pagination-action="expand-all"
+              onClick={onExpandAll}
+              className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-white px-3 py-1.5 text-xs font-medium text-[#14241E] transition hover:border-[#1B7F5C] hover:bg-[#E7F4EE] hover:text-[#1B7F5C] active:scale-[0.98]"
+            >
+              <ArrowsOutSimple size={13} weight="bold" />
+              <span>
+                展开全部（{totalCount} {unitLabel}）
+              </span>
+            </button>
+          </>
+        )}
+
+        {isExpanded && (
+          <button
+            type="button"
+            data-pagination-action="collapse"
+            onClick={onCollapse}
+            className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE5DF] bg-[#F7F9F7] px-3 py-1.5 text-xs font-medium text-[#52665E] transition hover:bg-white hover:text-[#14241E] active:scale-[0.98]"
+          >
+            <CaretUp size={13} weight="bold" />
+            <span>
+              收起至前 {pageSize} {unitLabel}
+            </span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
 /* ============================================================================
  * VAULT TAB 2: 数学二公式宝典 (KaTeX Rule B: $$${formula.latex}$$)
  * ============================================================================ */
@@ -70,6 +163,12 @@ export const FormulasVaultPanel: React.FC = () => {
   const [addedFormulaIds, setAddedFormulaIds] = useState<
     Record<string, boolean>
   >({});
+  const [visibleFormulaCount, setVisibleFormulaCount] =
+    useState(VAULT_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleFormulaCount(VAULT_PAGE_SIZE);
+  }, [formulaSearch, formulaChapterFilter, formulaFiveStarOnly]);
 
   const formulaChapters = useMemo(() => {
     const counts = new Map<string, number>();
@@ -113,6 +212,11 @@ export const FormulasVaultPanel: React.FC = () => {
     formulaChapterFilter,
     formulaFiveStarOnly,
   ]);
+
+  const visibleFormulas = useMemo(
+    () => filteredFormulas.slice(0, visibleFormulaCount),
+    [filteredFormulas, visibleFormulaCount]
+  );
 
   const handleAddFormulaToFlashcard = (formula: FormulaItem) => {
     if (
@@ -172,7 +276,9 @@ export const FormulasVaultPanel: React.FC = () => {
             </button>
 
             <span className="font-mono-num text-xs text-[#7C8F87]">
-              显示 {filteredFormulas.length} / {state.formulas.length} 条公式
+              {visibleFormulas.length < filteredFormulas.length
+                ? `已渲染 ${visibleFormulas.length} / 匹配 ${filteredFormulas.length} 条（共 ${state.formulas.length} 条）`
+                : `显示 ${filteredFormulas.length} / ${state.formulas.length} 条公式`}
             </span>
           </div>
         </div>
@@ -230,8 +336,9 @@ export const FormulasVaultPanel: React.FC = () => {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {filteredFormulas.map((formula) => {
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            {visibleFormulas.map((formula) => {
             const isAdded =
               Boolean(addedFormulaIds[formula.id]) ||
               customFlashcardFronts.has(formula.name.trim());
@@ -330,6 +437,22 @@ export const FormulasVaultPanel: React.FC = () => {
               </article>
             );
           })}
+          </div>
+
+          <ListPaginationFooter
+            visibleCount={visibleFormulas.length}
+            totalCount={filteredFormulas.length}
+            pageSize={VAULT_PAGE_SIZE}
+            unitLabel="条公式"
+            listTestId="formulas"
+            onLoadMore={() =>
+              setVisibleFormulaCount((prev) =>
+                Math.min(filteredFormulas.length, prev + VAULT_PAGE_SIZE)
+              )
+            }
+            onExpandAll={() => setVisibleFormulaCount(filteredFormulas.length)}
+            onCollapse={() => setVisibleFormulaCount(VAULT_PAGE_SIZE)}
+          />
         </div>
       )}
     </div>
@@ -353,6 +476,12 @@ export const LongSentencesVaultPanel: React.FC = () => {
   const [revealedTranslationIds, setRevealedTranslationIds] = useState<
     Record<string, boolean>
   >({});
+  const [visibleSentenceCount, setVisibleSentenceCount] =
+    useState(VAULT_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleSentenceCount(VAULT_PAGE_SIZE);
+  }, [sentenceSearch, sentenceDifficultyFilter, sentenceTopicFilter]);
 
   const sentenceTopics = useMemo(() => {
     const counts = new Map<string, number>();
@@ -362,6 +491,7 @@ export const LongSentencesVaultPanel: React.FC = () => {
     }
     return Array.from(counts.entries())
       .map(([topic, count]) => ({ topic, count }))
+      .sort((a, b) => b.count - a.count)
       .slice(0, 10);
   }, [state.longSentences]);
 
@@ -396,6 +526,11 @@ export const LongSentencesVaultPanel: React.FC = () => {
     sentenceDifficultyFilter,
     sentenceTopicFilter,
   ]);
+
+  const visibleSentences = useMemo(
+    () => filteredSentences.slice(0, visibleSentenceCount),
+    [filteredSentences, visibleSentenceCount]
+  );
 
   const handleAddSentenceToFlashcard = (item: LongSentenceItem) => {
     const frontText =
@@ -454,7 +589,9 @@ export const LongSentencesVaultPanel: React.FC = () => {
               </span>
             </button>
             <span className="font-mono-num text-xs text-[#7C8F87]">
-              显示 {filteredSentences.length} / {state.longSentences.length} 句
+              {visibleSentences.length < filteredSentences.length
+                ? `已渲染 ${visibleSentences.length} / 匹配 ${filteredSentences.length} 句（共 ${state.longSentences.length} 句）`
+                : `显示 ${filteredSentences.length} / ${state.longSentences.length} 句`}
             </span>
           </div>
         </div>
@@ -508,7 +645,7 @@ export const LongSentencesVaultPanel: React.FC = () => {
                   : 'border-[#DCE5DF] bg-[#F7F9F7] text-[#52665E] hover:bg-white'
               }`}
             >
-              {t.topic}
+              {t.topic} ({t.count})
             </button>
           ))}
         </div>
@@ -538,7 +675,7 @@ export const LongSentencesVaultPanel: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-4">
-          {filteredSentences.map((item, idx) => {
+          {visibleSentences.map((item, idx) => {
             const translationVisible =
               !hideTranslations || Boolean(revealedTranslationIds[item.id]);
             const copyId = `ls-copy-${item.id}`;
@@ -689,6 +826,21 @@ export const LongSentencesVaultPanel: React.FC = () => {
               </article>
             );
           })}
+
+          <ListPaginationFooter
+            visibleCount={visibleSentences.length}
+            totalCount={filteredSentences.length}
+            pageSize={VAULT_PAGE_SIZE}
+            unitLabel="句长难句"
+            listTestId="sentences"
+            onLoadMore={() =>
+              setVisibleSentenceCount((prev) =>
+                Math.min(filteredSentences.length, prev + VAULT_PAGE_SIZE)
+              )
+            }
+            onExpandAll={() => setVisibleSentenceCount(filteredSentences.length)}
+            onCollapse={() => setVisibleSentenceCount(VAULT_PAGE_SIZE)}
+          />
         </div>
       )}
     </div>
@@ -761,11 +913,25 @@ export const EssayTemplatesVaultPanel: React.FC = () => {
           </button>
         </div>
 
-        <span className="text-xs text-[#52665E]">
-          {essayKind === 'part_a'
-            ? '应用文 10 分 · 建议信 / 推荐信 / 通知 / 邀请信标准格式与高分句型'
-            : '图画图表大作文 20 分 · 三段五档高分框架与学术论证语料'}
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs text-[#52665E]">
+            {essayKind === 'part_a'
+              ? '应用文 10 分 · 建议信 / 推荐信 / 通知 / 邀请信标准格式与高分句型'
+              : '图画图表大作文 20 分 · 三段五档高分框架与学术论证语料'}
+          </span>
+
+          <button
+            type="button"
+            data-testid="open-essay-studio-btn"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('qh:open-essay-studio'));
+            }}
+            className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#1B7F5C] bg-[#E7F4EE] px-3.5 py-2 text-xs font-semibold text-[#15694B] transition hover:bg-[#1B7F5C] hover:text-white active:scale-[0.98]"
+          >
+            <PenNib size={15} weight="duotone" />
+            <span>打开 30 分作文限时精批工作台</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">

@@ -4,6 +4,40 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [3.5.0] - 2026-12-27
+
+英语一作文精批、整卷智能拆卷、周报长图与 357 天满载稳态：在严格保持「零新增侧边栏一级菜单（6 项主导航精简克制）」的前提下，全新上线「考研英语一 30 分作文限时精批与逐句升格工作台 + 16 篇五档高分模板」、「整套真题 PDF/文本智能拆卷与一键组套开考」、「本周备考战报高颜值长图 PNG 本地导出（零水印发微信复盘）」，将基础资料库扩充至 **116 条数二公式与反例**（+60）及 **82 句英一高难长难句**（+50）并上线大列表轻量化分页，完成 **真实 `BrowserBridgeManager` 回环协议单测**、**357 天满载性能与混沌韧性压测（13 套件 96 用例单测）** 及 **全站 225+ 按钮魔鬼 Playwright 回归验收**，同时已将 **`2e8a830` 主题切换与页面关闭（`pagehide`/`beforeunload`）瞬时落盘持久化热修正式打入 `v3.5.0` Windows 11 与 macOS 双端桌面安装包**。
+
+### Added
+- **考研英语一 30 分作文限时精批与逐句升格工作台 + 8 篇新增五档范文模板（8 → 16 篇）(`src/data/eng1EssaysExtra.ts`, `src/data/english1Bank.ts`, `src/services/ai/essayGrader.ts`, `src/services/essayArchive.ts`, `src/components/curriculum/EssayWritingStudioModal.tsx`, `src/components/curriculum/CurriculumView.tsx`, `src/components/exam/ExamCenterView.tsx`, `src/components/exam/panels/PracticeTabsPanel.tsx`, `src/__tests__/essayGrader.test.ts`)**：
+  - 新增 8 篇五档高分作文模板（与基础 8 篇合为 **16 篇**）：Part A 4 篇（`essay-a-5..8`：学术讲座/志愿招募告示 Notice、跨学科例会纪要 Minutes、国际生命科学论坛邀请函 Invitation、实验日程冲突道歉说明信 Apology）+ Part B 4 篇（`essay-b-5..8`：2024 图画+图表城市公园热、2025 柱状折线高校跨学科科研、2026 多维对比表格 AI 科研效率与批判性思维、经典哲理双图急功近利 vs 长期深耕），全部落于理想词数带（Part A 80–120 词 / Part B 160–200 词），0 裸露 `**`、0 Emoji。
+  - 新增 `analyzeEnglishEssay` 实时诊断引擎：提供精确英文词数统计、红绿词数标尺（`under` / `ideal` / `over`）、句均词数、学术衔接词与高阶句式命中统计，以及常见拼写错误与中式表达（Chinglish，如 `more and more`、`open the light`、`learn knowledge`、`in my opinion I think`、`recieve/definately/enviroment/goverment` 等）即时提示。
+  - 新增 `gradeEnglishEssayStream` 精批引擎：支持 Gemini API / 本机 Gemini CLI / OpenAI 兼容真流式精批；未配外网 AI 或失败时自动平滑降级为高质量离线规则精批并严格标注 `AiRuntimeAttribution`（绝不伪造外部 AI），输出 1–5 档四维评分（内容切题 / 语法结构 / 词汇多样 / 篇章衔接）、Part A 10 分 / Part B 20 分折算、逐句升格对照卡（原句 → 升格 → 评分要点）与一键可复制五档升格范文。
+  - 新增 `essayArchive.ts`（`qh_essay_practice_archive_v1`，保留最近 30 篇、内置 `QuotaExceededError` 自动裁剪与损坏 JSON 自愈）；弹窗支持 Part A 15m / Part B 35m 倒计时、16 套母题与示例草稿载入、输入区快捷键隔离与 `ESC` 关闭，并无缝挂载于「课程与资料库 → 作文模板」与「测评与错题」双入口（零新增侧边栏一级菜单）。
+- **整套真题 PDF / 文本智能拆卷 → 一键组套开考 (`src/services/questionBankImport.ts`, `src/components/exam/QuestionBankManagerModal.tsx`, `src/store/slices/assessmentQuizSlice.ts`, `src/store/slices/studyContextTypes.ts`, `src/store/useStudyStore.tsx`, `src/__tests__/paperSplitter.test.ts`)**：
+  - 新增中英文考研整卷智能解析器 `parseWholeExamPaper` 与仿真示例整卷 `SAMPLE_WHOLE_EXAM_PAPER`（6 题覆盖数二/南大生物/英语一）：自动过滤 PDF 分页噪音，精准识别大题分节、多样式题号（保留解答题内 `(1)/(2)` 子问不误拆）、数学公式感知的同行/换行/粘连选项切分、题后与卷尾集中式答案解析回填、题型自动判定（`single`/`multi`/`fill`/`short_answer`）、实时 KaTeX 校验及库内/卷内去重。
+  - 新增 `startCustomPaperQuiz` 状态动作并在 `QuestionBankManagerModal` 新增第 4 个 Tab **「整套真题智能拆卷」**：支持直接粘贴整卷或上传本地 `.pdf` / `.txt` / `.md`（复用仓库已有 `pdfjs-dist`，零新增依赖），支持逐题 KaTeX 预览微调、剔除恢复、「仅入库」或点击主按钮 **「一键导入套卷并立刻开考」** 自动关闭弹窗直达活跃考场答题。
+- **本周备考战报高颜值长图 PNG 本地导出（微信复盘零水印）(`src/services/reportCardCanvas.ts`, `src/components/analytics/WeeklyReportModal.tsx`, `src/components/analytics/AnalyticsView.tsx`, `src/components/dashboard/DashboardView.tsx`, `src/__tests__/reportCardCanvas.test.ts`)**：
+  - 新增 `computeWeeklyReportMetrics` 与纯前端 2× HiDPI HTML5 Canvas 绘制管线 `renderWeeklyReportToCanvas`（逻辑 `540×920` → 实出 **`1080×1840`** 超清 PNG，零水印、零 Emoji、零 AI 紫光）：支持 **草本浅色（`#F7F9F7` + `#1B7F5C`）** 与 **深林夜间（`#0D1512` + `#2EA87B`）** 双主题实时预览，一图呈现青禾叶标头、`第 W_k 周 / 51` 里程碑倒计时、3 大核心指标卡、四科掌握度条形图、自定义矢量拟南芥/水稻标本成长卡及 6 分支数据驱动「下周 Top-1 高 ROI 提分处方」（正式零记录新档严格 0 `NaN`）。
+  - 在「今日督学」顶栏与「学情档案」顶栏无缝挂载双入口，提供「下载高颜值长图 PNG」与「复制图片到剪贴板（发微信）」（优雅处理浏览器剪贴板受限回退）。
+- **数二 116 公式/反例宝典（+60）、英一 82 长难句（+50）与满载大列表轻量化分页 (`src/data/math2FormulasExtra.ts`, `src/data/eng1SentencesExtra.ts`, `src/data/math2Bank.ts`, `src/data/english1Bank.ts`, `src/components/curriculum/panels/ResourceVaultPanels.tsx`, `src/components/exam/panels/MistakeBookPanel.tsx`, `scripts/audit-question-bank.mjs`, `scripts/test-p0-migration.mjs`, `src/__tests__/storage-migration.test.ts`)**：
+  - 数学二公式宝典由 56 条扩充至 **116 条**（新增 60 条洛必达振荡失效、间断点模板、可导/连续/偏导/可微反例链、多元极值 $AC-B^2=0$、反常积分双标尺与跨奇点反例、Wallis 拓展、变限积分含参脱壳、微分方程重根共振陷阱、秩 1 矩阵 $A=\alpha\beta^T$、伴随/分块/约当块/正定合同辨析），全部纯 `.latex` 字段经 `npm run audit:bank` 严格 `throwOnError: true` 零报错验证（全库 **279 条纯 `.latex` + 7,714 条 KaTeX 表达式 0 错**）。
+  - 英语一长难句由 32 句扩充至 **82 句**（新增 50 句覆盖科技/AI、生命科学、法律治理、经济商业、文化传媒、教育认知六大高频真题母题，100% 去重、0 裸露 `**`）。
+  - 为 116 条公式宝典、82 句长难句与 300+ 满载错题本上线 **18 条/页轻量化分页**（「加载更多 / 展开全部 / 收起」），显著降低满载期 DOM 节点渲染压力。
+- **真实回环协议单测、357 天满载性能与混沌韧性压测、`test:v35` 与 225+ 按钮魔鬼 E2E (`src/__tests__/browserBridge.test.ts`, `src/__tests__/fullLoadPerf.test.ts`, `tests/e2e/button-audit.spec.mjs`, `scripts/test-v35.mjs`, `docs/BUTTON_AUDIT_REPORT.md`, `.github/workflows/ci-quality.yml`)**：
+  - 新增 `browserBridge.test.ts`：实例化真实 `BrowserBridgeManager`（`127.0.0.1:0`），端到端实测 OS 级 `127.0.0.1` 独占绑定、端口占用回退、非法 Origin `403`、`timingSafeEqual` 令牌鉴权 `401`、伪造图片魔数/MIME 伪造/`javascript:` URL `400`、超 8 MB（Content-Length 与 chunked 双路径）`413`、B 站 `?t=742` 截图 `200` 回调、`regenerateToken()` 旧令牌即时失效与 `stop()` 端口干净回收。
+  - 新增 `fullLoadPerf.test.ts`：构造 ~3.9 MB 真实 357 天满载档案（357 天连续热力图 + 2,000 张 FSRS 闪卡 + 300 道四科错题 + 30 份全真模考 + 全部 6 套军火库 + 120 切片双语 RAG），全面验证 IndexedDB 读写与 7 天快照轮转、JSON 导出/归一化、FSRS 调度、Mistake DNA、500 分雷达、51 周里程碑与 BM25 RAG 全部在毫秒级稳态完成且混沌故障注入 100% 自愈 0 `NaN`。
+  - 全仓 Vitest 单元测试扩展至 **13 套件 / 96 用例**，Playwright 全站逐按钮魔鬼 E2E 扩充至 **225+ 项检查 / 220+ 真实按钮交互**（含严格 6 项一级侧边栏导航断言、输入区 `Space`/`?`/`1`/`s` 键盘隔离与全弹窗 `1280×720` 矮屏零裁切），并接入 `npm run test:v35` 至 CI 质量门禁。
+
+### Changed
+- **全仓版本同步与文档体系升级 (`package.json`, `package-lock.json`, `browser-extension/manifest.json`, `src/services/updateChecker.ts`, `public/sw.js`, `src/components/guide/QuickstartGuideModal.tsx`, `landing.html`, `AGENTS.md`, `README.md`, `docs/QUESTION_BANK_AUDIT.md`, `docs/VERIFICATION_MATRIX.md`)**：
+  - 统一升级版本号至 `3.5.0`，同步更新 `SESSION_CACHE_KEY`（`qh_github_latest_release_cache_v35`）与离线 Service Worker 缓存桶（`qinghe-study-os-cache-v3.5.0`）。
+  - 升级《3 分钟上手手册》新增 4 张 `v3.5.0` 实战导览卡，升级 `landing.html` 至 `v3.5.0` 全景量化指标，并在 `AGENTS.md` 固化「零新增侧边栏一级菜单」架构约束与 13 套件 96 用例单测概况，同步更新题库全量审计报告与 357 天满载性能/Win11 诚实验证矩阵。
+
+### Fixed
+- **主题切换与页面关闭瞬时落盘持久化热修正式打入 `v3.5.0` 双端桌面安装包（commit `2e8a830`）**：
+  - 将此前紧急提交的 `2e8a830` 持久化热修完整纳入 `v3.5.0` Windows 11 与 macOS 正式桌面安装包及 Web/PWA 构建：在浅色/深林主题切换及窗口 `pagehide` / `beforeunload` 退出瞬间立即同步刷新待写防抖保存队列，彻底消除切换主题后立刻关闭或刷新窗口偶发的主题/状态回退问题。
+
 ## [3.4.0] - 2026-12-27
 
 终极全栈封顶、本机 Gemini CLI 一键配置、3D 线代/生物扩容与全按钮验收：全面落地桌面端「本机 Gemini CLI 全平台防丢 PATH + 3 步一键智能配置向导 + 混合识图路由」（省钱推荐 · Google 账号免费高额度、免 Key 零账单），扩容数学二 3D 实验室至 5 大实时场景（新增线性代数矩阵变换/特征向量与多元全微分切平面/梯度方向导数），通过 Blender 5.3.0 新增 3 套南大生物 3D 哑光标本（80S 核糖体、GPCR、核小体，全系 7 套生物标本），上线「数学二每日 10 分钟计算手速道场」（1,000 组随机种子 6,000 题零误差验算）、第 6 套懒加载军火库「考研政治 150 易混多选陷阱库 + 5 大分析题万能框架」（全库达 475 精编题）与「357 天 · 51 周备考里程碑周历」，并完成全站 **180+ 真实按钮魔鬼 Playwright 回归验收**、**7 大永久防回归红线门禁**与《3 分钟上手手册》/ `landing.html` / 工程文档全量对齐。

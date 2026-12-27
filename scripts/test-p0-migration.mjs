@@ -117,9 +117,9 @@ try {
     assert.equal(formal.courses.length, 4);
     assert.equal(formal.nodes.length, 38);
     assert.equal(formal.flashcards.length, 269);
-    assert.equal(formal.formulas.length, 56);
-    assert.equal(formal.longSentences.length, 32);
-    assert.equal(formal.essayTemplates.length, 8);
+    assert.equal(formal.formulas.length, 116);
+    assert.equal(formal.longSentences.length, 82);
+    assert.equal(formal.essayTemplates.length, 16);
     assert.ok(
       formal.questions.length >= 220,
       `Expected >= 220 official questions, got ${formal.questions.length}`

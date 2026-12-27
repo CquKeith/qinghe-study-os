@@ -1660,3 +1660,1524 @@ export function exportQuestionBankAsMarkdown(
 
   return lines.join('\n');
 }
+
+// ============================================================================
+// Wave 9 (v3.5.0): Whole-Paper Exam Splitter (Chinese & English Kaoyan Papers)
+// ============================================================================
+
+export type WholePaperDetectedType = 'single' | 'multi' | 'fill' | 'short_answer';
+
+export interface WholeExamPaperParseOptions {
+  defaultCourseId?: string;
+  defaultNodeId?: string;
+  defaultSourceTag?: string;
+  defaultTitle?: string;
+  existingQuestions?: Question[];
+  validCourseIds?: Set<string>;
+  validNodeIds?: Set<string>;
+  nodeToCourseMap?: Map<string, string>;
+}
+
+export interface ParsedPaperQuestionItem {
+  uid: string;
+  questionNumber: number;
+  sectionTitle?: string;
+  type: WholePaperDetectedType;
+  questionType: QuestionType;
+  courseId: string;
+  nodeId: string;
+  prompt: string;
+  options?: string[];
+  correctAnswer: string | string[];
+  explanation: string;
+  difficulty: 1 | 2 | 3 | 4 | 5;
+  sourceTag: string;
+  yearTag?: string;
+  subjectKind: QuestionSubjectKind;
+  isDuplicate: boolean;
+  duplicateReason?: string;
+  katexError: string | null;
+  answerMissing: boolean;
+  warnings: string[];
+}
+
+export interface WholeExamPaperStats {
+  total: number;
+  single: number;
+  multi: number;
+  fill: number;
+  shortAnswer: number;
+  subjective: number;
+  duplicateCount: number;
+  katexErrorCount: number;
+  missingAnswerCount: number;
+}
+
+export interface WholeExamPaperParseResult {
+  paperTitle: string;
+  items: ParsedPaperQuestionItem[];
+  warnings: string[];
+  stats: WholeExamPaperStats;
+}
+
+export const SAMPLE_WHOLE_EXAM_PAPER = [
+  '2025 考研联考仿真真题套卷（数学二 · 南大生物 · 英语一精选）',
+  '',
+  '一、单项选择题',
+  '1. 【数学二】当 $x \\to 0$ 时，极限 $\\lim_{x \\to 0} \\frac{e^{x^2} - \\cos x}{x^2}$ 等于（ ）。',
+  'A. $\\frac{1}{2}$  B. $1$  C. $\\frac{3}{2}$  D. $2$',
+  '【答案】C',
+  '【解析】由泰勒展开 $e^{x^2} = 1 + x^2 + o(x^2)$ 与 $\\cos x = 1 - \\frac{1}{2}x^2 + o(x^2)$，分子化简为 $\\frac{3}{2}x^2 + o(x^2)$，除以 $x^2$ 即得极限为 $\\frac{3}{2}$。',
+  '',
+  '2. 【英语一】In the sentence "While early genomic surveys offered a compelling blueprint, only longitudinal proteomics could corroborate whether the regulatory switch remained durable in vivo," the word "corroborate" most closely means ( ).',
+  'A. contradict sharply',
+  'B. confirm with supporting evidence',
+  'C. postpone indefinitely',
+  'D. simplify artificially',
+  'Answer: B',
+  'Explanation: 句中 while 引导让步对比，前文指出早期基因组调查提供蓝图，后文强调只有纵向蛋白质组学能「证实」调控开关在体内持续有效，因此 corroborate 意为 confirm with supporting evidence。',
+  '',
+  '二、多项选择题',
+  '3. 【南大生物】关于真核生物染色质重塑与组蛋白共价修饰对转录调控的影响，下列叙述正确的有（ ）。',
+  'A. 组蛋白乙酰转移酶（HAT）中和赖氨酸残基正电荷，减弱组蛋白与 DNA 的静电结合',
+  'B. ATP 依赖性染色质重塑复合物（如 SWI/SNF）可滑动或置换核小体以暴露启动子',
+  'C. 组蛋白 H3K9 三甲基化（H3K9me3）通常作为常染色质活跃转录的标志',
+  'D. DNA 启动子区 CpG 岛高甲基化常招募甲基结合蛋白并抑制基因转录',
+  '',
+  '三、填空题',
+  '4. 【数学二】设矩阵 $A = \\begin{pmatrix} 2 & 1 \\\\ 1 & 2 \\end{pmatrix}$，则矩阵 $A$ 的最大特征值为 ______。',
+  '',
+  '四、解答题',
+  '5. 【数学二】已知曲线 $y = x \\ln x$（$x > 0$）：',
+  '(1) 求该曲线的极值点与单调递减区间；',
+  '(2) 求该曲线在点 $(1, 0)$ 处的切线方程。',
+  '【答案】极小值点为 $x = e^{-1}$，单调递减区间为 $(0, e^{-1})$；在 $(1, 0)$ 处的切线方程为 $y = x - 1$。',
+  '【解析】求导得 $y\' = \\ln x + 1$。令 $y\' = 0$ 得唯一驻点 $x = e^{-1}$；当 $0 < x < e^{-1}$ 时 $y\' < 0$，当 $x > e^{-1}$ 时 $y\' > 0$，故 $x = e^{-1}$ 为极小值点。在 $x = 1$ 处斜率 $k = y\'(1) = 1$，切线方程为 $y = x - 1$。',
+  '',
+  '6. 【南大生物】试从能量偶联与质子梯度视角简述线粒体解偶联剂（如 2,4-二硝基苯酚 DNP 或棕色脂肪 UCP1）导致 ATP 合成下降而耗氧量上升的分子机制。',
+  '参考答案：解偶联剂作为质子载体破坏线粒体内膜两侧的质子电化学梯度 $\\Delta p$，使电子传递链与 ATP 合酶偶联解除；由于质子回流阻力消失，呼吸链电子传递和耗氧速率加快，但自由能主要以热能形式散失，ATP 合成显著减少。',
+  '思路点拨：按「质子梯度瓦解 → 呼吸控制解除（耗氧上升）→ ATP 合酶驱动力丧失（产热增加、ATP 减少）」三步作答。',
+  '',
+  '参考答案与解析',
+  '3. 【答案】ABD',
+  '【解析】组蛋白乙酰化中和正电荷使染色质松散促转录（A 正确）；SWI/SNF 依赖 ATP 滑动或置换核小体（B 正确）；H3K9me3 是异染色质基因沉默标志而非活跃标志（C 错误）；CpG 岛高甲基化通常抑制转录（D 正确）。',
+  '4. 【答案】$3$',
+  '【解析】特征多项式 $|\\lambda E - A| = (\\lambda - 2)^2 - 1 = (\\lambda - 1)(\\lambda - 3) = 0$，求得特征值为 $1$ 与 $3$，故最大特征值为 $3$。',
+].join('\n');
+
+interface MathMaskSpan {
+  start: number;
+  end: number;
+}
+
+function findMathSpans(line: string): MathMaskSpan[] {
+  const spans: MathMaskSpan[] = [];
+  let i = 0;
+  const len = line.length;
+
+  while (i < len) {
+    if (line[i] === '\\' && i + 1 < len && line[i + 1] === '$') {
+      i += 2;
+      continue;
+    }
+    if (line[i] === '\\' && i + 1 < len && (line[i + 1] === '(' || line[i + 1] === '[')) {
+      const closeCh = line[i + 1] === '(' ? ')' : ']';
+      let pos = i + 2;
+      let closeIdx = -1;
+      while (pos < len - 1) {
+        if (line[pos] === '\\' && line[pos + 1] === closeCh && !isEscaped(line, pos)) {
+          closeIdx = pos + 2;
+          break;
+        }
+        pos += 1;
+      }
+      if (closeIdx > i + 2) {
+        spans.push({ start: i, end: closeIdx });
+        i = closeIdx;
+        continue;
+      }
+    }
+    if (line[i] === '$' && i + 1 < len && line[i + 1] === '$') {
+      let pos = i + 2;
+      let closeIdx = -1;
+      while (pos < len - 1) {
+        if (line[pos] === '$' && line[pos + 1] === '$' && !isEscaped(line, pos)) {
+          closeIdx = pos + 2;
+          break;
+        }
+        pos += 1;
+      }
+      if (closeIdx > i + 2) {
+        spans.push({ start: i, end: closeIdx });
+        i = closeIdx;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+    if (line[i] === '$' && !isEscaped(line, i)) {
+      let pos = i + 1;
+      let closeIdx = -1;
+      while (pos < len) {
+        if (line[pos] === '$' && !isEscaped(line, pos) && line[pos + 1] !== '$') {
+          const inner = line.slice(i + 1, pos);
+          if (inner.trim().length > 0) {
+            closeIdx = pos + 1;
+            break;
+          }
+        }
+        pos += 1;
+      }
+      if (closeIdx > i + 1) {
+        spans.push({ start: i, end: closeIdx });
+        i = closeIdx;
+        continue;
+      }
+    }
+    i += 1;
+  }
+
+  return spans;
+}
+
+function isInsideMathSpan(index: number, spans: MathMaskSpan[]): boolean {
+  for (const span of spans) {
+    if (index >= span.start && index < span.end) return true;
+  }
+  return false;
+}
+
+function isPageNoiseLine(trimmed: string): boolean {
+  if (!trimmed) return false;
+  return (
+    /^---\s*第\s*\d+\s*页\s*---$/.test(trimmed) ||
+    /^第\s*\d+\s*页(?:\s*[/／共]\s*\d+\s*页)?$/.test(trimmed) ||
+    /^Page\s+\d+(?:\s*(?:of|\/)\s*\d+)?$/i.test(trimmed) ||
+    /^[-—–]\s*\d+\s*[-—–]$/.test(trimmed) ||
+    /^\[(?:提示|已安全截断)[：:]/.test(trimmed)
+  );
+}
+
+function detectExplicitCourseFromText(
+  text: string,
+  validCourseIds?: Set<string>
+): string | undefined {
+  const allow = (id: string) => !validCourseIds || validCourseIds.size === 0 || validCourseIds.has(id);
+
+  const explicitIdMatch = text.match(/\b(course-[a-z0-9-]+)\b/i);
+  if (explicitIdMatch && allow(explicitIdMatch[1])) {
+    return explicitIdMatch[1];
+  }
+
+  const tagMatch = text.match(/[【\[（(]\s*(数学二|数二|高等数学|线性代数|英语一|英一|考研英语|南大生物|南京大学生物|生物化学|分子生物学|普通生物学|考研政治|政治|思想政治)\s*[】\]）)]/);
+  if (!tagMatch) return undefined;
+  const label = tagMatch[1];
+  if (/数学|数二|高数|线代/.test(label) && allow('course-math2')) return 'course-math2';
+  if (/英语|英一/.test(label) && allow('course-eng1')) return 'course-eng1';
+  if (/生物/.test(label) && allow('course-nju-bio')) return 'course-nju-bio';
+  if (/政治/.test(label) && allow('course-politics')) return 'course-politics';
+  return undefined;
+}
+
+function inferSectionHintType(sectionHeading: string): WholePaperDetectedType | undefined {
+  const h = sectionHeading.trim();
+  if (/多项选择|多选题|不定项|Multiple[- ]?Choice\s*\(?Multi|Select\s+all/i.test(h)) {
+    return 'multi';
+  }
+  const hasFill = /填空/.test(h);
+  const hasSubj = /解答|计算|证明|简答|论述|分析|实验设计|问答|名词解释|翻译|写作|Translation|Writing|Short\s*Answer|Essay|Problem/i.test(h);
+  if (hasFill && !hasSubj) {
+    return 'fill';
+  }
+  if (hasSubj) {
+    return 'short_answer';
+  }
+  if (/单项选择|单选题|选择题|Single[- ]?Choice|Multiple[- ]?Choice|Use\s+of\s+English|Reading\s+Comprehension|Cloze|Section\s+I\b/i.test(h)) {
+    return 'single';
+  }
+  return undefined;
+}
+
+function matchSectionHeading(
+  trimmed: string,
+  insideExplanationOrAnswer: boolean
+): { title: string; hintType?: WholePaperDetectedType } | null {
+  if (!trimmed || trimmed.length > 78) return null;
+  const cleaned = trimmed.replace(/^#{1,4}\s*/, '').trim();
+  if (!cleaned) return null;
+
+  const isStrongExamSectionWord = (s: string) =>
+    /(?:选择|单选|多选|不定项|填空|解答|计算|证明|简答|论述|分析|实验|名词解释|翻译|写作|阅读|完形|部分|大题|Section|Part|Reading|Cloze|Translation|Writing|Choice|Answer)/i.test(s);
+
+  const cnNumMatch = cleaned.match(/^([一二三四五六七八九十]+)\s*[、.．:：\s]\s*(.+)$/);
+  if (cnNumMatch) {
+    if (insideExplanationOrAnswer && !isStrongExamSectionWord(cnNumMatch[2])) {
+      return null;
+    }
+    if (isStrongExamSectionWord(cnNumMatch[2]) || cnNumMatch[2].length <= 28) {
+      return {
+        title: cleaned,
+        hintType: inferSectionHintType(cleaned),
+      };
+    }
+  }
+
+  const cnPartMatch = cleaned.match(/^第\s*[一二三四五六七八九十\d]+\s*[部分大题节]\s*(.*)$/);
+  if (cnPartMatch) {
+    return {
+      title: cleaned,
+      hintType: inferSectionHintType(cleaned),
+    };
+  }
+
+  const enSectionMatch = cleaned.match(/^(?:Section|Part)\s+[IVX\dA-Z]+\b(.*)$/i);
+  if (enSectionMatch) {
+    return {
+      title: cleaned,
+      hintType: inferSectionHintType(cleaned),
+    };
+  }
+
+  return null;
+}
+
+type QuestionNumberStyle = 'dot' | 'paren' | 'q';
+
+function matchQuestionNumberStart(
+  trimmed: string
+): { num: number; rest: string; style: QuestionNumberStyle } | null {
+  if (!trimmed) return null;
+  // Do not mistake answer/explanation headings for questions
+  if (
+    /^(?:【|\[)?(?:参考答案|标准答案|答案|解析|思路点拨|答案解析|Answer|Explanation|Solution)/i.test(
+      trimmed
+    )
+  ) {
+    return null;
+  }
+
+  const qPrefix = trimmed.match(
+    /^(?:【\s*)?(?:Q|Question|第)\s*(\d{1,3})\s*(?:题)?(?:\s*】)?\s*(?:[.．、:：\s]\s*)?(.*)$/i
+  );
+  if (qPrefix) {
+    const num = Number.parseInt(qPrefix[1], 10);
+    if (num >= 1 && num <= 300) {
+      return { num, rest: qPrefix[2].trim(), style: 'q' };
+    }
+  }
+
+  const dotOrDunhao = trimmed.match(
+    /^(\d{1,3})\s*(?:[.．](?:\s+|(?=[^\d\s]))|、\s*)(.*)$/
+  );
+  if (dotOrDunhao) {
+    const num = Number.parseInt(dotOrDunhao[1], 10);
+    if (num >= 1 && num <= 300) {
+      return { num, rest: dotOrDunhao[2].trim(), style: 'dot' };
+    }
+  }
+
+  const paren = trimmed.match(/^[（(]\s*(\d{1,3})\s*[)）]\s*(.*)$/);
+  if (paren) {
+    const num = Number.parseInt(paren[1], 10);
+    if (num >= 1 && num <= 300) {
+      return { num, rest: paren[2].trim(), style: 'paren' };
+    }
+  }
+
+  return null;
+}
+
+interface ExtractedInlineOptions {
+  prefix: string;
+  options: string[];
+}
+
+function extractInlineOptionsFromLine(
+  line: string,
+  existingOptionCount: number
+): ExtractedInlineOptions | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+
+  const mathSpans = findMathSpans(trimmed);
+  interface MarkerHit {
+    start: number;
+    contentStart: number;
+    letter: string;
+  }
+
+  const hits: MarkerHit[] = [];
+  const markerRe =
+    /(?:^|(?<=\s))(?:(?:[（(\[])([A-F])[)）\]]\s*|(?:[-*]\s*)?([A-F])(?:[.．、:：)）])\s*)/g;
+
+  let m: RegExpExecArray | null;
+  while ((m = markerRe.exec(trimmed)) !== null) {
+    const start = m.index;
+    if (isInsideMathSpan(start, mathSpans)) continue;
+    const letter = (m[1] || m[2] || '').toUpperCase();
+    const contentStart = start + m[0].length;
+    // Guard against acronyms like "A.B." right at the dot
+    const after = trimmed.slice(contentStart);
+    if (/^[A-Z]\./.test(after)) continue;
+    hits.push({ start, contentStart, letter });
+  }
+
+  if (hits.length === 0) return null;
+
+  // Pick the longest valid strictly ascending option marker sequence
+  const expectedFirstLetter =
+    VALID_OPTION_LETTERS[existingOptionCount] || VALID_OPTION_LETTERS[0];
+
+  let chosen: MarkerHit[] = [];
+  for (let startIdx = 0; startIdx < hits.length; startIdx += 1) {
+    const first = hits[startIdx];
+    const startsAtZero = first.start === 0;
+    const isFreshA = first.letter === 'A';
+    const isContinuationExpected =
+      startsAtZero && first.letter === expectedFirstLetter;
+
+    // A mid-line option list (after stem text) MUST start at 'A' and contain at least 'B'
+    if (!startsAtZero && !isFreshA) continue;
+    if (startsAtZero && !isFreshA && !isContinuationExpected) continue;
+
+    const seq: MarkerHit[] = [first];
+    let lastCode = first.letter.charCodeAt(0);
+    for (let j = startIdx + 1; j < hits.length; j += 1) {
+      const code = hits[j].letter.charCodeAt(0);
+      // Require strictly sequential next letter (A->B->C->D) to avoid splitting prose like "A. Smith ... D. Jones"
+      if (code === lastCode + 1) {
+        seq.push(hits[j]);
+        lastCode = code;
+      }
+    }
+
+    if (!startsAtZero && seq.length < 2) {
+      continue;
+    }
+    if (seq.length > chosen.length) {
+      chosen = seq;
+    }
+  }
+
+  if (chosen.length === 0) return null;
+
+  // Additional guard for single option at start of line: ensure non-empty content
+  const prefix = trimmed.slice(0, chosen[0].start).trim();
+  const options: string[] = [];
+  for (let k = 0; k < chosen.length; k += 1) {
+    const cur = chosen[k];
+    const end = k + 1 < chosen.length ? chosen[k + 1].start : trimmed.length;
+    const body = trimmed.slice(cur.contentStart, end).trim();
+    if (!body) continue;
+    options.push(`${cur.letter}. ${body}`);
+  }
+
+  if (options.length === 0) return null;
+  if (!chosen[0].start && chosen.length === 1 && existingOptionCount === 0 && chosen[0].letter !== 'A') {
+    return null;
+  }
+
+  return { prefix, options };
+}
+
+const ANSWER_MARKER_RE =
+  /(?:【\s*(?:参考答案|标准答案|正确答案|答案)\s*】|\[\s*(?:参考答案|标准答案|答案)\s*\]|(?:^|(?<=[\s；;，,。]))(?:参考答案|标准答案|正确答案|答案|Correct\s*Answer|Answer|Ans|Key)\s*[:：])/i;
+
+const EXPLANATION_MARKER_RE =
+  /(?:【\s*(?:答案解析|分步解析|详细解析|解析|思路点拨|解题思路|详解|分析)\s*】|\[\s*(?:答案解析|解析|思路点拨)\s*\]|(?:^|(?<=[\s；;，,。]))(?:答案解析|分步解析|详细解析|解析|思路点拨|解题思路|详解|Explanation|Solution|Rationale|Analysis)\s*[:：])/i;
+
+function splitInlineAnswerAndExplanation(text: string): {
+  before?: string;
+  answer?: string;
+  explanation?: string;
+  hasAnswerMarker: boolean;
+  hasExplanationMarker: boolean;
+} {
+  const mathSpans = findMathSpans(text);
+
+  const findMarkerOutsideMath = (re: RegExp): { index: number; length: number } | null => {
+    const globalRe = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    let m: RegExpExecArray | null;
+    while ((m = globalRe.exec(text)) !== null) {
+      if (!isInsideMathSpan(m.index, mathSpans)) {
+        return { index: m.index, length: m[0].length };
+      }
+    }
+    return null;
+  };
+
+  const ansHit = findMarkerOutsideMath(ANSWER_MARKER_RE);
+  const expHit = findMarkerOutsideMath(EXPLANATION_MARKER_RE);
+
+  if (!ansHit && !expHit) {
+    return { hasAnswerMarker: false, hasExplanationMarker: false };
+  }
+
+  if (ansHit && expHit) {
+    if (ansHit.index < expHit.index) {
+      return {
+        before: text.slice(0, ansHit.index).trim() || undefined,
+        answer: text.slice(ansHit.index + ansHit.length, expHit.index).trim(),
+        explanation: text.slice(expHit.index + expHit.length).trim(),
+        hasAnswerMarker: true,
+        hasExplanationMarker: true,
+      };
+    }
+    return {
+      before: text.slice(0, expHit.index).trim() || undefined,
+      explanation: text.slice(expHit.index + expHit.length, ansHit.index).trim(),
+      answer: text.slice(ansHit.index + ansHit.length).trim(),
+      hasAnswerMarker: true,
+      hasExplanationMarker: true,
+    };
+  }
+
+  if (ansHit) {
+    return {
+      before: text.slice(0, ansHit.index).trim() || undefined,
+      answer: text.slice(ansHit.index + ansHit.length).trim(),
+      hasAnswerMarker: true,
+      hasExplanationMarker: false,
+    };
+  }
+
+  return {
+    before: text.slice(0, expHit!.index).trim() || undefined,
+    explanation: text.slice(expHit!.index + expHit!.length).trim(),
+    hasAnswerMarker: false,
+    hasExplanationMarker: true,
+  };
+}
+
+interface TrailingKeyEntry {
+  questionNumber: number;
+  answer?: string;
+  explanation?: string;
+}
+
+function parseCompactAnswerSegment(segment: string): TrailingKeyEntry[] {
+  const entries: TrailingKeyEntry[] = [];
+  const trimmed = segment.trim();
+  if (!trimmed) return entries;
+
+  // Format K1: Range answers like "1-5: A B C D B" or "1~4：ABDA"
+  const rangeMatch = trimmed.match(
+    /^(\d{1,3})\s*[-~～—–]\s*(\d{1,3})\s*[:：.．、\s]\s*(.+)$/
+  );
+  if (rangeMatch) {
+    const startNum = Number.parseInt(rangeMatch[1], 10);
+    const endNum = Number.parseInt(rangeMatch[2], 10);
+    const expectedLen = endNum - startNum + 1;
+    const rhs = rangeMatch[3].trim();
+    if (expectedLen >= 2 && expectedLen <= 100) {
+      if (/^[A-Fa-f]+$/.test(rhs) && rhs.length === expectedLen) {
+        for (let k = 0; k < expectedLen; k += 1) {
+          entries.push({
+            questionNumber: startNum + k,
+            answer: rhs[k].toUpperCase(),
+          });
+        }
+        return entries;
+      }
+      const tokens = rhs
+        .split(/[\s,，、;；/|]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      if (tokens.length === expectedLen) {
+        for (let k = 0; k < expectedLen; k += 1) {
+          entries.push({
+            questionNumber: startNum + k,
+            answer: tokens[k],
+          });
+        }
+        return entries;
+      }
+    }
+  }
+
+  // Format K2: Same-line multiple numbered answers like "1.A 2.BC 3.D" or "(1) A (2) BC"
+  const mathSpans = findMathSpans(trimmed);
+  const hits: Array<{ start: number; end: number; num: number }> = [];
+  const numMarkerRe =
+    /(?:^|(?<=[\s;；,，、]))(?:(?:Q|第)?(\d{1,3})(?:题)?\s*(?:[.．](?!\d)|[、:：])\s*|[（(](\d{1,3})[)）]\s*)/gi;
+
+  let m: RegExpExecArray | null;
+  while ((m = numMarkerRe.exec(trimmed)) !== null) {
+    if (isInsideMathSpan(m.index, mathSpans)) continue;
+    const num = Number.parseInt(m[1] || m[2], 10);
+    if (num >= 1 && num <= 300) {
+      hits.push({ start: m.index, end: m.index + m[0].length, num });
+    }
+  }
+
+  if (hits.length === 0) return entries;
+
+  for (let i = 0; i < hits.length; i += 1) {
+    const cur = hits[i];
+    const nextStart = i + 1 < hits.length ? hits[i + 1].start : trimmed.length;
+    const rawVal = trimmed
+      .slice(cur.end, nextStart)
+      .trim()
+      .replace(/[;；,，]+$/, '')
+      .trim();
+    if (!rawVal) continue;
+    const split = splitInlineAnswerAndExplanation(rawVal);
+    if (split.hasAnswerMarker || split.hasExplanationMarker) {
+      entries.push({
+        questionNumber: cur.num,
+        answer: split.answer || split.before || undefined,
+        explanation: split.explanation || undefined,
+      });
+    } else {
+      entries.push({
+        questionNumber: cur.num,
+        answer: rawVal,
+      });
+    }
+  }
+
+  return entries;
+}
+
+function parseTrailingAnswerKeyLines(keyLines: string[]): TrailingKeyEntry[] {
+  const entries: TrailingKeyEntry[] = [];
+  let activeNum: number | null = null;
+  let activeBuffer: string[] = [];
+
+  const flushActive = () => {
+    if (activeNum === null) return;
+    const joined = activeBuffer.join('\n').trim();
+    if (joined) {
+      const split = splitInlineAnswerAndExplanation(joined);
+      if (split.hasAnswerMarker || split.hasExplanationMarker) {
+        entries.push({
+          questionNumber: activeNum,
+          answer: (split.answer ?? split.before ?? '').trim() || undefined,
+          explanation: split.explanation?.trim() || undefined,
+        });
+      } else {
+        entries.push({
+          questionNumber: activeNum,
+          answer: joined,
+        });
+      }
+    }
+    activeNum = null;
+    activeBuffer = [];
+  };
+
+  for (const rawLine of keyLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (matchSectionHeading(trimmed, false)) {
+      flushActive();
+      continue;
+    }
+
+    // Check compact range or multi-pair line (e.g., "1.A 2.BC 3.D" or "1-5: ABCDA")
+    const compact = parseCompactAnswerSegment(trimmed);
+    if (compact.length >= 2) {
+      flushActive();
+      entries.push(...compact);
+      continue;
+    }
+
+    // Check single numbered start line (e.g., "3. 【答案】ABD" or "4. $3$")
+    const qStart = matchQuestionNumberStart(trimmed);
+    if (qStart) {
+      flushActive();
+      activeNum = qStart.num;
+      if (qStart.rest) {
+        activeBuffer.push(qStart.rest);
+      }
+      continue;
+    }
+
+    if (activeNum !== null) {
+      activeBuffer.push(trimmed);
+    }
+  }
+
+  flushActive();
+  return entries;
+}
+
+function splitBodyAndTrailingAnswerKey(lines: string[]): {
+  bodyLines: string[];
+  trailingEntries: TrailingKeyEntry[];
+} {
+  const unambiguousHeaderRe =
+    /^(?:#{1,4}\s*)?(?:【\s*|\[)?(?:参考答案与解析|参考答案及解析|答案与解析|答案及解析|试题答案与解析|参考答案速查|答案速查|全卷参考答案|全卷答案|标准答案与解析|Answer\s*Key|Answers?\s*(?:&|and)\s*Explanations?)(?:\s*】|\])?\s*[:：]?\s*(.*)$/i;
+  const genericHeaderRe =
+    /^(?:#{1,4}\s*)?(?:【\s*|\[)?(?:参考答案|标准答案|试题答案|答案|Answers?)(?:\s*】|\])?\s*[:：]?\s*(.*)$/i;
+
+  // Quick scan of question starts & inline answers before each line
+  let questionsSeen = 0;
+  let questionsWithInlineAnswer = 0;
+  let currentQuestionHasInlineAnswer = false;
+  let currentQuestionHasOptions = false;
+  const questionStartNumbers: number[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+
+    const unamb = trimmed.match(unambiguousHeaderRe);
+    const gen = !unamb ? trimmed.match(genericHeaderRe) : null;
+
+    if ((unamb || gen) && questionsSeen >= 1) {
+      const headerTail = (unamb ? unamb[1] : gen![1]).trim();
+      const headerTailStartsNumbered =
+        headerTail.length === 0 ||
+        parseCompactAnswerSegment(headerTail).length >= 1 ||
+        Boolean(matchQuestionNumberStart(headerTail));
+
+      if (!headerTailStartsNumbered) {
+        if (!currentQuestionHasInlineAnswer) {
+          currentQuestionHasInlineAnswer = true;
+          questionsWithInlineAnswer += 1;
+        }
+        continue;
+      }
+
+      const tailLines = [
+        ...(headerTail ? [headerTail] : []),
+        ...lines.slice(i + 1),
+      ];
+      const parsedTail = parseTrailingAnswerKeyLines(tailLines);
+
+      // Ensure no new full choice question blocks appear after the key header
+      const hasSubsequentOptionList = lines
+        .slice(i + 1)
+        .some((l) => {
+          const res = extractInlineOptionsFromLine(l, 0);
+          return Boolean(res && res.options.length >= 2);
+        });
+
+      const missingInlineBefore = questionsSeen - questionsWithInlineAnswer;
+      const tailSameLineMulti = headerTail
+        ? parseCompactAnswerSegment(headerTail).length >= 2
+        : false;
+      const referencesEarlierQuestion = parsedTail.some((e) =>
+        questionStartNumbers.includes(e.questionNumber)
+      );
+
+      const qualifies =
+        !hasSubsequentOptionList &&
+        parsedTail.length >= 1 &&
+        (Boolean(unamb) ||
+          tailSameLineMulti ||
+          (parsedTail.length >= 2 &&
+            missingInlineBefore >= 2 &&
+            referencesEarlierQuestion) ||
+          (parsedTail.length === 1 &&
+            questionsSeen === 1 &&
+            !currentQuestionHasInlineAnswer &&
+            currentQuestionHasOptions &&
+            headerTail.length > 0 &&
+            /^(?:Q|第)?\s*1\s*[.．、:：]/.test(headerTail)));
+
+      if (qualifies) {
+        return {
+          bodyLines: lines.slice(0, i),
+          trailingEntries: parsedTail,
+        };
+      }
+    }
+
+    // Track running question counts before line i
+    if (matchQuestionNumberStart(trimmed) && !matchSectionHeading(trimmed, false)) {
+      const q = matchQuestionNumberStart(trimmed)!;
+      // Only count top-level-looking questions
+      if (q.style !== 'paren' || questionsSeen === 0 || currentQuestionHasOptions || currentQuestionHasInlineAnswer) {
+        questionsSeen += 1;
+        questionStartNumbers.push(q.num);
+        currentQuestionHasInlineAnswer = false;
+        currentQuestionHasOptions = false;
+      }
+    } else {
+      if (extractInlineOptionsFromLine(trimmed, currentQuestionHasOptions ? 1 : 0)) {
+        currentQuestionHasOptions = true;
+      }
+      const split = splitInlineAnswerAndExplanation(trimmed);
+      if (split.hasAnswerMarker && !currentQuestionHasInlineAnswer) {
+        currentQuestionHasInlineAnswer = true;
+        questionsWithInlineAnswer += 1;
+      }
+    }
+  }
+
+  return { bodyLines: lines, trailingEntries: [] };
+}
+
+function inferPaperTitle(preambleLines: string[], defaultTitle?: string): string {
+  const skipRe =
+    /^(?:考生注意|注意事项|本试卷|考试时间|满分|说明|Directions|Note|Instructions|---)/i;
+  const examKeywordRe =
+    /(?:真题|模拟|试卷|套卷|考试|考研|联考|冲刺|押题|数学|英语|生物|政治|Exam|Paper|Mock|Test|Quiz)/i;
+
+  const candidates = preambleLines
+    .map((l) => l.trim().replace(/^#{1,4}\s*/, '').replace(/^《(.+)》$/, '$1').trim())
+    .filter((l) => l.length >= 4 && l.length <= 90 && !skipRe.test(l));
+
+  const preferred = candidates.find((c) => examKeywordRe.test(c));
+  if (preferred) return stripRawBoldMarkdown(preferred);
+  if (candidates.length > 0) return stripRawBoldMarkdown(candidates[0]);
+  return defaultTitle?.trim() || '自定义考研真题套卷';
+}
+
+function extractChoiceAnswerLetters(
+  rawAnswer: string | string[] | undefined,
+  optionKeys: string[]
+): string[] {
+  if (!rawAnswer) return [];
+  const keySet = new Set(optionKeys);
+  const rawStr = Array.isArray(rawAnswer)
+    ? rawAnswer.join(',')
+    : stripRawBoldMarkdown(String(rawAnswer));
+
+  const cleaned = rawStr
+    .replace(/^(?:正确)?(?:选项|答案)?(?:为|是|选)?\s*/i, '')
+    .replace(/[（(\[【]\s*([A-Fa-f,\s、，]+)\s*[)）\]】]/g, '$1')
+    .replace(/项$/g, '')
+    .trim();
+
+  if (!cleaned) return [];
+
+  // Pure compact letters like "B" or "BC" or "ABD"
+  if (/^[A-Fa-f]{1,6}$/.test(cleaned)) {
+    const letters = Array.from(
+      new Set(
+        cleaned
+          .toUpperCase()
+          .split('')
+          .filter((ch) => keySet.has(ch))
+      )
+    );
+    return letters.sort();
+  }
+
+  // Separated letters like "A, B, C" or "A、C" or "A B D"
+  const parts = cleaned
+    .split(/[\s,，、;；/|]+/)
+    .map((p) => p.replace(/[.．、:：)）项]+$/, '').trim())
+    .filter(Boolean);
+
+  if (parts.length > 0 && parts.every((p) => /^[A-Fa-f]$/.test(p))) {
+    const letters = Array.from(
+      new Set(parts.map((p) => p.toUpperCase()).filter((ch) => keySet.has(ch)))
+    );
+    return letters.sort();
+  }
+
+  // Single leading letter followed by explanation text like "B. confirm with..."
+  const leading = cleaned.match(/^([A-Fa-f])(?:[.．、:：)）\s]|$)/);
+  if (leading && keySet.has(leading[1].toUpperCase())) {
+    return [leading[1].toUpperCase()];
+  }
+
+  return [];
+}
+
+function validateWholePaperItemKatex(item: {
+  type: WholePaperDetectedType;
+  prompt: string;
+  options?: string[];
+  correctAnswer: string | string[];
+  explanation: string;
+}): string | null {
+  const checks: Array<{ label: string; value: string }> = [
+    { label: '题干', value: item.prompt },
+    { label: '解析', value: item.explanation },
+  ];
+  if (item.options) {
+    item.options.forEach((opt, idx) => {
+      checks.push({
+        label: `选项 ${VALID_OPTION_LETTERS[idx] || idx + 1}`,
+        value: opt,
+      });
+    });
+  }
+  if (
+    typeof item.correctAnswer === 'string' &&
+    (item.type === 'fill' || item.type === 'short_answer')
+  ) {
+    checks.push({ label: '参考答案', value: item.correctAnswer });
+  }
+  for (const check of checks) {
+    const err = validateLatexInText(check.value);
+    if (err) {
+      return `${check.label}：${err}`;
+    }
+  }
+  return null;
+}
+
+export function revalidateParsedPaperItem(
+  item: ParsedPaperQuestionItem,
+  existingPrompts?: Set<string>
+): ParsedPaperQuestionItem {
+  const prompt = stripRawBoldMarkdown(item.prompt);
+  const explanation = stripRawBoldMarkdown(item.explanation);
+  const options = item.options
+    ? item.options.map((o) => stripRawBoldMarkdown(o)).filter(Boolean)
+    : undefined;
+
+  const isChoice = item.type === 'single' || item.type === 'multi';
+  const questionType: QuestionType =
+    item.type === 'fill' ? 'short_answer' : item.type;
+
+  let normalizedAnswer: string | string[] = item.correctAnswer;
+  let answerMissing = false;
+  const warnings: string[] = [];
+
+  if (isChoice) {
+    const optRes = normalizeOptions(options || []);
+    const keys = optRes.keys.length >= 2 ? optRes.keys : ['A', 'B', 'C', 'D'];
+    const letters = extractChoiceAnswerLetters(item.correctAnswer, keys);
+    if (letters.length === 0) {
+      answerMissing = true;
+      normalizedAnswer = item.type === 'multi' ? [] : '';
+      warnings.push('选择题缺少有效答案字母，请补充（如 B 或 A,C）');
+    } else if (item.type === 'single') {
+      normalizedAnswer = letters[0];
+    } else {
+      normalizedAnswer = letters;
+    }
+  } else {
+    const ansText = Array.isArray(item.correctAnswer)
+      ? item.correctAnswer.map((s) => stripRawBoldMarkdown(s)).filter(Boolean).join('\n')
+      : stripRawBoldMarkdown(String(item.correctAnswer ?? ''));
+    normalizedAnswer = ansText;
+    if (!ansText) {
+      answerMissing = true;
+      warnings.push('主观/填空题缺少参考答案，建议补充便于交卷对照自评');
+    }
+  }
+
+  const katexError = validateWholePaperItemKatex({
+    type: item.type,
+    prompt,
+    options,
+    correctAnswer: normalizedAnswer,
+    explanation,
+  });
+
+  const promptKey = normalizePromptForDedup(prompt);
+  const isDuplicate = existingPrompts
+    ? Boolean(promptKey && existingPrompts.has(promptKey))
+    : item.isDuplicate;
+
+  return {
+    ...item,
+    questionType,
+    prompt,
+    options: isChoice ? options : undefined,
+    correctAnswer: normalizedAnswer,
+    explanation,
+    katexError,
+    answerMissing,
+    isDuplicate,
+    duplicateReason: isDuplicate ? item.duplicateReason || '与现有题库题干重复' : undefined,
+    warnings,
+  };
+}
+
+export function computeWholeExamPaperStats(
+  items: ParsedPaperQuestionItem[]
+): WholeExamPaperStats {
+  let single = 0;
+  let multi = 0;
+  let fill = 0;
+  let shortAnswer = 0;
+  let duplicateCount = 0;
+  let katexErrorCount = 0;
+  let missingAnswerCount = 0;
+
+  for (const item of items) {
+    if (item.type === 'single') single += 1;
+    else if (item.type === 'multi') multi += 1;
+    else if (item.type === 'fill') fill += 1;
+    else shortAnswer += 1;
+
+    if (item.isDuplicate) duplicateCount += 1;
+    if (item.katexError) katexErrorCount += 1;
+    if (item.answerMissing) missingAnswerCount += 1;
+  }
+
+  return {
+    total: items.length,
+    single,
+    multi,
+    fill,
+    shortAnswer,
+    subjective: fill + shortAnswer,
+    duplicateCount,
+    katexErrorCount,
+    missingAnswerCount,
+  };
+}
+
+export function convertParsedPaperItemsToQuestions(
+  items: ParsedPaperQuestionItem[],
+  overrides?: {
+    sourceTag?: string;
+    defaultCourseId?: string;
+    defaultNodeId?: string;
+  }
+): Question[] {
+  const nowIso = new Date().toISOString();
+  const explicitTag = overrides?.sourceTag?.trim();
+
+  return items
+    .filter((item) => stripRawBoldMarkdown(item.prompt).length >= 2)
+    .map((item) => {
+      const prompt = stripRawBoldMarkdown(item.prompt);
+      const courseId = item.courseId || overrides?.defaultCourseId || 'course-math2';
+      const nodeId = item.nodeId || overrides?.defaultNodeId || COURSE_DEFAULT_NODE[courseId] || 'node-m2-1';
+      const sourceTag = explicitTag || item.sourceTag || '自定义考研套卷';
+      const questionType: QuestionType =
+        item.type === 'fill' ? 'short_answer' : item.type;
+      const isChoice = questionType === 'single' || questionType === 'multi';
+      const normalizedOpts =
+        isChoice && item.options && item.options.length >= 2
+          ? normalizeOptions(item.options).options
+          : undefined;
+
+      let correctAnswer: string | string[] = item.correctAnswer;
+      if (questionType === 'single') {
+        const letters = extractChoiceAnswerLetters(
+          item.correctAnswer,
+          normalizedOpts
+            ? normalizedOpts.map((o, idx) => o[0] || VALID_OPTION_LETTERS[idx])
+            : ['A', 'B', 'C', 'D']
+        );
+        correctAnswer = letters[0] || 'A';
+      } else if (questionType === 'multi') {
+        const letters = extractChoiceAnswerLetters(
+          item.correctAnswer,
+          normalizedOpts
+            ? normalizedOpts.map((o, idx) => o[0] || VALID_OPTION_LETTERS[idx])
+            : ['A', 'B', 'C', 'D']
+        );
+        correctAnswer = letters.length > 0 ? letters : ['A'];
+      } else {
+        const strAns = Array.isArray(item.correctAnswer)
+          ? item.correctAnswer.join('\n')
+          : stripRawBoldMarkdown(String(item.correctAnswer ?? ''));
+        correctAnswer = strAns || '待核对参考答案（请结合解析与教材自评）';
+      }
+
+      const explanation =
+        stripRawBoldMarkdown(item.explanation) ||
+        '暂无分步解析，建议结合对应考点笔记与真题思路复盘。';
+
+      const promptKey = normalizePromptForDedup(prompt);
+      const id = `q-paper-${stableShortHash(`${courseId}|${nodeId}|${promptKey}`)}`;
+
+      return {
+        id,
+        courseId,
+        nodeId,
+        type: questionType,
+        prompt,
+        ...(normalizedOpts && normalizedOpts.length >= 2
+          ? { options: normalizedOpts }
+          : {}),
+        correctAnswer,
+        subjectKind: inferSubjectKind(courseId, item.subjectKind),
+        explanation,
+        difficulty: item.difficulty,
+        source: 'imported',
+        sourceTag,
+        yearTag: item.yearTag || extractYearTag(undefined, sourceTag),
+        addedByUser: true,
+        createdAt: nowIso,
+      };
+    });
+}
+
+export function parseWholeExamPaper(
+  rawText: string,
+  options?: WholeExamPaperParseOptions
+): WholeExamPaperParseResult {
+  const defaultTitle = options?.defaultTitle?.trim() || '自定义考研真题套卷';
+  if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {
+    return {
+      paperTitle: defaultTitle,
+      items: [],
+      warnings: [],
+      stats: computeWholeExamPaperStats([]),
+    };
+  }
+
+  const normalized = rawText
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\u3000/g, '  ');
+
+  const rawLines = normalized
+    .split('\n')
+    .filter((line) => !isPageNoiseLine(line.trim()));
+
+  const { bodyLines, trailingEntries } = splitBodyAndTrailingAnswerKey(rawLines);
+
+  interface RawPaperBlock {
+    questionNumber: number;
+    sectionTitle?: string;
+    sectionHintType?: WholePaperDetectedType;
+    sectionCourseId?: string;
+    promptLines: string[];
+    options: string[];
+    answerLines: string[];
+    explanationLines: string[];
+    mode: 'prompt' | 'option' | 'answer' | 'explanation';
+    sublistMax: number;
+  }
+
+  const preambleLines: string[] = [];
+  const rawBlocks: RawPaperBlock[] = [];
+  let activeBlock: RawPaperBlock | null = null;
+  let currentSectionTitle: string | undefined;
+  let currentSectionHintType: WholePaperDetectedType | undefined;
+  let currentSectionCourseId: string | undefined;
+  let sectionNumberStyle: QuestionNumberStyle | null = null;
+  let seenAnySectionOrQuestion = false;
+
+  const flushBlock = () => {
+    if (activeBlock) {
+      rawBlocks.push(activeBlock);
+      activeBlock = null;
+    }
+  };
+
+  const ingestContentIntoActiveBlock = (block: RawPaperBlock, textLine: string) => {
+    const trimmed = textLine.trim();
+    if (!trimmed) return;
+
+    const split = splitInlineAnswerAndExplanation(trimmed);
+    if (split.hasAnswerMarker || split.hasExplanationMarker) {
+      if (split.before) {
+        if (block.mode === 'prompt' || block.mode === 'option') {
+          const optHit = extractInlineOptionsFromLine(split.before, block.options.length);
+          if (optHit) {
+            if (optHit.prefix) block.promptLines.push(optHit.prefix);
+            block.options.push(...optHit.options);
+          } else if (block.mode === 'option' && block.options.length > 0) {
+            block.options[block.options.length - 1] = `${block.options[block.options.length - 1]} ${split.before}`;
+          } else {
+            block.promptLines.push(split.before);
+          }
+        } else if (block.mode === 'answer') {
+          block.answerLines.push(split.before);
+        } else if (block.mode === 'explanation') {
+          block.explanationLines.push(split.before);
+        }
+      }
+      if (split.hasAnswerMarker) {
+        block.mode = 'answer';
+        block.sublistMax = 0;
+        if (split.answer) block.answerLines.push(split.answer);
+      }
+      if (split.hasExplanationMarker) {
+        block.mode = 'explanation';
+        block.sublistMax = 0;
+        if (split.explanation) block.explanationLines.push(split.explanation);
+      }
+      return;
+    }
+
+    if (block.mode === 'prompt' || block.mode === 'option') {
+      const optHit = extractInlineOptionsFromLine(trimmed, block.options.length);
+      if (optHit) {
+        if (optHit.prefix) {
+          block.promptLines.push(optHit.prefix);
+        }
+        block.options.push(...optHit.options);
+        block.mode = 'option';
+        return;
+      }
+      if (block.mode === 'option' && block.options.length > 0) {
+        block.options[block.options.length - 1] = `${block.options[block.options.length - 1]} ${trimmed}`;
+      } else {
+        block.promptLines.push(trimmed);
+      }
+      return;
+    }
+
+    if (block.mode === 'answer') {
+      block.answerLines.push(trimmed);
+    } else {
+      block.explanationLines.push(trimmed);
+    }
+  };
+
+  for (const rawLine of bodyLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (activeBlock) {
+        activeBlock.sublistMax = 0;
+      }
+      continue;
+    }
+
+    const insideAnsOrExp =
+      activeBlock !== null &&
+      (activeBlock.mode === 'answer' || activeBlock.mode === 'explanation');
+
+    const sectionHit = matchSectionHeading(trimmed, insideAnsOrExp);
+    if (sectionHit) {
+      flushBlock();
+      seenAnySectionOrQuestion = true;
+      currentSectionTitle = sectionHit.title;
+      currentSectionHintType = sectionHit.hintType;
+      currentSectionCourseId = detectExplicitCourseFromText(
+        sectionHit.title,
+        options?.validCourseIds
+      );
+      sectionNumberStyle = null;
+      continue;
+    }
+
+    const qHit = matchQuestionNumberStart(trimmed);
+    if (qHit) {
+      let shouldStartNewQuestion = true;
+
+      if (activeBlock) {
+        const curBlock = activeBlock;
+        const curHasAnswer =
+          curBlock.answerLines.length > 0 || curBlock.explanationLines.length > 0;
+        const curHasOptions = curBlock.options.length >= 2;
+
+        if (qHit.style === 'paren') {
+          if (sectionNumberStyle !== 'paren') {
+            // Treat (1)/(2) inside a dot-numbered stem/answer as sub-parts unless previous question completed and numbering advances
+            const advancesSequentially =
+              qHit.num === curBlock.questionNumber + 1 &&
+              (curHasAnswer || curHasOptions);
+            if (!advancesSequentially) {
+              shouldStartNewQuestion = false;
+            }
+          } else if (insideAnsOrExp && qHit.num === 1 && curBlock.questionNumber >= 2) {
+            shouldStartNewQuestion = false;
+          }
+        } else if (insideAnsOrExp) {
+          // Guard numbered steps inside subjective answers/explanations (e.g. "答案：\n1. ...\n2. ...")
+          if (qHit.num === 1 && curBlock.sublistMax === 0) {
+            if (curBlock.questionNumber >= 1 && !curHasOptions) {
+              shouldStartNewQuestion = false;
+              curBlock.sublistMax = 1;
+            }
+          } else if (
+            curBlock.sublistMax > 0 &&
+            qHit.num === curBlock.sublistMax + 1
+          ) {
+            shouldStartNewQuestion = false;
+            curBlock.sublistMax = qHit.num;
+          }
+        }
+      }
+
+      if (shouldStartNewQuestion) {
+        flushBlock();
+        seenAnySectionOrQuestion = true;
+        if (!sectionNumberStyle) {
+          sectionNumberStyle = qHit.style;
+        }
+        activeBlock = {
+          questionNumber: qHit.num,
+          sectionTitle: currentSectionTitle,
+          sectionHintType: currentSectionHintType,
+          sectionCourseId: currentSectionCourseId,
+          promptLines: [],
+          options: [],
+          answerLines: [],
+          explanationLines: [],
+          mode: 'prompt',
+          sublistMax: 0,
+        };
+        if (qHit.rest) {
+          ingestContentIntoActiveBlock(activeBlock, qHit.rest);
+        }
+        continue;
+      }
+    }
+
+    if (!seenAnySectionOrQuestion) {
+      preambleLines.push(trimmed);
+      continue;
+    }
+
+    if (activeBlock) {
+      ingestContentIntoActiveBlock(activeBlock, trimmed);
+    } else {
+      // Section intro line (e.g., "每小题 5 分，共 50 分") before first numbered question in section
+      preambleLines.push(trimmed);
+    }
+  }
+
+  flushBlock();
+
+  const paperTitle = inferPaperTitle(preambleLines, options?.defaultTitle);
+  const warnings: string[] = [];
+
+  if (rawBlocks.length === 0) {
+    warnings.push(
+      '未识别到标准题号或大题结构（支持 1. / 1、 / (1) / Q1.），请检查文本排版或点击「填入示例整卷」查看标准示例。'
+    );
+    return {
+      paperTitle,
+      items: [],
+      warnings,
+      stats: computeWholeExamPaperStats([]),
+    };
+  }
+
+  // Build trailing answer key lookup (supporting both exact questionNumber and sequential fallback)
+  const trailingByNum = new Map<number, TrailingKeyEntry[]>();
+  for (const entry of trailingEntries) {
+    const list = trailingByNum.get(entry.questionNumber) || [];
+    list.push(entry);
+    trailingByNum.set(entry.questionNumber, list);
+  }
+  const trailingCursorByNum = new Map<number, number>();
+
+  const defaultCourseId = options?.defaultCourseId || 'course-math2';
+  const defaultNodeId =
+    options?.defaultNodeId || COURSE_DEFAULT_NODE[defaultCourseId] || 'node-m2-1';
+  const resolvedPaperSourceTag =
+    options?.defaultSourceTag?.trim() || paperTitle;
+  const paperYearTag = extractYearTag(undefined, resolvedPaperSourceTag);
+
+  const resolveNodeForCourse = (courseId: string): string => {
+    if (courseId === defaultCourseId) return defaultNodeId;
+    if (options?.nodeToCourseMap) {
+      for (const [nId, cId] of options.nodeToCourseMap.entries()) {
+        if (cId === courseId) return nId;
+      }
+    }
+    const officialDefault = COURSE_DEFAULT_NODE[courseId];
+    if (
+      officialDefault &&
+      (!options?.validNodeIds ||
+        options.validNodeIds.size === 0 ||
+        options.validNodeIds.has(officialDefault))
+    ) {
+      return officialDefault;
+    }
+    return defaultNodeId;
+  };
+
+  const existingPrompts = new Set<string>(
+    (options?.existingQuestions || []).map((q) => normalizePromptForDedup(q.prompt))
+  );
+  const seenInPaperPrompts = new Set<string>();
+
+  const items: ParsedPaperQuestionItem[] = [];
+
+  for (let idx = 0; idx < rawBlocks.length; idx += 1) {
+    const block = rawBlocks[idx];
+    let promptText = stripRawBoldMarkdown(block.promptLines.join('\n'));
+    if (!promptText) continue;
+
+    // Backfill trailing answer / explanation if available
+    const numCandidates = trailingByNum.get(block.questionNumber);
+    let backfilled: TrailingKeyEntry | undefined;
+    if (numCandidates && numCandidates.length > 0) {
+      const cursor = trailingCursorByNum.get(block.questionNumber) ?? 0;
+      if (cursor < numCandidates.length) {
+        backfilled = numCandidates[cursor];
+        trailingCursorByNum.set(block.questionNumber, cursor + 1);
+      }
+    } else if (trailingEntries.length === rawBlocks.length && !block.answerLines.length) {
+      backfilled = trailingEntries[idx];
+    }
+
+    let rawAnswerText = stripRawBoldMarkdown(block.answerLines.join('\n'));
+    if (!rawAnswerText && backfilled?.answer) {
+      rawAnswerText = stripRawBoldMarkdown(backfilled.answer);
+    }
+
+    let explanationText = stripRawBoldMarkdown(block.explanationLines.join('\n'));
+    if (!explanationText && backfilled?.explanation) {
+      explanationText = stripRawBoldMarkdown(backfilled.explanation);
+    }
+
+    // Normalize options if present
+    let normalizedOptions: string[] | undefined;
+    let optionKeys: string[] = [];
+    if (block.options.length >= 2) {
+      const optRes = normalizeOptions(block.options);
+      if (optRes.options.length >= 2) {
+        normalizedOptions = optRes.options;
+        optionKeys = optRes.keys;
+      }
+    }
+
+    // Optional extraction of parenthesized answer at end of stem when no explicit answer exists
+    if (!rawAnswerText && normalizedOptions && optionKeys.length >= 2) {
+      const parenAnsMatch = promptText.match(
+        /[（(]\s*([A-Fa-f]{1,4})\s*[)）]\s*[。？?.!]?\s*$/
+      );
+      if (parenAnsMatch) {
+        const candidateLetters = extractChoiceAnswerLetters(
+          parenAnsMatch[1],
+          optionKeys
+        );
+        if (candidateLetters.length > 0) {
+          rawAnswerText = candidateLetters.join('');
+          promptText = promptText.replace(
+            /[（(]\s*[A-Fa-f]{1,4}\s*[)）](\s*[。？?.!]?\s*)$/,
+            '（ ）$1'
+          );
+        }
+      }
+    }
+
+    // Detect courseId from explicit question/section tag or fallback to defaultCourseId
+    const questionTagCourse = detectExplicitCourseFromText(
+      promptText,
+      options?.validCourseIds
+    );
+    const resolvedCourseId =
+      questionTagCourse || block.sectionCourseId || defaultCourseId;
+    const resolvedNodeId = resolveNodeForCourse(resolvedCourseId);
+
+    // Strip leading bracket subject tag from prompt only? Keep it cleanly or strip if desired—keeping concise context or stripping `[course-xxx]`
+    promptText = promptText.replace(/^\[course-[a-z0-9-]+\]\s*/i, '').trim();
+
+    // Determine type: single | multi | fill | short_answer
+    let detectedType: WholePaperDetectedType;
+    let finalAnswer: string | string[];
+    let answerMissing = false;
+    const itemWarnings: string[] = [];
+
+    if (normalizedOptions && optionKeys.length >= 2) {
+      const letters = extractChoiceAnswerLetters(rawAnswerText, optionKeys);
+      const promptSuggestsMulti =
+        /(?:多选|多项选择|正确的有|错误的有|属于.{0,12}的有|下列叙述正确的有|Select\s+all)/i.test(
+          promptText
+        );
+
+      if (letters.length >= 2) {
+        detectedType = 'multi';
+        finalAnswer = letters;
+      } else if (letters.length === 1) {
+        if (block.sectionHintType === 'multi') {
+          detectedType = 'multi';
+          finalAnswer = letters;
+        } else {
+          detectedType = 'single';
+          finalAnswer = letters[0];
+        }
+      } else {
+        detectedType =
+          block.sectionHintType === 'multi' || promptSuggestsMulti
+            ? 'multi'
+            : 'single';
+        finalAnswer = detectedType === 'multi' ? [] : '';
+        answerMissing = true;
+        itemWarnings.push('未检测到选项答案，请在预览中手动补全');
+      }
+    } else {
+      const hasBlankCue =
+        /(?:_{2,}|（\s{2,}）|\(\s{2,}\)|【\s*】|＝\s*$|=\s*$)/.test(promptText);
+      const sectionIsPureFill = block.sectionHintType === 'fill';
+      const sectionMentionsFill = Boolean(
+        block.sectionTitle && /填空/.test(block.sectionTitle)
+      );
+
+      if (
+        sectionIsPureFill ||
+        (sectionMentionsFill && hasBlankCue) ||
+        (!block.sectionHintType && hasBlankCue)
+      ) {
+        detectedType = 'fill';
+      } else {
+        detectedType = 'short_answer';
+      }
+
+      finalAnswer = rawAnswerText;
+      if (!rawAnswerText) {
+        answerMissing = true;
+        itemWarnings.push('未检测到参考答案，建议补充以便交卷对照');
+      }
+    }
+
+    const finalExplanation =
+      explanationText || '暂无分步解析，建议结合对应考点笔记与真题思路复盘。';
+
+    const katexError = validateWholePaperItemKatex({
+      type: detectedType,
+      prompt: promptText,
+      options: normalizedOptions,
+      correctAnswer: finalAnswer,
+      explanation: finalExplanation,
+    });
+
+    const promptKey = normalizePromptForDedup(promptText);
+    let isDuplicate = false;
+    let duplicateReason: string | undefined;
+    if (promptKey && existingPrompts.has(promptKey)) {
+      isDuplicate = true;
+      duplicateReason = '与现有题库题干重复';
+    } else if (promptKey && seenInPaperPrompts.has(promptKey)) {
+      isDuplicate = true;
+      duplicateReason = '与本卷前面题目重复';
+    }
+    if (promptKey) {
+      seenInPaperPrompts.add(promptKey);
+    }
+
+    const questionType: QuestionType =
+      detectedType === 'fill' ? 'short_answer' : detectedType;
+
+    items.push({
+      uid: `paper-item-${idx + 1}-${stableShortHash(`${idx}|${promptKey}`)}`,
+      questionNumber: block.questionNumber,
+      sectionTitle: block.sectionTitle,
+      type: detectedType,
+      questionType,
+      courseId: resolvedCourseId,
+      nodeId: resolvedNodeId,
+      prompt: promptText,
+      ...(normalizedOptions ? { options: normalizedOptions } : {}),
+      correctAnswer: finalAnswer,
+      explanation: finalExplanation,
+      difficulty: detectedType === 'short_answer' ? 4 : 3,
+      sourceTag: resolvedPaperSourceTag,
+      yearTag: paperYearTag,
+      subjectKind: inferSubjectKind(resolvedCourseId),
+      isDuplicate,
+      duplicateReason,
+      katexError,
+      answerMissing,
+      warnings: itemWarnings,
+    });
+  }
+
+  const stats = computeWholeExamPaperStats(items);
+  if (stats.missingAnswerCount > 0) {
+    warnings.push(
+      `有 ${stats.missingAnswerCount} 道题暂未匹配到参考答案，可在下方预览卡片点击「编辑」手动补全。`
+    );
+  }
+  if (stats.katexErrorCount > 0) {
+    warnings.push(
+      `检测到 ${stats.katexErrorCount} 道题含 KaTeX 公式语法异常，修复后即可一键入库或直接开考。`
+    );
+  }
+  if (stats.duplicateCount > 0) {
+    warnings.push(
+      `对照现有题库发现 ${stats.duplicateCount} 道重复题，入库时将自动去重（也可一键剔除）。`
+    );
+  }
+
+  return {
+    paperTitle,
+    items,
+    warnings,
+    stats,
+  };
+}

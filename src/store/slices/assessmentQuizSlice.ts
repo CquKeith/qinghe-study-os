@@ -496,6 +496,160 @@ export function useAssessmentQuizSlice({
     [pushToast, setActiveRoute, setExamSubTab]
   );
 
+  const startCustomPaperQuiz = useCallback(
+    (params: {
+      title: string;
+      courseId: string;
+      questions: Question[];
+      sourceTag?: string;
+    }): {
+      launched: boolean;
+      added: number;
+      skipped: number;
+      count: number;
+      session: QuizSession | null;
+    } => {
+      const rawQuestions = Array.isArray(params?.questions) ? params.questions : [];
+      if (rawQuestions.length === 0) {
+        pushToast({
+          kind: 'warning',
+          title: '暂无可开考的拆卷题目',
+          detail: '请先解析整套试卷并保留至少 1 道有效题目。',
+        });
+        return { launched: false, added: 0, skipped: 0, count: 0, session: null };
+      }
+
+      const current = stateRef.current;
+      const cleanTitle = params.title?.trim() || '智能拆卷专项套卷';
+      const resolvedTag = params.sourceTag?.trim() || cleanTitle;
+      const fallbackCourseId =
+        params.courseId?.trim() ||
+        rawQuestions[0]?.courseId ||
+        current.courses[0]?.id ||
+        'course-math2';
+      const fallbackNodeId =
+        current.nodes.find((n) => n.courseId === fallbackCourseId)?.id ||
+        current.nodes[0]?.id ||
+        'node-m2-1';
+
+      const existingById = new Map<string, Question>();
+      const existingByPrompt = new Map<string, Question>();
+      for (const q of current.questions) {
+        existingById.set(q.id, q);
+        const key = normalizePromptKey(q.prompt);
+        if (key && !existingByPrompt.has(key)) {
+          existingByPrompt.set(key, q);
+        }
+      }
+
+      const seenNewIds = new Set<string>(existingById.keys());
+      const seenNewPrompts = new Set<string>(existingByPrompt.keys());
+      const nowIso = new Date().toISOString();
+
+      const accepted: Question[] = [];
+      const sessionQuestions: Question[] = [];
+      let skipped = 0;
+
+      for (const raw of rawQuestions) {
+        const promptKey = normalizePromptKey(raw.prompt);
+        if (!promptKey) continue;
+
+        const candidateId = raw.id?.trim() || makeId('q-paper');
+        const normalizedQuestion: Question = {
+          ...raw,
+          id: candidateId,
+          courseId: raw.courseId || fallbackCourseId,
+          nodeId: raw.nodeId || fallbackNodeId,
+          source: raw.source ?? 'imported',
+          sourceTag: raw.sourceTag?.trim() || resolvedTag,
+          addedByUser: true,
+          createdAt: raw.createdAt || nowIso,
+        };
+
+        const existingMatch =
+          existingById.get(candidateId) || existingByPrompt.get(promptKey);
+
+        if (existingMatch) {
+          skipped += 1;
+          sessionQuestions.push({
+            ...normalizedQuestion,
+            id: existingMatch.id,
+          });
+          continue;
+        }
+
+        if (seenNewIds.has(candidateId) || seenNewPrompts.has(promptKey)) {
+          skipped += 1;
+          continue;
+        }
+
+        seenNewIds.add(candidateId);
+        seenNewPrompts.add(promptKey);
+        accepted.push(normalizedQuestion);
+        sessionQuestions.push(normalizedQuestion);
+      }
+
+      if (sessionQuestions.length === 0) {
+        pushToast({
+          kind: 'warning',
+          title: '未能组装有效开考题目',
+          detail: '请检查每道题目的题干内容是否完整。',
+        });
+        return { launched: false, added: 0, skipped, count: 0, session: null };
+      }
+
+      const session: QuizSession = {
+        id: makeId('quiz-paper'),
+        mode: 'after_class',
+        title: cleanTitle,
+        courseId: fallbackCourseId,
+        nodeIds: Array.from(
+          new Set(sessionQuestions.map((q) => q.nodeId).filter(Boolean))
+        ),
+        questions: sessionQuestions,
+        answers: {},
+        passThreshold: current.supervision.passThreshold,
+        startedAt: nowIso,
+        status: 'in_progress',
+        triggerReason: `整套真题智能拆卷 · ${cleanTitle}（共 ${sessionQuestions.length} 题）`,
+      };
+
+      clearMockState();
+      const nextState: StudyAppState = {
+        ...current,
+        questions:
+          accepted.length > 0
+            ? [...current.questions, ...accepted]
+            : current.questions,
+        activeQuiz: session,
+      };
+      stateRef.current = nextState;
+      setState(nextState);
+      void savePersistedState(nextState);
+
+      setExamSubTab('after_class');
+      setActiveRoute('exam');
+
+      pushToast({
+        kind: 'success',
+        title: `已导入套卷并开考：${cleanTitle}`,
+        detail:
+          accepted.length > 0
+            ? `共 ${sessionQuestions.length} 题直达考场（新入库 ${accepted.length} 题${skipped > 0 ? `，复用库内 ${skipped} 题` : ''}）。`
+            : `共 ${sessionQuestions.length} 题直达考场（均已收录于本地题库）。`,
+      });
+
+      return {
+        launched: true,
+        added: accepted.length,
+        skipped,
+        count: sessionQuestions.length,
+        session,
+      };
+    },
+    [clearMockState, pushToast, setActiveRoute, setExamSubTab, setState, stateRef]
+  );
+
   const lookupReadingWord = useCallback(
     async (word: string, contextSentence = ''): Promise<WordLookupResult> => {
       const current = stateRef.current;
@@ -1283,6 +1437,7 @@ export function useAssessmentQuizSlice({
       startVariantQuestionsQuiz,
       importQuestionsBatch,
       startSourceTagQuiz,
+      startCustomPaperQuiz,
       lookupReadingWord,
       saveWordLookupToFlashcards,
       saveDraftAnswer,
@@ -1311,6 +1466,7 @@ export function useAssessmentQuizSlice({
       startVariantQuestionsQuiz,
       importQuestionsBatch,
       startSourceTagQuiz,
+      startCustomPaperQuiz,
       lookupReadingWord,
       saveWordLookupToFlashcards,
       saveDraftAnswer,

@@ -16,7 +16,7 @@
  *   - src/data/arsenal/njuBioExp20.ts       (14 new cases + 6 base = 20 NJU Bio experimental design cases)
  *   - src/data/arsenal/politicsTraps150.ts  (150 unique Politics multi-choice traps + 5 analysis frameworks)
  *
- * Also checks all 38 KnowledgeNodes, 56 FormulaItems, and raw `.latex` fields
+ * Also checks all 38 KnowledgeNodes, 116 FormulaItems, 82 Eng1 LongSentences, all EssayTemplates, and raw `.latex` fields
  * against AGENTS.md Section 4 (strict KaTeX `throwOnError: true` + zero raw `**` markdown asterisks).
  *
  * Usage: node scripts/audit-question-bank.mjs
@@ -476,7 +476,7 @@ async function main() {
     );
   }
 
-  // 3. Audit all 38 KnowledgeNodes, 56 Formulas, and all 269 base flashcards
+  // 3. Audit all 38 KnowledgeNodes, 116 Formulas, 82 LongSentences, all EssayTemplates, and all 269 base flashcards
   for (const n of nodes) {
     auditMixedText(`NODE:${n.id}.title`, n.title);
     auditMixedText(`NODE:${n.id}.summary`, n.summary);
@@ -485,11 +485,136 @@ async function main() {
     if (n.notes) auditMixedText(`NODE:${n.id}.notes`, n.notes);
   }
 
-  for (const f of m2.MATH2_FORMULAS) {
-    auditMixedText(`FORMULA:${f.id}.name`, f.name);
-    auditMixedText(`FORMULA:${f.id}.usageTip`, f.usageTip);
-    auditMixedText(`FORMULA:${f.id}.pitfall`, f.pitfall);
-    auditRawLatex(`FORMULA:${f.id}.latex`, f.latex);
+  const math2Formulas = m2.MATH2_FORMULAS || [];
+  if (math2Formulas.length !== 116) {
+    addError('FORMULAS', `Expected 116 Math II FormulaItems, found ${math2Formulas.length}`);
+  }
+  const formulaIdSet = new Set();
+  const formulaNameMap = new Map();
+  for (const f of math2Formulas) {
+    const scope = `FORMULA:${f.id || '?'}`;
+    if (!f.id || formulaIdSet.has(f.id)) {
+      addError(scope, `Missing or duplicate formula id "${f.id}"`);
+    } else {
+      formulaIdSet.add(f.id);
+    }
+    const normName = normalizeStem(f.name);
+    if (!normName) {
+      addError(scope, 'Empty formula name');
+    } else if (formulaNameMap.has(normName)) {
+      addError(scope, `Duplicate formula name (matches ${formulaNameMap.get(normName)}): ${f.name}`);
+    } else {
+      formulaNameMap.set(normName, f.id);
+    }
+    if (!f.chapter || !String(f.chapter).trim()) {
+      addError(scope, 'Missing chapter');
+    }
+    if (!f.usageTip || !String(f.usageTip).trim()) {
+      addError(scope, 'Empty usageTip');
+    }
+    if (![1, 2, 3, 4, 5].includes(f.importance)) {
+      addError(scope, `Invalid importance "${f.importance}"`);
+    }
+    auditMixedText(`${scope}.name`, f.name);
+    auditMixedText(`${scope}.usageTip`, f.usageTip);
+    auditMixedText(`${scope}.pitfall`, f.pitfall);
+    auditRawLatex(`${scope}.latex`, f.latex);
+  }
+
+  const eng1LongSentences = e1.ENG1_LONG_SENTENCES || [];
+  if (eng1LongSentences.length !== 82) {
+    addError('LONG_SENTENCES', `Expected 82 Eng1 LongSentences, found ${eng1LongSentences.length}`);
+  }
+  const sentenceIdSet = new Set();
+  const sentenceStemMap = new Map();
+  for (const s of eng1LongSentences) {
+    const scope = `SENTENCE:${s.id || '?'}`;
+    if (!s.id || sentenceIdSet.has(s.id)) {
+      addError(scope, `Missing or duplicate long sentence id "${s.id}"`);
+    } else {
+      sentenceIdSet.add(s.id);
+    }
+    const normSent = normalizeStem(s.sentence);
+    if (!normSent || String(s.sentence || '').trim().length < 40) {
+      addError(scope, 'Empty or too-short long sentence');
+    } else if (sentenceStemMap.has(normSent)) {
+      addError(scope, `Duplicate long sentence (matches ${sentenceStemMap.get(normSent)})`);
+    } else {
+      sentenceStemMap.set(normSent, s.id);
+    }
+    if (!s.source || !String(s.source).trim()) addError(scope, 'Empty source');
+    if (!s.mainClause || !String(s.mainClause).trim()) addError(scope, 'Empty mainClause');
+    if (!s.translation || !String(s.translation).trim()) addError(scope, 'Empty translation');
+    if (!Array.isArray(s.clauseBreakdown) || s.clauseBreakdown.length < 2) {
+      addError(scope, 'Expected >= 2 clauseBreakdown entries');
+    }
+    if (!Array.isArray(s.scoringPoints) || s.scoringPoints.length < 2) {
+      addError(scope, 'Expected >= 2 scoringPoints entries');
+    }
+    if (![1, 2, 3, 4, 5].includes(s.difficulty)) {
+      addError(scope, `Invalid difficulty "${s.difficulty}"`);
+    }
+    auditMixedText(`${scope}.source`, s.source);
+    auditMixedText(`${scope}.sentence`, s.sentence);
+    auditMixedText(`${scope}.mainClause`, s.mainClause);
+    auditMixedText(`${scope}.translation`, s.translation);
+    (s.clauseBreakdown || []).forEach((b, idx) =>
+      auditMixedText(`${scope}.clauseBreakdown[${idx}]`, b)
+    );
+    (s.scoringPoints || []).forEach((p, idx) =>
+      auditMixedText(`${scope}.scoringPoints[${idx}]`, p)
+    );
+  }
+
+  const eng1EssayTemplates = e1.ENG1_ESSAY_TEMPLATES || [];
+  if (eng1EssayTemplates.length < 8) {
+    addError('ESSAY_TEMPLATES', `Expected >= 8 Eng1 EssayTemplates, found ${eng1EssayTemplates.length}`);
+  }
+  const essayIdSet = new Set();
+  const essayTitleMap = new Map();
+  const essayBodyMap = new Map();
+  for (const tpl of eng1EssayTemplates) {
+    const scope = `ESSAY:${tpl.id || '?'}`;
+    if (!tpl.id || essayIdSet.has(tpl.id)) {
+      addError(scope, `Missing or duplicate essay template id "${tpl.id}"`);
+    } else {
+      essayIdSet.add(tpl.id);
+    }
+    if (tpl.kind !== 'part_a' && tpl.kind !== 'part_b') {
+      addError(scope, `Invalid kind "${tpl.kind}"`);
+    }
+    const normTitle = normalizeStem(tpl.title);
+    if (!normTitle) {
+      addError(scope, 'Empty title');
+    } else if (essayTitleMap.has(normTitle)) {
+      addError(scope, `Duplicate essay template title (matches ${essayTitleMap.get(normTitle)}): ${tpl.title}`);
+    } else {
+      essayTitleMap.set(normTitle, tpl.id);
+    }
+    const normBody = normalizeStem(tpl.sampleEssay);
+    if (!normBody || String(tpl.sampleEssay || '').trim().length < 200) {
+      addError(scope, 'Empty or too-short sampleEssay');
+    } else if (essayBodyMap.has(normBody)) {
+      addError(scope, `Duplicate sampleEssay body (matches ${essayBodyMap.get(normBody)})`);
+    } else {
+      essayBodyMap.set(normBody, tpl.id);
+    }
+    if (!tpl.scenario || !String(tpl.scenario).trim()) addError(scope, 'Empty scenario');
+    if (!Array.isArray(tpl.structure) || tpl.structure.length < 3) {
+      addError(scope, 'Expected >= 3 structure steps');
+    }
+    if (!Array.isArray(tpl.highScoreSentences) || tpl.highScoreSentences.length < 3) {
+      addError(scope, 'Expected >= 3 highScoreSentences');
+    }
+    auditMixedText(`${scope}.title`, tpl.title);
+    auditMixedText(`${scope}.scenario`, tpl.scenario);
+    (tpl.structure || []).forEach((st, idx) =>
+      auditMixedText(`${scope}.structure[${idx}]`, st)
+    );
+    (tpl.highScoreSentences || []).forEach((hs, idx) =>
+      auditMixedText(`${scope}.highScoreSentences[${idx}]`, hs)
+    );
+    auditMixedText(`${scope}.sampleEssay`, tpl.sampleEssay);
   }
 
   const baseFlashcards = [
@@ -879,7 +1004,7 @@ async function main() {
 
   // 5. Coverage & Question-Type Balance Report
   console.log('======================================================================');
-  console.log('青禾学律 · QingHe StudyOS Question Bank & Arsenal Audit Report (v3.4.0)');
+  console.log('青禾学律 · QingHe StudyOS Question Bank & Arsenal Audit Report (v3.5.0)');
   console.log('======================================================================');
   console.log(
     `Base + Supplement Questions: ${basePlusSupQuestions.length} (Base: ${baseQuestions.length} + Supplement: ${supplementQuestions.length})`
@@ -888,7 +1013,7 @@ async function main() {
     `Total Audited Questions (Base + Sup + Arsenal): ${allCombinedQuestions.length} (+${arsenalReadingQuestions.length} Eng1 Reading + ${arsenalMathQuestions.length} Math II Mother + ${arsenalPoliticsQuestions.length} Politics Traps)`
   );
   console.log(
-    `Courses: ${courses.length} | Nodes: ${nodes.length} | Raw .latex Checked: ${rawLatexChecked} | Total KaTeX Expressions Rendered: ${katexExpressionsChecked}`
+    `Courses: ${courses.length} | Nodes: ${nodes.length} | Formulas: ${math2Formulas.length} | LongSentences: ${eng1LongSentences.length} | EssayTemplates: ${eng1EssayTemplates.length} | Raw .latex Checked: ${rawLatexChecked} | Total KaTeX Expressions Rendered: ${katexExpressionsChecked}`
   );
 
   console.log('\n--- Per-Course Base+Sup Summary ---');
@@ -940,7 +1065,7 @@ async function main() {
   console.log('\n======================================================================');
   if (errors.length === 0) {
     console.log(
-      `AUDIT PASSED: 0 errors across ${allCombinedQuestions.length} questions, ${eng1Vocab.length} vocab words, ${arsenalBioCards.length} arsenal bio cards, ${allBioExp.length} bio exp cases, ${arsenalPoliticsFrameworks.length} politics frameworks, ${nodes.length} nodes, and ${katexExpressionsChecked} KaTeX expressions!`
+      `AUDIT PASSED: 0 errors across ${allCombinedQuestions.length} questions, ${math2Formulas.length} Math II formulas, ${eng1LongSentences.length} Eng1 long sentences, ${eng1EssayTemplates.length} essay templates, ${eng1Vocab.length} vocab words, ${arsenalBioCards.length} arsenal bio cards, ${allBioExp.length} bio exp cases, ${arsenalPoliticsFrameworks.length} politics frameworks, ${nodes.length} nodes, and ${katexExpressionsChecked} KaTeX expressions!`
     );
     process.exit(0);
   } else {

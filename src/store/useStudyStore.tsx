@@ -1014,6 +1014,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       startVariantQuestionsQuiz: assessmentSlice.startVariantQuestionsQuiz,
       importQuestionsBatch: assessmentSlice.importQuestionsBatch,
       startSourceTagQuiz: assessmentSlice.startSourceTagQuiz,
+      startCustomPaperQuiz: assessmentSlice.startCustomPaperQuiz,
       lookupReadingWord: assessmentSlice.lookupReadingWord,
       saveWordLookupToFlashcards: assessmentSlice.saveWordLookupToFlashcards,
       saveInterviewRecord: assessmentSlice.saveInterviewRecord,

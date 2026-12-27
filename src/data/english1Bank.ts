@@ -8,6 +8,8 @@ import type {
   Question,
   QuestionPassage,
 } from '../types';
+import { ENG1_ESSAY_TEMPLATES_EXTRA } from './eng1EssaysExtra';
+import { ENG1_LONG_SENTENCES_EXTRA } from './eng1SentencesExtra';
 
 function offsetIso(daysOffset: number, hoursOffset = 0): string {
   const now = new Date();
@@ -2428,7 +2430,7 @@ export const ENG1_VOCAB_FLASHCARDS: FlashcardItem[] = buildVocabFlashcards([
   ...RAW_VOCAB_SPECS_PART2,
 ]);
 
-export const ENG1_LONG_SENTENCES: LongSentenceItem[] = [
+const ENG1_BASE_LONG_SENTENCES: LongSentenceItem[] = [
   {
     id: 'ls-eng-01',
     source: '科研出版 · 仿英语一 Text 3',
@@ -3071,6 +3073,11 @@ export const ENG1_LONG_SENTENCES: LongSentenceItem[] = [
   },
 ];
 
+export const ENG1_LONG_SENTENCES: LongSentenceItem[] = [
+  ...ENG1_BASE_LONG_SENTENCES,
+  ...ENG1_LONG_SENTENCES_EXTRA,
+];
+
 export const ENG1_ESSAY_TEMPLATES: EssayTemplateItem[] = [
   // ======================== Part A 小作文 (4 Templates) ========================
   {
@@ -3280,6 +3287,7 @@ Two interconnected forces explain why time-honored culture increasingly resonate
 
 To ensure this momentum endures, cultural revitalization must remain anchored in depth rather than superficial commercial gimmicks. By pairing rigorous historical respect with bold artistic imagination—and welcoming open dialogue with civilizations worldwide—we can allow traditional wisdom to illuminate contemporary society and enrich our shared human heritage.`,
   },
+  ...ENG1_ESSAY_TEMPLATES_EXTRA,
 ];
 
 // ============================================================================

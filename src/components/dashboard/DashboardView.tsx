@@ -22,6 +22,7 @@ import {
   Fire,
   GraduationCap,
   Headphones,
+  ImageSquare,
   LockKey,
   MagnifyingGlass,
   MonitorPlay,
@@ -73,6 +74,7 @@ import {
 } from '../../types';
 import { MathText } from '../common/MathText';
 import { MilestoneDashboardStrip } from '../analytics/MilestoneCalendarCard';
+import { WeeklyReportModal } from '../analytics/WeeklyReportModal';
 import { BotanicalGreenhouseCard } from './BotanicalGreenhouseCard';
 
 export interface DashboardViewProps {
@@ -479,6 +481,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [now, setNow] = useState<Date>(() => new Date());
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('all');
   const [actionCycleIndex, setActionCycleIndex] = useState(0);
+  const [weeklyReportOpen, setWeeklyReportOpen] = useState(false);
   const activeDashboardMode: DashboardMode =
     dashboardMode ?? state.dashboardMode ?? 'full';
   const focusBlockMinutes = Math.max(
@@ -991,6 +994,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {activeDashboardMode === 'full' && (
             <>
+              <button
+                type="button"
+                onClick={() => setWeeklyReportOpen(true)}
+                data-testid="dashboard-weekly-report-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+              >
+                <ImageSquare size={15} weight="duotone" className="text-[var(--qh-accent)]" />
+                <span>本周战报长图</span>
+              </button>
+
               <button
                 type="button"
                 onClick={exportPreExamBooklet}
@@ -2892,6 +2905,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
         </>
       )}
+
+      <WeeklyReportModal
+        open={weeklyReportOpen}
+        onClose={() => setWeeklyReportOpen(false)}
+      />
     </div>
   );
 };

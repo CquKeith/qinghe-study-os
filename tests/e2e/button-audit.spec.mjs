@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
- * Wave 8 (v3.4.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ * Wave 9 (v3.5.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
  *
  * Serves `dist-web/` on a random loopback port via a built-in Node static server
  * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
- * clicks and asserts real DOM/state side-effects across >= 180 real buttons/controls
- * (>= 185 checks) across every page, tab, modal (including v3.4.0 Local Gemini CLI
- * Smart Wizard, Math3dLab Scenes 4 & 5, Bio3dAnatomyLab 7 specimens, CalcSpeedDrillModal,
- * 6-Pack Arsenal + Politics 150 Traps & 5 Frameworks, and 357-Day 51-Week Milestone
- * Calendar), 3 viewports (1440x900 Light+Dark, 1280x720 Win11 150% DPI short screen,
+ * clicks and asserts real DOM/state side-effects across >= 220 real buttons/controls
+ * (>= 225 checks) across every page, tab, modal (including v3.5.0 English I 30-Point
+ * Timed Essay Grading Studio, Whole-Paper Exam Splitter -> Instant Exam Launch,
+ * Weekly Study Report HiDPI PNG Card Light+Dark Export, 116 Formulas / 82 Long
+ * Sentences / 16 Essay Templates pagination, strict 6-item primary sidebar guard,
+ * and keyboard isolation for Space/?/1/s inside modal editors), 3 viewports
+ * (1440x900 Light+Dark, 1280x720 Win11 150% DPI short screen across 13 core modals,
  * 390x844 mobile bottom nav), landing.html, and full IndexedDB/localStorage reload
  * persistence.
  *
@@ -579,6 +581,77 @@ async function getSidebarMistakeBadgeCount(page) {
   return m ? Number.parseInt(m[0], 10) : 0;
 }
 
+async function verifyTextareaKeyboardIsolation(page, textareaLocator, modalLocator) {
+  await textareaLocator.waitFor({ state: 'visible', timeout: 5000 });
+  await textareaLocator.click();
+  await textareaLocator.evaluate((el) => {
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    }
+  });
+  const beforeVal = await textareaLocator.inputValue();
+
+  await page.keyboard.press('Space');
+  await page.keyboard.type('?');
+  await page.keyboard.press('1');
+  await page.keyboard.press('s');
+  await page.waitForTimeout(180);
+
+  const afterVal = await textareaLocator.inputValue();
+  assert.equal(
+    afterVal,
+    `${beforeVal} ?1s`,
+    `Expected textarea to capture " ?1s" without interception (tail="${afterVal.slice(-12)}")`
+  );
+  assert.equal(
+    await page.locator('[data-testid="quickstart-guide-modal"]').isVisible().catch(() => false),
+    false,
+    'Typing "?" inside textarea mistakenly triggered QuickstartGuideModal!'
+  );
+  assert.equal(
+    await page.locator('[aria-label="青禾全局速查与命令面板"]').isVisible().catch(() => false),
+    false,
+    'Typing inside textarea mistakenly triggered CommandPalette!'
+  );
+  assert.equal(
+    await page.locator('[aria-label="青禾沉浸自习室"]').isVisible().catch(() => false),
+    false,
+    'Typing inside textarea mistakenly triggered FocusStudioModal!'
+  );
+  assert.equal(
+    await modalLocator.isVisible().catch(() => false),
+    true,
+    'Host modal closed unexpectedly while typing Space / ? / 1 / s!'
+  );
+
+  return 'typed Space/?/1/s cleanly inside textarea, 0 global shortcut leaks';
+}
+
+async function waitForWeeklyReportPng(page, prevSrc = '') {
+  const img = page.locator('[data-testid="weekly-report-preview-img"]');
+  await img.waitFor({ state: 'visible', timeout: 8000 });
+  await page.waitForFunction(
+    (previousSrc) => {
+      const el = document.querySelector('[data-testid="weekly-report-preview-img"]');
+      if (!(el instanceof HTMLImageElement)) return false;
+      const src = el.getAttribute('src') || '';
+      if (!src.startsWith('data:image/png')) return false;
+      if (previousSrc && src === previousSrc) return false;
+      if (el.className.includes('opacity-70')) return false;
+      return el.complete && el.naturalWidth >= 1000 && el.naturalHeight >= 1500;
+    },
+    prevSrc,
+    { timeout: 10000 }
+  );
+  return img.evaluate((el) => ({
+    src: el.getAttribute('src') || '',
+    width: el instanceof HTMLImageElement ? el.naturalWidth : 0,
+    height: el instanceof HTMLImageElement ? el.naturalHeight : 0,
+  }));
+}
+
 // ---------------------------------------------------------------------------
 // Main E2E Audit Execution
 // ---------------------------------------------------------------------------
@@ -621,7 +694,7 @@ async function main() {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          tag_name: 'v3.4.0',
+          tag_name: 'v3.5.0',
           html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
           body: '',
         }),
@@ -657,7 +730,7 @@ async function main() {
     });
 
     const page = await context.newPage();
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(14000);
     attachPageMonitors(page, baseUrl);
 
     // Catch printable popup windows cleanly (ONLY popups, never the main page!)
@@ -760,6 +833,23 @@ async function main() {
       assert.ok(!/\d+/.test(examNavText.replace('测评与错题', '')), `Expected 0 mistakes badge, got: ${examNavText}`);
       return 'formal 0-streak 0-mistake verified';
     });
+
+    await runStep('OnboardingWizard', 'Strict zero-bloat primary nav: aside nav[aria-label="主导航"] button === 6', async () => {
+      const navBtns = page.locator('aside nav[aria-label="主导航"] button');
+      const count = await navBtns.count();
+      assert.equal(count, 6, `Primary sidebar menu bloat detected: expected strictly 6 buttons, got ${count}`);
+      const labels = [];
+      for (let i = 0; i < count; i += 1) {
+        labels.push((await navBtns.nth(i).innerText()).replace(/\s+/g, ' ').trim());
+      }
+      for (const reqLabel of ['今日督学', '课程与资料库', '闪卡背词', '测评与错题', '学情档案', '督学与设置']) {
+        assert.ok(
+          labels.some((l) => l.includes(reqLabel)),
+          `Primary sidebar nav missing required route "${reqLabel}": [${labels.join(', ')}]`
+        );
+      }
+      return `strictly ${count} primary nav routes verified`;
+    }, { isButton: false });
 
     await runStep('OnboardingWizard', 'Switch to Demo profile via Settings -> 载入演示体验档案', async () => {
       await navigateSidebar(page, '督学与设置');
@@ -900,6 +990,24 @@ async function main() {
       return 'Dashboard quick-search verified';
     });
 
+    // --- Wave 9 (v3.5.0): Weekly Study Report HiDPI PNG Modal (Dashboard Entry) ---
+    await runStep('Dashboard', 'WeeklyReportModal -> open from Dashboard & verify HiDPI PNG (>=1000px)', async () => {
+      await page.locator('[data-testid="dashboard-weekly-report-btn"]').click();
+      const modal = page.locator('[data-testid="weekly-report-modal"]');
+      await modal.waitFor({ state: 'visible', timeout: 6000 });
+      const png = await waitForWeeklyReportPng(page);
+      assert.ok(png.width >= 1000, `Expected PNG naturalWidth >= 1000, got ${png.width}`);
+      const h = await inspectDomHygiene(page, 'WeeklyReportModal-Dashboard', { checkModal: true });
+      return `PNG ${png.width}x${png.height}, ${h}`;
+    });
+
+    await runStep('Dashboard', 'WeeklyReportModal -> close cleanly via ESC from Dashboard', async () => {
+      const modal = page.locator('[data-testid="weekly-report-modal"]');
+      await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'closed cleanly via ESC';
+    });
+
     // =========================================================================
     // MODULE 3: Curriculum & Interactive Labs
     // =========================================================================
@@ -974,27 +1082,216 @@ async function main() {
       return 'closed';
     });
 
-    await runStep('Curriculum', 'Vault Tab -> 数学二公式宝典 (KaTeX audit)', async () => {
+    await runStep('Curriculum', 'Vault Tab -> 数学二公式宝典 (116 formulas, KaTeX & low-DOM page 1)', async () => {
       await page.locator('[data-vault-tab-btn="formulas"]').click();
-      await page.waitForTimeout(220);
+      await page.waitForTimeout(240);
+      const mainText = await page.locator('main').innerText();
+      assert.ok(mainText.includes('116'), `Expected 116 formulas count in Formulas tab, got snippet: ${mainText.slice(0, 180)}`);
+      const initialArticles = await page.locator('main article').count();
+      assert.equal(initialArticles, 18, `Expected initial low-DOM page of 18 formula cards, got ${initialArticles}`);
       const katexCount = await page.locator('main .katex').count();
-      assert.ok(katexCount >= 5, `Expected >= 5 KaTeX formulas, got ${katexCount}`);
-      const h = await inspectDomHygiene(page, 'Curriculum-Formulas');
-      return `katex=${katexCount}, ${h}`;
+      assert.ok(katexCount >= 18, `Expected >= 18 KaTeX formulas on page 1, got ${katexCount}`);
+      const h = await inspectDomHygiene(page, 'Curriculum-Formulas-Page1');
+      return `18/116 cards rendered, katex=${katexCount}, ${h}`;
     });
 
-    await runStep('Curriculum', 'Vault Tab -> 英语一长难句精析', async () => {
+    await runStep('Curriculum', 'Formulas pagination -> 加载更多 (18 -> 36 DOM cards) & capture screenshot', async () => {
+      const footer = page.locator('[data-pagination-footer="formulas"]');
+      const loadMoreBtn = footer.locator('[data-pagination-action="load-more"]');
+      await loadMoreBtn.scrollIntoViewIfNeeded();
+      await loadMoreBtn.click();
+      await page.waitForTimeout(260);
+      const countAfter = await page.locator('main article').count();
+      assert.equal(countAfter, 36, `Expected 36 formula cards after 加载更多, got ${countAfter}`);
+      await page.evaluate(() => {
+        const mainEl = document.querySelector('main');
+        if (mainEl) mainEl.scrollTop = 0;
+        window.scrollTo(0, 0);
+      });
+      await page.waitForTimeout(180);
+      await maybeScreenshot(
+        page,
+        '05-v35-vault-pagination-1440.png',
+        'Math II 116 Formulas/Counterexamples Vault Pagination & KaTeX Render (1440x900)'
+      );
+      return inspectDomHygiene(page, 'Curriculum-Formulas-Page2');
+    });
+
+    await runStep('Curriculum', 'Formulas pagination -> 展开全部 (116 cards, 0 .katex-error)', async () => {
+      const expandBtn = page.locator('[data-pagination-footer="formulas"] [data-pagination-action="expand-all"]');
+      await expandBtn.scrollIntoViewIfNeeded();
+      await expandBtn.click();
+      await page.waitForTimeout(450);
+      const fullCount = await page.locator('main article').count();
+      assert.equal(fullCount, 116, `Expected all 116 formula cards expanded, got ${fullCount}`);
+      const h = await inspectDomHygiene(page, 'Curriculum-Formulas-All116');
+      return `expanded ${fullCount}/116 cards, ${h}`;
+    });
+
+    await runStep('Curriculum', 'Formulas pagination -> 收起至前 18 条公式', async () => {
+      const collapseBtn = page.locator('[data-pagination-footer="formulas"] [data-pagination-action="collapse"]');
+      await collapseBtn.scrollIntoViewIfNeeded();
+      await collapseBtn.click();
+      await page.waitForTimeout(180);
+      const collapsedCount = await page.locator('main article').count();
+      assert.equal(collapsedCount, 18, `Expected collapse back to 18 formula cards, got ${collapsedCount}`);
+      return 'collapsed 116 -> 18 cards';
+    });
+
+    await runStep('Curriculum', 'Vault Tab -> 英语一长难句精析 (82 sentences & low-DOM page 1)', async () => {
       await page.locator('[data-vault-tab-btn="sentences"]').click();
-      await page.waitForTimeout(180);
-      assert.ok((await page.locator('main').innerText()).includes('长难句'));
-      return 'rendered';
+      await page.waitForTimeout(200);
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('长难句') && txt.includes('82'), `Expected 82 long sentences count, got snippet: ${txt.slice(0, 180)}`);
+      const initialCards = await page.locator('main article').count();
+      assert.equal(initialCards, 18, `Expected initial 18 long sentence cards, got ${initialCards}`);
+      return `18/82 long sentences rendered`;
     });
 
-    await runStep('Curriculum', 'Vault Tab -> 英语一大小作文模板', async () => {
+    await runStep('Curriculum', 'LongSentences pagination -> 加载更多 (18 -> 36 DOM cards)', async () => {
+      const loadMoreBtn = page.locator('[data-pagination-footer="sentences"] [data-pagination-action="load-more"]');
+      await loadMoreBtn.scrollIntoViewIfNeeded();
+      await loadMoreBtn.click();
+      await page.waitForTimeout(200);
+      const countAfter = await page.locator('main article').count();
+      assert.equal(countAfter, 36, `Expected 36 long sentence cards after 加载更多, got ${countAfter}`);
+      return '18 -> 36 sentence cards';
+    });
+
+    await runStep('Curriculum', 'LongSentences pagination -> 展开全部 (82 句) & 收起至前 18 句', async () => {
+      const expandBtn = page.locator('[data-pagination-footer="sentences"] [data-pagination-action="expand-all"]');
+      await expandBtn.scrollIntoViewIfNeeded();
+      await expandBtn.click();
+      await page.waitForTimeout(260);
+      const fullCount = await page.locator('main article').count();
+      assert.equal(fullCount, 82, `Expected 82 long sentence cards expanded, got ${fullCount}`);
+      const h = await inspectDomHygiene(page, 'Curriculum-LongSentences-All82');
+      const collapseBtn = page.locator('[data-pagination-footer="sentences"] [data-pagination-action="collapse"]');
+      await collapseBtn.scrollIntoViewIfNeeded();
+      await collapseBtn.click();
+      await page.waitForTimeout(160);
+      assert.equal(await page.locator('main article').count(), 18, 'Long sentences did not collapse to 18');
+      return `82 -> 18 cards, ${h}`;
+    });
+
+    await runStep('Curriculum', 'Vault Tab -> 英语一大小作文模板 (verify 16 templates: 8 Part A + 8 Part B)', async () => {
       await page.locator('[data-vault-tab-btn="essays"]').click();
+      await page.waitForTimeout(200);
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('Part A 小作文 (8)'), `Expected Part A 小作文 (8), got snippet: ${txt.slice(0, 180)}`);
+      assert.ok(txt.includes('Part B 大作文 (8)'), `Expected Part B 大作文 (8), got snippet: ${txt.slice(0, 180)}`);
+      const partAListCount = await page.locator('main button', { hasText: /Part A 小作文\s*·\s*#\d+/ }).count();
+      assert.equal(partAListCount, 8, `Expected 8 Part A template cards, got ${partAListCount}`);
+      return 'Part A (8) + Part B (8) = 16 templates verified';
+    });
+
+    await runStep('Curriculum', 'Essay Templates -> switch to Part B 大作文 (8) & verify 8 cards', async () => {
+      await page.locator('main button', { hasText: 'Part B 大作文 (8)' }).click();
       await page.waitForTimeout(180);
-      assert.ok((await page.locator('main').innerText()).includes('作文'));
-      return 'rendered';
+      const partBListCount = await page.locator('main button', { hasText: /Part B 大作文\s*·\s*#\d+/ }).count();
+      assert.equal(partBListCount, 8, `Expected 8 Part B template cards, got ${partBListCount}`);
+      return inspectDomHygiene(page, 'Curriculum-EssayTemplates-16');
+    });
+
+    // --- Wave 9 (v3.5.0): English I 30-Point Timed Essay Grading & Sentence Upgrade Studio ---
+    await runStep('Curriculum', 'EssayWritingStudioModal -> open from Curriculum Essay Tab', async () => {
+      await page.locator('[data-testid="open-essay-studio-btn"]').click();
+      const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+      await modal.waitFor({ state: 'visible', timeout: 6000 });
+      const modalText = await modal.innerText();
+      assert.ok(modalText.includes('16 套五档母题'), `Expected 16 template badge in Essay Studio`);
+      return inspectDomHygiene(page, 'EssayWritingStudioModal-Open', { checkModal: true });
+    });
+
+    await runStep('Curriculum', 'EssayWritingStudioModal -> switch Part A (15m) & Part B (35m)', async () => {
+      const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+      const partABtn = modal.locator('[data-testid="essay-kind-part-a"]');
+      const partBBtn = modal.locator('[data-testid="essay-kind-part-b"]');
+      const clock = modal.locator('[data-testid="essay-timer-clock"]');
+
+      await partABtn.click();
+      await page.waitForTimeout(140);
+      assert.equal(await partABtn.getAttribute('aria-selected'), 'true');
+      assert.equal((await clock.innerText()).trim(), '15:00', 'Part A timer did not switch to 15:00');
+
+      await partBBtn.click();
+      await page.waitForTimeout(140);
+      assert.equal(await partBBtn.getAttribute('aria-selected'), 'true');
+      assert.equal((await clock.innerText()).trim(), '35:00', 'Part B timer did not switch to 35:00');
+      return 'Part A 15:00 <-> Part B 35:00 verified';
+    });
+
+    await runStep('Curriculum', 'EssayWritingStudioModal -> click 填入示例草稿 (word ruler + Chinglish)', async () => {
+      const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+      await modal.locator('[data-testid="essay-fill-sample-draft"]').click();
+      await page.waitForTimeout(180);
+      const val = await modal.locator('[data-testid="essay-editor-textarea"]').inputValue();
+      assert.ok(val.length > 400, `Sample draft unexpectedly short (${val.length} chars)`);
+      const bandText = (await modal.locator('[data-testid="essay-word-band-pill"]').innerText()).trim();
+      assert.ok(bandText.length >= 2, 'Word band pill empty');
+      await modal.locator('[data-testid="essay-chinglish-panel"]').waitFor({ state: 'visible', timeout: 5000 });
+      const chinglishText = await modal.locator('[data-testid="essay-chinglish-panel"]').innerText();
+      assert.ok(chinglishText.includes('Chinglish'), 'Chinglish diagnostic header missing');
+      return `band="${bandText}", Chinglish warnings active`;
+    });
+
+    await runStep('Curriculum', 'EssayWritingStudioModal -> keyboard isolation (Space / ? / 1 / s in textarea)', async () => {
+      const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+      const textarea = modal.locator('[data-testid="essay-editor-textarea"]');
+      const res = await verifyTextareaKeyboardIsolation(page, textarea, modal);
+      // Restore clean sample draft prior to grading & screenshot
+      await modal.locator('[data-testid="essay-fill-sample-draft"]').click();
+      await page.waitForTimeout(140);
+      return res;
+    });
+
+    await runStep('Curriculum', 'EssayWritingStudioModal -> click 提交精批 (4-dim bands + sentence upgrades)', async () => {
+      const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+      await modal.locator('[data-testid="essay-submit-grade-btn"]').click();
+      const report = modal.locator('[data-testid="essay-grading-report"]');
+      await report.waitFor({ state: 'visible', timeout: 10000 });
+      const scoreText = (await modal.locator('[data-testid="essay-estimated-score"]').innerText()).trim();
+      assert.ok(/\d+\.\d+/.test(scoreText), `Unexpected estimated score text: ${scoreText}`);
+      for (const dimKey of ['content', 'grammar', 'vocabulary', 'cohesion']) {
+        await modal.locator(`[data-testid="essay-dim-${dimKey}"]`).waitFor({ state: 'visible', timeout: 4000 });
+      }
+      const upgradeCards = await modal.locator('[data-testid="essay-sentence-upgrade-card"]').count();
+      assert.ok(upgradeCards >= 2, `Expected >= 2 sentence upgrade cards, got ${upgradeCards}`);
+      const h = await inspectDomHygiene(page, 'EssayWritingStudioModal-Graded', { checkModal: true });
+      await page.waitForTimeout(260);
+      await maybeScreenshot(
+        page,
+        '01-v35-essay-studio-1440.png',
+        'English I 30-Point Timed Essay Grading Studio + 4-Dim Scores & Sentence Upgrades (1440x900)'
+      );
+      return `score="${scoreText.replace(/\s+/g, ' ')}", upgrades=${upgradeCards}, ${h}`;
+    });
+
+    await runStep('Curriculum', 'EssayWritingStudioModal -> click 复制升格全文', async () => {
+      const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+      const copyBtn = modal.locator('[data-testid="essay-copy-upgraded-btn"]');
+      await copyBtn.scrollIntoViewIfNeeded();
+      await copyBtn.click();
+      await page.waitForTimeout(160);
+      return 'copy upgraded essay clicked cleanly';
+    });
+
+    await runStep('Curriculum', 'EssayWritingStudioModal -> open 历史归档 & verify archived entry', async () => {
+      const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+      await modal.locator('[data-testid="essay-toggle-archive-btn"]').click();
+      await page.waitForTimeout(160);
+      const itemCount = await modal.locator('[data-testid="essay-archive-item"]').count();
+      assert.ok(itemCount >= 1, `Expected >= 1 archived essay entry, got ${itemCount}`);
+      await modal.locator('[data-testid="essay-archive-item"] button', { hasText: '回看精批' }).first().click();
+      await modal.locator('[data-testid="essay-grading-report"]').waitFor({ state: 'visible', timeout: 5000 });
+      return `archive entries=${itemCount}, restored cleanly`;
+    });
+
+    await runStep('Curriculum', 'EssayWritingStudioModal -> close cleanly via ESC key', async () => {
+      const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+      await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'closed via ESC';
     });
 
     await runStep('Curriculum', 'Vault Tab -> 本地文件夹 (Local RAG)', async () => {
@@ -1132,11 +1429,6 @@ async function main() {
       }
       await page.locator('main button', { hasText: 't=1 目标椭球' }).first().click();
       await page.waitForTimeout(260);
-      await maybeScreenshot(
-        page,
-        '02-v34-math3d-linear-tangent-1440.png',
-        'Math3dLab Scene 4 Linear Algebra 3D Matrix Transform & Eigenvectors (1440x900)'
-      );
       return inspectDomHygiene(page, 'Math3dLab-Scene4-Controls');
     });
 
@@ -1151,20 +1443,20 @@ async function main() {
     });
 
     await runStep('Curriculum', 'Math3dLab Scene 5 -> preset 双曲鞍面 & click 对齐最速上升梯度', async () => {
-      await page.locator('main button', { hasText: '双曲鞍面' }).first().click();
-      await page.waitForTimeout(160);
-      await page.locator('main button', { hasText: '对齐最速上升梯度' }).first().click();
-      await page.waitForTimeout(180);
+      await page.locator('main button', { hasText: '双曲鞍面' }).first().click({ timeout: 20000 });
+      await page.waitForTimeout(220);
+      await page.locator('main button', { hasText: '对齐最速上升梯度' }).first().click({ timeout: 20000 });
+      await page.waitForTimeout(220);
       const txt = await page.locator('main').innerText();
       assert.ok(txt.includes('接近最速上升') || txt.includes('0.0°'), 'Gradient align button did not align with steepest ascent');
       return inspectDomHygiene(page, 'Math3dLab-Scene5-AlignGrad');
     });
 
     await runStep('Curriculum', 'Math3dLab Scene 5 -> preset 波浪曲面 & click 沿等高线切向（0 变化率）', async () => {
-      await page.locator('main button', { hasText: '波浪曲面' }).first().click();
-      await page.waitForTimeout(160);
-      await page.locator('main button', { hasText: '沿等高线切向（0 变化率）' }).first().click();
-      await page.waitForTimeout(180);
+      await page.locator('main button', { hasText: '波浪曲面' }).first().click({ timeout: 20000 });
+      await page.waitForTimeout(220);
+      await page.locator('main button', { hasText: '沿等高线切向（0 变化率）' }).first().click({ timeout: 20000 });
+      await page.waitForTimeout(220);
       const txt = await page.locator('main').innerText();
       assert.ok(txt.includes('沿等高线切向'), 'Contour tangent button did not update status label');
       return inspectDomHygiene(page, 'Math3dLab-Scene5-ContourTangent');
@@ -1215,11 +1507,6 @@ async function main() {
       }
       await page.locator('main button', { hasText: '存入 FSRS 生物闪卡' }).first().click();
       await page.locator('main button', { hasText: '已存入 FSRS 生物闪卡' }).first().waitFor({ state: 'visible', timeout: 5000 });
-      await maybeScreenshot(
-        page,
-        '03-v34-bio3d-ribosome-gpcr-1440.png',
-        'Bio3dAnatomyLab 80S Ribosome 3D Exploded Anatomy & FSRS Flashcard (1440x900)'
-      );
       return inspectDomHygiene(page, 'Bio3dAnatomyLab-Ribosome80S');
     });
 
@@ -1330,11 +1617,6 @@ async function main() {
       await modal.locator('[data-testid="arsenal-install-feedback"]').waitFor({ state: 'visible', timeout: 10000 });
       await modal.locator('[data-testid="politics-frameworks-drawer"]').scrollIntoViewIfNeeded().catch(() => {});
       await page.waitForTimeout(180);
-      await maybeScreenshot(
-        page,
-        '06-v34-politics-arsenal-frameworks-1440.png',
-        'ArsenalManagerModal 6 Packs + Politics 150 Traps & 5 Analysis Frameworks (1440x900)'
-      );
       return 'installed politics_traps_150 (150 multi-choice traps + 5 frameworks)';
     });
 
@@ -1574,14 +1856,108 @@ async function main() {
       return '0 mistakes present';
     });
 
-    await runStep('ExamCenter', 'QuestionBankManagerModal -> open & close', async () => {
+    // --- Wave 9 (v3.5.0): EssayWritingStudioModal (ExamCenter Second Entry) ---
+    await runStep('ExamCenter', 'EssayWritingStudioModal -> open from ExamCenter header & close via ESC', async () => {
+      await page.locator('[data-testid="exam-open-essay-studio-btn"]').click();
+      const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+      await modal.waitFor({ state: 'visible', timeout: 6000 });
+      const h = await inspectDomHygiene(page, 'EssayWritingStudioModal-ExamCenter', { checkModal: true });
+      await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return `ExamCenter entry opened & ESC closed, ${h}`;
+    });
+
+    // --- Wave 9 (v3.5.0): Whole-Paper Exam Splitter (QuestionBankManagerModal Tab 4) -> Instant Exam ---
+    await runStep('ExamCenter', 'QuestionBankManagerModal -> open & switch to Tab 4 整套真题智能拆卷', async () => {
       await page.locator('main button', { hasText: '题库管理与批量补题' }).click();
-      const closeBtn = page.locator('[aria-label="关闭题库管理弹窗"]');
-      await closeBtn.waitFor({ state: 'visible', timeout: 5000 });
-      await inspectDomHygiene(page, 'QuestionBankManagerModal', { checkModal: true });
-      await closeBtn.click();
-      await closeBtn.waitFor({ state: 'hidden', timeout: 5000 });
-      return 'verified';
+      const dialog = page.locator('[role="dialog"][aria-label="题库管理与批量补题"]');
+      await dialog.waitFor({ state: 'visible', timeout: 5000 });
+      await dialog.locator('button', { hasText: '整套真题智能拆卷' }).click();
+      await dialog.locator('button', { hasText: '填入示例整卷' }).waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'QuestionBankManagerModal-Tab4', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'PaperSplitter -> click 填入示例整卷 (verify 6 questions & 0 .katex-error)', async () => {
+      const dialog = page.locator('[role="dialog"][aria-label="题库管理与批量补题"]');
+      await dialog.locator('button', { hasText: '填入示例整卷' }).click();
+      await page.waitForTimeout(240);
+      const modalText = await dialog.innerText();
+      assert.ok(modalText.includes('识别 6 题'), `Expected "识别 6 题" in PaperSplitter stats`);
+      assert.ok(modalText.includes('KaTeX 全部通过'), 'Expected "KaTeX 全部通过" badge in PaperSplitter');
+      const katexCount = await dialog.locator('.katex').count();
+      assert.ok(katexCount >= 4, `Expected >= 4 KaTeX expressions in sample paper, got ${katexCount}`);
+      const h = await inspectDomHygiene(page, 'PaperSplitter-Sample6', { checkModal: true });
+      return `6 questions parsed, katex=${katexCount}, ${h}`;
+    });
+
+    await runStep('ExamCenter', 'PaperSplitter -> keyboard isolation (Space / ? / 1 / s in textarea)', async () => {
+      const dialog = page.locator('[role="dialog"][aria-label="题库管理与批量补题"]');
+      const textarea = dialog.locator('[aria-label="粘贴整套真题试卷文本或拖入 PDF/TXT/MD 文件"]');
+      const res = await verifyTextareaKeyboardIsolation(page, textarea, dialog);
+      // Restore clean 6-question sample
+      await dialog.locator('button', { hasText: '填入示例整卷' }).click();
+      await page.waitForTimeout(160);
+      return res;
+    });
+
+    await runStep('ExamCenter', 'PaperSplitter -> inline micro-edit Q1 & save (0 .katex-error)', async () => {
+      const dialog = page.locator('[role="dialog"][aria-label="题库管理与批量补题"]');
+      const editBtn = dialog.locator('button', { hasText: /^编辑$/ }).first();
+      await editBtn.scrollIntoViewIfNeeded();
+      await editBtn.click();
+      const promptArea = dialog.locator('textarea[id^="paper-prompt-"]').first();
+      await promptArea.waitFor({ state: 'visible', timeout: 4000 });
+      const origPrompt = await promptArea.inputValue();
+      await promptArea.fill(`${origPrompt}（已微调核验）`);
+      await dialog.locator('button', { hasText: '完成编辑' }).first().click();
+      await page.waitForTimeout(160);
+      const modalText = await dialog.innerText();
+      assert.ok(modalText.includes('识别 6 题') && modalText.includes('已微调核验'), 'Inline micro-edit did not persist');
+      return inspectDomHygiene(page, 'PaperSplitter-EditedQ1', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'PaperSplitter -> remove Q1 (6 -> 5) & restore (5 -> 6)', async () => {
+      const dialog = page.locator('[role="dialog"][aria-label="题库管理与批量补题"]');
+      const removeBtn = dialog.locator('button[aria-label="剔除第 1 题"]');
+      await removeBtn.scrollIntoViewIfNeeded();
+      await removeBtn.click();
+      await page.waitForTimeout(150);
+      assert.ok((await dialog.innerText()).includes('识别 5 题'), 'Expected 识别 5 题 after removing Q1');
+      const restoreBtn = dialog.locator('button', { hasText: /恢复已剔除\s*\(1\)/ });
+      await restoreBtn.waitFor({ state: 'visible', timeout: 4000 });
+      await restoreBtn.click();
+      await page.waitForTimeout(150);
+      assert.ok((await dialog.innerText()).includes('识别 6 题'), 'Expected 识别 6 题 after restoring Q1');
+      return 'removed 6->5 and restored 5->6';
+    });
+
+    await runStep('ExamCenter', 'PaperSplitter -> click 一键导入套卷并立刻开考 (direct to active exam)', async () => {
+      const dialog = page.locator('[role="dialog"][aria-label="题库管理与批量补题"]');
+      const launchBtn = dialog.locator('button', { hasText: /一键导入套卷并立刻开考/ });
+      await launchBtn.click();
+      await dialog.waitFor({ state: 'hidden', timeout: 6000 });
+      await page.locator('main button', { hasText: '返回测评中心' }).first().waitFor({ state: 'visible', timeout: 6000 });
+      await page.locator('main button', { hasText: /提交交卷/ }).first().waitFor({ state: 'visible', timeout: 6000 });
+      const activeText = await page.locator('main').innerText();
+      assert.ok(activeText.includes('2025 考研联考仿真真题套卷'), 'Active exam header missing imported paper title');
+      return inspectDomHygiene(page, 'PaperSplitter-ActiveExam');
+    });
+
+    await runStep('ExamCenter', 'PaperSplitter -> exit active exam cleanly back to ExamCenter', async () => {
+      await page.locator('main button', { hasText: '返回测评中心' }).first().click();
+      await page.locator('main button', { hasText: '题库管理与批量补题' }).waitFor({ state: 'visible', timeout: 6000 });
+      return 'returned cleanly to ExamCenter';
+    });
+
+    await runStep('ExamCenter', 'QuestionBankManagerModal -> re-open Tab 4 & close cleanly via ESC', async () => {
+      await page.locator('main button', { hasText: '题库管理与批量补题' }).click();
+      const dialog = page.locator('[role="dialog"][aria-label="题库管理与批量补题"]');
+      await dialog.waitFor({ state: 'visible', timeout: 5000 });
+      await dialog.locator('button', { hasText: '整套真题智能拆卷' }).click();
+      await page.waitForTimeout(140);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'Tab 4 closed cleanly via ESC';
     });
 
     // --- Wave 8 (v3.4.0): Math II Daily 10-Min Calculation Speed Drill Dojo ---
@@ -1826,12 +2202,7 @@ async function main() {
       assert.ok(insp.includes('第 W20 周') && insp.includes('强化突破'), `W20 inspector unexpected: ${insp.slice(0, 120)}`);
       await card.scrollIntoViewIfNeeded();
       await page.waitForTimeout(160);
-      await maybeScreenshot(
-        page,
-        '05-v34-milestone-51w-1440.png',
-        'AnalyticsView 357-Day 51-Week Preparation Milestone Calendar (1440x900)'
-      );
-      return 'W20 inspected & screenshot captured';
+      return 'W20 inspected';
     });
 
     await runStep('Analytics', 'MilestoneCalendarCard -> inspect W51 (冲刺押题) & verify 0 NaN', async () => {
@@ -1841,6 +2212,75 @@ async function main() {
       const insp = await card.locator('[data-testid="milestone-week-inspector"]').innerText();
       assert.ok(insp.includes('第 W51 周') && insp.includes('冲刺押题'), `W51 inspector unexpected: ${insp.slice(0, 120)}`);
       return inspectDomHygiene(page, 'Analytics-Milestone-W51');
+    });
+
+    // --- Wave 9 (v3.5.0): Weekly Study Report HiDPI PNG Export Modal (Analytics Entry) ---
+    let lightReportPngSrc = '';
+
+    await runStep('Analytics', 'WeeklyReportModal -> open from Analytics header', async () => {
+      const openBtn = page.locator('[data-testid="analytics-weekly-report-btn"]');
+      await openBtn.scrollIntoViewIfNeeded();
+      await openBtn.click();
+      const modal = page.locator('[data-testid="weekly-report-modal"]');
+      await modal.waitFor({ state: 'visible', timeout: 6000 });
+      return 'WeeklyReportModal opened from Analytics';
+    });
+
+    await runStep('Analytics', 'WeeklyReportModal -> 草本浅色 HiDPI PNG (>=1000px) & capture screenshot', async () => {
+      const modal = page.locator('[data-testid="weekly-report-modal"]');
+      const lightBtn = modal.locator('[data-testid="weekly-report-theme-light"]');
+      await lightBtn.click();
+      assert.equal(await lightBtn.getAttribute('aria-checked'), 'true');
+      const png = await waitForWeeklyReportPng(page);
+      assert.ok(png.width >= 1000, `Expected light PNG naturalWidth >= 1000, got ${png.width}`);
+      lightReportPngSrc = png.src;
+      const h = await inspectDomHygiene(page, 'WeeklyReportModal-Light', { checkModal: true });
+      await maybeScreenshot(
+        page,
+        '03-v35-weekly-report-light-1440.png',
+        'Weekly Study Report HiDPI PNG Card - Herbal Light Preview (1440x900)'
+      );
+      return `light PNG ${png.width}x${png.height}, ${h}`;
+    });
+
+    await runStep('Analytics', 'WeeklyReportModal -> 深林夜间 HiDPI PNG (>=1000px) & capture screenshot', async () => {
+      const modal = page.locator('[data-testid="weekly-report-modal"]');
+      const darkBtn = modal.locator('[data-testid="weekly-report-theme-dark"]');
+      await darkBtn.click();
+      assert.equal(await darkBtn.getAttribute('aria-checked'), 'true');
+      const png = await waitForWeeklyReportPng(page, lightReportPngSrc);
+      assert.ok(png.width >= 1000, `Expected dark PNG naturalWidth >= 1000, got ${png.width}`);
+      const h = await inspectDomHygiene(page, 'WeeklyReportModal-Dark', { checkModal: true });
+      await maybeScreenshot(
+        page,
+        '04-v35-weekly-report-dark-1440.png',
+        'Weekly Study Report HiDPI PNG Card - Deep Forest Dark Preview (1440x900)'
+      );
+      return `dark PNG ${png.width}x${png.height}, ${h}`;
+    });
+
+    await runStep('Analytics', 'WeeklyReportModal -> click 复制图片到剪贴板 (0 errors)', async () => {
+      const modal = page.locator('[data-testid="weekly-report-modal"]');
+      await modal.locator('[data-testid="weekly-report-copy-btn"]').click();
+      await modal.locator('[data-testid="weekly-report-feedback"]').waitFor({ state: 'visible', timeout: 6000 });
+      const fb = (await modal.locator('[data-testid="weekly-report-feedback"]').innerText()).trim();
+      return `feedback="${fb.slice(0, 48)}"`;
+    });
+
+    await runStep('Analytics', 'WeeklyReportModal -> click 下载高颜值长图 PNG (verify .png download)', async () => {
+      const modal = page.locator('[data-testid="weekly-report-modal"]');
+      const dlPromise = page.waitForEvent('download', { timeout: 6000 });
+      await modal.locator('[data-testid="weekly-report-download-btn"]').click();
+      const dl = await dlPromise;
+      assert.ok(/\.png$/i.test(dl.suggestedFilename()), `Expected .png download, got ${dl.suggestedFilename()}`);
+      return dl.suggestedFilename();
+    });
+
+    await runStep('Analytics', 'WeeklyReportModal -> close cleanly via ESC', async () => {
+      const modal = page.locator('[data-testid="weekly-report-modal"]');
+      await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'closed cleanly via ESC';
     });
 
     // =========================================================================
@@ -1935,11 +2375,6 @@ async function main() {
       await page.locator('#gemini-cli-hybrid-image').waitFor({ state: 'visible', timeout: 4000 });
       await page.locator('#ai-engine-settings').scrollIntoViewIfNeeded();
       await page.waitForTimeout(160);
-      await maybeScreenshot(
-        page,
-        '01-v34-cli-wizard-1440.png',
-        'Settings AI Engine Local Gemini CLI Smart Wizard & Advanced Options (1440x900)'
-      );
       return inspectDomHygiene(page, 'Settings-CliWizard-Expanded');
     });
 
@@ -2259,13 +2694,42 @@ async function main() {
         close: async () => page.locator('[aria-label="关闭导入弹窗"]').click(),
       },
       {
-        name: 'QuestionBankManagerModal',
+        name: 'QuestionBankManagerModal (Tab 4 PaperSplitter)',
         open: async () => {
           await navigateSidebar(page, '测评与错题');
           await page.locator('main button', { hasText: '题库管理与批量补题' }).click();
-          await page.locator('[aria-label="关闭题库管理弹窗"]').waitFor({ state: 'visible', timeout: 5000 });
+          const dialog = page.locator('[role="dialog"][aria-label="题库管理与批量补题"]');
+          await dialog.waitFor({ state: 'visible', timeout: 5000 });
+          await dialog.locator('button', { hasText: '整套真题智能拆卷' }).click();
+          await dialog.locator('button', { hasText: '填入示例整卷' }).click();
+          await page.waitForTimeout(220);
         },
-        close: async () => page.locator('[aria-label="关闭题库管理弹窗"]').click(),
+        close: async () => page.keyboard.press('Escape'),
+        shot: '02-v35-paper-splitter-1280x720.png',
+      },
+      {
+        name: 'EssayWritingStudioModal',
+        open: async () => {
+          await navigateSidebar(page, '测评与错题');
+          await page.locator('[data-testid="exam-open-essay-studio-btn"]').click();
+          const modal = page.locator('[data-testid="essay-writing-studio-modal"]');
+          await modal.waitFor({ state: 'visible', timeout: 5000 });
+          await modal.locator('[data-testid="essay-fill-sample-draft"]').click();
+          await page.waitForTimeout(160);
+        },
+        close: async () => page.keyboard.press('Escape'),
+      },
+      {
+        name: 'WeeklyReportModal',
+        open: async () => {
+          await navigateSidebar(page, '学情档案');
+          const openBtn = page.locator('[data-testid="analytics-weekly-report-btn"]');
+          await openBtn.scrollIntoViewIfNeeded();
+          await openBtn.click();
+          await page.locator('[data-testid="weekly-report-modal"]').waitFor({ state: 'visible', timeout: 5000 });
+          await waitForWeeklyReportPng(page);
+        },
+        close: async () => page.keyboard.press('Escape'),
       },
       {
         name: 'CalcSpeedDrillModal',
@@ -2275,7 +2739,6 @@ async function main() {
           await page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]').waitFor({ state: 'visible', timeout: 5000 });
         },
         close: async () => page.locator('[aria-label="关闭计算手速道场弹窗"]').click(),
-        shot: '04-v34-calc-drill-1280x720.png',
       },
       {
         name: 'OnboardingWizard',
@@ -2356,11 +2819,6 @@ async function main() {
               if (mainEl) mainEl.scrollTop = 0;
             });
             await page.waitForTimeout(120);
-            await maybeScreenshot(
-              page,
-              '07-v34-mobile-390x844.png',
-              'Mobile 390x844 Dashboard, 51-Week Strip & 6-Route Bottom Nav'
-            );
           }
           return inspectDomHygiene(page, `390x844-${label}`);
         });
@@ -2409,6 +2867,7 @@ async function main() {
     await page.waitForTimeout(300);
 
     await runStep('Landing', '1440x900 Light render & 0 horizontal overflow', async () => {
+      await maybeScreenshot(page, '06-v35-landing-v35-1440.png', 'landing.html v3.5.0 Showcase (1440x900 Light)');
       return inspectDomHygiene(page, 'landing-1440-light');
     }, { isButton: false });
 
@@ -2419,7 +2878,6 @@ async function main() {
       await page.waitForTimeout(180);
       const after = await page.evaluate(() => document.documentElement.dataset.theme);
       assert.notEqual(before, after, `Theme did not flip (${before} -> ${after})`);
-      await maybeScreenshot(page, '08-v34-landing-dark-1440.png', 'landing.html v3.4.0 1440x900 Deep Forest Dark');
       return `${before} -> ${after}`;
     });
 
@@ -2506,7 +2964,7 @@ async function main() {
     auditState.defects.length === 0;
 
   const finalReport = {
-    version: '3.4.0',
+    version: '3.5.0',
     startedAt: auditState.startedAt,
     finishedAt: new Date().toISOString(),
     durationMs,

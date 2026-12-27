@@ -7,6 +7,7 @@ import type {
   KnowledgeNode,
   Question,
 } from '../types';
+import { MATH2_FORMULAS_EXTRA } from './math2FormulasExtra';
 
 function offsetIso(daysOffset: number, hoursOffset = 0, base: Date = new Date()): string {
   const d = new Date(
@@ -407,10 +408,10 @@ export const MATH2_NODES: KnowledgeNode[] = [
 ];
 
 // ============================================================================
-// 3. 考研数学二高频核心公式库（56 条，latex 字段为纯 KaTeX 表达式）
+// 3. 考研数学二高频核心公式库（56 条基础公式 + 60 条高频易错反例/二级结论 = 116 条，latex 为纯 KaTeX 表达式）
 // ============================================================================
 
-export const MATH2_FORMULAS: FormulaItem[] = [
+const MATH2_BASE_FORMULAS: FormulaItem[] = [
   // --- 第1章：函数极限与连续 (12条) ---
   {
     id: 'fm-m2-1',
@@ -990,8 +991,13 @@ export const MATH2_FORMULAS: FormulaItem[] = [
   },
 ];
 
+export const MATH2_FORMULAS: FormulaItem[] = [
+  ...MATH2_BASE_FORMULAS,
+  ...MATH2_FORMULAS_EXTRA,
+];
+
 // ============================================================================
-// 4. 考研数学二公式主动回忆闪卡（56 张，deck: 'math_formula'，直连 FSRS）
+// 4. 考研数学二公式主动回忆闪卡（56 张基础核心公式，deck: 'math_formula'，直连 FSRS）
 // ============================================================================
 
 function buildFormulaFlashcards(formulas: FormulaItem[]): FlashcardItem[] {
@@ -1026,7 +1032,7 @@ function buildFormulaFlashcards(formulas: FormulaItem[]): FlashcardItem[] {
   });
 }
 
-export const MATH2_FORMULA_FLASHCARDS: FlashcardItem[] = buildFormulaFlashcards(MATH2_FORMULAS);
+export const MATH2_FORMULA_FLASHCARDS: FlashcardItem[] = buildFormulaFlashcards(MATH2_BASE_FORMULAS);
 
 
 // ============================================================================

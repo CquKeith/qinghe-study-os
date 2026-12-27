@@ -13,6 +13,7 @@ import {
   Microscope,
   Package,
   Path,
+  PenNib,
   Plus,
   Translate,
 } from '@phosphor-icons/react';
@@ -26,6 +27,7 @@ import type {
 } from '../../types';
 import { ArsenalManagerModal } from './ArsenalManagerModal';
 import { BioPathwayLab } from './BioPathwayLab';
+import { EssayWritingStudioModal } from './EssayWritingStudioModal';
 import { ExperimentalDesignLab } from './ExperimentalDesignLab';
 import { FeynmanTutorModal } from './FeynmanTutorModal';
 import { AddCourseDrawer } from './panels/AddCourseDrawer';
@@ -73,6 +75,11 @@ export function CurriculumView({
   const [lab3dSubTab, setLab3dSubTab] = useState<Lab3dSubTab>('math3d');
   const [feynmanNode, setFeynmanNode] = useState<KnowledgeNode | null>(null);
   const [arsenalModalOpen, setArsenalModalOpen] = useState(false);
+  const [essayStudioOpen, setEssayStudioOpen] = useState(false);
+  const [essayStudioInit, setEssayStudioInit] = useState<{
+    kind?: 'part_a' | 'part_b';
+    templateId?: string;
+  }>({});
   const [inlineRagQuery, setInlineRagQuery] = useState('');
   const [scheduleBanner, setScheduleBanner] = useState<string | null>(null);
 
@@ -83,9 +90,19 @@ export function CurriculumView({
   >(undefined);
   const [drawerOpenSeq, setDrawerOpenSeq] = useState(0);
 
-  // Cross-component deep links from CommandPalette (⌘K) for Arsenal & Local RAG
+  // Cross-component deep links from CommandPalette (⌘K) & Vault panels for Arsenal, RAG & Essay Studio
   useEffect(() => {
     const onOpenArsenal = () => setArsenalModalOpen(true);
+    const onOpenEssayStudio = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ kind?: 'part_a' | 'part_b'; templateId?: string }>
+      ).detail;
+      setEssayStudioInit({
+        kind: detail?.kind,
+        templateId: detail?.templateId,
+      });
+      setEssayStudioOpen(true);
+    };
     const onOpenRag = (event: Event) => {
       const detail = (event as CustomEvent<{ query?: string }>).detail;
       setVaultTab('local_folder');
@@ -95,12 +112,17 @@ export function CurriculumView({
     };
 
     window.addEventListener('qh:open-arsenal-modal', onOpenArsenal);
+    window.addEventListener('qh:open-essay-studio', onOpenEssayStudio);
     window.addEventListener('qh:open-curriculum-rag', onOpenRag);
 
     try {
       if (sessionStorage.getItem('qh_open_arsenal_modal') === '1') {
         sessionStorage.removeItem('qh_open_arsenal_modal');
         setArsenalModalOpen(true);
+      }
+      if (sessionStorage.getItem('qh_open_essay_studio') === '1') {
+        sessionStorage.removeItem('qh_open_essay_studio');
+        setEssayStudioOpen(true);
       }
       const pendingRag = sessionStorage.getItem('qh_curriculum_rag_query');
       if (pendingRag) {
@@ -114,6 +136,7 @@ export function CurriculumView({
 
     return () => {
       window.removeEventListener('qh:open-arsenal-modal', onOpenArsenal);
+      window.removeEventListener('qh:open-essay-studio', onOpenEssayStudio);
       window.removeEventListener('qh:open-curriculum-rag', onOpenRag);
     };
   }, []);
@@ -222,6 +245,19 @@ export function CurriculumView({
               </button>
             </>
           )}
+
+          <button
+            type="button"
+            data-testid="curriculum-open-essay-studio-btn"
+            onClick={() => {
+              setEssayStudioInit({});
+              setEssayStudioOpen(true);
+            }}
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2 text-sm font-semibold text-[var(--qh-accent-ink)] transition hover:bg-[var(--qh-accent)] hover:text-white active:scale-[0.98]"
+          >
+            <PenNib size={16} weight="duotone" />
+            <span>30 分作文精批工作台</span>
+          </button>
 
           <button
             type="button"
@@ -346,7 +382,36 @@ export function CurriculumView({
       {vaultTab === 'sentences' && <LongSentencesVaultPanel />}
 
       {/* VAULT TAB 4: 英语一大小作文模板 */}
-      {vaultTab === 'essays' && <EssayTemplatesVaultPanel />}
+      {vaultTab === 'essays' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)]/45 px-4 py-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                  <PenNib size={13} weight="duotone" />
+                  <span>英语一 30 分写作实战闭环</span>
+                </span>
+                <span className="text-xs text-[var(--qh-ink-secondary)]">
+                  Part A 15 分钟 / Part B 35 分钟限时写练 · 词数红绿标尺 · 四维评分与逐句升格
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="curriculum-essays-open-studio-btn"
+              onClick={() => {
+                setEssayStudioInit({});
+                setEssayStudioOpen(true);
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+            >
+              <PenNib size={14} weight="duotone" />
+              <span>打开英语一 30 分作文精批工作台</span>
+            </button>
+          </div>
+          <EssayTemplatesVaultPanel />
+        </div>
+      )}
 
       {/* VAULT TAB 5: 本地文件夹资料库 + 纯离线 BM25 RAG */}
       {vaultTab === 'local_folder' && (
@@ -521,6 +586,14 @@ export function CurriculumView({
       <ArsenalManagerModal
         open={arsenalModalOpen}
         onClose={() => setArsenalModalOpen(false)}
+      />
+
+      {/* Kaoyan English I 30-Point Timed Essay Grading & Upgrade Studio (v3.5.0) */}
+      <EssayWritingStudioModal
+        open={essayStudioOpen}
+        initialKind={essayStudioInit.kind}
+        initialTemplateId={essayStudioInit.templateId}
+        onClose={() => setEssayStudioOpen(false)}
       />
     </div>
   );

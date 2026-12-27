@@ -1,8 +1,8 @@
 /* ============================================================================
- * 青禾学律 · QingHe StudyOS — Offline-First PWA Service Worker (v3.4.0)
+ * 青禾学律 · QingHe StudyOS — Offline-First PWA Service Worker (v3.5.0)
  *
  * Caching policy:
- *  - Cache bucket: `qinghe-study-os-cache-v3.4.0`
+ *  - Cache bucket: `qinghe-study-os-cache-v3.5.0`
  *  - Cleans up all stale `qinghe-study-os-cache-*` buckets on `activate`
  *  - Pre-caches app shell (`./`, `./index.html`, `./manifest.webmanifest`)
  *  - Runtime caches same-origin static assets & KaTeX fonts (cache-first for
@@ -15,7 +15,7 @@
  * ============================================================================ */
 
 const CACHE_PREFIX = 'qinghe-study-os-cache-';
-const CACHE_NAME = 'qinghe-study-os-cache-v3.4.0';
+const CACHE_NAME = 'qinghe-study-os-cache-v3.5.0';
 
 const APP_SHELL_RELATIVE_URLS = ['./', './index.html', './manifest.webmanifest'];
 

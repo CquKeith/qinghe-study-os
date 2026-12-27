@@ -51,7 +51,7 @@ jobs:
       - name: Build Web / PWA + Landing Showcase bundle
         run: npm run build:web
 
-      - name: Run versioned regression suites (v2.7 -> v3.4 + regression guards)
+      - name: Run versioned regression suites (v2.7 -> v3.5 + regression guards)
         run: |
           npm run test:v27
           npm run test:v28
@@ -60,6 +60,7 @@ jobs:
           npm run test:v31
           npm run test:v33
           npm run test:v34
+          npm run test:v35
           npm run test:guards
 
       - name: Ensure Chromium / Chrome browser for Playwright E2E
