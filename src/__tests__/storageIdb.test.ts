@@ -776,7 +776,11 @@ describe('Wave 7 (v3.3.0) PWA Service Worker & Manifest contracts', () => {
       icons: Array<{ sizes: string; purpose: string }>;
     };
 
-    expect(swSource).toContain("const CACHE_NAME = 'qinghe-study-os-cache-v3.3.0';");
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')
+    ) as { version: string };
+
+    expect(swSource).toContain(`const CACHE_NAME = 'qinghe-study-os-cache-v${pkg.version}';`);
     expect(swSource).toContain('SKIP_WAITING');
     expect(swSource).toContain('127.0.0.1');
     expect(swSource).toContain('localhost');

@@ -14,11 +14,20 @@ import {
   Warning,
 } from '@phosphor-icons/react';
 import {
-  MATH_3D_SCENES,
-  MATH_3D_SCENE_BY_ID,
-} from '../../data/lab3dData';
+  ALL_MATH_3D_SCENES,
+  ALL_MATH_3D_SCENE_BY_ID,
+  LINEAR_PRESETS,
+  TANGENT_SURFACE_PRESETS,
+  computeLinearEigenAnalysis,
+  computeTangentGradAnalysis,
+  evalTangentSurface,
+  mapUnitSphereVertex,
+  type LinearPresetId,
+  type Math3dLabSceneId,
+  type TangentSurfacePresetId,
+  type Vec3Tuple,
+} from '../../data/math3dExtraData';
 import { useStudyStore } from '../../store/useStudyStore';
-import type { Math3dSceneId } from '../../types';
 import { MathText } from '../common/MathText';
 import {
   ThreeViewportCore,
@@ -780,6 +789,699 @@ function buildRevolutionScene(
   }
 }
 
+function mathToThreeVec(v: Vec3Tuple): THREE.Vector3 {
+  return new THREE.Vector3(v[0], v[2], -v[1]);
+}
+
+function createLabArrow(
+  origin: THREE.Vector3,
+  delta: THREE.Vector3,
+  colorHex: number,
+  options?: {
+    shaftRadius?: number;
+    headRadius?: number;
+    headLength?: number;
+    opacity?: number;
+    emissiveIntensity?: number;
+  }
+): THREE.Group {
+  const group = new THREE.Group();
+  const len = delta.length();
+  if (len < 0.025) return group;
+
+  const shaftRadius = options?.shaftRadius ?? 0.024;
+  const headLength = Math.min(options?.headLength ?? 0.16, len * 0.42);
+  const headRadius = options?.headRadius ?? 0.062;
+  const opacity = options?.opacity ?? 1.0;
+  const transparent = opacity < 0.99;
+
+  const dir = delta.clone().normalize();
+  const quat = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    dir
+  );
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    emissive: colorHex,
+    emissiveIntensity: options?.emissiveIntensity ?? 0.25,
+    roughness: 0.34,
+    metalness: 0.06,
+    transparent,
+    opacity,
+  });
+
+  const shaftLen = Math.max(0.01, len - headLength);
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(shaftRadius, shaftRadius, shaftLen, 12),
+    mat
+  );
+  shaft.quaternion.copy(quat);
+  shaft.position.copy(origin).addScaledVector(dir, shaftLen / 2);
+  group.add(shaft);
+
+  const head = new THREE.Mesh(
+    new THREE.ConeGeometry(headRadius, headLength, 14),
+    mat.clone()
+  );
+  head.quaternion.copy(quat);
+  head.position.copy(origin).addScaledVector(dir, shaftLen + headLength / 2);
+  group.add(head);
+
+  return group;
+}
+
+function createAngleSector(
+  origin: THREE.Vector3,
+  vecA: THREE.Vector3,
+  vecB: THREE.Vector3,
+  radius: number,
+  colorHex: number,
+  isDark: boolean
+): THREE.Group {
+  const group = new THREE.Group();
+  if (vecA.lengthSq() < 1e-6 || vecB.lengthSq() < 1e-6) return group;
+  const uA = vecA.clone().normalize();
+  const uB = vecB.clone().normalize();
+  const dot = Math.max(-1, Math.min(1, uA.dot(uB)));
+  const angle = Math.acos(dot);
+  if (angle < 0.025 || angle > Math.PI - 0.02) return group;
+
+  // Orthonormal tangent basis in the plane spanned by uA and uB
+  const orthoB = uB.clone().addScaledVector(uA, -dot);
+  if (orthoB.lengthSq() < 1e-8) return group;
+  orthoB.normalize();
+
+  const segs = Math.max(12, Math.round((angle / Math.PI) * 32));
+  const arcPts: THREE.Vector3[] = [];
+  const fanPos: number[] = [];
+  const fanIdx: number[] = [];
+
+  fanPos.push(origin.x, origin.y, origin.z);
+  for (let i = 0; i <= segs; i += 1) {
+    const phi = (i / segs) * angle;
+    const pt = origin
+      .clone()
+      .addScaledVector(uA, Math.cos(phi) * radius)
+      .addScaledVector(orthoB, Math.sin(phi) * radius);
+    arcPts.push(pt);
+    fanPos.push(pt.x, pt.y, pt.z);
+    if (i > 0) {
+      fanIdx.push(0, i, i + 1);
+    }
+  }
+
+  const fanGeom = new THREE.BufferGeometry();
+  fanGeom.setAttribute('position', new THREE.Float32BufferAttribute(fanPos, 3));
+  fanGeom.setIndex(fanIdx);
+  fanGeom.computeVertexNormals();
+
+  const fanMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: isDark ? 0.24 : 0.2,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  group.add(new THREE.Mesh(fanGeom, fanMat));
+
+  const arcLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(arcPts),
+    new THREE.LineBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.9,
+    })
+  );
+  group.add(arcLine);
+
+  return group;
+}
+
+/**
+ * Builds Scene 4: 3D Linear Algebra Matrix Transform, Collinear Eigenvectors
+ * vs Non-Eigenvector Deflection Angle & Quadric Ellipsoid x^T A x = 1.
+ */
+function buildLinearEigenScene(
+  root: THREE.Group,
+  params: {
+    preset: LinearPresetId;
+    l1: number;
+    l2: number;
+    l3: number;
+    t: number;
+  },
+  isDark: boolean
+): void {
+  const analysis = computeLinearEigenAnalysis(
+    params.preset,
+    params.l1,
+    params.l2,
+    params.l3,
+    params.t
+  );
+
+  root.add(createCoordinateAxes(2.2, isDark));
+
+  // Subtle translucent reference unit sphere ||u|| = 1
+  const refSphereGeom = new THREE.SphereGeometry(1.0, 24, 16);
+  const refWireMat = new THREE.MeshBasicMaterial({
+    color: isDark ? 0x6bae94 : 0x52665e,
+    wireframe: true,
+    transparent: true,
+    opacity: isDark ? 0.14 : 0.13,
+    depthWrite: false,
+  });
+  root.add(new THREE.Mesh(refSphereGeom, refWireMat));
+
+  // Deformed quadric ellipsoid / transformed sphere mesh
+  const uSegs = 38;
+  const vSegs = 24;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const radii: number[] = [];
+
+  for (let iv = 0; iv <= vSegs; iv += 1) {
+    const phi = (iv / vSegs) * Math.PI;
+    const sinP = Math.sin(phi);
+    const cosP = Math.cos(phi);
+    for (let iu = 0; iu <= uSegs; iu += 1) {
+      const theta = (iu / uSegs) * Math.PI * 2;
+      const u: Vec3Tuple = [
+        sinP * Math.cos(theta),
+        sinP * Math.sin(theta),
+        cosP,
+      ];
+      const mapped = mapUnitSphereVertex(u, analysis);
+      const threePt = mathToThreeVec(mapped);
+      positions.push(threePt.x, threePt.y, threePt.z);
+      radii.push(threePt.length());
+    }
+  }
+
+  let minR = Infinity;
+  let maxR = -Infinity;
+  for (const r of radii) {
+    if (r < minR) minR = r;
+    if (r > maxR) maxR = r;
+  }
+  const spanR = Math.max(maxR - minR, 0.25);
+  const tmpColor = new THREE.Color();
+  for (const r of radii) {
+    sampleBotanicalHeightColor((r - minR) / spanR, tmpColor);
+    colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+  }
+
+  const stride = uSegs + 1;
+  for (let iv = 0; iv < vSegs; iv += 1) {
+    for (let iu = 0; iu < uSegs; iu += 1) {
+      const i0 = iv * stride + iu;
+      const i1 = i0 + 1;
+      const i2 = i0 + stride;
+      const i3 = i2 + 1;
+      indices.push(i0, i2, i1);
+      indices.push(i1, i2, i3);
+    }
+  }
+
+  const ellipGeom = new THREE.BufferGeometry();
+  ellipGeom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  ellipGeom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  ellipGeom.setIndex(indices);
+  ellipGeom.computeVertexNormals();
+
+  const ellipMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.56,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: isDark ? 0.46 : 0.44,
+    depthWrite: false,
+  });
+  root.add(new THREE.Mesh(ellipGeom, ellipMat));
+
+  const ellipWireMat = new THREE.MeshBasicMaterial({
+    color: isDark ? 0xdbece4 : 0x1b7f5c,
+    wireframe: true,
+    transparent: true,
+    opacity: isDark ? 0.14 : 0.15,
+    depthWrite: false,
+  });
+  root.add(new THREE.Mesh(ellipGeom.clone(), ellipWireMat));
+
+  // 3 Eigenvector Principal Axes (pure collinear scaling, 0 deg deflection)
+  const eigenColors = isDark
+    ? [0x5ad4a4, 0x3bb890, 0x7fd1ae]
+    : [0x1b7f5c, 0x15694b, 0x2f5b4f];
+
+  const origin = new THREE.Vector3(0, 0, 0);
+  analysis.eigenAxes.forEach((ax, idx) => {
+    if (!analysis.isDiagonalizable && idx === 1) return;
+    const colorHex = eigenColors[idx % eigenColors.length];
+    const dirThree = mathToThreeVec(ax.dir).normalize();
+
+    // Extended subtle principal axis guide line
+    const guidePts = [
+      dirThree.clone().multiplyScalar(-1.95),
+      dirThree.clone().multiplyScalar(1.95),
+    ];
+    const guideLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(guidePts),
+      new THREE.LineBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: isDark ? 0.55 : 0.48,
+      })
+    );
+    root.add(guideLine);
+
+    // Transformed eigenvector arrow (clamped gently for clean viewport framing)
+    const rawTarget = mathToThreeVec(ax.transformedAtT);
+    const arrowVec =
+      rawTarget.length() > 2.25
+        ? rawTarget.clone().setLength(2.25)
+        : rawTarget;
+    root.add(
+      createLabArrow(origin, arrowVec, colorHex, {
+        shaftRadius: 0.025,
+        headRadius: 0.065,
+        headLength: 0.16,
+        emissiveIntensity: isDark ? 0.36 : 0.22,
+      })
+    );
+
+    // Unit-length anchor bead on eigenvector axis to highlight collinear stretch
+    const unitMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 16, 16),
+      new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness: 0.35,
+      })
+    );
+    unitMarker.position.copy(dirThree);
+    root.add(unitMarker);
+  });
+
+  // Non-eigenvector test vector: original w0 (warm amber) vs transformed M(t)w0 (crimson)
+  const testStartThree = mathToThreeVec(analysis.testStart);
+  const rawTestEnd = mathToThreeVec(analysis.testAtT);
+  const testEndThree =
+    rawTestEnd.length() > 2.25
+      ? rawTestEnd.clone().setLength(2.25)
+      : rawTestEnd;
+
+  const amberHex = isDark ? 0xf0b759 : 0xd9822b;
+  const crimsonHex = isDark ? 0xeb6464 : 0xc43131;
+
+  root.add(
+    createLabArrow(origin, testStartThree, amberHex, {
+      shaftRadius: 0.02,
+      headRadius: 0.052,
+      headLength: 0.13,
+      opacity: 0.82,
+    })
+  );
+  root.add(
+    createLabArrow(origin, testEndThree, crimsonHex, {
+      shaftRadius: 0.028,
+      headRadius: 0.07,
+      headLength: 0.17,
+      emissiveIntensity: isDark ? 0.42 : 0.26,
+    })
+  );
+
+  // Deflection angle sector between w0 and M(t)w0
+  if (analysis.testDeflectionDeg > 1.0) {
+    root.add(
+      createAngleSector(
+        origin,
+        testStartThree,
+        testEndThree,
+        0.72,
+        crimsonHex,
+        isDark
+      )
+    );
+  }
+}
+
+/**
+ * Builds Scene 5: Smooth Bivariate Surface, Total Differential Tangent Plane,
+ * Steepest-Ascent Gradient Vector and Directional Derivative Vector.
+ */
+function buildTangentGradScene(
+  root: THREE.Group,
+  params: {
+    preset: TangentSurfacePresetId;
+    x0: number;
+    y0: number;
+    thetaDeg: number;
+  },
+  isDark: boolean
+): void {
+  const { preset, x0, y0, thetaDeg } = params;
+  const analysis = computeTangentGradAnalysis(preset, x0, y0, thetaDeg);
+  const domain = 1.55;
+  const segs = 44;
+
+  root.add(createCoordinateAxes(2.15, isDark));
+
+  // Subtle horizontal xy-domain reference pad at z = 0
+  const basePad = new THREE.Mesh(
+    new THREE.PlaneGeometry(domain * 2.04, domain * 2.04),
+    new THREE.MeshBasicMaterial({
+      color: isDark ? 0x2ea87b : 0x6bae94,
+      transparent: true,
+      opacity: isDark ? 0.07 : 0.08,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  basePad.rotation.x = -Math.PI / 2;
+  basePad.position.y = 0;
+  root.add(basePad);
+
+  // Surface geometry z = f(x, y) in exact 1:1 math coordinates
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const heights: number[] = [];
+
+  for (let iy = 0; iy <= segs; iy += 1) {
+    const mathY = -domain + (iy / segs) * 2 * domain;
+    for (let ix = 0; ix <= segs; ix += 1) {
+      const mathX = -domain + (ix / segs) * 2 * domain;
+      const { z } = evalTangentSurface(preset, mathX, mathY);
+      heights.push(z);
+      positions.push(mathX, z, -mathY);
+    }
+  }
+
+  let minH = Infinity;
+  let maxH = -Infinity;
+  for (const h of heights) {
+    if (h < minH) minH = h;
+    if (h > maxH) maxH = h;
+  }
+  const spanH = Math.max(maxH - minH, 0.25);
+  const tmpColor = new THREE.Color();
+  for (const h of heights) {
+    sampleBotanicalHeightColor((h - minH) / spanH, tmpColor);
+    colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+  }
+
+  const stride = segs + 1;
+  for (let iy = 0; iy < segs; iy += 1) {
+    for (let ix = 0; ix < segs; ix += 1) {
+      const i0 = iy * stride + ix;
+      const i1 = i0 + 1;
+      const i2 = i0 + stride;
+      const i3 = i2 + 1;
+      indices.push(i0, i2, i1);
+      indices.push(i1, i2, i3);
+    }
+  }
+
+  const surfGeom = new THREE.BufferGeometry();
+  surfGeom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  surfGeom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  surfGeom.setIndex(indices);
+  surfGeom.computeVertexNormals();
+
+  root.add(
+    new THREE.Mesh(
+      surfGeom,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.62,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.84,
+      })
+    )
+  );
+
+  const surfWire = new THREE.Mesh(
+    surfGeom.clone(),
+    new THREE.MeshBasicMaterial({
+      color: isDark ? 0xdbece4 : 0x14241e,
+      wireframe: true,
+      transparent: true,
+      opacity: isDark ? 0.08 : 0.1,
+    })
+  );
+  surfWire.position.y = 0.004;
+  root.add(surfWire);
+
+  const p0Three = mathToThreeVec([analysis.x0, analysis.y0, analysis.z0]);
+  const pBaseThree = mathToThreeVec([analysis.x0, analysis.y0, 0]);
+
+  // Vertical projection line between P0 and (x0, y0, 0)
+  const dropLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([pBaseThree, p0Three]),
+    new THREE.LineBasicMaterial({
+      color: isDark ? 0x8ca69a : 0x52665e,
+      transparent: true,
+      opacity: 0.72,
+    })
+  );
+  root.add(dropLine);
+
+  // Tangent point marker P0
+  const emeraldHex = isDark ? 0x5ad4a4 : 0x1b7f5c;
+  const amberHex = isDark ? 0xf0b759 : 0xd9822b;
+  const crimsonHex = isDark ? 0xeb6464 : 0xc43131;
+
+  const p0Sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.085, 22, 22),
+    new THREE.MeshStandardMaterial({
+      color: emeraldHex,
+      emissive: emeraldHex,
+      emissiveIntensity: isDark ? 0.55 : 0.34,
+      roughness: 0.25,
+    })
+  );
+  p0Sphere.position.copy(p0Three);
+  root.add(p0Sphere);
+
+  const baseDot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.055, 16, 16),
+    new THREE.MeshStandardMaterial({
+      color: amberHex,
+      roughness: 0.35,
+    })
+  );
+  baseDot.position.copy(pBaseThree);
+  root.add(baseDot);
+
+  // Translucent Total Differential Tangent Plane dz = fx dx + fy dy around P0
+  const halfPatch = 0.68;
+  const c00 = mathToThreeVec([
+    analysis.x0 - halfPatch,
+    analysis.y0 - halfPatch,
+    analysis.z0 - analysis.fx * halfPatch - analysis.fy * halfPatch,
+  ]);
+  const c10 = mathToThreeVec([
+    analysis.x0 + halfPatch,
+    analysis.y0 - halfPatch,
+    analysis.z0 + analysis.fx * halfPatch - analysis.fy * halfPatch,
+  ]);
+  const c11 = mathToThreeVec([
+    analysis.x0 + halfPatch,
+    analysis.y0 + halfPatch,
+    analysis.z0 + analysis.fx * halfPatch + analysis.fy * halfPatch,
+  ]);
+  const c01 = mathToThreeVec([
+    analysis.x0 - halfPatch,
+    analysis.y0 + halfPatch,
+    analysis.z0 - analysis.fx * halfPatch + analysis.fy * halfPatch,
+  ]);
+
+  const tanPositions = [
+    c00.x, c00.y, c00.z,
+    c10.x, c10.y, c10.z,
+    c11.x, c11.y, c11.z,
+    c01.x, c01.y, c01.z,
+  ];
+  const tanGeom = new THREE.BufferGeometry();
+  tanGeom.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(tanPositions, 3)
+  );
+  tanGeom.setIndex([0, 1, 2, 0, 2, 3]);
+  tanGeom.computeVertexNormals();
+
+  root.add(
+    new THREE.Mesh(
+      tanGeom,
+      new THREE.MeshStandardMaterial({
+        color: isDark ? 0x2ea87b : 0x1b7f5c,
+        roughness: 0.45,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: isDark ? 0.3 : 0.26,
+        depthWrite: false,
+      })
+    )
+  );
+
+  // Tangent plane border frame & subtle dx/dy crosshairs
+  const tanBorderPts = [c00, c10, c11, c01, c00];
+  root.add(
+    new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(tanBorderPts),
+      new THREE.LineBasicMaterial({
+        color: emeraldHex,
+        transparent: true,
+        opacity: 0.88,
+      })
+    )
+  );
+
+  for (const offset of [-0.34, 0, 0.34]) {
+    const gxA = mathToThreeVec([
+      analysis.x0 - halfPatch,
+      analysis.y0 + offset,
+      analysis.z0 - analysis.fx * halfPatch + analysis.fy * offset,
+    ]);
+    const gxB = mathToThreeVec([
+      analysis.x0 + halfPatch,
+      analysis.y0 + offset,
+      analysis.z0 + analysis.fx * halfPatch + analysis.fy * offset,
+    ]);
+    const gyA = mathToThreeVec([
+      analysis.x0 + offset,
+      analysis.y0 - halfPatch,
+      analysis.z0 + analysis.fx * offset - analysis.fy * halfPatch,
+    ]);
+    const gyB = mathToThreeVec([
+      analysis.x0 + offset,
+      analysis.y0 + halfPatch,
+      analysis.z0 + analysis.fx * offset + analysis.fy * halfPatch,
+    ]);
+    const gridMat = new THREE.LineBasicMaterial({
+      color: emeraldHex,
+      transparent: true,
+      opacity: offset === 0 ? 0.55 : 0.25,
+    });
+    root.add(
+      new THREE.Line(new THREE.BufferGeometry().setFromPoints([gxA, gxB]), gridMat)
+    );
+    root.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([gyA, gyB]),
+        gridMat.clone()
+      )
+    );
+  }
+
+  // Directional profile curve on the surface along direction e_l
+  const profPts: THREE.Vector3[] = [];
+  const profSamples = 36;
+  const profHalf = 0.85;
+  for (let i = 0; i <= profSamples; i += 1) {
+    const s = -profHalf + (i / profSamples) * 2 * profHalf;
+    const sx = Math.max(-domain, Math.min(domain, analysis.x0 + s * analysis.dirX));
+    const sy = Math.max(-domain, Math.min(domain, analysis.y0 + s * analysis.dirY));
+    const { z } = evalTangentSurface(preset, sx, sy);
+    profPts.push(mathToThreeVec([sx, sy, z + 0.014]));
+  }
+  const profCurve = new THREE.CatmullRomCurve3(profPts);
+  root.add(
+    new THREE.Mesh(
+      new THREE.TubeGeometry(profCurve, 44, 0.022, 8, false),
+      new THREE.MeshStandardMaterial({
+        color: amberHex,
+        emissive: isDark ? 0x7c4a08 : 0x5c3004,
+        emissiveIntensity: 0.3,
+        roughness: 0.35,
+      })
+    )
+  );
+
+  // Steepest-ascent gradient vector grad f = (fx, fy) on xy-plane from P_base
+  const gradScale = analysis.gradNorm > 1.35 ? 1.35 / analysis.gradNorm : 1.0;
+  const gradThree = mathToThreeVec([
+    analysis.fx * gradScale,
+    analysis.fy * gradScale,
+    0,
+  ]);
+  if (analysis.gradNorm > 0.03) {
+    root.add(
+      createLabArrow(pBaseThree, gradThree, emeraldHex, {
+        shaftRadius: 0.026,
+        headRadius: 0.066,
+        headLength: 0.16,
+        emissiveIntensity: isDark ? 0.45 : 0.28,
+      })
+    );
+  }
+
+  // Unit direction vector e_l = (cos theta, sin theta) on xy-plane from P_base
+  const dirPlaneThree = mathToThreeVec([
+    analysis.dirX * 0.92,
+    analysis.dirY * 0.92,
+    0,
+  ]);
+  root.add(
+    createLabArrow(pBaseThree, dirPlaneThree, amberHex, {
+      shaftRadius: 0.022,
+      headRadius: 0.056,
+      headLength: 0.14,
+      emissiveIntensity: 0.26,
+    })
+  );
+
+  // Angle arc alpha between grad f and e_l on xy-plane
+  if (analysis.gradNorm > 0.03 && analysis.angleToGradDeg > 1.5) {
+    root.add(
+      createAngleSector(
+        pBaseThree,
+        gradThree,
+        dirPlaneThree,
+        0.48,
+        amberHex,
+        isDark
+      )
+    );
+  }
+
+  // Directional slope tangent vector on tangent plane from P0: (cos theta, sin theta, D_l f)
+  const dirSlopeVec = mathToThreeVec([
+    analysis.dirX * 0.78,
+    analysis.dirY * 0.78,
+    analysis.directionalDerivative * 0.78,
+  ]);
+  root.add(
+    createLabArrow(p0Three, dirSlopeVec, crimsonHex, {
+      shaftRadius: 0.026,
+      headRadius: 0.064,
+      headLength: 0.15,
+      emissiveIntensity: isDark ? 0.42 : 0.24,
+    })
+  );
+
+  // Surface unit normal vector n = normalize(-fx, -fy, 1) from P0
+  const normalRaw = mathToThreeVec([-analysis.fx, -analysis.fy, 1]).normalize();
+  root.add(
+    createLabArrow(
+      p0Three,
+      normalRaw.multiplyScalar(0.68),
+      isDark ? 0x8ca69a : 0x52665e,
+      {
+        shaftRadius: 0.016,
+        headRadius: 0.044,
+        headLength: 0.11,
+        opacity: 0.78,
+      }
+    )
+  );
+}
+
 export const Math3dLab: React.FC = () => {
   const store = useStudyStore() as ReturnType<typeof useStudyStore> & {
     render3dEnabled?: boolean;
@@ -805,7 +1507,7 @@ export const Math3dLab: React.FC = () => {
     }
   }, [store]);
 
-  const [sceneId, setSceneId] = useState<Math3dSceneId>('saddle_extrema');
+  const [sceneId, setSceneId] = useState<Math3dLabSceneId>('saddle_extrema');
   const [autoRotate, setAutoRotate] = useState(true);
   const [paused, setPaused] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
@@ -825,8 +1527,22 @@ export const Math3dLab: React.FC = () => {
   const [sliceCount, setSliceCount] = useState(12);
   const [sweepDeg, setSweepDeg] = useState(265);
 
+  // Scene 4 parameters: Linear Algebra 3D Matrix Transform, Eigenvectors & Quadric Form
+  const [linearPreset, setLinearPreset] = useState<LinearPresetId>('rot_sym');
+  const [lambda1, setLambda1] = useState(2.2);
+  const [lambda2, setLambda2] = useState(1.0);
+  const [lambda3, setLambda3] = useState(0.5);
+  const [interpT, setInterpT] = useState(1.0);
+
+  // Scene 5 parameters: Total Differential Tangent Plane & Directional Derivative
+  const [tangentPreset, setTangentPreset] =
+    useState<TangentSurfacePresetId>('paraboloid');
+  const [tanX0, setTanX0] = useState(0.8);
+  const [tanY0, setTanY0] = useState(0.6);
+  const [dirThetaDeg, setDirThetaDeg] = useState(30);
+
   const viewportCtxRef = useRef<ThreeViewportContext | null>(null);
-  const activeMeta = MATH_3D_SCENE_BY_ID[sceneId];
+  const activeMeta = ALL_MATH_3D_SCENE_BY_ID[sceneId];
 
   const isDarkTheme = store.theme === 'dark';
 
@@ -844,10 +1560,33 @@ export const Math3dLab: React.FC = () => {
         );
       } else if (sceneId === 'polar_integral') {
         buildPolarScene(ctx.contentRoot, { thetaMax, rMax }, isDarkTheme);
-      } else {
+      } else if (sceneId === 'solid_revolution') {
         buildRevolutionScene(
           ctx.contentRoot,
           { method: revMethod, slices: sliceCount, sweepDeg },
+          isDarkTheme
+        );
+      } else if (sceneId === 'linear_eigen_quadric') {
+        buildLinearEigenScene(
+          ctx.contentRoot,
+          {
+            preset: linearPreset,
+            l1: lambda1,
+            l2: lambda2,
+            l3: lambda3,
+            t: interpT,
+          },
+          isDarkTheme
+        );
+      } else {
+        buildTangentGradScene(
+          ctx.contentRoot,
+          {
+            preset: tangentPreset,
+            x0: tanX0,
+            y0: tanY0,
+            thetaDeg: dirThetaDeg,
+          },
           isDarkTheme
         );
       }
@@ -865,29 +1604,36 @@ export const Math3dLab: React.FC = () => {
       revMethod,
       sliceCount,
       sweepDeg,
+      linearPreset,
+      lambda1,
+      lambda2,
+      lambda3,
+      interpT,
+      tangentPreset,
+      tanX0,
+      tanY0,
+      dirThetaDeg,
       isDarkTheme,
     ]
   );
 
-  const handleViewportReady = useCallback(
-    (ctx: ThreeViewportContext) => {
-      viewportCtxRef.current = ctx;
-      rebuildActiveGeometry(ctx);
-      return () => {
-        viewportCtxRef.current = null;
-      };
-    },
-    // Rebuild effect handles updates after ready
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
+  const rebuildRef = useRef(rebuildActiveGeometry);
+  rebuildRef.current = rebuildActiveGeometry;
+
+  const handleViewportReady = useCallback((ctx: ThreeViewportContext) => {
+    viewportCtxRef.current = ctx;
+    rebuildRef.current(ctx);
+    return () => {
+      viewportCtxRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     rebuildActiveGeometry(viewportCtxRef.current);
   }, [rebuildActiveGeometry]);
 
-  // Reset camera smoothly when switching among the 3 scenes
-  const handleSelectScene = (nextId: Math3dSceneId) => {
+  // Reset camera smoothly when switching among the 5 scenes
+  const handleSelectScene = (nextId: Math3dLabSceneId) => {
     setSceneId(nextId);
     setResetSignal((n) => n + 1);
   };
@@ -1042,38 +1788,63 @@ export const Math3dLab: React.FC = () => {
     };
   }, [revMethod, sliceCount, sweepDeg]);
 
+  const linearReadout = useMemo(
+    () =>
+      computeLinearEigenAnalysis(
+        linearPreset,
+        lambda1,
+        lambda2,
+        lambda3,
+        interpT
+      ),
+    [linearPreset, lambda1, lambda2, lambda3, interpT]
+  );
+
+  const tangentReadout = useMemo(
+    () =>
+      computeTangentGradAnalysis(tangentPreset, tanX0, tanY0, dirThetaDeg),
+    [tangentPreset, tanX0, tanY0, dirThetaDeg]
+  );
+
+  const activeGridY =
+    sceneId === 'saddle_extrema' ||
+    sceneId === 'linear_eigen_quadric' ||
+    sceneId === 'multivar_tangent_grad'
+      ? -1.45
+      : -0.02;
+
   return (
     <div className="space-y-4">
-      {/* Top Scene Selector Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {MATH_3D_SCENES.map((scene) => {
+      {/* Top 5-Scene Selector Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5">
+        {ALL_MATH_3D_SCENES.map((scene) => {
           const isActive = scene.id === sceneId;
           return (
             <button
               key={scene.id}
               type="button"
               onClick={() => handleSelectScene(scene.id)}
-              className={`qh-focus-ring text-left rounded-[12px] border p-3.5 transition-all ${
+              className={`qh-focus-ring min-w-0 text-left rounded-[12px] border p-3 transition-all ${
                 isActive
                   ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] shadow-sm'
                   : 'border-[var(--qh-border)] bg-[var(--qh-surface)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-surface-elevated)]'
               }`}
             >
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)]">
-                  <FunctionIcon size={12} weight="duotone" />
-                  {scene.chapterBadge}
+              <div className="flex items-center justify-between gap-1.5 mb-1">
+                <span className="inline-flex items-center gap-1 min-w-0 truncate text-[10.5px] font-medium px-2 py-0.5 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)]">
+                  <FunctionIcon size={11} weight="duotone" className="shrink-0" />
+                  <span className="truncate">{scene.chapterBadge}</span>
                 </span>
                 {isActive && (
-                  <span className="text-[11px] font-semibold text-[var(--qh-accent-ink)]">
-                    当前实验
+                  <span className="shrink-0 text-[10.5px] font-semibold text-[var(--qh-accent-ink)]">
+                    当前
                   </span>
                 )}
               </div>
-              <h3 className="text-sm font-semibold text-[var(--qh-ink)]">
+              <h3 className="text-[13px] font-semibold leading-snug text-[var(--qh-ink)] line-clamp-1">
                 {scene.title}
               </h3>
-              <p className="text-xs text-[var(--qh-ink-secondary)] mt-0.5 line-clamp-1">
+              <p className="text-[11px] text-[var(--qh-ink-secondary)] mt-0.5 line-clamp-1">
                 <MathText text={scene.subtitle} />
               </p>
             </button>
@@ -1138,11 +1909,11 @@ export const Math3dLab: React.FC = () => {
                 autoRotateSpeed={0.75}
                 paused={paused}
                 resetSignal={resetSignal}
-                gridY={sceneId === 'saddle_extrema' ? -1.45 : -0.02}
+                gridY={activeGridY}
                 onReady={handleViewportReady}
                 ariaLabel={`数学二 3D 实验室：${activeMeta.title}`}
               >
-                {/* Compact axis legend overlay */}
+                {/* Compact axis & vector legend overlay */}
                 <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)]/90 px-2.5 py-1 text-[11px] text-[var(--qh-ink-secondary)] backdrop-blur-sm">
                   <span className="inline-flex items-center gap-1">
                     <span className="w-2 h-2 rounded-full bg-[#2F5B4F]" />
@@ -1156,6 +1927,34 @@ export const Math3dLab: React.FC = () => {
                     <span className="w-2 h-2 rounded-full bg-[#1B7F5C]" />
                     <MathText text="$z$ 轴" />
                   </span>
+                  {sceneId === 'linear_eigen_quadric' && (
+                    <>
+                      <span className="inline-flex items-center gap-1 border-l border-[var(--qh-border)] pl-2">
+                        <span className="w-2 h-2 rounded-full bg-[#1B7F5C]" />
+                        <span>特征主轴</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-[#C43131]" />
+                        <span>偏转矢量</span>
+                      </span>
+                    </>
+                  )}
+                  {sceneId === 'multivar_tangent_grad' && (
+                    <>
+                      <span className="inline-flex items-center gap-1 border-l border-[var(--qh-border)] pl-2">
+                        <span className="w-2 h-2 rounded-full bg-[#1B7F5C]" />
+                        <MathText text={'梯度 $\\nabla f$'} />
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-[#D9822B]" />
+                        <MathText text={'方向 $\\mathbf{e}_l$'} />
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-[#C43131]" />
+                        <span>切面斜率</span>
+                      </span>
+                    </>
+                  )}
                 </div>
               </ThreeViewportCore>
             </div>
@@ -1642,6 +2441,396 @@ export const Math3dLab: React.FC = () => {
                       </span>
                       <span className="font-mono-num font-semibold text-[var(--qh-warn)]">
                         {revolutionReadout.cutawayExact.toFixed(4)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Scene 4 Controls: Linear Algebra 3D Matrix Transform, Eigenvectors & Quadric Form */}
+            {sceneId === 'linear_eigen_quadric' && (
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-[var(--qh-ink-secondary)]">
+                    矩阵变换预设
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {LINEAR_PRESETS.map((preset) => {
+                      const active = linearPreset === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setLinearPreset(preset.id);
+                            setLambda1(preset.defaultLambdas[0]);
+                            setLambda2(preset.defaultLambdas[1]);
+                            setLambda3(preset.defaultLambdas[2]);
+                            setInterpT(1.0);
+                          }}
+                          className={`qh-focus-ring rounded-lg border px-2 py-2 text-center transition-colors ${
+                            active
+                              ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                              : 'border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink)] hover:border-[var(--qh-accent-border)]'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold">
+                            {preset.label}
+                          </div>
+                          <div className="text-[10.5px] opacity-85 mt-0.5">
+                            <MathText text={preset.formula} />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Interpolation t slider + quick snaps */}
+                <div className="space-y-2.5">
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--qh-ink-secondary)]">
+                        <MathText text={'球面 → 椭球变形插值 $t \\in [0, 1]$'} />
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--qh-accent-ink)]">
+                        t = {interpT.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={interpT}
+                      onChange={(e) => setInterpT(Number(e.target.value))}
+                      className="qh-slider w-full"
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { label: 't=0 单位球', val: 0 },
+                      { label: 't=0.5 过渡态', val: 0.5 },
+                      { label: 't=1 目标椭球', val: 1 },
+                    ].map((snap) => (
+                      <button
+                        key={snap.val}
+                        type="button"
+                        onClick={() => setInterpT(snap.val)}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          Math.abs(interpT - snap.val) < 0.015
+                            ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                            : 'border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)]'
+                        }`}
+                      >
+                        {snap.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Eigenvalue sliders */}
+                  {[
+                    {
+                      key: 'l1',
+                      label: '特征值 $\\lambda_1$（主轴 1）',
+                      value: lambda1,
+                      setter: setLambda1,
+                    },
+                    {
+                      key: 'l2',
+                      label: '特征值 $\\lambda_2$（主轴 2）',
+                      value: lambda2,
+                      setter: setLambda2,
+                    },
+                    {
+                      key: 'l3',
+                      label: '特征值 $\\lambda_3$（主轴 3）',
+                      value: lambda3,
+                      setter: setLambda3,
+                    },
+                  ].map((item) => (
+                    <label key={item.key} className="block space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-[var(--qh-ink-secondary)]">
+                          <MathText text={item.label} />
+                        </span>
+                        <span className="font-mono-num font-semibold text-[var(--qh-ink)]">
+                          {item.value.toFixed(1)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={2.5}
+                        step={0.1}
+                        value={item.value}
+                        onChange={(e) => item.setter(Number(e.target.value))}
+                        className="qh-slider w-full"
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                {/* Live KaTeX Characteristic Equation, Standard Form & Deflection Readout */}
+                <div className="rounded-xl border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--qh-ink)]">
+                      实时特征方程、标准形与偏转角对比
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                        linearReadout.isSymmetric
+                          ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                          : linearReadout.isDiagonalizable
+                            ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                            : 'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] text-[var(--qh-danger)]'
+                      }`}
+                    >
+                      {linearReadout.isSymmetric
+                        ? '实对称 · 正交主轴正定'
+                        : linearReadout.isDiagonalizable
+                          ? '非对称 · 特征向量不正交'
+                          : '重根亏损 · 不可对角化'}
+                    </span>
+                  </div>
+
+                  <div className="rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2.5 overflow-x-auto space-y-1.5 text-xs">
+                    <MathText text={`$$${linearReadout.matrixLatex}$$`} />
+                    <MathText text={`$$${linearReadout.charEqLatex}$$`} />
+                    <MathText text={`$$${linearReadout.quadricStdLatex}$$`} />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] p-2.5">
+                      <div className="text-[11px] text-[var(--qh-accent-ink)]">
+                        特征向量偏转夹角
+                      </div>
+                      <div className="font-mono-num text-base font-bold text-[var(--qh-accent-ink)] mt-0.5">
+                        0.0°（严格共线）
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] p-2.5">
+                      <div className="text-[11px] text-[var(--qh-danger)]">
+                        非特征测试矢量偏转角
+                      </div>
+                      <div className="font-mono-num text-base font-bold text-[var(--qh-danger)] mt-0.5">
+                        {linearReadout.testDeflectionDeg.toFixed(1)}°（×
+                        {linearReadout.testStretchRatio.toFixed(2)}）
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--qh-ink-secondary)]">
+                        <MathText text={'迹与行列式守恒 $\\operatorname{tr}(A),\\; |A|$'} />
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--qh-ink)]">
+                        {linearReadout.traceA.toFixed(2)} /{' '}
+                        {linearReadout.detA.toFixed(3)}
+                      </span>
+                    </div>
+                    {linearReadout.isSymmetric && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--qh-ink-secondary)]">
+                          <MathText text={'椭球半轴 $a_i = 1/\\sqrt{\\lambda_i}$'} />
+                        </span>
+                        <span className="font-mono-num font-semibold text-[var(--qh-accent-ink)]">
+                          {linearReadout.semiAxes
+                            .map((v) => v.toFixed(2))
+                            .join(' , ')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Scene 5 Controls: Total Differential Tangent Plane & Gradient Directional Derivative */}
+            {sceneId === 'multivar_tangent_grad' && (
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-[var(--qh-ink-secondary)]">
+                    光滑二元曲面预设
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {TANGENT_SURFACE_PRESETS.map((preset) => {
+                      const active = tangentPreset === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setTangentPreset(preset.id);
+                            setTanX0(preset.defaultPoint[0]);
+                            setTanY0(preset.defaultPoint[1]);
+                            setDirThetaDeg(preset.defaultThetaDeg);
+                          }}
+                          className={`qh-focus-ring rounded-lg border px-2 py-2 text-center transition-colors ${
+                            active
+                              ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                              : 'border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink)] hover:border-[var(--qh-accent-border)]'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold">
+                            {preset.label}
+                          </div>
+                          <div className="text-[10.5px] opacity-85 mt-0.5">
+                            <MathText text={preset.formula} />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--qh-ink-secondary)]">
+                        <MathText text={'切点横坐标 $x_0 \\in [-1.2, 1.2]$'} />
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--qh-ink)]">
+                        {tanX0.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-1.2}
+                      max={1.2}
+                      step={0.05}
+                      value={tanX0}
+                      onChange={(e) => setTanX0(Number(e.target.value))}
+                      className="qh-slider w-full"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--qh-ink-secondary)]">
+                        <MathText text={'切点纵坐标 $y_0 \\in [-1.2, 1.2]$'} />
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--qh-ink)]">
+                        {tanY0.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-1.2}
+                      max={1.2}
+                      step={0.05}
+                      value={tanY0}
+                      onChange={(e) => setTanY0(Number(e.target.value))}
+                      className="qh-slider w-full"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--qh-ink-secondary)]">
+                        <MathText text={'方向角 $\\theta \\in [0^\\circ, 360^\\circ]$（$\\mathbf{e}_l$）'} />
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--qh-warn)]">
+                        {Math.round(tangentReadout.thetaDeg)}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={360}
+                      step={5}
+                      value={dirThetaDeg}
+                      onChange={(e) => setDirThetaDeg(Number(e.target.value))}
+                      className="qh-slider w-full"
+                    />
+                  </label>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDirThetaDeg(Math.round(tangentReadout.gradAngleDeg))
+                      }
+                      className="rounded-md border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-1 text-[11px] font-medium text-[var(--qh-accent-ink)] transition hover:opacity-90"
+                    >
+                      对齐最速上升梯度
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDirThetaDeg(
+                          Math.round((tangentReadout.gradAngleDeg + 90) % 360)
+                        )
+                      }
+                      className="rounded-md border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--qh-ink-secondary)] transition hover:text-[var(--qh-ink)]"
+                    >
+                      沿等高线切向（0 变化率）
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live KaTeX Total Differential, Gradient & Directional Derivative Readout */}
+                <div className="rounded-xl border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--qh-ink)]">
+                      实时全微分与方向导数读数
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                        tangentReadout.statusTone === 'emerald'
+                          ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                          : tangentReadout.statusTone === 'warn'
+                            ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                            : 'border-[var(--qh-border-strong)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)]'
+                      }`}
+                    >
+                      {tangentReadout.statusLabel}
+                    </span>
+                  </div>
+
+                  <div className="rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2.5 overflow-x-auto space-y-1.5 text-xs">
+                    <MathText text={`$$${tangentReadout.totalDiffLatex}$$`} />
+                    <MathText text={`$$${tangentReadout.gradLatex}$$`} />
+                    <MathText text={`$$${tangentReadout.dirDerivLatex}$$`} />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] p-2.5">
+                      <div className="text-[11px] text-[var(--qh-accent-ink)]">
+                        <MathText text={'方向导数 $\\frac{\\partial f}{\\partial l}$'} />
+                      </div>
+                      <div className="font-mono-num text-lg font-bold text-[var(--qh-accent-ink)] mt-0.5">
+                        {tangentReadout.directionalDerivative.toFixed(3)}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2.5">
+                      <div className="text-[11px] text-[var(--qh-ink-muted)]">
+                        <MathText text={'最大变化率 $\\|\\nabla f\\|$'} />
+                      </div>
+                      <div className="font-mono-num text-lg font-semibold text-[var(--qh-ink)] mt-0.5">
+                        {tangentReadout.gradNorm.toFixed(3)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--qh-ink-secondary)]">
+                        <MathText text={'单位方向向量 $\\mathbf{e}_l$'} />
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--qh-warn)]">
+                        ({tangentReadout.dirX.toFixed(2)},{' '}
+                        {tangentReadout.dirY.toFixed(2)})
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--qh-ink-secondary)]">
+                        <MathText text={'与梯度夹角 $\\alpha = \\angle(\\nabla f, \\mathbf{e}_l)$'} />
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--qh-ink)]">
+                        {tangentReadout.angleToGradDeg.toFixed(1)}°
                       </span>
                     </div>
                   </div>

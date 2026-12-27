@@ -269,16 +269,17 @@ try {
   const glbNodeMap = new Map();
 
   // -------------------------------------------------------------------------
-  // Test 1: 5 Blender `.glb` Models (Magic, Size <= 500 KB, Named Sub-Meshes)
+  // Test 1: 8 Blender `.glb` Models (5 v3.0 <= 500 KB + 3 v3.4 <= 250 KB, Named Sub-Meshes)
   // -------------------------------------------------------------------------
   await runTest(
-    '1. Blender .glb models: all 5 models exist in public/assets/3d/, valid glTF magic (0x46546C67), <= 500 KB & expected sub-meshes',
+    '1. Blender .glb models: all 8 models exist in public/assets/3d/, valid glTF magic (0x46546C67), size caps & expected sub-meshes',
     () => {
       const modelsDir = path.join(projectRoot, 'public', 'assets', '3d');
       const expectedModels = [
         {
           file: 'dna_helix.glb',
           modelId: 'dna_helix',
+          maxBytes: 500 * 1024,
           requiredNames: [
             'Backbone_A',
             'Backbone_B',
@@ -291,6 +292,7 @@ try {
         {
           file: 'atp_synthase.glb',
           modelId: 'atp_synthase',
+          maxBytes: 500 * 1024,
           requiredNames: [
             'Membrane_Ring',
             'F0_cRing_Rotor',
@@ -303,6 +305,7 @@ try {
         {
           file: 'mitochondria_etc.glb',
           modelId: 'mitochondria_etc',
+          maxBytes: 500 * 1024,
           requiredNames: [
             'Outer_Membrane',
             'Inner_Cristae',
@@ -317,6 +320,7 @@ try {
         {
           file: 'protein_fold.glb',
           modelId: 'protein_fold',
+          maxBytes: 500 * 1024,
           requiredNames: [
             'Alpha_Helix_A',
             'Alpha_Helix_B',
@@ -328,6 +332,7 @@ try {
         {
           file: 'arabidopsis_terrarium.glb',
           modelId: 'arabidopsis_terrarium',
+          maxBytes: 500 * 1024,
           requiredNames: [
             'Stage_Base',
             'Stage_Seed',
@@ -338,16 +343,52 @@ try {
             'Stage_Silique',
           ],
         },
+        {
+          file: 'ribosome_80s.glb',
+          modelId: 'ribosome_80s',
+          maxBytes: 250 * 1024,
+          requiredNames: [
+            'Subunit_60S',
+            'Subunit_40S',
+            'mRNA_Strand',
+            'Site_A_tRNA',
+            'Site_P_tRNA',
+            'Site_E_tRNA',
+            'Nascent_Peptide',
+          ],
+        },
+        {
+          file: 'gpcr_complex.glb',
+          modelId: 'gpcr_complex',
+          maxBytes: 250 * 1024,
+          requiredNames: [
+            'Lipid_Bilayer',
+            'TM_Helices_7',
+            'Ligand_Pocket',
+            'G_Alpha_Subunit',
+            'G_BetaGamma_Dimer',
+          ],
+        },
+        {
+          file: 'nucleosome.glb',
+          modelId: 'nucleosome',
+          maxBytes: 250 * 1024,
+          requiredNames: [
+            'Histone_Octamer_Core',
+            'DNA_Wrap_165',
+            'Linker_Histone_H1',
+            'Epigenetic_Tails',
+          ],
+        },
       ];
 
-      const maxGlbBytes = 500 * 1024;
       for (const spec of expectedModels) {
         const fullPath = path.join(modelsDir, spec.file);
         assert.ok(fs.existsSync(fullPath), `Missing GLB model: ${fullPath}`);
         const { sizeBytes, names } = parseGlbNodeNames(fullPath);
         assert.ok(
-          sizeBytes <= maxGlbBytes,
-          `${spec.file} exceeds 500 KB limit: ${(sizeBytes / 1024).toFixed(1)} KB`
+          sizeBytes <= spec.maxBytes,
+          `${spec.file} exceeds ${Math.round(spec.maxBytes / 1024)} KB limit: ${(sizeBytes / 1024).toFixed(1)} KB`
         );
         for (const reqName of spec.requiredNames) {
           assert.ok(
@@ -548,7 +589,7 @@ try {
     '4. lab3dData.ts KaTeX strict validation (Rule A + Rule B), GLB hotspot mesh match & render3dEnabled/greenhouseViewMode hydration',
     () => {
       assert.equal(lab3d.MATH_3D_SCENES.length, 3, 'Expected 3 Math II 3D scenes');
-      assert.equal(lab3d.BIO_3D_MODELS.length, 4, 'Expected 4 NJU Bio 3D models');
+      assert.equal(lab3d.BIO_3D_MODELS.length, 7, 'Expected 7 NJU Bio 3D models (4 v3.0 + 3 v3.4)');
       assert.equal(lab3d.MECHANISM_VIDEOS.length, 3, 'Expected 3 mechanism videos');
 
       let totalInlineMath = 0;

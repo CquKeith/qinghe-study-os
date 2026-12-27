@@ -30,6 +30,33 @@ export const DEFAULT_GEMINI_MODELS: DiscoveredModelOption[] = [
   },
 ];
 
+export const DEFAULT_GEMINI_CLI_MODEL_OPTIONS: Array<{
+  id: string;
+  label: string;
+  hint: string;
+}> = [
+  {
+    id: '',
+    label: '自动默认（由 Gemini CLI 智能选择）',
+    hint: '不附带 -m 参数，复用本机 CLI 默认模型',
+  },
+  {
+    id: 'gemini-flash-latest',
+    label: 'gemini-flash-latest',
+    hint: '最新代高速模型 · 日常答疑与费曼追问',
+  },
+  {
+    id: 'gemini-pro-latest',
+    label: 'gemini-pro-latest',
+    hint: '最新代旗舰模型 · 数二步骤推导与压轴实验设计',
+  },
+  {
+    id: 'gemini-flash-lite-latest',
+    label: 'gemini-flash-lite-latest',
+    hint: '最新代轻量高配额 · 词汇与快速刷题',
+  },
+];
+
 
 export interface GeminiModelGenerationInfo {
   family: 'gemini' | 'gemma' | 'other';
@@ -201,6 +228,10 @@ export function getConfiguredModelId(config: AiConfig): string {
     return config.openaiModel?.trim() || 'gpt-4o-mini';
   }
   if (config.provider === 'gemini_cli') {
+    const cliModel = config.geminiCliModel?.trim();
+    if (cliModel) {
+      return `gemini-cli (${cliModel})`;
+    }
     return config.geminiCliCommand?.trim() || 'gemini';
   }
   return BUILTIN_MODEL_ID;
@@ -546,6 +577,37 @@ export function formatActionableAiError(err: unknown, config: AiConfig): {
       httpStatus,
       category: 'unknown',
       rawSnippet: sanitizeRawErrorSnippet(rawMessage),
+      message: rawMessage,
+    };
+  }
+
+  if (config.provider === 'gemini_cli') {
+    const rawSnippet = sanitizeRawErrorSnippet(rawMessage);
+    if (
+      /not logged in|oauth|unauthenticated|credentials|login|GEMINI_API_KEY/i.test(
+        rawMessage
+      )
+    ) {
+      return {
+        httpStatus,
+        category: 'auth_error',
+        rawSnippet,
+        message:
+          '本机 Gemini CLI 尚未完成 Google 账号授权登录。请点击设置页「一键打开终端完成 Google 登录」，完成后点击「已完成登录，重新检测」。',
+      };
+    }
+    if (/超时|timeout|ETIMEDOUT/i.test(rawMessage)) {
+      return {
+        httpStatus,
+        category: 'network_error',
+        rawSnippet,
+        message: rawMessage,
+      };
+    }
+    return {
+      httpStatus,
+      category: 'unknown',
+      rawSnippet,
       message: rawMessage,
     };
   }

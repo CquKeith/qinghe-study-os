@@ -18,9 +18,9 @@ import {
   BIO_3D_MODELS,
   BIO_3D_MODEL_BY_ID,
   type Bio3dHotspot,
+  type Bio3dLabModelId,
 } from '../../data/lab3dData';
 import { useStudyStore } from '../../store/useStudyStore';
-import type { Bio3dModelId } from '../../types';
 import { MathText } from '../common/MathText';
 import {
   ThreeViewportCore,
@@ -55,7 +55,7 @@ function makeMatteMaterial(colorHex: number, roughness = 0.56): THREE.MeshStanda
  * Clean museum-grade procedural Three.js fallbacks with the EXACT SAME named sub-meshes
  * as Blender GLB assets so hotspots & exploded disassembly work seamlessly in any environment.
  */
-function buildProceduralBioFallback(modelId: Bio3dModelId): THREE.Group {
+function buildProceduralBioFallback(modelId: Bio3dLabModelId): THREE.Group {
   const root = new THREE.Group();
   root.name = `Procedural_${modelId}`;
 
@@ -277,6 +277,418 @@ function buildProceduralBioFallback(modelId: Bio3dModelId): THREE.Group {
     return root;
   }
 
+  if (modelId === 'ribosome_80s') {
+    // 1. Subunit_60S (upper crown + central protuberance + L1/P stalks)
+    const sub60 = new THREE.Group();
+    sub60.name = 'Subunit_60S';
+    const crown = new THREE.Mesh(
+      new THREE.SphereGeometry(0.76, 18, 14),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    crown.scale.set(1.32, 0.78, 0.84);
+    crown.position.set(0, 0.56, -0.34);
+    crown.name = 'Subunit_60S_Body';
+    const cp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 14, 12),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    cp.position.set(-0.04, 1.04, -0.36);
+    cp.name = 'Subunit_60S_CP';
+    const l1 = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-0.85, 0.50, -0.24),
+          new THREE.Vector3(-1.20, 0.56, -0.02),
+          new THREE.Vector3(-1.08, 0.24, 0.18),
+        ]),
+        16,
+        0.11,
+        10,
+        false
+      ),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    l1.name = 'Subunit_60S_L1';
+    const pStalk = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0.86, 0.52, -0.24),
+          new THREE.Vector3(1.26, 0.84, -0.06),
+          new THREE.Vector3(1.42, 0.82, 0.06),
+        ]),
+        16,
+        0.1,
+        10,
+        false
+      ),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    pStalk.name = 'Subunit_60S_PStalk';
+    sub60.add(crown, cp, l1, pStalk);
+    root.add(sub60);
+
+    // 2. Subunit_40S (lower decoding body + head + beak)
+    const sub40 = new THREE.Group();
+    sub40.name = 'Subunit_40S';
+    const body40 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.56, 18, 14),
+      makeMatteMaterial(0x6bae94, 0.56)
+    );
+    body40.scale.set(1.4, 0.72, 0.86);
+    body40.position.set(0.02, -0.62, -0.22);
+    body40.name = 'Subunit_40S_Body';
+    const head40 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.36, 14, 12),
+      makeMatteMaterial(0x6bae94, 0.56)
+    );
+    head40.position.set(0.45, -0.34, -0.08);
+    head40.name = 'Subunit_40S_Head';
+    sub40.add(body40, head40);
+    root.add(sub40);
+
+    // 3. mRNA_Strand (5' -> 3' threading through decoding cleft)
+    const mrnaGroup = new THREE.Group();
+    mrnaGroup.name = 'mRNA_Strand';
+    const mrnaCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.45, -0.24, 0.34),
+      new THREE.Vector3(-0.6, -0.18, 0.46),
+      new THREE.Vector3(0.0, -0.16, 0.48),
+      new THREE.Vector3(0.6, -0.18, 0.46),
+      new THREE.Vector3(1.45, -0.24, 0.34),
+    ]);
+    const mrnaTube = new THREE.Mesh(
+      new THREE.TubeGeometry(mrnaCurve, 36, 0.048, 10, false),
+      makeMatteMaterial(0xd9822b, 0.46)
+    );
+    mrnaTube.name = 'mRNA_Strand_Backbone';
+    const cap5 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.095, 12, 10),
+      makeMatteMaterial(0xd9822b, 0.46)
+    );
+    cap5.position.set(-1.45, -0.24, 0.34);
+    cap5.name = 'mRNA_Strand_Cap5';
+    mrnaGroup.add(mrnaTube, cap5);
+    root.add(mrnaGroup);
+
+    // 4-6. Site_A_tRNA, Site_P_tRNA, Site_E_tRNA (L-shaped tRNA stems)
+    const makeTrna = (name: string, x: number, bendX: number, colorHex: number, withAa = false) => {
+      const grp = new THREE.Group();
+      grp.name = name;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(x, -0.06, 0.42),
+        new THREE.Vector3(x - 0.04 * bendX, 0.3, 0.42),
+        new THREE.Vector3(x + 0.04 * bendX, 0.56, 0.34),
+        new THREE.Vector3(x + 0.24 * bendX, 0.62, 0.14),
+      ]);
+      const tube = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, 20, 0.064, 10, false),
+        makeMatteMaterial(colorHex, 0.48)
+      );
+      tube.name = `${name}_Stem`;
+      grp.add(tube);
+      if (withAa) {
+        const aa = new THREE.Mesh(
+          new THREE.SphereGeometry(0.092, 10, 8),
+          makeMatteMaterial(colorHex, 0.44)
+        );
+        aa.position.set(x + 0.22 * bendX, 0.72, 0.12);
+        aa.name = `${name}_AminoAcid`;
+        grp.add(aa);
+      }
+      return grp;
+    };
+
+    root.add(makeTrna('Site_A_tRNA', 0.58, -1.0, 0x1b7f5c, true));
+    root.add(makeTrna('Site_P_tRNA', 0.0, 0.85, 0xb96f4e, false));
+    root.add(makeTrna('Site_E_tRNA', -0.58, -0.9, 0xdce5df, false));
+
+    // 7. Nascent_Peptide (polypeptide chain emerging out top exit tunnel)
+    const pepGroup = new THREE.Group();
+    pepGroup.name = 'Nascent_Peptide';
+    const pepPts = [
+      new THREE.Vector3(0.18, 0.66, 0.14),
+      new THREE.Vector3(0.08, 0.96, 0.08),
+      new THREE.Vector3(0.16, 1.24, 0.18),
+      new THREE.Vector3(0.06, 1.44, 0.28),
+      new THREE.Vector3(-0.22, 1.34, 0.20),
+    ];
+    const pepTube = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pepPts), 24, 0.044, 10, false),
+      makeMatteMaterial(0xc94a4a, 0.44)
+    );
+    pepTube.name = 'Nascent_Peptide_Chain';
+    pepGroup.add(pepTube);
+    pepPts.forEach((pt, idx) => {
+      const bead = new THREE.Mesh(
+        new THREE.SphereGeometry(0.068, 10, 8),
+        makeMatteMaterial(0xc94a4a, 0.44)
+      );
+      bead.position.copy(pt);
+      bead.name = `Nascent_Peptide_Res_${idx}`;
+      pepGroup.add(bead);
+    });
+    root.add(pepGroup);
+    return root;
+  }
+
+  if (modelId === 'gpcr_complex') {
+    // 1. Lipid_Bilayer (semi-transparent cutaway phospholipid annulus + headgroups)
+    const bilayer = new THREE.Group();
+    bilayer.name = 'Lipid_Bilayer';
+    const slab = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.42, 1.42, 0.64, 28, 1, false, Math.PI * 0.28, Math.PI * 1.44),
+      new THREE.MeshStandardMaterial({
+        color: 0xdceae2,
+        roughness: 0.28,
+        transparent: true,
+        opacity: 0.36,
+        side: THREE.DoubleSide,
+      })
+    );
+    slab.name = 'Lipid_Bilayer_Core';
+    bilayer.add(slab);
+    for (let i = 0; i < 14; i += 1) {
+      const a = Math.PI * 0.3 + (i / 13) * Math.PI * 1.4;
+      for (const y of [-0.34, 0.34]) {
+        const head = new THREE.Mesh(
+          new THREE.SphereGeometry(0.065, 10, 8),
+          makeMatteMaterial(0xdce5df, 0.58)
+        );
+        head.position.set(Math.sin(a) * 1.24, y, Math.cos(a) * 1.24);
+        head.name = `Lipid_Bilayer_Head_${i}_${y > 0 ? 'top' : 'bot'}`;
+        bilayer.add(head);
+      }
+    }
+    root.add(bilayer);
+
+    // 2. TM_Helices_7 (7 tilted transmembrane alpha-helices + Helix 8)
+    const tmGroup = new THREE.Group();
+    tmGroup.name = 'TM_Helices_7';
+    for (let i = 0; i < 7; i += 1) {
+      const a = (i / 7) * Math.PI * 2 + 0.3;
+      const isTm6 = i === 5;
+      const rTop = 0.48;
+      const rBot = isTm6 ? 0.68 : 0.48;
+      const pBot = new THREE.Vector3(Math.cos(a) * rBot, -0.56, Math.sin(a) * rBot);
+      const pTop = new THREE.Vector3(Math.cos(a) * rTop, 0.60, Math.sin(a) * rTop);
+      const len = pBot.distanceTo(pTop);
+      const cyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.095, 0.095, len, 12),
+        makeMatteMaterial(i % 2 === 0 ? 0x1b7f5c : 0x2f5b4f, 0.48)
+      );
+      cyl.position.copy(pBot).add(pTop).multiplyScalar(0.5);
+      cyl.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        pTop.clone().sub(pBot).normalize()
+      );
+      cyl.name = `TM_Helices_7_TM${i + 1}`;
+      tmGroup.add(cyl);
+    }
+    const h8 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.068, 0.52, 10),
+      makeMatteMaterial(0x1b7f5c, 0.48)
+    );
+    h8.rotation.z = Math.PI / 2;
+    h8.position.set(-0.62, -0.46, 0.16);
+    h8.name = 'TM_Helices_7_H8';
+    tmGroup.add(h8);
+    root.add(tmGroup);
+
+    // 3. Ligand_Pocket (extracellular orthosteric agonist + cradle)
+    const ligGroup = new THREE.Group();
+    ligGroup.name = 'Ligand_Pocket';
+    const cradle = new THREE.Mesh(
+      new THREE.TorusGeometry(0.30, 0.036, 10, 24, Math.PI * 1.4),
+      makeMatteMaterial(0xb96f4e, 0.48)
+    );
+    cradle.rotation.x = Math.PI / 2;
+    cradle.position.set(0, 0.58, 0);
+    cradle.name = 'Ligand_Pocket_Cradle';
+    const agonist = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.18, 1),
+      makeMatteMaterial(0xc94a4a, 0.42)
+    );
+    agonist.position.set(0, 0.78, 0.02);
+    agonist.name = 'Ligand_Pocket_Agonist';
+    ligGroup.add(cradle, agonist);
+    root.add(ligGroup);
+
+    // 4. G_Alpha_Subunit (Ras domain + helical lobe + alpha5 + GTP)
+    const gaGroup = new THREE.Group();
+    gaGroup.name = 'G_Alpha_Subunit';
+    const ras = new THREE.Mesh(
+      new THREE.SphereGeometry(0.38, 16, 14),
+      makeMatteMaterial(0xd9822b, 0.46)
+    );
+    ras.position.set(-0.14, -0.96, 0.08);
+    ras.name = 'G_Alpha_Subunit_Ras';
+    const helical = new THREE.Mesh(
+      new THREE.SphereGeometry(0.26, 14, 12),
+      makeMatteMaterial(0xd9822b, 0.46)
+    );
+    helical.position.set(-0.66, -1.16, 0.18);
+    helical.name = 'G_Alpha_Subunit_Helical';
+    const alpha5 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.082, 0.082, 0.52, 12),
+      makeMatteMaterial(0xd9822b, 0.46)
+    );
+    alpha5.position.set(-0.02, -0.48, 0.0);
+    alpha5.name = 'G_Alpha_Subunit_Alpha5';
+    const gtp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.082, 10, 8),
+      makeMatteMaterial(0xc94a4a, 0.4)
+    );
+    gtp.position.set(-0.44, -1.0, 0.36);
+    gtp.name = 'G_Alpha_Subunit_GTP';
+    gaGroup.add(ras, helical, alpha5, gtp);
+    root.add(gaGroup);
+
+    // 5. G_BetaGamma_Dimer (7-bladed WD40 propeller + gamma anchor)
+    const gbgGroup = new THREE.Group();
+    gbgGroup.name = 'G_BetaGamma_Dimer';
+    const propCenter = new THREE.Vector3(0.68, -1.02, 0.1);
+    for (let k = 0; k < 7; k += 1) {
+      const a = (k / 7) * Math.PI * 2;
+      const blade = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 10, 8),
+        makeMatteMaterial(0x6bae94, 0.5)
+      );
+      blade.scale.set(1.2, 0.7, 0.85);
+      blade.position.set(
+        propCenter.x + Math.cos(a) * 0.24,
+        propCenter.y + Math.sin(a) * 0.18,
+        propCenter.z + Math.sin(a) * 0.14
+      );
+      blade.name = `G_BetaGamma_Dimer_Blade_${k}`;
+      gbgGroup.add(blade);
+    }
+    const gammaTether = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0.45, -0.92, 0.24),
+          new THREE.Vector3(0.86, -0.78, 0.22),
+          new THREE.Vector3(0.96, -0.32, -0.06),
+        ]),
+        18,
+        0.055,
+        10,
+        false
+      ),
+      makeMatteMaterial(0x2f5b4f, 0.52)
+    );
+    gammaTether.name = 'G_BetaGamma_Dimer_Gamma';
+    gbgGroup.add(gammaTether);
+    root.add(gbgGroup);
+    return root;
+  }
+
+  if (modelId === 'nucleosome') {
+    // 1. Histone_Octamer_Core ((H3-H4)2 tetramer + 2x(H2A-H2B) dimers)
+    const octGroup = new THREE.Group();
+    octGroup.name = 'Histone_Octamer_Core';
+    const coreDrum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.46, 0.46, 0.62, 20),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    coreDrum.name = 'Histone_Octamer_Core_Drum';
+    octGroup.add(coreDrum);
+    for (let k = 0; k < 8; k += 1) {
+      const a = (k / 4) * Math.PI * 2 + (k >= 4 ? Math.PI / 4 : 0);
+      const y = k < 4 ? 0.16 : -0.16;
+      const lobe = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 12, 10),
+        makeMatteMaterial(k % 2 === 0 ? 0x2f5b4f : 0x6bae94, 0.56)
+      );
+      lobe.position.set(Math.cos(a) * 0.34, y, Math.sin(a) * 0.34);
+      lobe.name = `Histone_Octamer_Core_Subunit_${k}`;
+      octGroup.add(lobe);
+    }
+    root.add(octGroup);
+
+    // 2. DNA_Wrap_165 (1.65 left-handed superhelical turns of twin-strand DNA)
+    const dnaGroup = new THREE.Group();
+    dnaGroup.name = 'DNA_Wrap_165';
+    const strandAPts: THREE.Vector3[] = [];
+    const strandBPts: THREE.Vector3[] = [];
+    const steps = 84;
+    const superR = 0.84;
+    const omega = 1.65 * Math.PI * 2;
+    for (let i = 0; i <= steps; i += 1) {
+      const u = i / steps;
+      // Left-handed around +Y in Three.js: angle INCREASES clockwise when viewed from +Y -> +omega
+      const phi = Math.PI * 0.5 + (u - 0.5) * omega;
+      const y = (u - 0.5) * 0.64;
+      const base = new THREE.Vector3(Math.cos(phi) * superR, y, Math.sin(phi) * superR);
+      const radDir = new THREE.Vector3(Math.cos(phi), 0, Math.sin(phi));
+      const th = u * 16.5 * Math.PI * 2;
+      const offA = radDir.clone().multiplyScalar(Math.cos(th) * 0.068);
+      offA.y += Math.sin(th) * 0.068;
+      const offB = radDir.clone().multiplyScalar(Math.cos(th + 2.45) * 0.068);
+      offB.y += Math.sin(th + 2.45) * 0.068;
+      strandAPts.push(base.clone().add(offA));
+      strandBPts.push(base.clone().add(offB));
+    }
+    const dnaA = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(strandAPts), 96, 0.032, 8, false),
+      makeMatteMaterial(0x1b7f5c, 0.46)
+    );
+    dnaA.name = 'DNA_Wrap_165_StrandA';
+    const dnaB = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(strandBPts), 96, 0.032, 8, false),
+      makeMatteMaterial(0x4a9a78, 0.48)
+    );
+    dnaB.name = 'DNA_Wrap_165_StrandB';
+    dnaGroup.add(dnaA, dnaB);
+    root.add(dnaGroup);
+
+    // 3. Linker_Histone_H1 (winged-helix clamp at front dyad +Z)
+    const h1Group = new THREE.Group();
+    h1Group.name = 'Linker_Histone_H1';
+    const h1Core = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.14, 0.24, 8, 14),
+      makeMatteMaterial(0xd9822b, 0.45)
+    );
+    h1Core.position.set(0, 0, 0.98);
+    h1Core.rotation.z = 0.22;
+    h1Core.name = 'Linker_Histone_H1_Globular';
+    const h1Wing = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.06, 0.42, 6, 10),
+      makeMatteMaterial(0xd9822b, 0.45)
+    );
+    h1Wing.position.set(0.18, 0.16, 1.06);
+    h1Wing.rotation.z = -0.65;
+    h1Wing.name = 'Linker_Histone_H1_CTD';
+    h1Group.add(h1Core, h1Wing);
+    root.add(h1Group);
+
+    // 4. Epigenetic_Tails (projecting N-terminal tails + PTM spheres)
+    const tailGroup = new THREE.Group();
+    tailGroup.name = 'Epigenetic_Tails';
+    const tailAngles = [0.65, 2.5, -0.5, -2.6, 1.1, 2.05];
+    tailAngles.forEach((ang, idx) => {
+      const yEnd = idx < 4 ? 0.52 : -0.54;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(Math.cos(ang) * 0.55, yEnd * 0.12, Math.sin(ang) * 0.55),
+        new THREE.Vector3(Math.cos(ang + 0.15) * 0.96, yEnd * 0.65, Math.sin(ang + 0.15) * 0.96),
+        new THREE.Vector3(Math.cos(ang + 0.28) * 1.24, yEnd, Math.sin(ang + 0.28) * 1.24),
+      ]);
+      const tailMesh = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, 14, 0.03, 8, false),
+        makeMatteMaterial(0xb96f4e, 0.5)
+      );
+      tailMesh.name = `Epigenetic_Tails_Chain_${idx}`;
+      const ptm = new THREE.Mesh(
+        new THREE.SphereGeometry(0.075, 10, 8),
+        makeMatteMaterial(idx % 2 === 0 ? 0xc94a4a : 0xd9822b, 0.4)
+      );
+      ptm.position.copy(curve.getPoint(1));
+      ptm.name = `Epigenetic_Tails_PTM_${idx}`;
+      tailGroup.add(tailMesh, ptm);
+    });
+    root.add(tailGroup);
+    return root;
+  }
+
   // protein_fold fallback
   const makeHelix = (xOff: number, name: string, colorHex: number) => {
     const pts: THREE.Vector3[] = [];
@@ -454,7 +866,7 @@ export const Bio3dAnatomyLab: React.FC = () => {
     }
   }, [store]);
 
-  const [modelId, setModelId] = useState<Bio3dModelId>('dna_helix');
+  const [modelId, setModelId] = useState<Bio3dLabModelId>('dna_helix');
   const [explodePct, setExplodePct] = useState(0);
   const [autoRotate, setAutoRotate] = useState(true);
   const [resetSignal, setResetSignal] = useState(0);
@@ -567,7 +979,7 @@ export const Bio3dAnatomyLab: React.FC = () => {
 
   // Load GLB model (falling back cleanly to procedural Three.js geometry if unavailable)
   const loadBioModel = useCallback(
-    (targetId: Bio3dModelId) => {
+    (targetId: Bio3dLabModelId) => {
       const ctx = viewportCtxRef.current;
       if (!ctx) return;
 
@@ -622,7 +1034,7 @@ export const Bio3dAnatomyLab: React.FC = () => {
     applyExplodeAndHighlight();
   }, [explodePct, activeHotspot, store.theme, applyExplodeAndHighlight]);
 
-  const handleSelectModel = (nextId: Bio3dModelId) => {
+  const handleSelectModel = (nextId: Bio3dLabModelId) => {
     setModelId(nextId);
     setExplodePct(0);
     setSelectedHotspotId(BIO_3D_MODEL_BY_ID[nextId].hotspots[0].id);
@@ -663,37 +1075,43 @@ export const Bio3dAnatomyLab: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {/* 4 Model Selector Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* 7 Bio 3D Specimen Switcher Bar (flex-wrap responsive, 0 overflow on 1280x720 & 390x844) */}
+      <div
+        className="flex flex-wrap items-stretch gap-2.5"
+        role="tablist"
+        aria-label="南大生物 3D 标本切换条"
+      >
         {BIO_3D_MODELS.map((model) => {
           const isActive = model.id === modelId;
           return (
             <button
               key={model.id}
               type="button"
+              role="tab"
+              aria-selected={isActive}
               onClick={() => handleSelectModel(model.id)}
-              className={`qh-focus-ring text-left rounded-[12px] border p-3.5 transition-all ${
+              className={`qh-focus-ring flex-1 basis-[calc(50%-0.35rem)] sm:basis-[calc(33.333%-0.5rem)] lg:basis-[calc(25%-0.6rem)] min-w-0 max-w-full text-left rounded-[12px] border p-3 transition-all ${
                 isActive
                   ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] shadow-sm'
                   : 'border-[var(--qh-border)] bg-[var(--qh-surface)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-surface-elevated)]'
               }`}
             >
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--qh-accent-ink)]">
-                  {model.id === 'dna_helix' ? (
-                    <Dna size={13} weight="duotone" />
-                  ) : model.id === 'protein_fold' ? (
-                    <Atom size={13} weight="duotone" />
+              <div className="flex items-center justify-between gap-1.5 mb-1 min-w-0">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--qh-accent-ink)] truncate min-w-0">
+                  {model.id === 'dna_helix' || model.id === 'nucleosome' ? (
+                    <Dna size={13} weight="duotone" className="shrink-0" />
+                  ) : model.id === 'protein_fold' || model.id === 'ribosome_80s' ? (
+                    <Atom size={13} weight="duotone" className="shrink-0" />
                   ) : (
-                    <Flask size={13} weight="duotone" />
+                    <Flask size={13} weight="duotone" className="shrink-0" />
                   )}
-                  {model.examWeight}
+                  <span className="truncate">{model.examWeight}</span>
                 </span>
                 {isActive && (
-                  <span className="w-2 h-2 rounded-full bg-[var(--qh-accent)]" />
+                  <span className="w-2 h-2 rounded-full bg-[var(--qh-accent)] shrink-0" />
                 )}
               </div>
-              <h3 className="text-sm font-semibold text-[var(--qh-ink)]">
+              <h3 className="text-sm font-semibold text-[var(--qh-ink)] truncate">
                 <MathText text={model.shortTitle} />
               </h3>
               <p className="text-xs text-[var(--qh-ink-secondary)] mt-0.5 line-clamp-1">
@@ -899,12 +1317,12 @@ export const Bio3dAnatomyLab: React.FC = () => {
               </p>
 
               {activeHotspot.flashcardLatex && (
-                <div className="pt-0.5">
+                <div className="pt-0.5 overflow-x-auto max-w-full">
                   <MathText text={`$$${activeHotspot.flashcardLatex}$$`} />
                 </div>
               )}
 
-              <div className="pt-2 border-t border-[var(--qh-border)] flex items-center justify-between gap-2">
+              <div className="pt-2 border-t border-[var(--qh-border)] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-[var(--qh-ink-muted)]">
                   关联知识树节点 · 自动排入 FSRS 间隔复习
                 </span>

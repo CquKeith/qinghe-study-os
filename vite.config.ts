@@ -51,6 +51,9 @@ export default defineConfig({
           if (normalized.includes('/src/data/arsenal/njuBioExp20')) {
             return 'arsenal-nju-bio-exp';
           }
+          if (normalized.includes('/src/data/arsenal/politicsTraps150')) {
+            return 'arsenal-politics-traps';
+          }
           return undefined;
         },
       },

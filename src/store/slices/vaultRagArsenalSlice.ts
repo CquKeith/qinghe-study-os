@@ -1043,6 +1043,33 @@ export function useVaultRagArsenalSlice({
             message,
           };
         }
+
+        case 'politics_traps_150': {
+          const newQs = deduplicateArsenalQuestions(
+            loaded.questions,
+            current.questions
+          );
+          setState((prev) => ({
+            ...prev,
+            questions:
+              newQs.length > 0 ? [...prev.questions, ...newQs] : prev.questions,
+            installedArsenalPacks: markInstalled(prev.installedArsenalPacks),
+          }));
+          const message =
+            newQs.length > 0
+              ? `已装入 ${newQs.length} 道考研政治易混多选陷阱题（马原/新思想/史纲/思修/时政全覆盖），并解锁 ${loaded.frameworks.length} 大分析题万能框架。`
+              : `考研政治 150 道易混多选陷阱题均已在当前题库中，${loaded.frameworks.length} 大分析题万能框架可随时在军火库展开复制。`;
+          pushToast({
+            kind: 'success',
+            title: '考研政治 150 易混多选与 5 大分析框架已就绪',
+            detail: message,
+          });
+          return {
+            addedQuestions: newQs.length,
+            addedFlashcards: 0,
+            message,
+          };
+        }
       }
     },
     [pushToast]

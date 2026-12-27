@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ARSENAL_PACK_CATALOG } from '../../data/arsenal';
 import {
   ArrowCounterClockwise,
   ArrowRight,
@@ -1822,7 +1823,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
               <Package size={15} weight="duotone" />
               <span>官方超级军火库</span>
               <span className="font-mono-num rounded-full bg-[var(--qh-accent-tint)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--qh-accent-ink)]">
-                {installedArsenalPacks.length}/5
+                {installedArsenalPacks.length}/{ARSENAL_PACK_CATALOG.length}
               </span>
             </button>
 

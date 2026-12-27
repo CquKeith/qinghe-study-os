@@ -8,12 +8,13 @@
  *   - src/data/bioPoliticsBank.ts
  *   - src/data/supplementBank.ts
  *
- * PLUS all 5 lazy Official Super Content Arsenal packs:
- *   - src/data/arsenal/eng1Vocab1200.ts   (1,200 unique words across 30 lists, valid IPA, examples)
- *   - src/data/arsenal/eng1Readings14.ts  (14 new passages -> 20 total, 60 Qs, 100% verbatim highlightSentence)
- *   - src/data/arsenal/math2Mother40.ts   (45 new multiSolution mother Qs -> 125 Math II total)
- *   - src/data/arsenal/njuBio500Cards.ts  (500 unique NJU Bio flashcards, 0 dupes vs base/self, KaTeX Rules A & B)
- *   - src/data/arsenal/njuBioExp20.ts     (14 new cases + 6 base = 20 NJU Bio experimental design cases)
+ * PLUS all 6 lazy Official Super Content Arsenal packs:
+ *   - src/data/arsenal/eng1Vocab1200.ts     (1,200 unique words across 30 lists, valid IPA, examples)
+ *   - src/data/arsenal/eng1Readings14.ts    (14 new passages -> 20 total, 60 Qs, 100% verbatim highlightSentence)
+ *   - src/data/arsenal/math2Mother40.ts     (45 new multiSolution mother Qs -> 125 Math II total)
+ *   - src/data/arsenal/njuBio500Cards.ts    (500 unique NJU Bio flashcards, 0 dupes vs base/self, KaTeX Rules A & B)
+ *   - src/data/arsenal/njuBioExp20.ts       (14 new cases + 6 base = 20 NJU Bio experimental design cases)
+ *   - src/data/arsenal/politicsTraps150.ts  (150 unique Politics multi-choice traps + 5 analysis frameworks)
  *
  * Also checks all 38 KnowledgeNodes, 56 FormulaItems, and raw `.latex` fields
  * against AGENTS.md Section 4 (strict KaTeX `throwOnError: true` + zero raw `**` markdown asterisks).
@@ -199,7 +200,7 @@ function normalizeStem(prompt) {
 }
 
 async function main() {
-  const [m2, e1, bp, sup, bioPath, arsVocab, arsRead, arsMath, arsBioCards, arsBioExp] =
+  const [m2, e1, bp, sup, bioPath, arsVocab, arsRead, arsMath, arsBioCards, arsBioExp, arsPol] =
     await Promise.all([
       loadTsModule('src/data/math2Bank.ts'),
       loadTsModule('src/data/english1Bank.ts'),
@@ -211,6 +212,7 @@ async function main() {
       loadTsModule('src/data/arsenal/math2Mother40.ts'),
       loadTsModule('src/data/arsenal/njuBio500Cards.ts'),
       loadTsModule('src/data/arsenal/njuBioExp20.ts'),
+      loadTsModule('src/data/arsenal/politicsTraps150.ts'),
     ]);
 
   const courses = [m2.MATH2_COURSE, e1.ENG1_COURSE, bp.NJU_BIO_COURSE, bp.POLITICS_COURSE];
@@ -229,10 +231,13 @@ async function main() {
 
   const arsenalReadingQuestions = arsRead.ENG1_ARSENAL_READING_QUESTIONS || [];
   const arsenalMathQuestions = arsMath.MATH2_ARSENAL_MOTHER_QUESTIONS || [];
+  const arsenalPoliticsQuestions = arsPol.POLITICS_ARSENAL_TRAPS_150 || [];
+  const arsenalPoliticsFrameworks = arsPol.POLITICS_ANALYSIS_FRAMEWORKS || [];
   const allCombinedQuestions = [
     ...basePlusSupQuestions,
     ...arsenalReadingQuestions,
     ...arsenalMathQuestions,
+    ...arsenalPoliticsQuestions,
   ];
 
   const errors = [];
@@ -321,6 +326,7 @@ async function main() {
   const arsenalQuestionIdSet = new Set([
     ...arsenalReadingQuestions.map((q) => q.id),
     ...arsenalMathQuestions.map((q) => q.id),
+    ...arsenalPoliticsQuestions.map((q) => q.id),
   ]);
 
   for (const q of allCombinedQuestions) {
@@ -742,15 +748,144 @@ async function main() {
     auditMixedText(`${scope}.taskPrompt`, sc.taskPrompt, { forbidBackticks: isArsenalExp });
   }
 
+  // 4F. Arsenal Pack 6: 150 Politics Multi-Choice Trap Questions + 5 Analysis Frameworks
+  if (arsenalPoliticsQuestions.length !== 150) {
+    addError(
+      'ARSENAL:POLITICS150',
+      `Expected 150 Politics multi-choice trap questions, found ${arsenalPoliticsQuestions.length}`
+    );
+  }
+  const polModuleCounts = {
+    mayuan: 0,
+    xinsixiang: 0,
+    shigang: 0,
+    sixiu: 0,
+    shizheng: 0,
+  };
+  const polMayuanNodeSet = new Set(['node-pol-1', 'node-pol-2', 'node-pol-3', 'node-pol-4']);
+  const polCoveredNodes = new Set();
+
+  for (const q of arsenalPoliticsQuestions) {
+    const scope = `ARSENAL:POLITICS150:${q.id || '?'}`;
+    polCoveredNodes.add(q.nodeId);
+    if (q.type !== 'multi') {
+      addError(scope, `Expected type="multi", got "${q.type}"`);
+    }
+    if (q.courseId !== 'course-politics') {
+      addError(scope, `Expected courseId="course-politics", got "${q.courseId}"`);
+    }
+    if (q.subjectKind !== 'politics') {
+      addError(scope, `Expected subjectKind="politics", got "${q.subjectKind}"`);
+    }
+    if (!Array.isArray(q.options) || q.options.length !== 4) {
+      addError(scope, `Expected exactly 4 options, got ${q.options?.length ?? 0}`);
+    }
+    if (!Array.isArray(q.correctAnswer) || q.correctAnswer.length < 2 || q.correctAnswer.length > 4) {
+      addError(
+        scope,
+        `Expected array correctAnswer with 2–4 choices, got ${JSON.stringify(q.correctAnswer)}`
+      );
+    }
+    if (polMayuanNodeSet.has(q.nodeId)) polModuleCounts.mayuan += 1;
+    else if (q.nodeId === 'node-pol-5') polModuleCounts.xinsixiang += 1;
+    else if (q.nodeId === 'node-pol-6') polModuleCounts.shigang += 1;
+    else if (q.nodeId === 'node-pol-7') polModuleCounts.sixiu += 1;
+    else if (q.nodeId === 'node-pol-8') polModuleCounts.shizheng += 1;
+    else addError(scope, `Unexpected politics nodeId "${q.nodeId}"`);
+  }
+
+  for (const n of bp.POLITICS_NODES) {
+    if (!polCoveredNodes.has(n.id)) {
+      addError('ARSENAL:POLITICS150', `Politics arsenal missing coverage for node ${n.id}`);
+    }
+  }
+  const expectedPolQuotas = {
+    mayuan: 35,
+    xinsixiang: 45,
+    shigang: 35,
+    sixiu: 20,
+    shizheng: 15,
+  };
+  for (const [modKey, expectedCount] of Object.entries(expectedPolQuotas)) {
+    if (polModuleCounts[modKey] !== expectedCount) {
+      addError(
+        'ARSENAL:POLITICS150',
+        `Module "${modKey}" expected ${expectedCount} questions, got ${polModuleCounts[modKey]}`
+      );
+    }
+  }
+
+  if (arsenalPoliticsFrameworks.length !== 5) {
+    addError(
+      'ARSENAL:POLITICS_FW',
+      `Expected 5 Politics analysis frameworks, found ${arsenalPoliticsFrameworks.length}`
+    );
+  }
+  const fwIdSet = new Set();
+  const fwTitleSet = new Set();
+  for (const fw of arsenalPoliticsFrameworks) {
+    const scope = `ARSENAL:POLITICS_FW:${fw.id || '?'}`;
+    if (!fw.id || fwIdSet.has(fw.id)) {
+      addError(scope, `Missing or duplicate framework id "${fw.id}"`);
+    } else {
+      fwIdSet.add(fw.id);
+    }
+    const normTitle = normalizeStem(fw.title);
+    if (!normTitle || fwTitleSet.has(normTitle)) {
+      addError(scope, `Missing or duplicate framework title "${fw.title}"`);
+    } else {
+      fwTitleSet.add(normTitle);
+    }
+    if (!fw.questionNumber?.trim() || !fw.moduleLabel?.trim()) {
+      addError(scope, 'Missing questionNumber or moduleLabel');
+    }
+    if (!Array.isArray(fw.targetTopics) || fw.targetTopics.length < 2) {
+      addError(scope, 'Expected >= 2 targetTopics');
+    }
+    if (!Array.isArray(fw.reviewSteps) || fw.reviewSteps.length < 3) {
+      addError(scope, 'Expected >= 3 reviewSteps');
+    }
+    if (!Array.isArray(fw.scoringTemplates) || fw.scoringTemplates.length < 3) {
+      addError(scope, 'Expected >= 3 scoringTemplates');
+    } else {
+      fw.scoringTemplates.forEach((tpl, idx) => {
+        if (!tpl.angle?.trim() || !tpl.principle?.trim() || !tpl.applicationCue?.trim()) {
+          addError(scope, `scoringTemplates[${idx}] has empty field`);
+        }
+        auditMixedText(`${scope}.scoringTemplates[${idx}].angle`, tpl.angle, { forbidBackticks: true });
+        auditMixedText(`${scope}.scoringTemplates[${idx}].principle`, tpl.principle, { forbidBackticks: true });
+        auditMixedText(`${scope}.scoringTemplates[${idx}].applicationCue`, tpl.applicationCue, { forbidBackticks: true });
+      });
+    }
+    if (typeof fw.copyableTemplate !== 'string' || fw.copyableTemplate.trim().length < 120) {
+      addError(scope, 'copyableTemplate must be a substantial copy-ready template (>= 120 chars)');
+    } else {
+      auditMixedText(`${scope}.copyableTemplate`, fw.copyableTemplate, { forbidBackticks: true });
+    }
+    if (!Array.isArray(fw.examRedlines) || fw.examRedlines.length < 2) {
+      addError(scope, 'Expected >= 2 examRedlines');
+    }
+    auditMixedText(`${scope}.title`, fw.title, { forbidBackticks: true });
+    (fw.targetTopics || []).forEach((t, idx) =>
+      auditMixedText(`${scope}.targetTopics[${idx}]`, t, { forbidBackticks: true })
+    );
+    (fw.reviewSteps || []).forEach((s, idx) =>
+      auditMixedText(`${scope}.reviewSteps[${idx}]`, s, { forbidBackticks: true })
+    );
+    (fw.examRedlines || []).forEach((r, idx) =>
+      auditMixedText(`${scope}.examRedlines[${idx}]`, r, { forbidBackticks: true })
+    );
+  }
+
   // 5. Coverage & Question-Type Balance Report
   console.log('======================================================================');
-  console.log('青禾学律 · QingHe StudyOS Question Bank & Arsenal Audit Report (v3.1.0)');
+  console.log('青禾学律 · QingHe StudyOS Question Bank & Arsenal Audit Report (v3.4.0)');
   console.log('======================================================================');
   console.log(
     `Base + Supplement Questions: ${basePlusSupQuestions.length} (Base: ${baseQuestions.length} + Supplement: ${supplementQuestions.length})`
   );
   console.log(
-    `Total Audited Questions (Base + Sup + Arsenal): ${allCombinedQuestions.length} (+${arsenalReadingQuestions.length} Eng1 Reading + ${arsenalMathQuestions.length} Math II Mother)`
+    `Total Audited Questions (Base + Sup + Arsenal): ${allCombinedQuestions.length} (+${arsenalReadingQuestions.length} Eng1 Reading + ${arsenalMathQuestions.length} Math II Mother + ${arsenalPoliticsQuestions.length} Politics Traps)`
   );
   console.log(
     `Courses: ${courses.length} | Nodes: ${nodes.length} | Raw .latex Checked: ${rawLatexChecked} | Total KaTeX Expressions Rendered: ${katexExpressionsChecked}`
@@ -782,27 +917,30 @@ async function main() {
     );
   }
 
-  console.log('\n--- Official Super Content Arsenal (5 Lazy Packs) Summary ---');
+  console.log('\n--- Official Super Content Arsenal (6 Lazy Packs) Summary ---');
   console.log(
-    `  1. eng1_vocab_1200   : ${eng1Vocab.length} unique words across ${listCounts.size} lists (40/list, ${vocabSecondaryCount} with secondaryMeaning)`
+    `  1. eng1_vocab_1200    : ${eng1Vocab.length} unique words across ${listCounts.size} lists (40/list, ${vocabSecondaryCount} with secondaryMeaning)`
   );
   console.log(
-    `  2. eng1_readings_20  : ${totalEng1Passages} passages (${baseReadingTitles.size} base + ${arsenalReadingTitles.size} arsenal), ${arsenalReadingQuestions.length} new Qs, ${readingHighlightChecked} verbatim highlightSentence matches`
+    `  2. eng1_readings_20   : ${totalEng1Passages} passages (${baseReadingTitles.size} base + ${arsenalReadingTitles.size} arsenal), ${arsenalReadingQuestions.length} new Qs, ${readingHighlightChecked} verbatim highlightSentence matches`
   );
   console.log(
-    `  3. math2_mother_120  : ${totalMath2Count} Math II Qs (${baseMath2Count} base+sup + ${arsenalMathQuestions.length} arsenal across ${coveredMathNodes.size}/12 nodes, ${multiSolutionChecked} multiSolution audited)`
+    `  3. math2_mother_120   : ${totalMath2Count} Math II Qs (${baseMath2Count} base+sup + ${arsenalMathQuestions.length} arsenal across ${coveredMathNodes.size}/12 nodes, ${multiSolutionChecked} multiSolution audited)`
   );
   console.log(
-    `  4. nju_bio_500_cards : ${arsenalBioCards.length} unique NJU Bio flashcards (0 dupes vs ${bp.BIO_TERM_FLASHCARDS.length} base, ${arsenalBioLatexCount} raw .latex formulas)`
+    `  4. nju_bio_500_cards  : ${arsenalBioCards.length} unique NJU Bio flashcards (0 dupes vs ${bp.BIO_TERM_FLASHCARDS.length} base, ${arsenalBioLatexCount} raw .latex formulas)`
   );
   console.log(
-    `  5. nju_bio_exp_20    : ${allBioExp.length} NJU Bio experimental design cases (${baseBioExp.length} base + ${arsenalBioExp.length} arsenal)`
+    `  5. nju_bio_exp_20     : ${allBioExp.length} NJU Bio experimental design cases (${baseBioExp.length} base + ${arsenalBioExp.length} arsenal)`
+  );
+  console.log(
+    `  6. politics_traps_150 : ${arsenalPoliticsQuestions.length} multi-choice traps (马原${polModuleCounts.mayuan}/新思想${polModuleCounts.xinsixiang}/史纲${polModuleCounts.shigang}/思修${polModuleCounts.sixiu}/时政${polModuleCounts.shizheng}) + ${arsenalPoliticsFrameworks.length} analysis frameworks`
   );
 
   console.log('\n======================================================================');
   if (errors.length === 0) {
     console.log(
-      `AUDIT PASSED: 0 errors across ${allCombinedQuestions.length} questions, ${eng1Vocab.length} vocab words, ${arsenalBioCards.length} arsenal bio cards, ${allBioExp.length} bio exp cases, ${nodes.length} nodes, and ${katexExpressionsChecked} KaTeX expressions!`
+      `AUDIT PASSED: 0 errors across ${allCombinedQuestions.length} questions, ${eng1Vocab.length} vocab words, ${arsenalBioCards.length} arsenal bio cards, ${allBioExp.length} bio exp cases, ${arsenalPoliticsFrameworks.length} politics frameworks, ${nodes.length} nodes, and ${katexExpressionsChecked} KaTeX expressions!`
     );
     process.exit(0);
   } else {

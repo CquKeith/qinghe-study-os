@@ -12,7 +12,6 @@ import {
   shell,
   Tray,
 } from 'electron';
-import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
@@ -28,6 +27,12 @@ import {
 } from './monitor';
 import { LanSnapBridgeManager } from './lanSnapBridge';
 import { BrowserBridgeManager } from './browserBridge';
+import {
+  inspectGeminiCli,
+  installGeminiCli,
+  launchGeminiCliLogin,
+  runGeminiCliBridge,
+} from './geminiCliSetup';
 import type {
   BrowserBridgeFocusState,
   BrowserNoteCapturePayload,
@@ -36,7 +41,7 @@ import type {
   DesktopNotificationPayload,
   EnforceFocusAction,
   ExamLockPayload,
-  GeminiCliResult,
+  GeminiCliRunOptions,
   HudStatePayload,
   LanFsrsDueSnapshot,
   LanFsrsReviewedEvent,
@@ -1359,179 +1364,8 @@ async function saveStateToDisk(
 }
 
 // ============================================================================
-// Gemini CLI Bridge
+// Gemini CLI Bridge & Setup (implemented in electron/geminiCliSetup.ts)
 // ============================================================================
-
-const SAFE_COMMAND_RE = /^[a-zA-Z0-9._:/\\ -]+$/;
-
-function resolveExecutableOnPath(cmd: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const trimmed = cmd.trim();
-    if (!trimmed || !SAFE_COMMAND_RE.test(trimmed)) {
-      resolve(null);
-      return;
-    }
-
-    const locator = process.platform === 'win32' ? 'where.exe' : 'which';
-    execFile(
-      locator,
-      [trimmed],
-      { timeout: 3000, windowsHide: true },
-      (error, stdout) => {
-        if (error || !stdout) {
-          resolve(null);
-          return;
-        }
-        const candidates = stdout
-          .replace(/\r/g, '')
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean);
-        if (candidates.length === 0) {
-          resolve(null);
-          return;
-        }
-        if (process.platform === 'win32') {
-          const preferred =
-            candidates.find((c) => /\.exe$/i.test(c)) ??
-            candidates.find((c) => /\.(cmd|bat)$/i.test(c)) ??
-            candidates[0];
-          resolve(preferred);
-          return;
-        }
-        resolve(candidates[0]);
-      }
-    );
-  });
-}
-
-async function runGeminiCliBridge(
-  prompt: string,
-  command?: string
-): Promise<GeminiCliResult> {
-  const cleanPrompt = String(prompt ?? '').trim();
-  if (!cleanPrompt) {
-    return { ok: false, error: 'Prompt 不能为空。' };
-  }
-
-  const requestedCmd = (command?.trim() || 'gemini').split(/\s+/)[0];
-  if (!SAFE_COMMAND_RE.test(requestedCmd)) {
-    return {
-      ok: false,
-      error: `不合法的 CLI 命令名：${requestedCmd}`,
-    };
-  }
-
-  let resolvedPath = await resolveExecutableOnPath(requestedCmd);
-  if (!resolvedPath && path.isAbsolute(requestedCmd)) {
-    try {
-      await fs.access(requestedCmd);
-      resolvedPath = requestedCmd;
-    } catch {
-      resolvedPath = null;
-    }
-  }
-
-  if (!resolvedPath) {
-    return {
-      ok: false,
-      error: `未在系统 PATH 中检测到「${requestedCmd}」命令。请先安装 @google/gemini-cli 并完成登录，或在设置中改用 Gemini API Key / 内置引擎。`,
-    };
-  }
-
-  const isWinBatch =
-    process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolvedPath);
-
-  if (isWinBatch) {
-    // Pipe prompt through stdin to avoid Windows cmd.exe quoting & length hazards
-    return new Promise<GeminiCliResult>((resolve) => {
-      const child = spawn(resolvedPath as string, [], {
-        shell: true,
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-
-      let stdout = '';
-      let stderr = '';
-      let settled = false;
-
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        child.kill();
-        resolve({
-          ok: false,
-          error: 'Gemini CLI 执行超时（超过 45 秒），已自动取消。',
-        });
-      }, 45000);
-
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', (chunk: string) => {
-        stdout += chunk;
-      });
-      child.stderr.on('data', (chunk: string) => {
-        stderr += chunk;
-      });
-
-      child.on('error', (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve({ ok: false, error: err.message });
-      });
-
-      child.on('close', (code) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        const out = stdout.trim();
-        if (code === 0 && out) {
-          resolve({ ok: true, output: out });
-        } else {
-          resolve({
-            ok: false,
-            output: out || undefined,
-            error:
-              stderr.trim() ||
-              `Gemini CLI 退出码异常 (${code ?? 'unknown'})`,
-          });
-        }
-      });
-
-      child.stdin.write(cleanPrompt, 'utf8');
-      child.stdin.end();
-    });
-  }
-
-  return new Promise<GeminiCliResult>((resolve) => {
-    execFile(
-      resolvedPath as string,
-      ['-p', cleanPrompt],
-      {
-        timeout: 45000,
-        maxBuffer: 4 * 1024 * 1024,
-        windowsHide: true,
-      },
-      (error, stdout, stderr) => {
-        const out = String(stdout ?? '').trim();
-        const errText = String(stderr ?? '').trim();
-        if (error) {
-          resolve({
-            ok: false,
-            output: out || undefined,
-            error:
-              (error as NodeJS.ErrnoException & { killed?: boolean }).killed
-                ? 'Gemini CLI 执行超时（超过 45 秒），已自动取消。'
-                : errText || error.message,
-          });
-          return;
-        }
-        resolve({ ok: true, output: out });
-      }
-    );
-  });
-}
 
 // ============================================================================
 // Local PC Study Folder Vault (Mount, Scan, Safe Read, Markdown Sync, Reveal)
@@ -2843,8 +2677,30 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'ai:run-gemini-cli',
-    async (_event, prompt: string, command?: string) => {
-      return runGeminiCliBridge(prompt, command);
+    async (
+      _event,
+      prompt: string,
+      commandOrOptions?: string | GeminiCliRunOptions
+    ) => {
+      return runGeminiCliBridge(prompt, commandOrOptions);
+    }
+  );
+
+  ipcMain.handle(
+    'ai:inspect-gemini-cli',
+    async (_event, command?: string) => {
+      return inspectGeminiCli(command);
+    }
+  );
+
+  ipcMain.handle('ai:install-gemini-cli', async () => {
+    return installGeminiCli();
+  });
+
+  ipcMain.handle(
+    'ai:launch-gemini-cli-login',
+    async (_event, command?: string) => {
+      return launchGeminiCliLogin(command);
     }
   );
 

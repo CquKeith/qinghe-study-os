@@ -5,13 +5,16 @@ import type {
   FlashcardItem,
   Question,
 } from '../../types';
+import type { PoliticsAnalysisFramework } from './politicsTraps150';
+
+export type { PoliticsAnalysisFramework } from './politicsTraps150';
 
 // ============================================================================
-// 青禾学律 · QingHe StudyOS v3.1.0 — 官方超级内容军火库按需懒加载注册表
-// 所有 5 个重型扩展包均采用动态 import() 拆分为独立 chunk，绝不膨胀首屏体积
+// 青禾学律 · QingHe StudyOS v3.4.0 — 官方超级内容军火库按需懒加载注册表
+// 所有 6 个重型扩展包均采用动态 import() 拆分为独立 chunk，绝不膨胀首屏体积
 // ============================================================================
 
-export type ArsenalPackSubject = 'english1' | 'math2' | 'biology';
+export type ArsenalPackSubject = 'english1' | 'math2' | 'biology' | 'politics';
 
 export type ArsenalPackKind =
   | 'vocab'
@@ -25,7 +28,11 @@ export interface ArsenalPackMeta {
   shortTitle: string;
   subject: ArsenalPackSubject;
   subjectLabel: string;
-  courseId: 'course-eng1' | 'course-math2' | 'course-nju-bio';
+  courseId:
+    | 'course-eng1'
+    | 'course-math2'
+    | 'course-nju-bio'
+    | 'course-politics';
   kind: ArsenalPackKind;
   itemCount: number;
   totalAfterInstall: number;
@@ -72,6 +79,12 @@ export type LoadedArsenalPack =
       packId: 'nju_bio_exp_20';
       meta: ArsenalPackMeta;
       scenarios: ExperimentalDesignScenario[];
+    }
+  | {
+      packId: 'politics_traps_150';
+      meta: ArsenalPackMeta;
+      questions: Question[];
+      frameworks: PoliticsAnalysisFramework[];
     };
 
 export const ARSENAL_PACK_CATALOG: ArsenalPackMeta[] = [
@@ -176,6 +189,26 @@ export const ARSENAL_PACK_CATALOG: ArsenalPackMeta[] = [
       '含农学/植物分子生物学桥梁案例（农杆菌花序浸染转基因拟南芥）',
     ],
     estimatedSizeLabel: '~110 KB',
+  },
+  {
+    id: 'politics_traps_150',
+    title: '考研政治 150 题易混多选陷阱库 + 5 大分析题万能框架',
+    shortTitle: '政治 150 多选+5 框架',
+    subject: 'politics',
+    subjectLabel: '考研政治',
+    courseId: 'course-politics',
+    kind: 'questions',
+    itemCount: 150,
+    totalAfterInstall: 186,
+    itemUnit: '题',
+    description:
+      '系统覆盖马原 35 题、毛中特与新思想 45 题、史纲 35 题、思修法基 20 题、时政当代 15 题共 150 道高频易混多选陷阱题（逐题拆解定位词偷换、历史节点串位与绝对化命题坑），并内置 5 大分析题万能答题框架支持一键复制。',
+    highlights: [
+      '150 道全多选陷阱库（马原35/新思想45/史纲35/思修20/时政15）',
+      '逐题标注【陷阱剖析】精准破除「根本/直接/首要/主体/主导」偷换坑',
+      '内置 34–38 题 5 大分析题万能框架，军火库内可直接展开并一键复制',
+    ],
+    estimatedSizeLabel: '~195 KB',
   },
 ];
 
@@ -282,6 +315,16 @@ export async function loadArsenalPack(
         packId,
         meta,
         scenarios: mod.NJU_BIO_ARSENAL_EXP_14,
+      };
+    }
+
+    case 'politics_traps_150': {
+      const mod = await import('./politicsTraps150');
+      return {
+        packId,
+        meta,
+        questions: mod.POLITICS_ARSENAL_TRAPS_150,
+        frameworks: mod.POLITICS_ANALYSIS_FRAMEWORKS,
       };
     }
   }

@@ -9,7 +9,11 @@ import type {
   DesktopNotificationPayload,
   EnforceFocusAction,
   ExamLockPayload,
+  GeminiCliInspectResult,
+  GeminiCliInstallResult,
+  GeminiCliLoginResult,
   GeminiCliResult,
+  GeminiCliRunOptions,
   HudStatePayload,
   LanFsrsDueSnapshot,
   LanFsrsReviewedEvent,
@@ -585,13 +589,48 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
       }
     },
 
-    runGeminiCli: async (_prompt: string, _command?: string): Promise<GeminiCliResult> => {
+    runGeminiCli: async (
+      _prompt: string,
+      _commandOrOptions?: string | GeminiCliRunOptions
+    ): Promise<GeminiCliResult> => {
       return {
         ok: false,
         error:
-          '当前为浏览器预览模式，无法直接调用本机 Gemini CLI。请使用 Windows 11 桌面版 .exe，或在「设置」中配置 Gemini API Key / 内置智能引擎。',
+          '当前为浏览器预览模式，无法直接调用本机 Gemini CLI。请下载青禾学律桌面端（Win11 .exe / macOS .dmg），或在「设置」中配置 Gemini API Key / 内置智能引擎。',
       };
     },
+
+    inspectGeminiCli: async (
+      _command?: string
+    ): Promise<GeminiCliInspectResult> => ({
+      nodeFound: false,
+      nodePath: null,
+      nodeVersion: null,
+      npmFound: false,
+      npmPath: null,
+      cliFound: false,
+      cliPath: null,
+      cliVersion: null,
+      authDetected: false,
+      authSource: 'none',
+      platform: getBrowserPlatform(),
+    }),
+
+    installGeminiCli: async (): Promise<GeminiCliInstallResult> => ({
+      ok: false,
+      code: 'unsupported_web',
+      message:
+        '当前为浏览器预览模式，无法自动安装本机 Gemini CLI。请下载青禾学律桌面端（Win11 / macOS）后使用一键配置向导。',
+      logs: '',
+    }),
+
+    launchGeminiCliLogin: async (
+      _command?: string
+    ): Promise<GeminiCliLoginResult> => ({
+      ok: false,
+      message:
+        '当前为浏览器预览模式，无法唤起本机终端完成 Google 登录。请下载青禾学律桌面端（Win11 / macOS）。',
+    }),
 
     enforceFocusAction: async (action: EnforceFocusAction) => {
       if (typeof window === 'undefined') return { ok: true };
@@ -1457,10 +1496,28 @@ export const desktopBridge: DesktopBridgeAPI = {
       ? window.qingheDesktop!.saveState(state)
       : fallbackBridge.saveState(state),
 
-  runGeminiCli: (prompt, command) =>
+  runGeminiCli: (prompt, commandOrOptions) =>
     hasElectronBridge()
-      ? window.qingheDesktop!.runGeminiCli(prompt, command)
-      : fallbackBridge.runGeminiCli(prompt, command),
+      ? window.qingheDesktop!.runGeminiCli(prompt, commandOrOptions)
+      : fallbackBridge.runGeminiCli(prompt, commandOrOptions),
+
+  inspectGeminiCli: (command) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.inspectGeminiCli === 'function'
+      ? window.qingheDesktop!.inspectGeminiCli(command)
+      : fallbackBridge.inspectGeminiCli(command),
+
+  installGeminiCli: () =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.installGeminiCli === 'function'
+      ? window.qingheDesktop!.installGeminiCli()
+      : fallbackBridge.installGeminiCli(),
+
+  launchGeminiCliLogin: (command) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.launchGeminiCliLogin === 'function'
+      ? window.qingheDesktop!.launchGeminiCliLogin(command)
+      : fallbackBridge.launchGeminiCliLogin(command),
 
   enforceFocusAction: (action) =>
     hasElectronBridge()

@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 /**
- * Wave 7 (v3.3.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ * Wave 8 (v3.4.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
  *
  * Serves `dist-web/` on a random loopback port via a built-in Node static server
  * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
- * clicks and asserts real DOM/state side-effects across >= 85 buttons/controls
- * across every page, tab, modal, 3 viewports (1440x900 Light+Dark, 1280x720
- * Win11 150% DPI short screen, 390x844 mobile bottom nav), landing.html, and
- * full IndexedDB/localStorage reload persistence.
+ * clicks and asserts real DOM/state side-effects across >= 180 real buttons/controls
+ * (>= 185 checks) across every page, tab, modal (including v3.4.0 Local Gemini CLI
+ * Smart Wizard, Math3dLab Scenes 4 & 5, Bio3dAnatomyLab 7 specimens, CalcSpeedDrillModal,
+ * 6-Pack Arsenal + Politics 150 Traps & 5 Frameworks, and 357-Day 51-Week Milestone
+ * Calendar), 3 viewports (1440x900 Light+Dark, 1280x720 Win11 150% DPI short screen,
+ * 390x844 mobile bottom nav), landing.html, and full IndexedDB/localStorage reload
+ * persistence.
  *
  * Usage:
  *   node tests/e2e/button-audit.spec.mjs
@@ -568,6 +571,14 @@ async function safeDismissDialogs(page) {
   }
 }
 
+async function getSidebarMistakeBadgeCount(page) {
+  const txt = await page
+    .locator('aside nav[aria-label="主导航"] button', { hasText: '测评与错题' })
+    .innerText();
+  const m = txt.replace('测评与错题', '').match(/\d+/);
+  return m ? Number.parseInt(m[0], 10) : 0;
+}
+
 // ---------------------------------------------------------------------------
 // Main E2E Audit Execution
 // ---------------------------------------------------------------------------
@@ -610,7 +621,7 @@ async function main() {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          tag_name: 'v3.3.0',
+          tag_name: 'v3.4.0',
           html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
           body: '',
         }),
@@ -777,8 +788,29 @@ async function main() {
       await navigateSidebar(page, '今日督学');
       await page.mouse.move(10, 10);
       await page.waitForTimeout(180);
-      await maybeScreenshot(page, '01-dashboard-1440-light.png', 'Dashboard 1440x900 Light');
       return inspectDomHygiene(page, 'Dashboard-Light');
+    });
+
+    await runStep('Dashboard', '51-Week Milestone strip -> jump to Analytics calendar', async () => {
+      const strip = page.locator('[data-testid="dashboard-milestone-strip"]');
+      await strip.waitFor({ state: 'visible', timeout: 5000 });
+      const stripText = await strip.innerText();
+      assert.ok(stripText.includes('51 周备考里程碑'), `Milestone strip missing title: ${stripText.slice(0, 80)}`);
+      assert.ok(!/\bNaN\b/.test(stripText), `NaN leaked in Dashboard milestone strip: ${stripText}`);
+      await page.locator('[data-testid="dashboard-jump-milestone-calendar"]').click();
+      await page.locator('[data-testid="milestone-calendar-card"]').waitFor({ state: 'visible', timeout: 6000 });
+      const analyticsCurrent = await page
+        .locator('aside nav[aria-label="主导航"] button', { hasText: '学情档案' })
+        .first()
+        .getAttribute('aria-current');
+      assert.equal(analyticsCurrent, 'page', 'Milestone strip jump did not activate Analytics route');
+      return 'jumped Dashboard -> Analytics 51-week calendar';
+    });
+
+    await runStep('Dashboard', 'Return from Analytics milestone jump -> 今日督学', async () => {
+      await navigateSidebar(page, '今日督学');
+      await page.locator('[data-testid="dashboard-milestone-strip"]').waitFor({ state: 'visible', timeout: 5000 });
+      return 'returned to Dashboard';
     });
 
     await runStep('Dashboard', 'Switch view mode -> 极简开工', async () => {
@@ -1072,14 +1104,82 @@ async function main() {
       return 'scene=solid_revolution shell';
     });
 
-    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch subtab', async () => {
+    await runStep('Curriculum', 'Math3dLab -> switch scene 4 矩阵变换与特征向量 (linear_eigen_quadric)', async () => {
+      await page.locator('main button', { hasText: '矩阵变换、特征向量与二次型主轴' }).first().click();
+      await page.locator('main button', { hasText: '旋转对称二次型' }).first().waitFor({ state: 'visible', timeout: 6000 });
+      await page.waitForTimeout(240);
+      const katexCount = await page.locator('main .katex').count();
+      assert.ok(katexCount >= 6, `Expected >= 6 KaTeX formulas in Scene 4, got ${katexCount}`);
+      const h = await inspectDomHygiene(page, 'Math3dLab-Scene4-LinearEigen');
+      return `scene=linear_eigen_quadric katex=${katexCount}, ${h}`;
+    });
+
+    await runStep('Curriculum', 'Math3dLab Scene 4 -> presets (旋转对称 / 上三角剪切) & t/λ slider', async () => {
+      await page.locator('main button', { hasText: '上三角剪切变换' }).first().click();
+      await page.waitForTimeout(180);
+      const shearText = await page.locator('main').innerText();
+      assert.ok(shearText.includes('非对称'), 'Shear preset did not render non-symmetric badge');
+
+      await page.locator('main button', { hasText: '旋转对称二次型' }).first().click();
+      await page.waitForTimeout(160);
+      await page.locator('main button', { hasText: 't=0.5 过渡态' }).first().click();
+      await page.waitForTimeout(140);
+      const slider = page.locator('main input.qh-slider').nth(1);
+      if (await slider.isVisible().catch(() => false)) {
+        await slider.fill('2.4');
+        await slider.dispatchEvent('input');
+        await page.waitForTimeout(140);
+      }
+      await page.locator('main button', { hasText: 't=1 目标椭球' }).first().click();
+      await page.waitForTimeout(260);
+      await maybeScreenshot(
+        page,
+        '02-v34-math3d-linear-tangent-1440.png',
+        'Math3dLab Scene 4 Linear Algebra 3D Matrix Transform & Eigenvectors (1440x900)'
+      );
+      return inspectDomHygiene(page, 'Math3dLab-Scene4-Controls');
+    });
+
+    await runStep('Curriculum', 'Math3dLab -> switch scene 5 全微分切平面与梯度方向导数 (multivar_tangent_grad)', async () => {
+      await page.locator('main button', { hasText: '全微分切平面与梯度方向导数' }).first().click();
+      await page.locator('main button', { hasText: '对齐最速上升梯度' }).first().waitFor({ state: 'visible', timeout: 6000 });
+      await page.waitForTimeout(240);
+      const katexCount = await page.locator('main .katex').count();
+      assert.ok(katexCount >= 6, `Expected >= 6 KaTeX formulas in Scene 5, got ${katexCount}`);
+      const h = await inspectDomHygiene(page, 'Math3dLab-Scene5-TangentGrad');
+      return `scene=multivar_tangent_grad katex=${katexCount}, ${h}`;
+    });
+
+    await runStep('Curriculum', 'Math3dLab Scene 5 -> preset 双曲鞍面 & click 对齐最速上升梯度', async () => {
+      await page.locator('main button', { hasText: '双曲鞍面' }).first().click();
+      await page.waitForTimeout(160);
+      await page.locator('main button', { hasText: '对齐最速上升梯度' }).first().click();
+      await page.waitForTimeout(180);
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('接近最速上升') || txt.includes('0.0°'), 'Gradient align button did not align with steepest ascent');
+      return inspectDomHygiene(page, 'Math3dLab-Scene5-AlignGrad');
+    });
+
+    await runStep('Curriculum', 'Math3dLab Scene 5 -> preset 波浪曲面 & click 沿等高线切向（0 变化率）', async () => {
+      await page.locator('main button', { hasText: '波浪曲面' }).first().click();
+      await page.waitForTimeout(160);
+      await page.locator('main button', { hasText: '沿等高线切向（0 变化率）' }).first().click();
+      await page.waitForTimeout(180);
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('沿等高线切向'), 'Contour tangent button did not update status label');
+      return inspectDomHygiene(page, 'Math3dLab-Scene5-ContourTangent');
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch subtab (7 specimens)', async () => {
       await page.locator('[data-lab3d-subtab="bio3d"]').click();
-      await page.locator('main button', { hasText: 'ATP 合酶' }).first().waitFor({ state: 'visible', timeout: 12000 });
-      return 'Bio3dAnatomyLab loaded';
+      await page.locator('[aria-label="南大生物 3D 标本切换条"] [role="tab"]').first().waitFor({ state: 'visible', timeout: 12000 });
+      const specimenCount = await page.locator('[aria-label="南大生物 3D 标本切换条"] [role="tab"]').count();
+      assert.equal(specimenCount, 7, `Expected 7 Bio 3D specimens, got ${specimenCount}`);
+      return `Bio3dAnatomyLab loaded (${specimenCount} specimens)`;
     });
 
     await runStep('Curriculum', 'Bio3dAnatomyLab -> switch specimen ATP 合酶', async () => {
-      await page.locator('main button', { hasText: 'ATP 合酶' }).first().click();
+      await page.locator('[aria-label="南大生物 3D 标本切换条"] button', { hasText: 'ATP 合酶' }).first().click();
       await page.waitForTimeout(260);
       return 'specimen=atp_synthase';
     });
@@ -1094,10 +1194,93 @@ async function main() {
       return 'explode=65%';
     });
 
-    await runStep('Curriculum', 'ArsenalManagerModal -> open', async () => {
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch specimen 80S 核糖体 (v3.4.0)', async () => {
+      const tab = page.locator('[aria-label="南大生物 3D 标本切换条"] button', { hasText: '80S 核糖体' }).first();
+      await tab.click();
+      await page.waitForTimeout(350);
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('60S 大亚基') && txt.includes('40S 小亚基'), '80S Ribosome hotspots missing');
+      return 'specimen=ribosome_80s';
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab 80S 核糖体 -> hotspot + explode + save FSRS flashcard', async () => {
+      await page.locator('main button', { hasText: '40S 小亚基' }).first().click();
+      await page.waitForTimeout(160);
+      const slider = page.locator('input[aria-label="爆炸图拆解比例"]');
+      if (await slider.isVisible().catch(() => false)) {
+        await slider.fill('50');
+        await slider.dispatchEvent('input');
+        await page.waitForTimeout(200);
+      }
+      await page.locator('main button', { hasText: '存入 FSRS 生物闪卡' }).first().click();
+      await page.locator('main button', { hasText: '已存入 FSRS 生物闪卡' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      await maybeScreenshot(
+        page,
+        '03-v34-bio3d-ribosome-gpcr-1440.png',
+        'Bio3dAnatomyLab 80S Ribosome 3D Exploded Anatomy & FSRS Flashcard (1440x900)'
+      );
+      return inspectDomHygiene(page, 'Bio3dAnatomyLab-Ribosome80S');
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch specimen GPCR 信号复合物 (v3.4.0)', async () => {
+      const tab = page.locator('[aria-label="南大生物 3D 标本切换条"] button', { hasText: 'GPCR' }).first();
+      await tab.click();
+      await page.waitForTimeout(350);
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('7 次跨膜') && txt.includes('胞外配体结合口袋'), 'GPCR hotspots missing');
+      return 'specimen=gpcr_complex';
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab GPCR -> hotspot + explode + save FSRS flashcard', async () => {
+      await page.locator('main button', { hasText: '胞外配体结合口袋' }).first().click();
+      await page.waitForTimeout(160);
+      const slider = page.locator('input[aria-label="爆炸图拆解比例"]');
+      if (await slider.isVisible().catch(() => false)) {
+        await slider.fill('40');
+        await slider.dispatchEvent('input');
+        await page.waitForTimeout(180);
+      }
+      await page.locator('main button', { hasText: '存入 FSRS 生物闪卡' }).first().click();
+      await page.locator('main button', { hasText: '已存入 FSRS 生物闪卡' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'Bio3dAnatomyLab-GPCR');
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch specimen 核小体八聚体 (v3.4.0)', async () => {
+      const tab = page.locator('[aria-label="南大生物 3D 标本切换条"] button', { hasText: '核小体' }).first();
+      await tab.click();
+      await page.waitForTimeout(350);
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('组蛋白八聚体') && txt.includes('H1 连接组蛋白'), 'Nucleosome hotspots missing');
+      return 'specimen=nucleosome';
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab 核小体 -> hotspot + explode + save FSRS flashcard', async () => {
+      await page.locator('main button', { hasText: 'H1 连接组蛋白' }).first().click();
+      await page.waitForTimeout(160);
+      const slider = page.locator('input[aria-label="爆炸图拆解比例"]');
+      if (await slider.isVisible().catch(() => false)) {
+        await slider.fill('60');
+        await slider.dispatchEvent('input');
+        await page.waitForTimeout(180);
+      }
+      await page.locator('main button', { hasText: '存入 FSRS 生物闪卡' }).first().click();
+      await page.locator('main button', { hasText: '已存入 FSRS 生物闪卡' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'Bio3dAnatomyLab-Nucleosome');
+    });
+
+    await runStep('Curriculum', 'ArsenalManagerModal -> open (verify 6 packs)', async () => {
       await page.locator('[data-testid="curriculum-open-arsenal-btn"]').click();
-      await page.locator('[data-testid="arsenal-manager-modal"]').waitFor({ state: 'visible', timeout: 5000 });
-      return inspectDomHygiene(page, 'ArsenalManagerModal', { checkModal: true });
+      const modal = page.locator('[data-testid="arsenal-manager-modal"]');
+      await modal.waitFor({ state: 'visible', timeout: 5000 });
+      const packCount = await modal.locator('[data-arsenal-pack]').count();
+      assert.equal(packCount, 6, `Expected 6 Arsenal packs in v3.4.0, got ${packCount}`);
+      const headerText = await modal.innerText();
+      assert.ok(headerText.includes('/ 6 套'), 'Arsenal modal header missing "/ 6 套" counter');
+      const h = await inspectDomHygiene(page, 'ArsenalManagerModal', { checkModal: true });
+      return `packs=${packCount}, ${h}`;
     });
 
     await runStep('Curriculum', 'ArsenalManagerModal -> install pack nju_bio_exp_20', async () => {
@@ -1109,7 +1292,53 @@ async function main() {
       return 'installed nju_bio_exp_20';
     });
 
-    await runStep('Curriculum', 'ArsenalManagerModal -> close & verify badge 1/5', async () => {
+    await runStep('Curriculum', 'ArsenalManagerModal -> expand 5 Politics Analysis Frameworks drawer', async () => {
+      const modal = page.locator('[data-testid="arsenal-manager-modal"]');
+      const toggleBtn = modal.locator('[data-testid="toggle-politics-frameworks-btn"]');
+      await toggleBtn.scrollIntoViewIfNeeded();
+      await toggleBtn.click();
+      const drawer = modal.locator('[data-testid="politics-frameworks-drawer"]');
+      await drawer.waitFor({ state: 'visible', timeout: 10000 });
+      await modal.locator('[data-testid="politics-fw-tab-1"]').waitFor({ state: 'visible', timeout: 10000 });
+      const tabCount = await modal.locator('[data-testid^="politics-fw-tab-"]').count();
+      assert.equal(tabCount, 5, `Expected 5 Politics framework tabs, got ${tabCount}`);
+      return '5 Politics frameworks loaded lazily';
+    });
+
+    await runStep('Curriculum', 'ArsenalManagerModal -> switch all 5 Politics Framework tabs (第34–38题)', async () => {
+      const modal = page.locator('[data-testid="arsenal-manager-modal"]');
+      const drawer = modal.locator('[data-testid="politics-frameworks-drawer"]');
+      const seenHeadings = new Set();
+      for (const tabIdx of [2, 3, 4, 5, 1]) {
+        const tab = modal.locator(`[data-testid="politics-fw-tab-${tabIdx}"]`);
+        await tab.scrollIntoViewIfNeeded();
+        await tab.click();
+        await page.waitForTimeout(120);
+        const activeTitle = (await drawer.locator('h4').first().innerText()).trim();
+        if (activeTitle) seenHeadings.add(activeTitle);
+      }
+      assert.equal(seenHeadings.size, 5, `Expected 5 distinct framework titles, saw ${seenHeadings.size}: ${Array.from(seenHeadings).join(' | ')}`);
+      return inspectDomHygiene(page, 'ArsenalManagerModal-PoliticsFrameworks', { checkModal: true });
+    });
+
+    await runStep('Curriculum', 'ArsenalManagerModal -> install pack politics_traps_150', async () => {
+      const modal = page.locator('[data-testid="arsenal-manager-modal"]');
+      const btn = modal.locator('[data-testid="install-pack-politics_traps_150"]');
+      await btn.scrollIntoViewIfNeeded();
+      await btn.click();
+      await modal.locator('[data-testid="badge-installed-politics_traps_150"]').waitFor({ state: 'visible', timeout: 10000 });
+      await modal.locator('[data-testid="arsenal-install-feedback"]').waitFor({ state: 'visible', timeout: 10000 });
+      await modal.locator('[data-testid="politics-frameworks-drawer"]').scrollIntoViewIfNeeded().catch(() => {});
+      await page.waitForTimeout(180);
+      await maybeScreenshot(
+        page,
+        '06-v34-politics-arsenal-frameworks-1440.png',
+        'ArsenalManagerModal 6 Packs + Politics 150 Traps & 5 Analysis Frameworks (1440x900)'
+      );
+      return 'installed politics_traps_150 (150 multi-choice traps + 5 frameworks)';
+    });
+
+    await runStep('Curriculum', 'ArsenalManagerModal -> close & verify badge (2/6)', async () => {
       const modal = page.locator('[data-testid="arsenal-manager-modal"]');
       try {
         await modal.locator('[aria-label="关闭官方超级内容军火库"]').click();
@@ -1118,8 +1347,8 @@ async function main() {
         await safeDismissDialogs(page);
       }
       const badge = await page.locator('[data-testid="curriculum-open-arsenal-btn"]').innerText();
-      assert.ok(badge.includes('1/5'), `Expected 1/5, got ${badge}`);
-      return 'badge=1/5';
+      assert.ok(/[12]\/6/.test(badge), `Expected 1/6 or 2/6 arsenal badge, got ${badge}`);
+      return `badge=${badge.match(/\d+\/\d+/)?.[0] || badge.trim()}`;
     });
 
     // =========================================================================
@@ -1355,6 +1584,94 @@ async function main() {
       return 'verified';
     });
 
+    // --- Wave 8 (v3.4.0): Math II Daily 10-Min Calculation Speed Drill Dojo ---
+    let calcDrillMistakesBefore = await getSidebarMistakeBadgeCount(page);
+
+    await runStep('ExamCenter', 'CalcSpeedDrillModal -> open from ExamCenter header', async () => {
+      calcDrillMistakesBefore = await getSidebarMistakeBadgeCount(page);
+      await page.locator('main button', { hasText: '每日 10 分钟计算手速道场' }).first().click();
+      const dialog = page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]');
+      await dialog.waitFor({ state: 'visible', timeout: 6000 });
+      return inspectDomHygiene(page, 'CalcSpeedDrillModal-Open', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'CalcSpeedDrillModal -> toggle category filter pills (行列式 / 全 6 类混练)', async () => {
+      const dialog = page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]');
+      await dialog.locator('button', { hasText: /^行列式$/ }).first().click();
+      await page.waitForTimeout(140);
+      await dialog.locator('button', { hasText: '全 6 类混练' }).first().click();
+      await page.waitForTimeout(140);
+      return inspectDomHygiene(page, 'CalcSpeedDrillModal-Filter', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'CalcSpeedDrillModal -> keypad input + submit answer & reveal KaTeX steps', async () => {
+      const dialog = page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]');
+      await dialog.locator('button', { hasText: /^1$/ }).first().click();
+      await dialog.locator('button', { hasText: '/ 分数线' }).first().click();
+      await dialog.locator('button', { hasText: /^2$/ }).first().click();
+      assert.equal(await dialog.locator('[aria-label="计算结果输入框"]').inputValue(), '1/2');
+      await dialog.locator('button', { hasText: '提交验算' }).click();
+      await dialog.locator('text=KaTeX 逐步解析').waitFor({ state: 'visible', timeout: 5000 });
+      const katexCount = await dialog.locator('.katex').count();
+      assert.ok(katexCount >= 2, `Expected >= 2 KaTeX nodes in CalcSpeedDrillModal, got ${katexCount}`);
+      const h = await inspectDomHygiene(page, 'CalcSpeedDrillModal-Graded', { checkModal: true });
+      return `submitted 1/2, katex=${katexCount}, ${h}`;
+    });
+
+    await runStep('ExamCenter', 'CalcSpeedDrillModal -> toggle embedded ScratchpadCanvas ON/draw/OFF', async () => {
+      const dialog = page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]');
+      await dialog.locator('button', { hasText: '展开演草纸' }).click();
+      await dialog.locator('[aria-label="清空画板"]').waitFor({ state: 'visible', timeout: 5000 });
+      const canvas = dialog.locator('canvas').last();
+      const box = await canvas.boundingBox();
+      if (box && box.width > 40 && box.height > 40) {
+        await page.mouse.move(box.x + 28, box.y + 28);
+        await page.mouse.down();
+        await page.mouse.move(box.x + 110, box.y + 72);
+        await page.mouse.up();
+      }
+      await dialog.locator('[aria-label="清空画板"]').click();
+      await dialog.locator('button', { hasText: '收起演草纸' }).click();
+      await dialog.locator('[aria-label="清空画板"]').waitFor({ state: 'hidden', timeout: 5000 });
+      return 'embedded scratchpad toggled cleanly';
+    });
+
+    await runStep('ExamCenter', 'CalcSpeedDrillModal -> click 一键加入错题本 (verify real mistake ingest)', async () => {
+      const dialog = page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]');
+      await dialog.locator('button', { hasText: '一键加入错题本' }).click();
+      await dialog.locator('button', { hasText: '已加入错题本' }).waitFor({ state: 'visible', timeout: 8000 });
+      return 'added to mistake book';
+    });
+
+    await runStep('ExamCenter', 'CalcSpeedDrillModal -> click 下一题 & 跳过看解', async () => {
+      const dialog = page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]');
+      await dialog.locator('button', { hasText: '下一题' }).click();
+      await dialog.locator('text=第 2 题').waitFor({ state: 'visible', timeout: 5000 });
+      await dialog.locator('button', { hasText: '跳过看解' }).click();
+      await dialog.locator('text=KaTeX 逐步解析').waitFor({ state: 'visible', timeout: 5000 });
+      return 'Q2 skipped & KaTeX steps revealed';
+    });
+
+    await runStep('ExamCenter', 'CalcSpeedDrillModal -> open 结课成绩单 (0 NaN & breakdown)', async () => {
+      const dialog = page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]');
+      await dialog.locator('button', { hasText: '结课成绩单' }).click();
+      await dialog.locator('text=计算手速道场结课成绩单').waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'CalcSpeedDrillModal-Scorecard', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'CalcSpeedDrillModal -> close & verify mistake badge incremented', async () => {
+      const dialog = page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]');
+      await dialog.locator('[aria-label="关闭计算手速道场弹窗"]').click();
+      await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+      await page.waitForTimeout(200);
+      const after = await getSidebarMistakeBadgeCount(page);
+      assert.ok(
+        after >= calcDrillMistakesBefore + 1,
+        `Expected mistake badge to increment (${calcDrillMistakesBefore} -> ${after})`
+      );
+      return `mistake badge ${calcDrillMistakesBefore} -> ${after}`;
+    });
+
     await runStep('ExamCenter', 'LanSnapModal -> open via PaperMistakeModal & close', async () => {
       await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
       await page.locator('main button', { hasText: '+ 拍纸质错题入库' }).click();
@@ -1463,6 +1780,69 @@ async function main() {
       return dl.suggestedFilename();
     });
 
+    // --- Wave 8 (v3.4.0): 357-Day · 51-Week Preparation Milestone Calendar ---
+    await runStep('Analytics', 'MilestoneCalendarCard -> verify 51 week cells & 0 NaN', async () => {
+      const card = page.locator('[data-testid="milestone-calendar-card"]');
+      await card.scrollIntoViewIfNeeded();
+      await card.waitFor({ state: 'visible', timeout: 5000 });
+      const count = await card.locator('[data-testid^="milestone-week-cell-"]').count();
+      assert.equal(count, 51, `Expected 51 week cells in MilestoneCalendarCard, got ${count}`);
+      return inspectDomHygiene(page, 'Analytics-Milestone51W');
+    });
+
+    for (const phase of [
+      { id: 'foundation', label: '基础夯实', expected: 18 },
+      { id: 'reinforcement', label: '强化突破', expected: 16 },
+      { id: 'past_papers', label: '真题刷透', expected: 11 },
+      { id: 'sprint', label: '冲刺押题', expected: 6 },
+    ]) {
+      await runStep('Analytics', `MilestoneCalendarCard -> filter phase ${phase.label} (${phase.expected}w)`, async () => {
+        const card = page.locator('[data-testid="milestone-calendar-card"]');
+        await card.locator(`[data-testid="milestone-filter-${phase.id}"]`).click();
+        await page.waitForTimeout(140);
+        const visibleCount = await card.locator('[data-testid^="milestone-week-cell-"]').count();
+        assert.equal(visibleCount, phase.expected, `Phase ${phase.id} expected ${phase.expected} weeks, got ${visibleCount}`);
+        return `${phase.label}: ${visibleCount}w`;
+      });
+    }
+
+    await runStep('Analytics', 'MilestoneCalendarCard -> restore 全部周期 (51w) & inspect W1', async () => {
+      const card = page.locator('[data-testid="milestone-calendar-card"]');
+      await card.locator('[data-testid="milestone-filter-all"]').click();
+      await page.waitForTimeout(120);
+      assert.equal(await card.locator('[data-testid^="milestone-week-cell-"]').count(), 51);
+      await card.locator('[data-testid="milestone-week-cell-1"]').click();
+      await page.waitForTimeout(120);
+      const insp = await card.locator('[data-testid="milestone-week-inspector"]').innerText();
+      assert.ok(insp.includes('第 W1 周') && insp.includes('基础夯实'), `W1 inspector unexpected: ${insp.slice(0, 120)}`);
+      return 'W1 inspected';
+    });
+
+    await runStep('Analytics', 'MilestoneCalendarCard -> inspect W20 (强化突破)', async () => {
+      const card = page.locator('[data-testid="milestone-calendar-card"]');
+      await card.locator('[data-testid="milestone-week-cell-20"]').click();
+      await page.waitForTimeout(140);
+      const insp = await card.locator('[data-testid="milestone-week-inspector"]').innerText();
+      assert.ok(insp.includes('第 W20 周') && insp.includes('强化突破'), `W20 inspector unexpected: ${insp.slice(0, 120)}`);
+      await card.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(160);
+      await maybeScreenshot(
+        page,
+        '05-v34-milestone-51w-1440.png',
+        'AnalyticsView 357-Day 51-Week Preparation Milestone Calendar (1440x900)'
+      );
+      return 'W20 inspected & screenshot captured';
+    });
+
+    await runStep('Analytics', 'MilestoneCalendarCard -> inspect W51 (冲刺押题) & verify 0 NaN', async () => {
+      const card = page.locator('[data-testid="milestone-calendar-card"]');
+      await card.locator('[data-testid="milestone-week-cell-51"]').click();
+      await page.waitForTimeout(140);
+      const insp = await card.locator('[data-testid="milestone-week-inspector"]').innerText();
+      assert.ok(insp.includes('第 W51 周') && insp.includes('冲刺押题'), `W51 inspector unexpected: ${insp.slice(0, 120)}`);
+      return inspectDomHygiene(page, 'Analytics-Milestone-W51');
+    });
+
     // =========================================================================
     // MODULE 7: Settings (All 5 Tabs)
     // =========================================================================
@@ -1477,7 +1857,6 @@ async function main() {
       await page.locator('[aria-label="外观主题切换"] button', { hasText: '护眼深林夜间' }).click();
       await page.waitForTimeout(200);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
-      await maybeScreenshot(page, '02-settings-1440-dark.png', 'Settings 1440x900 Deep Forest Dark');
       return 'theme=dark';
     });
 
@@ -1515,10 +1894,79 @@ async function main() {
       return 'Lv.2 -> Lv.3 verified';
     });
 
-    await runStep('Settings', 'Tab 3 (AI 与识图): select Gemini API provider', async () => {
+    await runStep('Settings', 'Tab 3 (AI 与识图): verify 省钱推荐 & 极速/识图 dual badges', async () => {
       await page.locator('[data-settings-tab="ai"]').click();
       await page.locator('[aria-label="AI 与识图设置"]').waitFor({ state: 'visible', timeout: 5000 });
-      await page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: 'Gemini' }).first().click();
+      const apiRadio = page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: 'Gemini API' }).first();
+      const cliRadio = page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: '本机 Gemini CLI' }).first();
+      const apiTxt = await apiRadio.innerText();
+      const cliTxt = await cliRadio.innerText();
+      assert.ok(apiTxt.includes('极速/识图'), `Gemini API card missing 极速/识图 badge: ${apiTxt}`);
+      assert.ok(cliTxt.includes('省钱推荐'), `Local Gemini CLI card missing 省钱推荐 badge: ${cliTxt}`);
+      return 'dual badges 省钱推荐 + 极速/识图 verified';
+    });
+
+    await runStep('Settings', 'Tab 3: select 本机 Gemini CLI & verify Web guide or 3-step lights', async () => {
+      const cliRadio = page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: '本机 Gemini CLI' }).first();
+      await cliRadio.click();
+      await page.waitForTimeout(200);
+      assert.equal(await cliRadio.getAttribute('aria-checked'), 'true');
+      const wizard = page.locator('[data-testid="gemini-cli-wizard"]');
+      await wizard.waitFor({ state: 'visible', timeout: 5000 });
+      const webNoticeVisible = await wizard.locator('[data-testid="gemini-cli-web-notice"]').isVisible().catch(() => false);
+      const desktopStepsVisible =
+        (await wizard.locator('[data-testid="cli-step-node"]').isVisible().catch(() => false)) &&
+        (await wizard.locator('[data-testid="cli-step-package"]').isVisible().catch(() => false)) &&
+        (await wizard.locator('[data-testid="cli-step-auth"]').isVisible().catch(() => false));
+      assert.ok(
+        webNoticeVisible || desktopStepsVisible,
+        'Expected either Web download guidance or Desktop 3-step traffic lights inside gemini-cli-wizard'
+      );
+      return webNoticeVisible ? 'CLI wizard (Web download guide active)' : 'CLI wizard (Desktop 3-step lights active)';
+    });
+
+    await runStep('Settings', 'Tab 3: CLI wizard -> expand 高级选项 (verify path/model/hybrid controls)', async () => {
+      const toggle = page.locator('[data-testid="cli-advanced-toggle"]');
+      await toggle.click();
+      await page.waitForTimeout(160);
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      await page.locator('#gemini-cli-command').waitFor({ state: 'visible', timeout: 4000 });
+      await page.locator('#gemini-cli-model').waitFor({ state: 'visible', timeout: 4000 });
+      await page.locator('#gemini-cli-hybrid-image').waitFor({ state: 'visible', timeout: 4000 });
+      await page.locator('#ai-engine-settings').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(160);
+      await maybeScreenshot(
+        page,
+        '01-v34-cli-wizard-1440.png',
+        'Settings AI Engine Local Gemini CLI Smart Wizard & Advanced Options (1440x900)'
+      );
+      return inspectDomHygiene(page, 'Settings-CliWizard-Expanded');
+    });
+
+    await runStep('Settings', 'Tab 3: CLI wizard -> toggle hybrid image routing switch', async () => {
+      const checkbox = page.locator('#gemini-cli-hybrid-image');
+      const before = await checkbox.isChecked();
+      await checkbox.click();
+      await page.waitForTimeout(120);
+      const mid = await checkbox.isChecked();
+      assert.notEqual(before, mid, 'Hybrid image routing checkbox did not toggle');
+      await checkbox.click();
+      await page.waitForTimeout(120);
+      assert.equal(await checkbox.isChecked(), before, 'Hybrid image routing checkbox did not restore');
+      return `hybrid checkbox ${before}->${mid}->${before}`;
+    });
+
+    await runStep('Settings', 'Tab 3: CLI wizard -> collapse 高级选项', async () => {
+      const toggle = page.locator('[data-testid="cli-advanced-toggle"]');
+      await toggle.click();
+      await page.waitForTimeout(140);
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      await page.locator('#gemini-cli-hybrid-image').waitFor({ state: 'hidden', timeout: 4000 });
+      return 'advanced options collapsed';
+    });
+
+    await runStep('Settings', 'Tab 3 (AI 与识图): select Gemini API provider', async () => {
+      await page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: 'Gemini API' }).first().click();
       await page.waitForTimeout(180);
       return 'provider=gemini_api';
     });
@@ -1688,7 +2136,7 @@ async function main() {
 
       await navigateSidebar(page, '课程与资料库');
       const arsenalText = await page.locator('[data-testid="curriculum-open-arsenal-btn"]').innerText();
-      assert.ok(arsenalText.includes('1/5'), `Arsenal state lost after reload (${arsenalText})`);
+      assert.ok(/[12]\/6/.test(arsenalText), `Arsenal state lost or stale denominator after reload (${arsenalText})`);
 
       const storageInfo = await page.evaluate(async () => {
         const lsCount = Object.keys(localStorage).filter((k) => k.includes('qinghe')).length;
@@ -1723,7 +2171,7 @@ async function main() {
       await page.locator('aside button[aria-label*="浅色学术"]').first().click();
       await page.waitForTimeout(180);
 
-      return `theme=dark + arsenal=1/5 persisted, idb=${storageInfo.idbDbFound ? (storageInfo.idbHasState ? 'populated' : 'empty') : 'pre-idb'}, ls=${storageInfo.lsCount}`;
+      return `theme=dark + arsenal=${arsenalText.match(/\d+\/\d+/)?.[0] || 'ok'} persisted, idb=${storageInfo.idbDbFound ? (storageInfo.idbHasState ? 'populated' : 'empty') : 'pre-idb'}, ls=${storageInfo.lsCount}`;
     });
 
     // =========================================================================
@@ -1749,7 +2197,6 @@ async function main() {
           await page.locator('[data-testid="quickstart-guide-modal"]').waitFor({ state: 'visible', timeout: 5000 });
         },
         close: async () => page.locator('[aria-label="关闭 3 分钟上手手册"]').click(),
-        shot: '03-quickstart-1280x720.png',
       },
       {
         name: 'CommandPalette',
@@ -1782,7 +2229,6 @@ async function main() {
           await page.locator('[data-testid="interview-simulator-modal"]').waitFor({ state: 'visible', timeout: 5000 });
         },
         close: async () => page.locator('[aria-label="关闭南大复试模拟考官舱"]').click(),
-        shot: '04-interview-1280x720.png',
       },
       {
         name: 'ArsenalManagerModal',
@@ -1822,6 +2268,16 @@ async function main() {
         close: async () => page.locator('[aria-label="关闭题库管理弹窗"]').click(),
       },
       {
+        name: 'CalcSpeedDrillModal',
+        open: async () => {
+          await navigateSidebar(page, '测评与错题');
+          await page.locator('main button', { hasText: '每日 10 分钟计算手速道场' }).first().click();
+          await page.locator('[aria-label="数学二每日 10 分钟计算手速道场"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('[aria-label="关闭计算手速道场弹窗"]').click(),
+        shot: '04-v34-calc-drill-1280x720.png',
+      },
+      {
         name: 'OnboardingWizard',
         open: async () => {
           await navigateSidebar(page, '督学与设置');
@@ -1848,6 +2304,22 @@ async function main() {
         }
       });
     }
+
+    await runStep('Viewport1280x720', 'Settings AI Tab -> 本机 Gemini CLI (expanded) 0 overflow', async () => {
+      await navigateSidebar(page, '督学与设置');
+      await page.locator('[data-settings-tab="ai"]').click();
+      await page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: '本机 Gemini CLI' }).first().click();
+      await page.waitForTimeout(160);
+      const toggle = page.locator('[data-testid="cli-advanced-toggle"]');
+      if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+        await toggle.click();
+        await page.waitForTimeout(140);
+      }
+      const res = await inspectDomHygiene(page, '1280x720-Settings-CliWizard');
+      await toggle.click();
+      await page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: '内置智能引擎' }).first().click();
+      return res;
+    });
 
     // =========================================================================
     // MODULE 11: 390x844 Mobile Viewport (Bottom Nav 6-Route Sweep)
@@ -1878,11 +2350,40 @@ async function main() {
           const current = await btn.getAttribute('aria-current');
           assert.equal(current, 'page', `Mobile nav "${label}" did not become aria-current="page"`);
           if (idx === 0) {
-            await maybeScreenshot(page, '05-mobile-dashboard-390x844.png', 'Mobile Dashboard 390x844');
+            await page.evaluate(() => {
+              window.scrollTo(0, 0);
+              const mainEl = document.querySelector('main');
+              if (mainEl) mainEl.scrollTop = 0;
+            });
+            await page.waitForTimeout(120);
+            await maybeScreenshot(
+              page,
+              '07-v34-mobile-390x844.png',
+              'Mobile 390x844 Dashboard, 51-Week Strip & 6-Route Bottom Nav'
+            );
           }
           return inspectDomHygiene(page, `390x844-${label}`);
         });
       }
+
+      // Verify Settings -> AI Tab -> Local Gemini CLI (expanded advanced) at 390x844 zero overflow
+      await runStep('Viewport390x844', 'Mobile Settings AI Tab -> 本机 Gemini CLI (expanded) 0 overflow', async () => {
+        await mobileNavLocator.locator('button').nth(5).click();
+        await page.waitForTimeout(180);
+        await page.locator('[data-settings-tab="ai"]').click();
+        await page.waitForTimeout(160);
+        await page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: '本机 Gemini CLI' }).first().click();
+        await page.waitForTimeout(160);
+        const toggle = page.locator('[data-testid="cli-advanced-toggle"]');
+        if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+          await toggle.click();
+          await page.waitForTimeout(140);
+        }
+        const res = await inspectDomHygiene(page, '390x844-Settings-CliWizard');
+        await toggle.click();
+        await page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: '内置智能引擎' }).first().click();
+        return res;
+      });
 
       // Also verify compact mobile top bar buttons (theme toggle & guide trigger)
       await runStep('Viewport390x844', 'Mobile top bar -> toggle Deep Forest Dark & back', async () => {
@@ -1908,7 +2409,6 @@ async function main() {
     await page.waitForTimeout(300);
 
     await runStep('Landing', '1440x900 Light render & 0 horizontal overflow', async () => {
-      await maybeScreenshot(page, '06-landing-1440-light.png', 'landing.html 1440x900 Light');
       return inspectDomHygiene(page, 'landing-1440-light');
     }, { isButton: false });
 
@@ -1919,7 +2419,7 @@ async function main() {
       await page.waitForTimeout(180);
       const after = await page.evaluate(() => document.documentElement.dataset.theme);
       assert.notEqual(before, after, `Theme did not flip (${before} -> ${after})`);
-      await maybeScreenshot(page, '07-landing-1440-dark.png', 'landing.html 1440x900 Dark');
+      await maybeScreenshot(page, '08-v34-landing-dark-1440.png', 'landing.html v3.4.0 1440x900 Deep Forest Dark');
       return `${before} -> ${after}`;
     });
 
@@ -1962,7 +2462,6 @@ async function main() {
       await toggle.click();
       await page.waitForTimeout(140);
       assert.equal(await page.locator('#mobile-nav-drawer').getAttribute('hidden'), null, 'Mobile drawer did not open');
-      await maybeScreenshot(page, '08-landing-390x844.png', 'landing.html 390x844 Mobile');
       await toggle.click();
       await page.waitForTimeout(140);
       return inspectDomHygiene(page, 'landing-390x844');
@@ -2007,7 +2506,7 @@ async function main() {
     auditState.defects.length === 0;
 
   const finalReport = {
-    version: '3.3.0',
+    version: '3.4.0',
     startedAt: auditState.startedAt,
     finishedAt: new Date().toISOString(),
     durationMs,

@@ -323,16 +323,42 @@ export async function callOpenAiCompatible(
   return { text, httpStatus: res.status, model };
 }
 
+export function shouldUseHybridGeminiApiForImage(
+  config: AiConfig,
+  imageDataUrl?: string
+): boolean {
+  return Boolean(
+    config.provider === 'gemini_cli' &&
+      Boolean(imageDataUrl && imageDataUrl.trim()) &&
+      config.geminiCliHybridImageViaApi !== false &&
+      Boolean(config.geminiApiKey?.trim()) &&
+      config.enableMultimodalGrading !== false
+  );
+}
+
 export async function callGeminiCli(
   config: AiConfig,
-  prompt: string
+  prompt: string,
+  imageDataUrl?: string
 ): Promise<{ text: string; httpStatus?: number; model: string }> {
   const command = config.geminiCliCommand?.trim() || 'gemini';
-  const result = await desktopBridge.runGeminiCli(prompt, command);
+  const cliModel = config.geminiCliModel?.trim() || undefined;
+  const attachImage = Boolean(
+    imageDataUrl && imageDataUrl.trim() && config.enableMultimodalGrading !== false
+  );
+  const result = await desktopBridge.runGeminiCli(prompt, {
+    command,
+    ...(cliModel ? { model: cliModel } : {}),
+    ...(attachImage ? { imageDataUrl } : {}),
+  });
   if (!result.ok || !result.output) {
     throw new Error(result.error || 'Gemini CLI 未返回输出');
   }
-  return { text: result.output.trim(), model: command };
+  const effectiveModel = cliModel || result.modelUsed;
+  return {
+    text: result.output.trim(),
+    model: effectiveModel ? `gemini-cli (${effectiveModel})` : command,
+  };
 }
 
 export async function invokeConfiguredProvider(
@@ -378,7 +404,44 @@ export async function invokeConfiguredProvider(
     };
   }
   if (config.provider === 'gemini_cli') {
-    const res = await callGeminiCli(config, prompt);
+    if (shouldUseHybridGeminiApiForImage(config, imageDataUrl)) {
+      try {
+        const res = await callGeminiApi(
+          config,
+          prompt,
+          imageDataUrl,
+          maxOutputTokens,
+          geminiOptions
+        );
+        return {
+          text: res.text,
+          provider: 'gemini_api',
+          model: res.model,
+          httpStatus: res.httpStatus,
+          latencyMs: Date.now() - started,
+          fallbackNote:
+            res.fallbackNote ||
+            '混合识图路由：文字走免费 CLI，本次含图请求已优先走已配置的 Gemini API 多模态通道',
+        };
+      } catch (apiErr) {
+        try {
+          const cliRes = await callGeminiCli(config, prompt, imageDataUrl);
+          return {
+            text: cliRes.text,
+            provider: 'gemini_cli',
+            model: cliRes.model,
+            httpStatus: cliRes.httpStatus,
+            latencyMs: Date.now() - started,
+            fallbackNote:
+              '混合识图路由：Gemini API 暂不可用，已自动回退本机 Gemini CLI 临时图附件识图',
+          };
+        } catch {
+          throw apiErr;
+        }
+      }
+    }
+
+    const res = await callGeminiCli(config, prompt, imageDataUrl);
     return {
       text: res.text,
       provider: 'gemini_cli',
@@ -1046,7 +1109,45 @@ export async function invokeConfiguredProviderStream(
     if (callbacks?.signal?.aborted) {
       throw createAbortError();
     }
-    const res = await callGeminiCli(config, prompt);
+    if (shouldUseHybridGeminiApiForImage(config, options?.imageDataUrl)) {
+      try {
+        const res = await callGeminiApiStream(config, prompt, callbacks, options);
+        return {
+          text: res.text,
+          provider: 'gemini_api',
+          model: res.model,
+          httpStatus: res.httpStatus,
+          latencyMs: Date.now() - started,
+          fallbackNote:
+            res.fallbackNote ||
+            '混合识图路由：文字走免费 CLI，本次含图请求已优先走已配置的 Gemini API 多模态通道',
+        };
+      } catch (apiErr) {
+        if (isAbortError(apiErr) && callbacks?.signal?.aborted) {
+          throw apiErr;
+        }
+        try {
+          const cliRes = await callGeminiCli(config, prompt, options?.imageDataUrl);
+          if (callbacks?.signal?.aborted) {
+            throw createAbortError();
+          }
+          await streamTextProgressively(cliRes.text, callbacks, 8);
+          return {
+            text: cliRes.text,
+            provider: 'gemini_cli',
+            model: cliRes.model,
+            httpStatus: cliRes.httpStatus,
+            latencyMs: Date.now() - started,
+            fallbackNote:
+              '混合识图路由：Gemini API 暂不可用，已自动回退本机 Gemini CLI 临时图附件识图',
+          };
+        } catch {
+          throw apiErr;
+        }
+      }
+    }
+
+    const res = await callGeminiCli(config, prompt, options?.imageDataUrl);
     if (callbacks?.signal?.aborted) {
       throw createAbortError();
     }

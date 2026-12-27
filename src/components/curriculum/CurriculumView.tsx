@@ -16,6 +16,7 @@ import {
   Plus,
   Translate,
 } from '@phosphor-icons/react';
+import { ARSENAL_PACK_CATALOG } from '../../data/arsenal';
 import { type ExamSubTab, useStudyStore } from '../../store/useStudyStore';
 import type {
   ActiveRoute,
@@ -231,7 +232,7 @@ export function CurriculumView({
             <Package size={16} weight="duotone" />
             <span>官方超级军火库</span>
             <span className="font-mono-num rounded-full bg-white px-1.5 py-0.5 text-[11px] font-semibold text-[#15694B]">
-              {installedArsenalPacks.length}/5
+              {installedArsenalPacks.length}/{ARSENAL_PACK_CATALOG.length}
             </span>
           </button>
 

@@ -183,8 +183,14 @@ export interface Bio3dHotspot {
   flashcardLatex?: string;
 }
 
+export type Bio3dLabModelId =
+  | Bio3dModelId
+  | 'ribosome_80s'
+  | 'gpcr_complex'
+  | 'nucleosome';
+
 export interface Bio3dModelMeta {
-  id: Bio3dModelId;
+  id: Bio3dLabModelId;
   nodeId: string;
   courseId: string;
   title: string;
@@ -427,13 +433,212 @@ export const BIO_3D_MODELS: Bio3dModelMeta[] = [
       },
     ],
   },
+  {
+    id: 'ribosome_80s',
+    nodeId: 'node-bio-8',
+    courseId: 'course-nju-bio',
+    title: '真核 80S 核糖体翻译复合物',
+    shortTitle: '80S 核糖体',
+    subtitle: '60S/40S 亚基 · A/P/E 三位点 · 核酶催化成肽',
+    examWeight: '南大高频 · 蛋白质翻译',
+    modelUrl: resolvePublicAssetUrl('assets/3d/ribosome_80s.glb'),
+    summary:
+      '解构真核 80S 核糖体翻译延伸态：60S 大亚基与 40S 小亚基夹持 $5\' \\to 3\'$ mRNA 链，清晰呈现 A、P、E 三位点 L 型 tRNA 接力与穿过 60S 多肽出口通道的新生肽链。',
+    defaultCamera: [3.6, 2.2, 4.3],
+    defaultTarget: [0, 0.15, 0],
+    hotspots: [
+      {
+        id: 'ribo-60s',
+        meshKeyword: 'Subunit_60S',
+        label: '60S 大亚基与肽酰转移酶中心（核酶）',
+        examNote:
+          '真核 60S 大亚基由 $28\\text{S}$、$5.8\\text{S}$、$5\\text{S}$ rRNA 与约 $49$ 种核糖体蛋白构成；其肽酰转移酶中心（PTC）完全由 $28\\text{S}$ rRNA 催化肽键形成（原核对应 $23\\text{S}$ rRNA），证明核糖体本质上是核酶（Ribozyme）。',
+        flashcardFront: '真核 80S 核糖体的大小亚基 rRNA 组成及肽酰转移酶催化本质是什么？（王镜岩/朱玉贤高频）',
+        flashcardBack:
+          '真核 80S = 60S（$28\\text{S} + 5.8\\text{S} + 5\\text{S}$ rRNA）+ 40S（$18\\text{S}$ rRNA）；催化肽键合成的肽酰转移酶活性中心位于大亚基 $28\\text{S}$ rRNA（原核为 $23\\text{S}$ rRNA），因此核糖体本质是核酶。',
+        flashcardLatex: '80\\text{S} = 60\\text{S}\\,(28\\text{S}+5.8\\text{S}+5\\text{S}) + 40\\text{S}\\,(18\\text{S})',
+      },
+      {
+        id: 'ribo-40s',
+        meshKeyword: 'Subunit_40S',
+        label: '40S 小亚基解码中心与 Kozak 扫描',
+        examNote:
+          '40S 小亚基含 $18\\text{S}$ rRNA 解码中心，先与 $\\text{eIF2}\\cdot\\text{GTP}\\cdot\\text{Met-tRNA}_i^{\\text{Met}}$ 组装 $43\\text{S}$ 前起始复合物，借 $\\text{eIF4F}$ 识别 $5\'$ $\\text{m}^7\\text{G}$ 帽后沿 mRNA 扫描至符合 Kozak 序列（$5\'\\text{-GCCACCAUGG-}3\'$）的首个 $\\text{AUG}$ 组装 $80\\text{S}$。',
+        flashcardFront: '真核生物与原核生物核糖体识别起始密码子 AUG 的核心机制有何区别？',
+        flashcardBack:
+          '原核 $30\\text{S}$ 小亚基通过 $16\\text{S}$ rRNA 与 mRNA 的 SD 序列（Shine-Dalgarno）直接互补定位；真核 $40\\text{S}$ 依赖 $5\'$ $\\text{m}^7\\text{G}$ 帽与 $\\text{eIF4F}$ 招募，沿 $5\' \\to 3\'$ 扫描至 Kozak 共有序列中的首个 $\\text{AUG}$（起始氨基酸为 Met 而非 fMet）。',
+      },
+      {
+        id: 'ribo-mrna',
+        meshKeyword: 'mRNA_Strand',
+        label: 'mRNA 链（$5\' \\to 3\'$ 读码与摆动假说）',
+        examNote:
+          '核糖体沿 mRNA $5\' \\to 3\'$ 方向读码、多肽链按 $\\text{N} \\to \\text{C}$ 方向延伸；Crick 摆动假说揭示反密码子第 1 位（$5\'$ 端，如次黄嘌呤 $\\text{I}$ 可配对 $\\text{U/C/A}$）与密码子第 3 位（$3\'$ 端）的非标准配对，构成遗传密码简并性的结构基础。',
+        flashcardFront: 'Crick 摆动假说发生在密码子与反密码子的哪两位碱基？次黄嘌呤（I）可识别哪些碱基？',
+        flashcardBack:
+          '发生在密码子第 3 位（$3\'$ 端）与 tRNA 反密码子第 1 位（$5\'$ 端）；反密码子 $5\'$ 端的次黄嘌呤（$\\text{I}$）可与密码子 $3\'$ 端的 $\\text{U}$、$\\text{C}$、$\\text{A}$ 三种碱基配对。',
+        flashcardLatex: '\\text{mRNA}\\;(5\' \\to 3\') \\implies \\text{Polypeptide}\\;(\\text{N} \\to \\text{C}),\\quad \\text{I}_{5\'} \\leftrightarrow \\{\\text{U},\\,\\text{C},\\,\\text{A}\\}_{3\'}',
+      },
+      {
+        id: 'ribo-trna-sites',
+        meshKeyword: 'tRNA',
+        label: 'A / P / E 三位点 tRNA 与延伸耗能',
+        examNote:
+          '氨酰-tRNA 经 $\\text{eEF1A}\\cdot\\text{GTP}$ 护送进入 A 位并完成动力学校对；PTC 催化 P 位肽链转至 A 位成肽；随后 $\\text{eEF2}\\cdot\\text{GTP}$ 水解推动核糖体前移 1 个密码子，空载 tRNA 自 E 位离去。每延伸 1 个残基净耗 $4$ 个高能磷酸键（活化 $2$ + 进位 $1\\,\\text{GTP}$ + 移位 $1\\,\\text{GTP}$）。',
+        flashcardFront: '核糖体 A / P / E 三位点的分工是什么？每延伸 1 个氨基酸残基净消耗多少个高能磷酸键？',
+        flashcardBack:
+          'A 位接纳新氨酰-tRNA，P 位持留肽酰-tRNA，E 位释放空载 tRNA；每延伸 1 个残基消耗 $4$ 个高能磷酸键：氨基酸活化耗 $2$ 个（$\\text{ATP} \\to \\text{AMP}+\\text{PP}_i$），$\\text{eEF1A}$ 进位耗 $1\\,\\text{GTP}$，$\\text{eEF2}$ 移位耗 $1\\,\\text{GTP}$。',
+        flashcardLatex: '\\Delta E_{\\text{elong}} = 2\\,\\text{ATP eq (aaRS)} + 1\\,\\text{GTP (eEF1A)} + 1\\,\\text{GTP (eEF2)} = 4\\,(\\sim\\!\\text{P})',
+      },
+      {
+        id: 'ribo-nascent-peptide',
+        meshKeyword: 'Nascent_Peptide',
+        label: '延伸肽链出口通道与 SRP 共翻译分选',
+        examNote:
+          '新生肽链经 60S 多肽出口通道伸出后，分泌蛋白与膜蛋白 N 端疏水信号肽被信号识别颗粒（SRP）识别并暂停延伸，随后结合内质网膜 SRP 受体并转交 Sec61 易位子完成共翻译转运；嘌呤霉素（Puromycin）模拟氨酰-tRNA $3\'$ 端进入 A 位导致肽链提前脱落终止。',
+        flashcardFront: '信号识别颗粒（SRP）介导的共翻译转运流程及嘌呤霉素抑制翻译的作用机理？',
+        flashcardBack:
+          'SRP 结合新生肽 N 端疏水信号肽并暂停翻译 $\\to$ 停泊内质网膜 SRP 受体 $\\to$ 移交 Sec61 易位子继续共翻译转运；嘌呤霉素结构类似酪氨酰-tRNA $3\'$ 端，进入 A 位成肽后无法移位，使未完成肽链提前脱落。',
+      },
+    ],
+  },
+  {
+    id: 'gpcr_complex',
+    nodeId: 'node-bio-9',
+    courseId: 'course-nju-bio',
+    title: 'GPCR 七次跨膜受体信号转导复合物',
+    shortTitle: 'GPCR 信号复合物',
+    subtitle: '7 次跨膜螺旋 · 配体口袋 · $G_\\alpha / G_{\\beta\\gamma}$ 级联',
+    examWeight: '南大必考 · 细胞信号转导',
+    modelUrl: resolvePublicAssetUrl('assets/3d/gpcr_complex.glb'),
+    summary:
+      '立体呈现经典 Class A 七次跨膜 G 蛋白偶联受体穿越质膜双分子层、胞外口袋结合激动剂后诱导 TM6 外摆，激活胞内异三聚体 $G_\\alpha\\text{-GTP}$ 与 $G_{\\beta\\gamma}$ 亚基解离的分子全景。',
+    defaultCamera: [3.8, 2.2, 4.5],
+    defaultTarget: [0, -0.15, 0],
+    hotspots: [
+      {
+        id: 'gpcr-tm7',
+        meshKeyword: 'TM_Helices_7',
+        label: '7 次跨膜 $\\alpha$-螺旋束（GEF 构象开关）',
+        examNote:
+          'GPCR 为单条多肽链构成的 7 次跨膜蛇形受体（N 端胞外、C 端胞内）；配体结合诱导胞内侧 TM6 向外大幅摆动并打开 ICL3 结合腔，使活化受体充当异三聚体 G 蛋白的鸟苷酸交换因子（GEF），促使 $G_\\alpha$ 释放 GDP 并结合胞质 GTP。',
+        flashcardFront: '激活态 GPCR 充当异三聚体 G 蛋白的什么功能因子？其跨膜拓扑结构有何特征？（翟中和必考）',
+        flashcardBack:
+          '单条多肽链含 7 个跨膜 $\\alpha$-螺旋（N 端在胞外、C 端在胞内）；配体激活后 TM6 胞内端外摆，作为鸟苷酸交换因子（GEF）催化 $G_\\alpha$ 释放 GDP 并结合 GTP。',
+        flashcardLatex: '\\text{GPCR}^* \\xrightarrow{\\text{GEF}} G_\\alpha\\text{-GDP} + \\text{GTP} \\longrightarrow G_\\alpha\\text{-GTP} + G_{\\beta\\gamma} + \\text{GDP}',
+      },
+      {
+        id: 'gpcr-ligand',
+        meshKeyword: 'Ligand_Pocket',
+        label: '胞外配体结合口袋与酶促级联放大',
+        examNote:
+          '正构激动剂（如肾上腺素、胰高血糖素）嵌入 TM3/TM5/TM6/TM7 围成的胞外口袋，单个活化受体可连续激活数十个 G 蛋白，经腺苷酸环化酶与蛋白激酶形成 $10^5 \\sim 10^6$ 倍酶级联信号放大；拮抗剂虽占口袋却锁死非活化构象。',
+        flashcardFront: '为什么极低浓度肾上腺素结合 GPCR 即可在数秒内触发肝糖原大规模分解？',
+        flashcardBack:
+          '依托多级酶促信号放大：1 分子活化 GPCR 催化多个 $G_{\\alpha s}$ $\\to$ 腺苷酸环化酶合成大量 $\\text{cAMP}$ $\\to$ 激活 PKA $\\to$ 磷酸化激活磷酸化酶激酶 $\\to$ 激活糖原磷酸化酶，实现百万倍级联放大。',
+      },
+      {
+        id: 'gpcr-g-alpha',
+        meshKeyword: 'G_Alpha_Subunit',
+        label: '$G_\\alpha$-GTP 亚基与 cAMP / $\\text{IP}_3$-DAG 通路',
+        examNote:
+          '$G_{\\alpha s}$ 激活腺苷酸环化酶（AC）升 $\\text{cAMP}$ 激活 PKA（$G_{\\alpha i}$ 抑制 AC）；$G_{\\alpha q}$ 激活 $\\text{PLC-}\\beta$ 裂解质膜 $\\text{PIP}_2$ 生成 $\\text{IP}_3$（促内质网释 $\\text{Ca}^{2+}$）与 DAG（激活 PKC）。霍乱毒素核糖基化锁死 $G_{\\alpha s}$ 致 $\\text{cAMP}$ 持续高企；百日咳毒素锁死 $G_{\\alpha i}$ 使其失活。',
+        flashcardFront: '霍乱毒素与百日咳毒素分别修饰哪类 $G_\\alpha$ 亚基？各自如何改变胞内 cAMP 水平？（南大高频真题）',
+        flashcardBack:
+          '霍乱毒素对 $G_{\\alpha s}$ 进行 ADP-核糖基化，抑制其固有 GTPase 活性而锁死在 $G_{\\alpha s}\\text{-GTP}$ 激活态，致 $\\text{cAMP}$ 持续暴增；百日咳毒素修饰 $G_{\\alpha i}$ 阻止 GDP 释放、解除对 AC 抑制，同样导致 $\\text{cAMP}$ 升高。',
+        flashcardLatex: '\\text{PIP}_2 \\xrightarrow{G_{\\alpha q} \\to \\text{PLC-}\\beta} \\text{IP}_3\\;(\\text{ER Ca}^{2+}\\!\\uparrow) + \\text{DAG}\\;(\\text{PKC}\\!\\uparrow)',
+      },
+      {
+        id: 'gpcr-g-betagamma',
+        meshKeyword: 'G_BetaGamma_Dimer',
+        label: '$G_{\\beta\\gamma}$ 二聚体效应调控与信号终止',
+        examNote:
+          '$G_\\beta$ 呈典型 7 叶 WD40 $\\beta$-螺旋桨折叠，与异戊烯化锚定质膜内叶的 $G_\\gamma$ 紧密结合；解离后的 $G_{\\beta\\gamma}$ 可直接打开心肌 GIRK $\\text{K}^+$ 通道（乙酰胆碱减慢心率）或激活 $\\text{PLC-}\\beta$/PI3K；当 $G_\\alpha$ 在 RGS（GAP）加速下水解 GTP 为 GDP 后三聚体重新缔合终止信号。',
+        flashcardFront: 'GPCR-G 蛋白信号是如何自动终止的？解离后的 $G_{\\beta\\gamma}$ 二聚体有哪些独立下游功能？',
+        flashcardBack:
+          '$G_\\alpha$ 具内在 GTPase 活性（受 RGS 等 GAP 蛋白加速），水解 GTP 为 GDP 后与 $G_{\\beta\\gamma}$ 重新结合恢复静息态；$G_{\\beta\\gamma}$ 可独立激活心肌细胞 GIRK $\\text{K}^+$ 通道致膜超极化减慢心率，亦可调控 $\\text{PLC-}\\beta$ 与 PI3K。',
+      },
+      {
+        id: 'gpcr-bilayer',
+        meshKeyword: 'Lipid_Bilayer',
+        label: '质膜脂质双分子层与 GRK / $\\beta$-Arrestin 脱敏',
+        examNote:
+          '质膜脂质双分子层锚定 7-TM 疏水螺旋及 G 蛋白脂修饰尾，并提供磷脂酰肌醇前体 $\\text{PIP}_2$；持续配体刺激下，GRK 磷酸化 GPCR 胞内 C 端 Ser/Thr 残基并招募 $\\beta$-Arrestin，既阻断 G 蛋白偶联（同源脱敏），又引导网格蛋白（Clathrin）介导受体内吞降调。',
+        flashcardFront: 'GPCR 在持续配体刺激下如何通过 GRK 与 $\\beta$-Arrestin 实现同源脱敏？',
+        flashcardBack:
+          'G 蛋白偶联受体激酶（GRK）磷酸化活化态 GPCR 胞内 C 端尾部，随后 $\\beta$-Arrestin 高亲和力结合磷酸化受体，空间阻断其继续激活 G 蛋白，并作为衔接蛋白引导网格蛋白（Clathrin）包被小泡将其内吞。',
+      },
+    ],
+  },
+  {
+    id: 'nucleosome',
+    nodeId: 'node-bio-7',
+    courseId: 'course-nju-bio',
+    title: '核小体与组蛋白表观遗传修饰',
+    shortTitle: '核小体八聚体',
+    subtitle: '组蛋白八聚体 · 1.65 圈左手超螺旋 · H1 与表观尾链',
+    examWeight: '南大高频 · 染色质与表观',
+    modelUrl: resolvePublicAssetUrl('assets/3d/nucleosome.glb'),
+    summary:
+      '精确还原真核染色质基本结构单元：147 bp 双链 DNA 沿 $(\\text{H3}\\cdot\\text{H4})_2 + 2(\\text{H2A}\\cdot\\text{H2B})$ 组蛋白八聚体呈 1.65 圈左手超螺旋缠绕，由 H1 锁紧进出口并伸出表观修饰 N 端尾链。',
+    defaultCamera: [3.6, 2.5, 4.2],
+    defaultTarget: [0, 0, 0],
+    hotspots: [
+      {
+        id: 'nuc-octamer',
+        meshKeyword: 'Histone_Octamer_Core',
+        label: '组蛋白八聚体核心 $(\\text{H2A}\\cdot\\text{H2B})_2(\\text{H3}\\cdot\\text{H4})_2$',
+        examNote:
+          '核心组蛋白富含带正电的赖氨酸（Lys）与精氨酸（Arg），由 1 个中央 $(\\text{H3}\\cdot\\text{H4})_2$ 四聚体和两侧各 1 个 $\\text{H2A}\\cdot\\text{H2B}$ 二聚体组装成扁圆柱；H3 与 H4 是进化上最高度保守的真核蛋白之一，体内装配遵循先 $(\\text{H3}\\cdot\\text{H4})_2$ 后 $\\text{H2A}\\cdot\\text{H2B}$。',
+        flashcardFront: '核小体核心组蛋白八聚体的精确组成、电荷性质、保守性特征及装配顺序？',
+        flashcardBack:
+          '由 H2A、H2B、H3、H4 各 2 分子构成 $(\\text{H3}\\cdot\\text{H4})_2 + 2(\\text{H2A}\\cdot\\text{H2B})$；富含碱性氨基酸（Lys/Arg）带正电以中和 DNA 负电；H3/H4 进化最保守；组装时先结合 $(\\text{H3}\\cdot\\text{H4})_2$ 四聚体，再装入两对 $\\text{H2A}\\cdot\\text{H2B}$ 二聚体。',
+        flashcardLatex: '\\text{Octamer} = (\\text{H3}\\cdot\\text{H4})_2 + 2\\,(\\text{H2A}\\cdot\\text{H2B})',
+      },
+      {
+        id: 'nuc-dna-wrap',
+        meshKeyword: 'DNA_Wrap_165',
+        label: '1.65 圈 / 147 bp 左手超螺旋缠绕 DNA',
+        examNote:
+          '核心颗粒外周以左手超螺旋方式缠绕约 $1.65$ 圈双链 DNA（约 $147\\,\\text{bp}$），每个核小体平均引入 $\\Delta Lk \\approx -1$ 的负超螺旋；微球菌核酸酶（MNase）轻度消化染色质优先切开连接 DNA，琼脂糖电泳呈约 $200\\,\\text{bp}$ 整数倍梯带（Nucleosome Ladder）。',
+        flashcardFront: '核小体核心颗粒表面 DNA 的缠绕圈数、旋向、超螺旋贡献及 MNase 梯带实验意义？（朱玉贤必考）',
+        flashcardBack:
+          '约 $147\\,\\text{bp}$ 双链 DNA 以左手超螺旋缠绕 $1.65$ 圈（产生约 $-1$ 个负超螺旋）；MNase 轻度酶切优先裂解裸露连接 DNA，产生约 $200\\,\\text{bp}$ 步长梯带，确立染色质串珠状核小体周期结构。',
+        flashcardLatex: 'L_{\\text{core}} \\approx 147\\,\\text{bp}\\;(1.65\\text{ left-handed turns}),\\quad \\Delta Lk \\approx -1',
+      },
+      {
+        id: 'nuc-linker-h1',
+        meshKeyword: 'Linker_Histone_H1',
+        label: 'H1 连接组蛋白与 30 nm 染色质折叠',
+        examNote:
+          'H1（五类组蛋白中分子量最大、进化最不保守、具组织特异性）以翼状螺旋球状域结合于核小体二重对称轴（Dyad）并锁紧进出口 DNA（共保护约 $166\\,\\text{bp}$ 构成染色小体 Chromatosome），驱动 10 nm 串珠纤维折叠压缩为 30 nm 螺线管/锯齿状染色质纤维。',
+        flashcardFront: '连接组蛋白 H1 的结合位点、进化保守性特征及在染色质高级压缩中的作用？',
+        flashcardBack:
+          'H1 结合在核小体 DNA 进出口交汇的二重对称轴外侧（保护约 $166\\,\\text{bp}$）；H1 在组蛋白中进化保守性最低且具物种/组织特异性；核心功能是固定连接 DNA 夹角，推动 10 nm 纤维压缩为 30 nm 高级染色质纤维。',
+      },
+      {
+        id: 'nuc-epigenetic-tails',
+        meshKeyword: 'Epigenetic_Tails',
+        label: '组蛋白 N 端表观修饰尾链（H3K4me3 / H3K27ac / H3K27me3）',
+        examNote:
+          '伸出 DNA 超螺旋外侧的柔性 N 端尾链承载“组蛋白密码”：HAT 催化赖氨酸乙酰化（如 $\\text{H3K27ac}$）中和正电荷、松弛染色质激活转录，HDAC 反向去乙酰化沉默；甲基化具严格位点特异性，$\\text{H3K4me3}$ 标记活跃启动子，而 PRC2 催化的 $\\text{H3K27me3}$ 与 $\\text{H3K9me3}$ 介导异染色质转录抑制。',
+        flashcardFront: '组蛋白乙酰化（HAT/HDAC）及 H3K4me3、H3K27ac、H3K27me3 分别对应何种转录调控效应？（南大分子压轴）',
+        flashcardBack:
+          'HAT 催化赖氨酸乙酰化中和正电荷、削弱组蛋白与 DNA 静电吸引而激活转录（HDAC 逆转抑制）；$\\text{H3K4me3}$（活跃启动子）与 $\\text{H3K27ac}$（活跃增强子）促进表达；$\\text{H3K27me3}$（PRC2 催化）与 $\\text{H3K9me3}$ 招募抑制复合体沉默基因。',
+        flashcardLatex: '\\text{H3K4me3} / \\text{H3K27ac} \\implies \\text{Euchromatin (ON)},\\quad \\text{H3K27me3} \\implies \\text{Heterochromatin (OFF)}',
+      },
+    ],
+  },
 ];
 
-export const BIO_3D_MODEL_BY_ID: Record<Bio3dModelId, Bio3dModelMeta> = {
+export const BIO_3D_MODEL_BY_ID: Record<Bio3dLabModelId, Bio3dModelMeta> = {
   dna_helix: BIO_3D_MODELS[0],
   atp_synthase: BIO_3D_MODELS[1],
   mitochondria_etc: BIO_3D_MODELS[2],
   protein_fold: BIO_3D_MODELS[3],
+  ribosome_80s: BIO_3D_MODELS[4],
+  gpcr_complex: BIO_3D_MODELS[5],
+  nucleosome: BIO_3D_MODELS[6],
 };
 
 // ============================================================================

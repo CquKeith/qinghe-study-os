@@ -377,6 +377,8 @@ export interface AiConfig {
   openaiApiKey: string;
   openaiModel: string;
   geminiCliCommand: string;
+  geminiCliModel?: string;
+  geminiCliHybridImageViaApi?: boolean;
   enableMultimodalGrading: boolean;
   fallbackToBuiltin: boolean;
   connectionStatus?: AiConnectionStatus;
@@ -834,7 +836,8 @@ export type ArsenalPackId =
   | 'eng1_readings_20'
   | 'math2_mother_120'
   | 'nju_bio_500_cards'
-  | 'nju_bio_exp_20';
+  | 'nju_bio_exp_20'
+  | 'politics_traps_150';
 
 export interface ArsenalVocabEntry {
   id: string;
@@ -1145,10 +1148,59 @@ export interface EnforceFocusAction {
   body?: string;
 }
 
+export interface GeminiCliRunOptions {
+  command?: string;
+  model?: string;
+  imageDataUrl?: string;
+}
+
 export interface GeminiCliResult {
   ok: boolean;
   output?: string;
   error?: string;
+  resolvedPath?: string;
+  modelUsed?: string;
+}
+
+export type GeminiCliAuthSource =
+  | 'oauth_creds'
+  | 'google_accounts'
+  | 'settings'
+  | 'env_api_key'
+  | 'none';
+
+export interface GeminiCliInspectResult {
+  nodeFound: boolean;
+  nodePath: string | null;
+  nodeVersion: string | null;
+  npmFound: boolean;
+  npmPath: string | null;
+  cliFound: boolean;
+  cliPath: string | null;
+  cliVersion: string | null;
+  authDetected: boolean;
+  authSource: GeminiCliAuthSource;
+  platform: string;
+}
+
+export interface GeminiCliInstallResult {
+  ok: boolean;
+  code?:
+    | 'installed'
+    | 'already_running'
+    | 'node_missing'
+    | 'install_failed'
+    | 'timeout'
+    | 'unsupported_web';
+  message: string;
+  logs: string;
+  inspect?: GeminiCliInspectResult;
+}
+
+export interface GeminiCliLoginResult {
+  ok: boolean;
+  message: string;
+  cliPath?: string;
 }
 
 export interface StateBackupSnapshotInfo {
@@ -1271,8 +1323,11 @@ export interface DesktopBridgeAPI {
   saveState: (state: StudyAppState) => Promise<{ ok: boolean; error?: string }>;
   runGeminiCli: (
     prompt: string,
-    command?: string
+    commandOrOptions?: string | GeminiCliRunOptions
   ) => Promise<GeminiCliResult>;
+  inspectGeminiCli: (command?: string) => Promise<GeminiCliInspectResult>;
+  installGeminiCli: () => Promise<GeminiCliInstallResult>;
+  launchGeminiCliLogin: (command?: string) => Promise<GeminiCliLoginResult>;
   enforceFocusAction: (
     action: EnforceFocusAction
   ) => Promise<{ ok: boolean; error?: string }>;

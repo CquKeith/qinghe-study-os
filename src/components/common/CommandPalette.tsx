@@ -20,6 +20,7 @@ import {
   Sun,
   X,
 } from '@phosphor-icons/react';
+import { ARSENAL_PACK_CATALOG } from '../../data/arsenal';
 import { useStudyStore } from '../../store/useStudyStore';
 import { MathText } from './MathText';
 
@@ -128,9 +129,9 @@ export const CommandPalette: React.FC = () => {
         id: 'cmd-open-arsenal',
         scope: 'command',
         categoryLabel: '快捷指令',
-        title: '打开官方超级内容军火库（5 套扩展包）',
-        subtitle: `英语一 1,200 词（30 Lists 勾选）、20 篇外刊、数二 125 母题、南大生物 500 卡与 20 实验（已装 ${installedArsenalPacks.length}/5）`,
-        badge: `${installedArsenalPacks.length}/5 已装`,
+        title: `打开官方超级内容军火库（${ARSENAL_PACK_CATALOG.length} 套扩展包）`,
+        subtitle: `英语一 1,200 词（30 Lists）、20 篇外刊、数二 125 母题、南大生物 500 卡、20 实验与政治 150 易混多选（已装 ${installedArsenalPacks.length}/${ARSENAL_PACK_CATALOG.length}）`,
+        badge: `${installedArsenalPacks.length}/${ARSENAL_PACK_CATALOG.length} 已装`,
         icon: Package,
         onSelect: () => {
           closePalette();

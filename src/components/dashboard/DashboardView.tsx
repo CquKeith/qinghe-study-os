@@ -72,6 +72,7 @@ import {
   type WindowClassification,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { MilestoneDashboardStrip } from '../analytics/MilestoneCalendarCard';
 import { BotanicalGreenhouseCard } from './BotanicalGreenhouseCard';
 
 export interface DashboardViewProps {
@@ -1484,6 +1485,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Compact 51-Week Preparation Milestone Progress Strip (v3.4.0) */}
+      <MilestoneDashboardStrip
+        onOpenCalendar={() => onNavigate('analytics')}
+      />
 
       {/* Botanical Precision Plant Growth Greenhouse (Arabidopsis / Oryza sativa) */}
       <BotanicalGreenhouseCard

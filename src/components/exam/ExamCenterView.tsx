@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Calculator,
   ClockCountdown,
   Database,
   Exam,
@@ -10,6 +11,7 @@ import {
 } from '@phosphor-icons/react';
 import { type ExamSubTab, useStudyStore } from '../../store/useStudyStore';
 import type { ActiveRoute, LanSnapTargetKind } from '../../types';
+import { CalcSpeedDrillModal } from './CalcSpeedDrillModal';
 import { FullMockExamModal } from './FullMockExamModal';
 import { LanSnapModal } from './LanSnapModal';
 import { QuestionBankManagerModal } from './QuestionBankManagerModal';
@@ -75,6 +77,7 @@ export function ExamCenterView({
   // Modal states orchestrated by ExamCenterView
   const [bankModalOpen, setBankModalOpen] = useState(false);
   const [paperModalOpen, setPaperModalOpen] = useState(false);
+  const [calcDrillOpen, setCalcDrillOpen] = useState(false);
   const [lanSnapTarget, setLanSnapTarget] = useState<{
     kind: LanSnapTargetKind;
     questionId?: string;
@@ -211,7 +214,10 @@ export function ExamCenterView({
           pasteShortcut={pasteShortcut}
           needsMultimodalSetup={needsMultimodalSetup}
           externalModalOpen={
-            bankModalOpen || paperModalOpen || Boolean(lanSnapTarget)
+            bankModalOpen ||
+            paperModalOpen ||
+            calcDrillOpen ||
+            Boolean(lanSnapTarget)
           }
           incomingLanSnap={incomingLanSnap}
           rebalancedIds={rebalancedIds}
@@ -253,6 +259,15 @@ export function ExamCenterView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCalcDrillOpen(true)}
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2 text-sm font-medium text-[var(--qh-accent-ink)] transition hover:bg-[var(--qh-accent)] hover:text-white active:scale-[0.98]"
+              >
+                <Calculator size={16} weight="duotone" />
+                <span>每日 10 分钟计算手速道场</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setBankModalOpen(true)}
@@ -334,6 +349,7 @@ export function ExamCenterView({
               onChangeCourseFilter={setCourseFilter}
               readingPassages={readingPassages}
               onOpenReadingPassage={(title) => setActivePassageTitle(title)}
+              onOpenCalcDrill={() => setCalcDrillOpen(true)}
             />
           )}
 
@@ -405,6 +421,12 @@ export function ExamCenterView({
         targetKind={lanSnapTarget?.kind ?? 'paper_mistake'}
         onClose={() => setLanSnapTarget(null)}
         onPhotoReceived={handleLanSnapPhotoReceived}
+      />
+
+      {/* Math II Daily 10-Min Calculation Speed Drill Dojo (v3.4.0) */}
+      <CalcSpeedDrillModal
+        open={calcDrillOpen}
+        onClose={() => setCalcDrillOpen(false)}
       />
     </>
   );

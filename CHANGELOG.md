@@ -4,6 +4,35 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [3.4.0] - 2026-12-27
+
+终极全栈封顶、本机 Gemini CLI 一键配置、3D 线代/生物扩容与全按钮验收：全面落地桌面端「本机 Gemini CLI 全平台防丢 PATH + 3 步一键智能配置向导 + 混合识图路由」（省钱推荐 · Google 账号免费高额度、免 Key 零账单），扩容数学二 3D 实验室至 5 大实时场景（新增线性代数矩阵变换/特征向量与多元全微分切平面/梯度方向导数），通过 Blender 5.3.0 新增 3 套南大生物 3D 哑光标本（80S 核糖体、GPCR、核小体，全系 7 套生物标本），上线「数学二每日 10 分钟计算手速道场」（1,000 组随机种子 6,000 题零误差验算）、第 6 套懒加载军火库「考研政治 150 易混多选陷阱库 + 5 大分析题万能框架」（全库达 475 精编题）与「357 天 · 51 周备考里程碑周历」，并完成全站 **180+ 真实按钮魔鬼 Playwright 回归验收**、**7 大永久防回归红线门禁**与《3 分钟上手手册》/ `landing.html` / 工程文档全量对齐。
+
+### Added
+- **本机 Gemini CLI 全平台防丢 PATH、3 步一键智能配置向导与混合识图路由 (`electron/geminiCliSetup.ts`, `electron/main.ts`, `electron/preload.ts`, `src/types/index.ts`, `src/services/desktopBridge.ts`, `src/services/ai/providers.ts`, `src/services/ai/geminiModels.ts`, `src/components/settings/tabs/AiEngineTab.tsx`, `src/__tests__/geminiCliSetup.test.ts`)**：
+  - 新增纯函数 `buildAugmentedPath` 彻底根治 macOS GUI 双击 `.app` 与 Windows 11 桌面环境找不到 `gemini` / `npm` / `node` 的痛点：macOS 自动合并 Homebrew、`/usr/local/bin`、`~/.local/bin`、`~/.npm-global/bin`、Volta/Bun/fnm、按版本倒序扫描的 `~/.nvm/versions/node/*/bin` 与 2 秒超时 `zsh -lc` 登录 PATH；Win11 自动合并 `%APPDATA%\npm`、`%LOCALAPPDATA%\Programs\nodejs`、`C:\Program Files\nodejs`、`%NVM_SYMLINK%`、NVM/fnm/Volta/Scoop 路径并安全处理含空格可执行路径。
+  - 新增 3 个安全受限 IPC：`ai:inspect-gemini-cli`（仅通过 `fs.stat` 探测 `~/.gemini/` 凭据文件或环境变量存在性，**绝不读取或回传任何 Token/Key 明文**）、`ai:install-gemini-cli`（严格白名单仅允许已探测 `npm` 执行 `['install', '-g', '@google/gemini-cli']`，带并发锁、180s 超时、脱敏日志截断与自动复检）、`ai:launch-gemini-cli-login`（跨平台安全唤起 Terminal / PowerShell 完成 Google OAuth 登录）。
+  - 升级 `runGeminiCliBridge` 支持 `-m <model>` 模型传参及演草纸/拍题图片安全临时落盘（`os.tmpdir()/qinghe-cli-snap-<uuid>.png` 并在 `finally` 块强制 `unlink` 清理）；`providers.ts` 新增 `geminiCliHybridImageViaApi` 开关（「文字走免费本机 CLI · 拍照识图优先走已配 Gemini API」）。
+  - 设置页 AI 引擎 Tab 标注双推荐标签（「本机 Gemini CLI」标 **`省钱推荐`**，「Gemini API」标 **`极速/识图`**），切入 CLI 自动静默体检并展示 3 盏状态灯（Node.js / `@google/gemini-cli` 一键安装 / Google 账号一键登录）与可折叠「高级选项」；新增 15 项 Vitest 单测覆盖全路径与安全边界。
+- **数学二 3D 实验室扩容 2 大实时场景 & 每日 10 分钟计算手速道场 (`src/data/math3dExtraData.ts`, `src/components/lab3d/Math3dLab.tsx`, `src/services/calcDrillEngine.ts`, `src/components/exam/CalcSpeedDrillModal.tsx`, `src/components/exam/ExamCenterView.tsx`, `src/components/exam/panels/PracticeTabsPanel.tsx`, `src/__tests__/calcDrillEngine.test.ts`)**：
+  - `Math3dLab` 在单共享电源安全 WebGL 视口下扩容至 **5 套数二实时 3D 实验**：新增 **场景 4「线性代数 3D 矩阵变换、特征向量共线伸缩与二次型主轴正交化」**（对角正定 / 旋转对称二次型 / 剪切变换预设、$\lambda_1,\lambda_2,\lambda_3$ 与球面→椭球面插值 $t\in[0,1]$、特征轴 $0^\circ$ 共线伸缩对比非特征测试矢量偏转角）及 **场景 5「多元函数全微分切平面与梯度方向导数」**（椭圆抛物面 / 鞍面 / 波浪曲面、切点 $(x_0, y_0)$、方向角 $\theta\in[0^\circ,360^\circ]$、一键对齐梯度/等高线切向与实时方向导数 KaTeX 读数），完整支持 2D 省电解析卡。
+  - 新增 **「数学二每日 10 分钟计算手速道场」**（`calcDrillEngine.ts` + `CalcSpeedDrillModal.tsx`）：基于确定性 `mulberry32` 种子与精确有理数运算覆盖 6 大数二计算基本功（重要极限与洛必达 / 复合与乘积求导 / 定与不定积分系数 / 2×2 与 3×3 行列式 / 2×2 伴随矩阵求逆 / 2×2 特征值，共 19 种子模板），内置 10 分钟倒计时、连击 Combo、快速符号键盘、可折叠演草纸画板、KaTeX 逐步解析、一键「加入错题本」与结课成绩单。
+  - 新增 `calcDrillEngine.test.ts` 遍历 **1,000 组随机种子 × 6 类题型（共 6,000 题）**，经独立数值/代数验算器（Richardson 外推、中心差分、200 段 Simpson、拉普拉斯行列式、Gauss-Jordan 逆矩阵与特征方程求根）确认 **0 算错、0 KaTeX 报错、0 裸露 `**`**。
+- **Blender 5.3.0 新增 3 套南大高频生物 3D 哑光标本 (`scripts/blender/generate_bio_models_v34.py`, `public/assets/3d/ribosome_80s.glb`, `public/assets/3d/gpcr_complex.glb`, `public/assets/3d/nucleosome.glb`, `src/data/lab3dData.ts`, `src/components/lab3d/Bio3dAnatomyLab.tsx`, `scripts/test-v30.mjs`)**：
+  - 严格沿用 Botanical Precision 哑光实验室配色与单体 ≤ 250 KB 轻量化标准，新增 3 套带标准命名子网格的 `.glb` 模型：`ribosome_80s.glb`（129.4 KB，60S/40S 亚基、mRNA、A/P/E 位 tRNA 与延伸肽链）、`gpcr_complex.glb`（211.5 KB，脂双层剖面、7 次跨膜 α-螺旋束、配体口袋、Gα 与 Gβγ 二聚体）、`nucleosome.glb`（168.4 KB，组蛋白八聚体核心、1.65 圈 147 bp 左手超螺旋 DNA、H1 连接组蛋白与表观修饰尾链）。
+  - 生物 3D 解剖台扩容至 **7 套完整南大生物标本**（连同 3D 生态缸共 8 个 `.glb`），补齐 3 套新标本 14 处高频考点热点、KaTeX 反应式、一键存 FSRS 生物闪卡与 Three.js 离线兜底几何体。
+- **第 6 套懒加载军火库「考研政治 150 易混多选陷阱库 + 5 大分析题万能框架」与「357 天 · 51 周备考里程碑周历」(`src/data/arsenal/politicsTraps150.ts`, `src/data/arsenal/index.ts`, `vite.config.ts`, `src/store/slices/vaultRagArsenalSlice.ts`, `src/components/curriculum/ArsenalManagerModal.tsx`, `scripts/audit-question-bank.mjs`, `src/components/analytics/MilestoneCalendarCard.tsx`, `src/components/analytics/AnalyticsView.tsx`, `src/components/dashboard/DashboardView.tsx`)**：
+  - 新增独立懒加载 chunk `arsenal-politics-traps`（主入口零预加载）：包含 **150 道严格去重考研政治全多选陷阱题**（马原 35 / 新思想 45 / 史纲 35 / 思修 20 / 时政 15，精确分布于 `node-pol-1`–`node-pol-8`，每题含【陷阱剖析】拆解偷换定语坑，0 裸露 `**`、0 反引号），全库经 `npm run audit:bank` 验真达 **475 精编题 + 7,263 处 KaTeX 0 报错**；配套第 34–38 题 **5 大分析题万能答题框架**，支持在军火库弹窗内按需展开切换与一键复制。
+  - 新增 **「357 天 · 51 周备考里程碑周历」**：按目标初试日（默认 `2027-12-18`）拆分为基础夯实（W1–W18）/ 强化突破（W19–W34）/ 真题刷透（W35–W45）/ 冲刺押题（W46–W51）四阶段，结合真实专注时长与已掌握节点动态评估「超前 / 正常 / 滞后」（零记录新档严格显示 `0%` 引导与 0 `NaN`），提供阶段筛选、逐周四科任务与偏差建议，并在首页仪表盘挂载紧凑摘要条直达学情页。
+- **全站 180+ 真实按钮终极魔鬼 E2E 回归套件、`test:v34` 与结构化验收报告 (`tests/e2e/button-audit.spec.mjs`, `scripts/test-v34.mjs`, `docs/BUTTON_AUDIT_REPORT.md`, `.github/workflows/ci-quality.yml`)**：
+  - 将全站 Playwright 按钮魔鬼验收全面覆盖至 `v3.4.0` 全部新增模块（Gemini CLI 向导、数二 3D 场景 4/5、生物 3D 核糖体/GPCR/核小体、10 分钟计算道场、6 大军火库与 5 分析框架、51 周里程碑周历），新增 `npm run test:v34` 并接入 `.github/workflows/ci-quality.yml`，沉淀逐模块验收报告 `docs/BUTTON_AUDIT_REPORT.md`。
+
+### Changed
+- **全仓版本对齐、《3 分钟上手手册》升级、`landing.html` 与工程文档全量同步 (`package.json`, `package-lock.json`, `browser-extension/manifest.json`, `src/services/updateChecker.ts`, `public/sw.js`, `src/components/guide/QuickstartGuideModal.tsx`, `landing.html`, `AGENTS.md`, `README.md`, `docs/QUESTION_BANK_AUDIT.md`, `docs/VERIFICATION_MATRIX.md`)**：
+  - 统一升级版本至 `3.4.0`，同步 `SESSION_CACHE_KEY` 为 `qh_github_latest_release_cache_v34`、Service Worker 缓存桶升级为 `qinghe-study-os-cache-v3.4.0` 触发发版自动刷新缓存。
+  - 升级《3 分钟上手手册》在 AI 配置导览中**优先推荐学生使用「本机 Gemini CLI 一键智能配置（省钱推荐 · Google 账号免费高额度、免 Key 零账单）」**，并补齐 `v3.3.0` / `v3.4.0` 全部核心功能实战卡片。
+  - 更新 `landing.html` 至 `v3.4.0` 全部量化规格，并在 `AGENTS.md` 固化「历史问题 → 永久防回归门禁（7 大红线）」映射表与发版必跑硬规范；同步更新 `docs/QUESTION_BANK_AUDIT.md`（475 题 + 政治 150 陷阱 + 5 框架 + 1,000 种子计算道场验算）与 `docs/VERIFICATION_MATRIX.md`（明确区分 macOS 本机已验项与 Windows 11 实体机待核验项）。
+
 ## [3.3.0] - 2026-12-27
 
 稳态大容量存储、离线 PWA、手机双向背词与全站逐按钮魔鬼验收：升级原生 IndexedDB 大容量引擎彻底根治 Web 5MB 存储溢出、落地真正可离线安装的 PWA（`sw.js` + 手机端 6 路由底栏导航）、升级局域网手机伴侣双向 FSRS 闪卡实时同步、完成 Win11 `1280×720` 矮屏与手机 `390×844` 全站 16+ 页面/弹窗响应式大扫雷，并将 **156 项真实按钮逐一点击的 Playwright 魔鬼回归测试 + 7 大永久防回归门禁 + 自动化中文 Release Notes 生成器** 正式接入 GitHub Actions CI。

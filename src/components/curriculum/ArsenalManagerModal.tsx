@@ -3,19 +3,28 @@ import {
   ArrowsClockwise,
   BookOpenText,
   Cards,
+  CaretDown,
+  CaretUp,
   Check,
   CheckCircle,
+  Copy,
   Dna,
+  FileText,
   Flask,
   Lightning,
   MathOperations,
   Package,
+  Scales,
   ShieldCheck,
   Sparkle,
   Translate,
   Warning,
   X,
 } from '@phosphor-icons/react';
+import {
+  loadArsenalPack,
+  type PoliticsAnalysisFramework,
+} from '../../data/arsenal/index';
 import { useStudyStore } from '../../store/useStudyStore';
 import type { ArsenalPackId } from '../../types';
 
@@ -104,7 +113,43 @@ const ARSENAL_PACK_ITEMS: ArsenalPackDisplayMeta[] = [
     highlights: ['6 基础 + 14 扩展 = 20 套', '完整 5 步标准评分细则', '实验舱即时解锁'],
     icon: Flask,
   },
+  {
+    id: 'politics_traps_150',
+    title: '考研政治 150 易混多选陷阱 + 5 大分析框架（→ 186 题）',
+    subjectLabel: '考研政治 · 多选陷阱 & 大题模板',
+    countBadge: '+150 多选 · 5 框架',
+    sizeLabel: '独立懒加载 Chunk',
+    description:
+      '系统覆盖马原 35 / 新思想 45 / 史纲 35 / 思修 20 / 时政 15 共 150 道高频易混多选陷阱题，逐题拆解「根本/直接/首要/主体/主导」等命题坑，并附 34–38 题 5 大分析题万能框架一键复制。',
+    highlights: ['150 道全多选逐题排雷', '5 大分析题模板一键复制', '无缝并入政治刷题与模考'],
+    icon: Scales,
+  },
 ];
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    textarea.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 function getListTierMeta(listNum: number): {
   label: string;
@@ -148,6 +193,48 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [frameworksOpen, setFrameworksOpen] = useState(false);
+  const [frameworksLoading, setFrameworksLoading] = useState(false);
+  const [politicsFrameworks, setPoliticsFrameworks] = useState<
+    PoliticsAnalysisFramework[]
+  >([]);
+  const [activeFrameworkId, setActiveFrameworkId] = useState<string>('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const ensurePoliticsFrameworksLoaded = async () => {
+    if (politicsFrameworks.length > 0) return;
+    setFrameworksLoading(true);
+    try {
+      const loaded = await loadArsenalPack('politics_traps_150');
+      if (loaded.packId === 'politics_traps_150') {
+        setPoliticsFrameworks(loaded.frameworks);
+        if (loaded.frameworks[0]) {
+          setActiveFrameworkId((prev) => prev || loaded.frameworks[0].id);
+        }
+      }
+    } finally {
+      setFrameworksLoading(false);
+    }
+  };
+
+  const handleToggleFrameworks = async () => {
+    if (frameworksOpen) {
+      setFrameworksOpen(false);
+      return;
+    }
+    setFrameworksOpen(true);
+    await ensurePoliticsFrameworksLoaded();
+  };
+
+  const handleCopyTemplate = async (key: string, text: string) => {
+    const ok = await copyTextSafe(text);
+    if (ok) {
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -211,6 +298,10 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
         ok: true,
         message: result.message,
       });
+      if (packId === 'politics_traps_150') {
+        setFrameworksOpen(true);
+        void ensurePoliticsFrameworksLoaded();
+      }
       onInstalled?.({
         packId,
         addedQuestions: result.addedQuestions,
@@ -266,7 +357,9 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
                 </h2>
                 <span className="font-mono-num inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)] whitespace-nowrap">
                   <Sparkle size={11} weight="fill" className="text-[var(--qh-accent)]" />
-                  <span>已装入 {installedCoreCount} / 5 套</span>
+                  <span>
+                    已装入 {installedCoreCount} / {ARSENAL_PACK_ITEMS.length} 套
+                  </span>
                 </span>
                 <span className="rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--qh-ink-secondary)] whitespace-nowrap">
                   按需懒加载 · 零主包膨胀 · 自动去重
@@ -467,7 +560,7 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
             </div>
           </section>
 
-          {/* Other 4 Lazy Official Arsenal Packs Grid */}
+          {/* Other 5 Lazy Official Arsenal Packs Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {otherPacks.map((pack) => {
               const Icon = pack.icon;
@@ -555,43 +648,288 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
                       {pack.countBadge} · {pack.sizeLabel}
                     </span>
 
-                    <button
-                      type="button"
-                      data-testid={`install-pack-${pack.id}`}
-                      disabled={Boolean(installingPackId)}
-                      onClick={() => void handleInstallPack(pack.id)}
-                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] px-3.5 py-1.5 text-xs font-semibold transition active:scale-[0.98] disabled:opacity-55 ${
-                        isInstalled
-                          ? 'border border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B] hover:bg-[#D9EFE4]'
-                          : 'bg-[#1B7F5C] text-white hover:bg-[#15694B]'
-                      }`}
-                    >
-                      {isInstalling ? (
-                        <ArrowsClockwise size={13} className="animate-spin" />
-                      ) : isInstalled ? (
-                        <CheckCircle size={13} weight="fill" />
-                      ) : (
-                        <Package size={13} weight="duotone" />
+                    <div className="flex flex-wrap items-center gap-2">
+                      {pack.id === 'politics_traps_150' && (
+                        <button
+                          type="button"
+                          data-testid="toggle-politics-frameworks-btn"
+                          onClick={() => void handleToggleFrameworks()}
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-[9px] border border-[#DCE5DF] bg-[#FAFDFB] hover:border-[#B9DEC9] hover:bg-[#E7F4EE] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#15694B] transition"
+                        >
+                          <FileText size={13} weight="duotone" />
+                          <span>{frameworksOpen ? '收起 5 大框架' : '浏览 5 大分析框架'}</span>
+                          {frameworksOpen ? (
+                            <CaretUp size={12} weight="bold" />
+                          ) : (
+                            <CaretDown size={12} weight="bold" />
+                          )}
+                        </button>
                       )}
-                      <span>
-                        {isInstalling
-                          ? '懒加载装入中...'
-                          : isInstalled
-                            ? '重新校验并补齐'
-                            : '一键懒加载装入'}
-                      </span>
-                    </button>
+
+                      <button
+                        type="button"
+                        data-testid={`install-pack-${pack.id}`}
+                        disabled={Boolean(installingPackId)}
+                        onClick={() => void handleInstallPack(pack.id)}
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] px-3.5 py-1.5 text-xs font-semibold transition active:scale-[0.98] disabled:opacity-55 ${
+                          isInstalled
+                            ? 'border border-[#B9DEC9] bg-[#E7F4EE] text-[#15694B] hover:bg-[#D9EFE4]'
+                            : 'bg-[#1B7F5C] text-white hover:bg-[#15694B]'
+                        }`}
+                      >
+                        {isInstalling ? (
+                          <ArrowsClockwise size={13} className="animate-spin" />
+                        ) : isInstalled ? (
+                          <CheckCircle size={13} weight="fill" />
+                        ) : (
+                          <Package size={13} weight="duotone" />
+                        )}
+                        <span>
+                          {isInstalling
+                            ? '懒加载装入中...'
+                            : isInstalled
+                              ? '重新校验并补齐'
+                              : '一键懒加载装入'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 </article>
               );
             })}
           </div>
+
+          {/* Expandable Lazy-Loaded 5 Politics Analysis Frameworks Drawer */}
+          {frameworksOpen && (
+            <section
+              data-testid="politics-frameworks-drawer"
+              className="rounded-[14px] border border-[#B9DEC9] bg-[var(--qh-surface)] p-4 sm:p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]">
+                    <Scales size={18} weight="duotone" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-[15px] font-semibold text-[#14241E]">
+                        考研政治 5 大分析题万能答题框架（第 34–38 题）
+                      </h3>
+                      <span className="font-mono-num rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-0.5 text-[10.5px] font-semibold text-[#15694B] whitespace-nowrap">
+                        5 套标准模板 · 一键复制
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[#52665E]">
+                      按需从独立政治军火库分片加载，含审题破题步骤、高频采分原理与可直接复用的考场答题骨架。
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {politicsFrameworks.length > 0 && (
+                    <button
+                      type="button"
+                      data-testid="copy-all-politics-frameworks"
+                      onClick={() =>
+                        void handleCopyTemplate(
+                          'all-frameworks',
+                          politicsFrameworks
+                            .map((fw) => fw.copyableTemplate)
+                            .join('\n\n====================================\n\n')
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[#B9DEC9] bg-[#E7F4EE] hover:bg-[#D9EFE4] px-3 py-1.5 text-[11.5px] font-semibold text-[#15694B] transition"
+                    >
+                      {copiedKey === 'all-frameworks' ? (
+                        <Check size={13} weight="bold" />
+                      ) : (
+                        <Copy size={13} weight="duotone" />
+                      )}
+                      <span>
+                        {copiedKey === 'all-frameworks'
+                          ? '已复制全部 5 套'
+                          : '一键复制全部 5 套'}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setFrameworksOpen(false)}
+                    className="inline-flex items-center gap-1 rounded-[9px] border border-[#DCE5DF] bg-[#FAFDFB] px-2.5 py-1.5 text-[11.5px] font-medium text-[#52665E] hover:text-[#14241E] transition"
+                  >
+                    <span>收起</span>
+                    <CaretUp size={12} weight="bold" />
+                  </button>
+                </div>
+              </div>
+
+              {frameworksLoading ? (
+                <div className="flex items-center justify-center gap-2 rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] py-8 text-xs font-medium text-[#52665E]">
+                  <ArrowsClockwise size={15} className="animate-spin text-[#1B7F5C]" />
+                  <span>正在按需加载 5 大考研政治分析题万能框架...</span>
+                </div>
+              ) : politicsFrameworks.length > 0 ? (
+                (() => {
+                  const activeFw =
+                    politicsFrameworks.find((fw) => fw.id === activeFrameworkId) ??
+                    politicsFrameworks[0];
+                  return (
+                    <div className="space-y-3.5">
+                      {/* 5 Framework Selector Tabs */}
+                      <div className="flex flex-wrap gap-1.5">
+                        {politicsFrameworks.map((fw, idx) => {
+                          const isActive = fw.id === activeFw.id;
+                          return (
+                            <button
+                              key={fw.id}
+                              type="button"
+                              data-testid={`politics-fw-tab-${idx + 1}`}
+                              onClick={() => setActiveFrameworkId(fw.id)}
+                              className={`inline-flex items-center gap-1.5 rounded-[9px] border px-3 py-1.5 text-xs font-semibold transition ${
+                                isActive
+                                  ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white'
+                                  : 'border-[#DCE5DF] bg-[#FAFDFB] text-[#52665E] hover:border-[#B9DEC9] hover:text-[#14241E]'
+                              }`}
+                            >
+                              <span className="font-mono-num text-[11px] opacity-85">
+                                {fw.questionNumber}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Active Framework Detail */}
+                      <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-4">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-num rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#15694B]">
+                                {activeFw.questionNumber}
+                              </span>
+                              <span className="text-[11.5px] font-medium text-[#52665E]">
+                                {activeFw.moduleLabel}
+                              </span>
+                            </div>
+                            <h4 className="text-[14.5px] font-semibold text-[#14241E]">
+                              {activeFw.title}
+                            </h4>
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeFw.targetTopics.map((topic) => (
+                                <span
+                                  key={topic}
+                                  className="rounded-full border border-[#DCE5DF] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#52665E]"
+                                >
+                                  {topic}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            data-testid={`copy-politics-fw-${activeFw.id}`}
+                            onClick={() =>
+                              void handleCopyTemplate(
+                                activeFw.id,
+                                activeFw.copyableTemplate
+                              )
+                            }
+                            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[#1B7F5C] hover:bg-[#15694B] px-3.5 py-2 text-xs font-semibold text-white transition active:scale-[0.98]"
+                          >
+                            {copiedKey === activeFw.id ? (
+                              <Check size={13} weight="bold" />
+                            ) : (
+                              <Copy size={13} weight="duotone" />
+                            )}
+                            <span>
+                              {copiedKey === activeFw.id
+                                ? '模板已复制到剪贴板'
+                                : '一键复制万能模板'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {/* Step 1: 审题破题步骤 */}
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-[#14241E]">
+                            一、考场审题破题三步法
+                          </div>
+                          <ol className="space-y-1.5">
+                            {activeFw.reviewSteps.map((step, idx) => (
+                              <li
+                                key={step}
+                                className="flex items-start gap-2 rounded-[9px] border border-[#DCE5DF] bg-white px-3 py-2 text-xs leading-relaxed text-[#14241E]"
+                              >
+                                <span className="font-mono-num inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#E7F4EE] text-[11px] font-bold text-[#15694B]">
+                                  {idx + 1}
+                                </span>
+                                <span className="min-w-0">{step}</span>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+
+                        {/* Step 2: 核心原理与采分句模板 */}
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-[#14241E]">
+                            二、高频核心原理与采分句模板
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            {activeFw.scoringTemplates.map((tpl) => (
+                              <div
+                                key={tpl.angle}
+                                className="rounded-[10px] border border-[#DCE5DF] bg-white p-3 space-y-1.5"
+                              >
+                                <div className="text-xs font-semibold text-[#15694B]">
+                                  {tpl.angle}
+                                </div>
+                                <p className="text-[11.5px] leading-relaxed text-[#14241E]">
+                                  {tpl.principle}
+                                </p>
+                                <p className="border-t border-[#EFF4F0] pt-1.5 text-[11px] leading-relaxed text-[#52665E]">
+                                  材料切入：{tpl.applicationCue}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Step 3: Copyable Template Preview */}
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-[#14241E]">
+                            三、考场直接套用骨架文案
+                          </div>
+                          <pre className="whitespace-pre-wrap break-words rounded-[10px] border border-[#B9DEC9] bg-white p-3.5 font-sans text-[12px] leading-relaxed text-[#14241E]">
+                            {activeFw.copyableTemplate}
+                          </pre>
+                        </div>
+
+                        {/* Step 4: Exam Redlines */}
+                        <div className="rounded-[10px] border border-[#F2D6A2] bg-[#FEF6E7] p-3 space-y-1">
+                          <div className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#B4690E]">
+                            <Warning size={13} weight="fill" />
+                            <span>阅卷防丢分红线</span>
+                          </div>
+                          <ul className="space-y-1 text-[11.5px] leading-relaxed text-[#7A4406]">
+                            {activeFw.examRedlines.map((line) => (
+                              <li key={line}>· {line}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : null}
+            </section>
+          )}
         </div>
 
         {/* Footer */}
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 sm:px-6 py-3 text-[11.5px] text-[var(--qh-ink-secondary)]">
           <span>
-            全部 5 套官方内容包均为纯本地离线静态分片，装入后自动按 ID / 词条去重，零网络依赖且绝不覆盖已有复习记录。
+            全部 {ARSENAL_PACK_ITEMS.length} 套官方内容包均为纯本地离线静态分片，装入后自动按 ID / 词条去重，零网络依赖且绝不覆盖已有复习记录。
           </span>
           <button
             type="button"

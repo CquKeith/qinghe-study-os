@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
   BookOpenText,
+  Calculator,
   ChartBar,
+  ClockCountdown,
   Exam,
+  Fire,
   Funnel,
   Lightning,
   MagnifyingGlass,
@@ -24,6 +27,7 @@ export interface AfterClassTabPanelProps {
   onChangeCourseFilter: (courseId: string) => void;
   readingPassages: ReadingPassageGroup[];
   onOpenReadingPassage: (title: string) => void;
+  onOpenCalcDrill?: () => void;
 }
 
 export function AfterClassTabPanel({
@@ -31,6 +35,7 @@ export function AfterClassTabPanel({
   onChangeCourseFilter,
   readingPassages,
   onOpenReadingPassage,
+  onOpenCalcDrill,
 }: AfterClassTabPanelProps) {
   const { state, startAfterClassQuiz } = useStudyStore();
   const [nodeSearch, setNodeSearch] = useState<string>('');
@@ -124,6 +129,46 @@ export function AfterClassTabPanel({
           </span>
         </div>
       </div>
+
+      {/* Math II Daily 10-Min Calculation Speed Drill Dojo Launch Card (v3.4.0) */}
+      {(courseFilter === 'all' || courseFilter === 'course-math2') &&
+        onOpenCalcDrill && (
+          <section className="qh-card border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)]/45 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                    <Calculator size={14} weight="duotone" />
+                    <span>数二计算基本功 · 每日 10 分钟</span>
+                  </span>
+                  <span className="font-mono-num inline-flex items-center gap-1 text-xs text-[var(--qh-ink-secondary)]">
+                    <ClockCountdown size={13} weight="duotone" />
+                    10:00 计时连击
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-xs text-[var(--qh-warn)]">
+                    <Fire size={13} weight="fill" />
+                    6 类核心参数化精确题库
+                  </span>
+                </div>
+                <h2 className="text-base font-semibold text-[var(--qh-ink)]">
+                  数学二 · 每日 10 分钟计算手速道场
+                </h2>
+                <p className="text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                  覆盖重要极限与洛必达、复合/乘积求导、定/不定积分系数、2×2 与 3×3 行列式、伴随求逆与对称/上三角特征值；内置可折叠演草纸、精确有理数判分、KaTeX 逐步推导与一键加入错题本。
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenCalcDrill}
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+              >
+                <Calculator size={16} weight="duotone" />
+                <span>进入每日 10 分钟计算手速道场</span>
+              </button>
+            </div>
+          </section>
+        )}
 
       {/* English I Reading Comprehension Quick-Launch Card */}
       {(courseFilter === 'all' || courseFilter === 'course-eng1') &&

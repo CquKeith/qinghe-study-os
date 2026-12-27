@@ -8,6 +8,7 @@ import type {
   DesktopNotificationPayload,
   EnforceFocusAction,
   ExamLockPayload,
+  GeminiCliRunOptions,
   HudStatePayload,
   LanFsrsDueSnapshot,
   LanFsrsReviewedEvent,
@@ -78,8 +79,18 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   saveState: (state: StudyAppState) => ipcRenderer.invoke('state:save', state),
 
-  runGeminiCli: (prompt: string, command?: string) =>
-    ipcRenderer.invoke('ai:run-gemini-cli', prompt, command),
+  runGeminiCli: (
+    prompt: string,
+    commandOrOptions?: string | GeminiCliRunOptions
+  ) => ipcRenderer.invoke('ai:run-gemini-cli', prompt, commandOrOptions),
+
+  inspectGeminiCli: (command?: string) =>
+    ipcRenderer.invoke('ai:inspect-gemini-cli', command),
+
+  installGeminiCli: () => ipcRenderer.invoke('ai:install-gemini-cli'),
+
+  launchGeminiCliLogin: (command?: string) =>
+    ipcRenderer.invoke('ai:launch-gemini-cli-login', command),
 
   enforceFocusAction: (action: EnforceFocusAction) =>
     ipcRenderer.invoke('monitor:enforce-action', action),

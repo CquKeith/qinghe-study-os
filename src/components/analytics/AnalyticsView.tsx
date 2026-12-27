@@ -73,6 +73,7 @@ import type {
   StudyStage,
 } from '../../types';
 import { MathText } from '../common/MathText';
+import { MilestoneCalendarCard } from './MilestoneCalendarCard';
 
 export interface AnalyticsViewProps {
   onNavigate?: (route: ActiveRoute) => void;
@@ -1238,6 +1239,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
           </div>
         </div>
       </section>
+
+      {/* =================================================================== */}
+      {/* 2b. 357-Day · 51-Week Preparation Milestone Calendar (v3.4.0)       */}
+      {/* =================================================================== */}
+      <MilestoneCalendarCard onNavigate={navigate} />
 
       {/* =================================================================== */}
       {/* 3. GitHub-Style 60-Day Study Heatmap Card                           */}
