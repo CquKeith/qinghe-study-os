@@ -1,9 +1,10 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import type React from 'react';
 import {
   askFeynmanFollowUpStream,
   generateFeynmanFollowUp,
 } from '../../services/aiAgent';
+import { desktopBridge } from '../../services/desktopBridge';
 import {
   downloadPreExamFoldBooklet,
   exportMistakePaperHtml,
@@ -13,6 +14,7 @@ import {
 } from '../../services/exportService';
 import {
   isFlashcardDue,
+  previewFlashcardIntervals,
   reviewFlashcard,
   scoreToFSRSRating,
   updateFSRSState,
@@ -29,6 +31,11 @@ import type {
   FSRSRating,
   FSRSState,
   KnowledgeNode,
+  LanFsrsApplyResult,
+  LanFsrsDueCard,
+  LanFsrsDueSnapshot,
+  LanFsrsRatingKey,
+  LanFsrsReviewItem,
   StudyAppState,
   VocabImportPreviewItem,
 } from '../../types';
@@ -41,6 +48,261 @@ import {
   type PushToastFn,
   type SetStudyStateFn,
 } from './storeHelpers';
+
+const MAX_PROCESSED_PHONE_REVIEW_IDS = 5000;
+const LAN_FSRS_SNAPSHOT_CARD_LIMIT = 200;
+
+export function mapLanFsrsRatingToNumeric(rating: LanFsrsRatingKey): FSRSRating {
+  switch (rating) {
+    case 'again':
+      return 1;
+    case 'hard':
+      return 2;
+    case 'good':
+      return 3;
+    case 'easy':
+      return 4;
+  }
+}
+
+function sortDueFlashcardsPriority(cards: FlashcardItem[]): FlashcardItem[] {
+  const stateRank = (s: FSRSState['state']): number => {
+    if (s === 'relearning') return 0;
+    if (s === 'learning') return 1;
+    if (s === 'review') return 2;
+    return 3;
+  };
+  return [...cards].sort((a, b) => {
+    const rankDiff = stateRank(a.fsrs.state) - stateRank(b.fsrs.state);
+    if (rankDiff !== 0) return rankDiff;
+    const freqDiff = (b.frequency ?? 3) - (a.frequency ?? 3);
+    if (freqDiff !== 0) return freqDiff;
+    return (
+      new Date(a.fsrs.nextReviewAt).getTime() - new Date(b.fsrs.nextReviewAt).getTime()
+    );
+  });
+}
+
+export function buildLanFsrsDueSnapshot(
+  state: StudyAppState,
+  now: Date = new Date(),
+  maxCards = LAN_FSRS_SNAPSHOT_CARD_LIMIT
+): LanFsrsDueSnapshot {
+  const dueCards = sortDueFlashcardsPriority(
+    state.flashcards.filter((card) => isFlashcardDue(card, now))
+  );
+  const sliced = dueCards.slice(0, Math.max(1, maxCards));
+  const cards: LanFsrsDueCard[] = sliced.map((card) => {
+    const previews = previewFlashcardIntervals(card.fsrs, now);
+    return {
+      id: card.id,
+      deck: card.deck,
+      courseId: card.courseId,
+      front: card.front,
+      ...(card.phonetic ? { phonetic: card.phonetic } : {}),
+      ...(card.pos ? { pos: card.pos } : {}),
+      back: card.back,
+      ...(card.secondaryMeaning ? { secondaryMeaning: card.secondaryMeaning } : {}),
+      ...(card.mnemonic ? { mnemonic: card.mnemonic } : {}),
+      ...(card.example ? { example: card.example } : {}),
+      ...(card.exampleZh ? { exampleZh: card.exampleZh } : {}),
+      ...(card.latex ? { latex: card.latex } : {}),
+      tags: Array.isArray(card.tags) ? card.tags.slice(0, 6) : [],
+      state: card.fsrs.state,
+      reps: card.fsrs.reps,
+      lapses: card.fsrs.lapses,
+      intervals: {
+        again: previews[1],
+        hard: previews[2],
+        good: previews[3],
+        easy: previews[4],
+      },
+    };
+  });
+
+  return {
+    cards,
+    totalDue: dueCards.length,
+    reviewedToday: state.vocabReviewedToday || 0,
+    dailyGoal: Math.max(1, state.dailyVocabGoal || 30),
+    streakDays: state.studentProfile?.streakDays || 0,
+    updatedAt: now.toISOString(),
+  };
+}
+
+function applyFreshPhoneFsrsReviewsToState(
+  prev: StudyAppState,
+  freshReviews: LanFsrsReviewItem[],
+  now: Date
+): {
+  nextState: StudyAppState;
+  accepted: number;
+  ignored: number;
+  remainingDue: number;
+  reviewedCardFronts: string[];
+  justCompletedMorning: boolean;
+} {
+  if (freshReviews.length === 0) {
+    const remainingDue = prev.flashcards.filter((c) => isFlashcardDue(c, now)).length;
+    return {
+      nextState: prev,
+      accepted: 0,
+      ignored: 0,
+      remainingDue,
+      reviewedCardFronts: [],
+      justCompletedMorning: false,
+    };
+  }
+
+  const cardMap = new Map<string, FlashcardItem>(
+    prev.flashcards.map((card) => [card.id, card])
+  );
+  let accepted = 0;
+  let ignored = 0;
+  const reviewedCardFronts: string[] = [];
+
+  for (const review of freshReviews) {
+    const target = cardMap.get(review.cardId);
+    if (!target) {
+      ignored += 1;
+      continue;
+    }
+    const parsedTs = Date.parse(review.reviewedAt);
+    const reviewDate =
+      Number.isFinite(parsedTs) && parsedTs <= now.getTime() + 60_000
+        ? new Date(Math.min(parsedTs, now.getTime()))
+        : now;
+    const numericRating = mapLanFsrsRatingToNumeric(review.rating);
+    const updatedCard = reviewFlashcard(target, numericRating, reviewDate);
+    cardMap.set(review.cardId, updatedCard);
+    accepted += 1;
+    if (!reviewedCardFronts.includes(target.front)) {
+      reviewedCardFronts.push(target.front);
+    }
+  }
+
+  if (accepted === 0) {
+    const remainingDue = prev.flashcards.filter((c) => isFlashcardDue(c, now)).length;
+    return {
+      nextState: prev,
+      accepted: 0,
+      ignored,
+      remainingDue,
+      reviewedCardFronts,
+      justCompletedMorning: false,
+    };
+  }
+
+  const nextFlashcards = prev.flashcards.map((card) => cardMap.get(card.id) ?? card);
+  const tKey = formatDateKey(now);
+  const morningTarget = Math.max(1, prev.dailyContract.morningVocabTarget || 15);
+  const updatedCount = prev.vocabReviewedToday + accepted;
+  const reachedMorning = updatedCount >= morningTarget;
+  const justCompletedMorning =
+    reachedMorning && prev.dailyContract.lastMorningCompletedDate !== tKey;
+  const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
+    vocabDone: accepted,
+  });
+  const nextProfile = updateStreakOnActivity(
+    prev.studentProfile,
+    prev.heatmapHistory,
+    nextHeatmap,
+    tKey
+  );
+
+  const nextState: StudyAppState = {
+    ...prev,
+    studentProfile: nextProfile,
+    flashcards: nextFlashcards,
+    vocabReviewedToday: updatedCount,
+    heatmapHistory: nextHeatmap,
+    dailyContract: justCompletedMorning
+      ? {
+          ...prev.dailyContract,
+          lastMorningCompletedDate: tKey,
+        }
+      : prev.dailyContract,
+  };
+
+  const remainingDue = nextFlashcards.filter((c) => isFlashcardDue(c, now)).length;
+
+  return {
+    nextState,
+    accepted,
+    ignored,
+    remainingDue,
+    reviewedCardFronts,
+    justCompletedMorning,
+  };
+}
+
+function recordProcessedReviewId(seenSet: Set<string>, reviewId: string): void {
+  seenSet.add(reviewId);
+  if (seenSet.size > MAX_PROCESSED_PHONE_REVIEW_IDS) {
+    const oldest = seenSet.values().next().value;
+    if (typeof oldest === 'string') {
+      seenSet.delete(oldest);
+    }
+  }
+}
+
+export function applyPhoneFsrsReviewsPure(
+  prev: StudyAppState,
+  reviews: LanFsrsReviewItem[],
+  processedReviewIds: Set<string>,
+  now: Date = new Date()
+): {
+  nextState: StudyAppState;
+  result: LanFsrsApplyResult;
+  justCompletedMorning: boolean;
+} {
+  const validRatings = new Set<LanFsrsRatingKey>(['again', 'hard', 'good', 'easy']);
+  const freshReviews: LanFsrsReviewItem[] = [];
+  let duplicate = 0;
+  let malformedIgnored = 0;
+
+  if (Array.isArray(reviews)) {
+    for (const item of reviews) {
+      if (
+        !item ||
+        typeof item.reviewId !== 'string' ||
+        !item.reviewId.trim() ||
+        typeof item.cardId !== 'string' ||
+        !item.cardId.trim() ||
+        !validRatings.has(item.rating)
+      ) {
+        malformedIgnored += 1;
+        continue;
+      }
+      const reviewId = item.reviewId.trim();
+      if (processedReviewIds.has(reviewId)) {
+        duplicate += 1;
+        continue;
+      }
+      recordProcessedReviewId(processedReviewIds, reviewId);
+      freshReviews.push({
+        reviewId,
+        cardId: item.cardId.trim(),
+        rating: item.rating,
+        reviewedAt: item.reviewedAt,
+      });
+    }
+  }
+
+  const applied = applyFreshPhoneFsrsReviewsToState(prev, freshReviews, now);
+  return {
+    nextState: applied.nextState,
+    justCompletedMorning: applied.justCompletedMorning,
+    result: {
+      accepted: applied.accepted,
+      duplicate,
+      ignored: applied.ignored + malformedIgnored,
+      remainingDue: applied.remainingDue,
+      reviewedToday: applied.nextState.vocabReviewedToday,
+      reviewedCardFronts: applied.reviewedCardFronts,
+    },
+  };
+}
 
 export interface FlashcardsFeynmanSliceDeps {
   state: StudyAppState;
@@ -55,6 +317,7 @@ export function useFlashcardsFeynmanSlice({
   setState,
   pushToast,
 }: FlashcardsFeynmanSliceDeps) {
+  const processedPhoneReviewIdsRef = useRef<Set<string>>(new Set());
   const dueFlashcardsByDeck = useMemo<Record<FlashcardDeckKind, FlashcardItem[]>>(() => {
     const now = new Date();
     const grouped: Record<FlashcardDeckKind, FlashcardItem[]> = {
@@ -142,6 +405,97 @@ export function useFlashcardsFeynmanSlice({
       }
 
       return updatedCard;
+    },
+    [pushToast, setState, stateRef]
+  );
+
+  const applyPhoneFsrsReviews = useCallback(
+    (reviews: LanFsrsReviewItem[]): LanFsrsApplyResult => {
+      const now = new Date();
+      const current = stateRef.current;
+      const validRatings = new Set<LanFsrsRatingKey>(['again', 'hard', 'good', 'easy']);
+      const freshReviews: LanFsrsReviewItem[] = [];
+      let duplicate = 0;
+      let malformedIgnored = 0;
+
+      if (Array.isArray(reviews)) {
+        for (const item of reviews) {
+          if (
+            !item ||
+            typeof item.reviewId !== 'string' ||
+            !item.reviewId.trim() ||
+            typeof item.cardId !== 'string' ||
+            !item.cardId.trim() ||
+            !validRatings.has(item.rating)
+          ) {
+            malformedIgnored += 1;
+            continue;
+          }
+          const reviewId = item.reviewId.trim();
+          if (processedPhoneReviewIdsRef.current.has(reviewId)) {
+            duplicate += 1;
+            continue;
+          }
+          recordProcessedReviewId(processedPhoneReviewIdsRef.current, reviewId);
+          freshReviews.push({
+            reviewId,
+            cardId: item.cardId.trim(),
+            rating: item.rating,
+            reviewedAt: item.reviewedAt,
+          });
+        }
+      }
+
+      if (freshReviews.length === 0) {
+        const remainingDue = current.flashcards.filter((c) =>
+          isFlashcardDue(c, now)
+        ).length;
+        return {
+          accepted: 0,
+          duplicate,
+          ignored: malformedIgnored,
+          remainingDue,
+          reviewedToday: current.vocabReviewedToday,
+          reviewedCardFronts: [],
+        };
+      }
+
+      const preview = applyFreshPhoneFsrsReviewsToState(current, freshReviews, now);
+
+      if (preview.accepted > 0) {
+        setState((prev) =>
+          applyFreshPhoneFsrsReviewsToState(prev, freshReviews, now).nextState
+        );
+
+        // Immediately push updated remaining due cards back to LAN Bridge (<50ms round-trip)
+        const nextSnapshot = buildLanFsrsDueSnapshot(preview.nextState, now);
+        void desktopBridge.syncLanFsrsDueCards(nextSnapshot).catch(() => undefined);
+
+        const frontsSummary =
+          preview.reviewedCardFronts.length > 0
+            ? `「${preview.reviewedCardFronts.slice(0, 2).join('、')}${preview.reviewedCardFronts.length > 2 ? ' 等' : ''}」`
+            : '';
+        const morningNote =
+          preview.justCompletedMorning && current.dailyContract.enableMorningVocab
+            ? '，并已达成今日早读背词契约！'
+            : `，今日剩余到期 ${preview.remainingDue} 张。`;
+        pushToast({
+          kind: 'success',
+          title: `手机闪卡已同步 ${preview.accepted} 条 FSRS 复习`,
+          detail: frontsSummary
+            ? `已更新 ${frontsSummary} 记忆曲线${morningNote}`
+            : `FSRS 记忆曲线与今日连胜统计已刷新${morningNote}`,
+        });
+      }
+
+      return {
+        accepted: preview.accepted,
+        duplicate,
+        ignored: preview.ignored + malformedIgnored,
+        remainingDue: preview.remainingDue,
+        reviewedToday: preview.nextState.vocabReviewedToday,
+        reviewedCardFronts: preview.reviewedCardFronts,
+      };
     },
     [pushToast, setState, stateRef]
   );
@@ -558,6 +912,7 @@ export function useFlashcardsFeynmanSlice({
     () => ({
       dueFlashcardsByDeck,
       reviewFlashcardCard,
+      applyPhoneFsrsReviews,
       addCustomFlashcard,
       importFlashcardsBatch,
       saveAiSnippetToFlashcard,
@@ -571,6 +926,7 @@ export function useFlashcardsFeynmanSlice({
     [
       dueFlashcardsByDeck,
       reviewFlashcardCard,
+      applyPhoneFsrsReviews,
       addCustomFlashcard,
       importFlashcardsBatch,
       saveAiSnippetToFlashcard,

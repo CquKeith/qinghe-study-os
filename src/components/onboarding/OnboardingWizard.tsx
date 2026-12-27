@@ -596,21 +596,21 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#14241E]/45 backdrop-blur-[3px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#14241E]/45 backdrop-blur-[3px] p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="onboarding-wizard-title"
     >
-      <div className="w-full max-w-[740px] max-h-[88vh] flex flex-col rounded-[16px] bg-white border border-[#DCE5DF] shadow-[0_20px_50px_rgba(20,36,30,0.22)] overflow-hidden">
+      <div className="w-full max-w-[740px] max-h-[92vh] sm:max-h-[90vh] flex flex-col rounded-[16px] bg-white border border-[#DCE5DF] shadow-[0_20px_50px_rgba(20,36,30,0.22)] overflow-hidden">
         {/* Top Header */}
-        <div className="px-6 pt-5 pb-4 border-b border-[#DCE5DF] bg-[#FAFDFB]">
-          <div className="flex items-start justify-between gap-4">
+        <div className="shrink-0 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 sm:pb-4 border-b border-[#DCE5DF] bg-[#FAFDFB]">
+          <div className="flex items-start justify-between gap-3 sm:gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-[11px] bg-[#1B7F5C] flex items-center justify-center shrink-0 shadow-[0_2px_6px_rgba(27,127,92,0.28)]">
                 <GraduationCap size={21} weight="duotone" className="text-white" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] font-mono-num font-semibold px-2 py-0.5 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]">
                     青禾学律 · 首次启动向导
                   </span>
@@ -640,7 +640,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           </div>
 
           {/* 3-Step Indicator Bar */}
-          <div className="mt-4 grid grid-cols-3 gap-2.5">
+          <div className="mt-3 sm:mt-4 grid grid-cols-3 gap-1.5 sm:gap-2.5">
             {stepsMeta.map((item) => {
               const isCurrent = step === item.num;
               const isDone = step > item.num;
@@ -649,7 +649,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   key={item.num}
                   type="button"
                   onClick={() => setStep(item.num)}
-                  className={`flex items-center gap-2 px-3 py-2 rounded-[10px] border text-left transition ${
+                  className={`flex items-center gap-1.5 sm:gap-2 min-w-0 px-2 sm:px-3 py-1.5 sm:py-2 rounded-[10px] border text-left transition ${
                     isCurrent
                       ? 'bg-[#E7F4EE] border-[#1B7F5C] text-[#15694B]'
                       : isDone
@@ -678,7 +678,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         </div>
 
         {/* Scrollable Step Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
           {/* STEP 1: Target & Rhythm */}
           {step === 1 && (
             <>
@@ -1986,7 +1986,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <button
                   type="button"
                   onClick={() => handleFinish(true)}
-                  className="shrink-0 px-3 py-1.5 rounded-[9px] bg-white hover:bg-[#E7F4EE] border border-[#B9DEC9] text-[#15694B] text-[12px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
+                  className="shrink-0 px-3 py-1.5 rounded-[9px] bg-white hover:bg-[#E7F4EE] border border-[#B9DEC9] text-[#15694B] text-[12px] font-semibold whitespace-normal sm:whitespace-nowrap text-center transition active:scale-[0.98]"
                 >
                   暂不配置，先用内置智能引擎体验
                 </button>
@@ -2008,7 +2008,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         </div>
 
         {/* Footer Controls */}
-        <div className="px-6 py-4 border-t border-[#DCE5DF] bg-[#FAFDFB] flex flex-wrap items-center justify-between gap-3">
+        <div className="shrink-0 px-4 sm:px-6 py-3 sm:py-4 border-t border-[#DCE5DF] bg-[#FAFDFB] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div>
             {step > 1 ? (
               <button

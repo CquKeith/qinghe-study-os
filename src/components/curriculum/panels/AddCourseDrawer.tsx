@@ -277,16 +277,16 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
         }
       }}
     >
-      <div className="flex h-full w-full max-w-[580px] flex-col border-l border-[#DCE5DF] bg-white shadow-2xl">
+      <div className="flex h-full max-h-[100dvh] w-full max-w-[580px] flex-col overflow-hidden border-l border-[#DCE5DF] bg-white shadow-2xl">
         {/* Drawer Header */}
-        <div className="flex items-center justify-between border-b border-[#DCE5DF] px-6 py-4">
-          <div>
+        <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#DCE5DF] px-4 sm:px-6 py-3.5 sm:py-4">
+          <div className="min-w-0">
             <h2
               id="add-course-drawer-title"
-              className="flex items-center gap-2 text-lg font-semibold text-[#14241E]"
+              className="flex items-center gap-2 text-base sm:text-lg font-semibold text-[#14241E]"
             >
-              <Sparkle size={20} weight="duotone" className="text-[#1B7F5C]" />
-              <span>新增自选学习内容 / 导入考研大纲</span>
+              <Sparkle size={20} weight="duotone" className="shrink-0 text-[#1B7F5C]" />
+              <span className="min-w-0">新增自选学习内容 / 导入考研大纲</span>
             </h2>
             <p className="mt-0.5 text-xs text-[#52665E]">
               支持拖拽或上传真实 .pdf / .md / .txt 讲义与考纲，AI 自动提取章节并排入每日计划
@@ -296,7 +296,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
             type="button"
             disabled={isGeneratingCourse}
             onClick={onClose}
-            className="rounded-[10px] p-2 text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E]"
+            className="shrink-0 rounded-[10px] p-2 text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E]"
             aria-label="关闭弹窗"
           >
             <X size={18} />
@@ -304,7 +304,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
         </div>
 
         {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5">
           {!importPreview ? (
             <form
               id="custom-course-form"
@@ -732,7 +732,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
         </div>
 
         {/* Drawer Footer */}
-        <div className="flex items-center justify-between gap-3 border-t border-[#DCE5DF] bg-[#F7F9F7] px-6 py-4">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-t border-[#DCE5DF] bg-[#F7F9F7] px-4 sm:px-6 py-3 sm:py-4">
           {!importPreview ? (
             <>
               <button
@@ -779,7 +779,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
               >
                 继续添加课程
               </button>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {importPreview.nodes[0] && (
                   <button
                     type="button"

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowClockwise,
   Camera,
+  Cards,
   Check,
   CheckCircle,
   ClipboardText,
@@ -18,7 +19,11 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { desktopBridge } from '../../services/desktopBridge';
+import { buildLanFsrsDueSnapshot } from '../../store/slices/flashcardsFeynmanSlice';
+import { useStudyStore } from '../../store/useStudyStore';
 import type {
+  LanFsrsRatingKey,
+  LanFsrsReviewedEvent,
   LanSnapPhotoPayload,
   LanSnapSessionInfo,
   LanSnapTargetKind,
@@ -38,6 +43,40 @@ interface ReceivedPhotoPreview {
   receivedAt: string;
   source: 'lan' | 'local';
 }
+
+interface PhoneFsrsSyncLogItem {
+  reviewId: string;
+  cardId: string;
+  cardFront: string;
+  rating: LanFsrsRatingKey;
+  receivedAt: string;
+}
+
+const RATING_BADGE_META: Record<
+  LanFsrsRatingKey,
+  { label: string; className: string }
+> = {
+  again: {
+    label: '重来',
+    className:
+      'border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] text-[var(--qh-danger)]',
+  },
+  hard: {
+    label: '困难',
+    className:
+      'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]',
+  },
+  good: {
+    label: '记得',
+    className:
+      'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]',
+  },
+  easy: {
+    label: '简单',
+    className:
+      'border-[var(--qh-accent-border)] bg-[var(--qh-surface)] text-[var(--qh-accent-ink)]',
+  },
+};
 
 const MAX_LOCAL_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_RESIZE_DIMENSION = 1600;
@@ -159,6 +198,7 @@ export function LanSnapModal({
   onClose,
   onPhotoReceived,
 }: LanSnapModalProps) {
+  const { state, dueFlashcardsByDeck } = useStudyStore();
   const [session, setSession] = useState<LanSnapSessionInfo | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -169,15 +209,47 @@ export function LanSnapModal({
   );
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isProcessingLocalFile, setIsProcessingLocalFile] = useState(false);
+  const [syncedDueCount, setSyncedDueCount] = useState<number>(0);
+  const [isSyncingDueCards, setIsSyncingDueCards] = useState(false);
+  const [lastDueSyncAt, setLastDueSyncAt] = useState<string | null>(null);
+  const [phoneSyncedCount, setPhoneSyncedCount] = useState<number>(0);
+  const [phoneSyncLogs, setPhoneSyncLogs] = useState<PhoneFsrsSyncLogItem[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const autoHandoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deliveredRef = useRef(false);
+  const seenLogReviewIdsRef = useRef<Set<string>>(new Set());
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const onPhotoReceivedRef = useRef(onPhotoReceived);
   onPhotoReceivedRef.current = onPhotoReceived;
 
   const isScratchpad = targetKind === 'scratchpad_grade';
+  const isFsrsPrimary = targetKind === 'fsrs_flashcards';
+
+  const totalDueFlashcardsCount = useMemo(
+    () =>
+      dueFlashcardsByDeck.english_vocab.length +
+      dueFlashcardsByDeck.math_formula.length +
+      dueFlashcardsByDeck.bio_term.length +
+      dueFlashcardsByDeck.custom.length,
+    [dueFlashcardsByDeck]
+  );
+
+  const pushDueCardsToBridge = useCallback(async () => {
+    setIsSyncingDueCards(true);
+    const snapshot = buildLanFsrsDueSnapshot(stateRef.current);
+    try {
+      const res = await desktopBridge.syncLanFsrsDueCards(snapshot);
+      setSyncedDueCount(res.ok ? res.dueCount : snapshot.totalDue);
+      setLastDueSyncAt(new Date().toISOString());
+    } catch {
+      setSyncedDueCount(snapshot.totalDue);
+    } finally {
+      setIsSyncingDueCards(false);
+    }
+  }, []);
 
   const clearAutoHandoffTimer = useCallback(() => {
     if (autoHandoffTimerRef.current) {
@@ -247,6 +319,7 @@ export function LanSnapModal({
 
       activeSessionIdRef.current = result.session.sessionId;
       setSession(result.session);
+      void pushDueCardsToBridge();
 
       const expiresMs = Date.parse(result.session.expiresAt);
       if (Number.isFinite(expiresMs)) {
@@ -262,7 +335,13 @@ export function LanSnapModal({
     } finally {
       setIsStarting(false);
     }
-  }, [clearAutoHandoffTimer, targetKind]);
+  }, [clearAutoHandoffTimer, pushDueCardsToBridge, targetKind]);
+
+  // Keep modal due-card badge synchronized with store updates while open
+  useEffect(() => {
+    if (!open) return;
+    setSyncedDueCount(totalDueFlashcardsCount);
+  }, [open, totalDueFlashcardsCount]);
 
   // Lifecycle: start bridge + subscribe on open; clean up & destroy port on close/unmount
   useEffect(() => {
@@ -272,12 +351,15 @@ export function LanSnapModal({
       setErrorMessage(null);
       setCopiedUrl(false);
       setSession(null);
+      setPhoneSyncedCount(0);
+      setPhoneSyncLogs([]);
+      seenLogReviewIdsRef.current.clear();
       void stopActiveSession();
       return;
     }
 
     let cancelled = false;
-    const unsubscribe = desktopBridge.onLanSnapPhotoReceived(
+    const unsubscribePhoto = desktopBridge.onLanSnapPhotoReceived(
       (payload: LanSnapPhotoPayload) => {
         if (cancelled) return;
         const currentSid = activeSessionIdRef.current;
@@ -300,16 +382,46 @@ export function LanSnapModal({
       }
     );
 
+    const unsubscribeFsrs = desktopBridge.onLanFsrsReviewed(
+      (payload: LanFsrsReviewedEvent) => {
+        if (cancelled || !payload || !Array.isArray(payload.reviews)) return;
+        const freshEntries: PhoneFsrsSyncLogItem[] = [];
+        const cardMap = new Map(
+          stateRef.current.flashcards.map((c) => [c.id, c.front])
+        );
+        for (const rev of payload.reviews) {
+          if (!rev?.reviewId || seenLogReviewIdsRef.current.has(rev.reviewId)) {
+            continue;
+          }
+          seenLogReviewIdsRef.current.add(rev.reviewId);
+          freshEntries.push({
+            reviewId: rev.reviewId,
+            cardId: rev.cardId,
+            cardFront: cardMap.get(rev.cardId) || rev.cardId,
+            rating: rev.rating,
+            receivedAt: payload.receivedAt || rev.reviewedAt || new Date().toISOString(),
+          });
+        }
+        if (freshEntries.length > 0) {
+          setPhoneSyncedCount((prev) => prev + freshEntries.length);
+          setPhoneSyncLogs((prev) => [...freshEntries.reverse(), ...prev].slice(0, 6));
+        }
+      }
+    );
+
+    void pushDueCardsToBridge();
     void startFreshSession();
 
     return () => {
       cancelled = true;
-      unsubscribe();
+      unsubscribePhoto();
+      unsubscribeFsrs();
       clearAutoHandoffTimer();
       void stopActiveSession();
     };
   }, [
     open,
+    pushDueCardsToBridge,
     startFreshSession,
     stopActiveSession,
     schedulePhotoConfirmation,
@@ -453,7 +565,7 @@ export function LanSnapModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0D1512]/55 p-4 backdrop-blur-[3px]"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0D1512]/55 p-3 sm:p-4 backdrop-blur-[3px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="lan-snap-modal-title"
@@ -463,32 +575,34 @@ export function LanSnapModal({
         }
       }}
     >
-      <div className="w-full max-w-[680px] max-h-[92vh] overflow-y-auto rounded-[18px] border border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink)] qh-float-shadow">
+      <div className="flex w-full max-w-[700px] max-h-[90vh] flex-col overflow-hidden rounded-[18px] border border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink)] qh-float-shadow">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--qh-border)] px-6 py-4">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
-              <QrCode size={22} weight="duotone" />
+        <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[var(--qh-border)] px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] sm:h-10 sm:w-10">
+              <QrCode size={21} weight="duotone" />
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2
                   id="lan-snap-modal-title"
-                  className="text-[17px] font-bold tracking-tight text-[var(--qh-ink)]"
+                  className="text-[15.5px] font-bold tracking-tight text-[var(--qh-ink)] sm:text-[17px]"
                 >
-                  {isScratchpad
-                    ? '手机局域网扫码 · 传手写演草纸'
-                    : '手机局域网扫码 · 拍纸质错题'}
+                  {isFsrsPrimary
+                    ? '手机局域网伴侣 · 今日 FSRS 闪卡双向同步'
+                    : isScratchpad
+                      ? '手机局域网伴侣 · 演草纸秒传 & 今日 FSRS 闪卡'
+                      : '手机局域网伴侣 · 拍照传错题 & 今日 FSRS 闪卡'}
                 </h2>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
                   <WifiHigh size={12} weight="bold" />
                   <span>{session?.isDesktopLive ? '局域网直连就绪' : '网页兼容模式'}</span>
                 </span>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
                 {isScratchpad
-                  ? '用手机相机对准纸面推导过程拍照，照片通过同局域网秒传回当前主观题作答框。'
-                  : '用手机相机拍摄教辅或试卷错题，照片通过同局域网秒传回错题录入窗口。'}
+                  ? '同 Wi-Fi 一码双用：既可拍摄手写演草纸秒传批改，也可在手机顶部切至「今日 FSRS 闪卡」随时刷词并实时回写记忆曲线。'
+                  : '同 Wi-Fi 一码双用：既可拍摄纸质错题秒传电脑入库，也可在手机顶部切至「今日 FSRS 闪卡」随时翻卡评分并实时回写。'}
               </p>
             </div>
           </div>
@@ -515,12 +629,117 @@ export function LanSnapModal({
         />
 
         {/* Body */}
-        <div className="space-y-4 px-6 py-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden px-4 py-4 sm:px-6 sm:py-5">
+          {/* Dual-Mode Capability Strip */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="flex min-w-0 items-start gap-2.5 rounded-xl border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-3 py-2.5">
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] text-[var(--qh-accent-ink)]">
+                <Camera size={15} weight="duotone" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-bold text-[var(--qh-ink)]">
+                  模式 1 · 拍照传错题 / 演草纸
+                </div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                  后置镜头拍照自动高清压缩，同 Wi-Fi 秒传回电脑内存（零云端、零落盘）。
+                </p>
+              </div>
+            </div>
+
+            <div className="flex min-w-0 items-start gap-2.5 rounded-xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-2.5">
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] text-[var(--qh-accent-ink)]">
+                <Cards size={15} weight="duotone" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-bold text-[var(--qh-accent-ink)]">
+                  模式 2 · 手机刷今日 FSRS 闪卡
+                </div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--qh-ink-secondary)]">
+                  手机端翻卡听发音、4 档评分（重来/困难/记得/简单），0.5 秒内双向同步回电脑。
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Live FSRS Bidirectional Sync Telemetry */}
+          <div className="rounded-xl border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-bold text-[var(--qh-ink)]">
+                  <Cards size={15} weight="duotone" className="text-[var(--qh-accent)]" />
+                  <span>今日 FSRS 双向同步状态</span>
+                </span>
+                <span className="font-mono-num rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                  已同步至手机 {syncedDueCount} 张到期卡
+                </span>
+                <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--qh-ink)]">
+                  实时回传 {phoneSyncedCount} 条
+                </span>
+                <span className="font-mono-num text-[11px] text-[var(--qh-ink-secondary)]">
+                  今日已刷 {state.vocabReviewedToday}/{state.dailyVocabGoal}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={isSyncingDueCards}
+                onClick={() => void pushDueCardsToBridge()}
+                className="qh-focus-ring inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--qh-ink)] transition-colors hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-accent-ink)] disabled:opacity-60"
+              >
+                <ArrowClockwise
+                  size={12}
+                  weight="bold"
+                  className={isSyncingDueCards ? 'animate-spin' : ''}
+                />
+                <span>{isSyncingDueCards ? '推送中...' : '刷新推送到期卡'}</span>
+              </button>
+            </div>
+
+            {phoneSyncLogs.length > 0 ? (
+              <div className="mt-2.5 space-y-1.5 border-t border-[var(--qh-border)] pt-2">
+                {phoneSyncLogs.map((entry) => {
+                  const badge = RATING_BADGE_META[entry.rating];
+                  return (
+                    <div
+                      key={entry.reviewId}
+                      className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 text-[11.5px]"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span className="font-mono-num shrink-0 text-[10.5px] text-[var(--qh-ink-muted)]">
+                          {formatReceivedTime(entry.receivedAt)}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-medium text-[var(--qh-ink)]">
+                          {entry.cardFront}
+                        </span>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold ${badge.className}`}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--qh-ink-muted)]">
+                <span>
+                  手机扫码后点击顶部「今日 FSRS 闪卡」，每次评分将实时回写并记录在此。
+                </span>
+                {lastDueSyncAt && (
+                  <span className="font-mono-num shrink-0">
+                    最近推送 {formatReceivedTime(lastDueSyncAt)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Error Alert */}
           {errorMessage && (
             <div className="flex items-start gap-2.5 rounded-xl border border-[var(--qh-danger-border)] bg-[var(--qh-danger-bg)] px-3.5 py-3 text-xs leading-relaxed text-[var(--qh-danger)]">
               <WarningCircle size={17} weight="fill" className="mt-0.5 shrink-0" />
-              <div className="flex-1">{errorMessage}</div>
+              <div className="min-w-0 flex-1">{errorMessage}</div>
             </div>
           )}
 
@@ -599,24 +818,24 @@ export function LanSnapModal({
             </div>
           ) : session?.isDesktopLive ? (
             /* Desktop Live Mode: Crisp White-Framed QR + LAN URL Copy + Live Waiting Indicator */
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-[232px_minmax(0,1fr)]">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-[216px_minmax(0,1fr)]">
               {/* Left Column: Crisp White-Framed Scannable QR Card */}
-              <div className="flex flex-col items-center rounded-2xl border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-3.5">
+              <div className="flex min-w-0 flex-col items-center rounded-2xl border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] p-3">
                 <div
-                  className="relative flex items-center justify-center rounded-xl border border-[#DCE5DF] p-2.5 shadow-sm"
+                  className="relative flex items-center justify-center rounded-xl border border-[#DCE5DF] p-2 shadow-sm"
                   style={{ backgroundColor: '#FFFFFF' }}
                 >
                   {qrDataUri ? (
                     <img
                       src={qrDataUri}
-                      alt="青禾学律局域网扫码传图二维码"
+                      alt="青禾学律局域网扫码伴侣二维码"
                       draggable={false}
-                      className={`block h-[184px] w-[184px] select-none transition-opacity ${
+                      className={`block h-[168px] w-[168px] select-none transition-opacity sm:h-[176px] sm:w-[176px] ${
                         isExpired ? 'opacity-20' : 'opacity-100'
                       }`}
                     />
                   ) : (
-                    <div className="flex h-[184px] w-[184px] items-center justify-center text-xs text-[#52665E]">
+                    <div className="flex h-[168px] w-[168px] items-center justify-center text-xs text-[#52665E] sm:h-[176px] sm:w-[176px]">
                       二维码生成失败
                     </div>
                   )}
@@ -668,26 +887,26 @@ export function LanSnapModal({
               </div>
 
               {/* Right Column: Live Status, Steps, Copyable LAN URL & Local Fallback */}
-              <div className="flex flex-col justify-between gap-3.5">
+              <div className="flex min-w-0 flex-col justify-between gap-3">
                 {/* Live Waiting Status Indicator */}
                 <div className="rounded-xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                    <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[var(--qh-accent-ink)]">
                       <span
-                        className={`h-2 w-2 rounded-full bg-[var(--qh-accent)] ${
+                        className={`h-2 w-2 shrink-0 rounded-full bg-[var(--qh-accent)] ${
                           isExpired ? 'opacity-40' : 'qh-pulse-dot'
                         }`}
                       />
-                      <span>
+                      <span className="truncate">
                         {isExpired
                           ? '临时端口已自动关闭，请点击左侧刷新'
-                          : '正在实时监听，等待手机扫码拍照回传...'}
+                          : '正在实时监听，等待手机拍照传图或刷闪卡回传...'}
                       </span>
                     </div>
                   </div>
                   <div className="font-mono-num mt-1 flex items-center gap-1.5 text-[11px] text-[var(--qh-ink-secondary)]">
-                    <DeviceMobile size={13} weight="duotone" />
-                    <span>
+                    <DeviceMobile size={13} weight="duotone" className="shrink-0" />
+                    <span className="truncate">
                       局域网节点 {session.lanIp}:{session.port}
                     </span>
                   </div>
@@ -718,13 +937,17 @@ export function LanSnapModal({
                     <span className="font-mono-num mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--qh-surface-subtle)] text-[10px] font-bold text-[var(--qh-ink)] border border-[var(--qh-border)]">
                       2
                     </span>
-                    <span>使用手机原生相机或浏览器扫一扫左侧二维码，直接拉起后置镜头拍摄。</span>
+                    <span>
+                      使用手机原生相机或浏览器扫一扫左侧二维码，即可拍照直传或切换顶部「今日 FSRS 闪卡」开始刷卡。
+                    </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <span className="font-mono-num mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--qh-surface-subtle)] text-[10px] font-bold text-[var(--qh-ink)] border border-[var(--qh-border)]">
                       3
                     </span>
-                    <span>拍摄后自动优化清晰度并秒速回传，图片仅存于本机内存不落盘。</span>
+                    <span>
+                      照片仅存本机内存不落盘；手机端 FSRS 评分 0.5 秒内自动回写电脑曲线与今日打卡连胜。
+                    </span>
                   </li>
                 </ol>
 
@@ -856,16 +1079,18 @@ export function LanSnapModal({
         </div>
 
         {/* Footer with Mandatory Privacy Assurance Badge */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-6 py-3.5 rounded-b-[18px]">
-          <div className="inline-flex items-center gap-2 text-xs font-medium text-[var(--qh-accent-ink)]">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-4 py-3 sm:px-6 sm:py-3.5">
+          <div className="inline-flex min-w-0 items-center gap-2 text-xs font-medium text-[var(--qh-accent-ink)]">
             <ShieldCheck size={17} weight="duotone" className="shrink-0" />
-            <span>纯局域网本地传输 · 不经第三方云端 · 关窗即销毁端口</span>
+            <span className="truncate sm:whitespace-normal">
+              纯局域网本地传输 · 不经第三方云端 · 关窗即销毁端口
+            </span>
           </div>
 
           <button
             type="button"
             onClick={handleClose}
-            className="qh-focus-ring rounded-xl border border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 py-1.5 text-xs font-semibold text-[var(--qh-ink)] transition-colors hover:bg-[var(--qh-subtle-hover)]"
+            className="qh-focus-ring shrink-0 rounded-xl border border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 py-1.5 text-xs font-semibold text-[var(--qh-ink)] transition-colors hover:bg-[var(--qh-subtle-hover)]"
           >
             关闭
           </button>

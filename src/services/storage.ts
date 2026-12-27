@@ -37,6 +37,19 @@ import {
   normalizeGeminiBaseUrl,
 } from './aiAgent';
 import { desktopBridge } from './desktopBridge';
+import {
+  clearIdbStores,
+  deleteStateFromIdb,
+  estimateUtf8ByteLength,
+  getLocalDateKey,
+  isIndexedDbAvailable,
+  listIdbRollingBackups,
+  loadIdbRollingBackup,
+  parseRollingBackupIdentifier,
+  readStateFromIdb,
+  upsertIdbRollingBackup,
+  writeStateToIdb,
+} from './idbStorage';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -399,8 +412,23 @@ function normalizeHydratedInterviewRecords(
 
 export const LOCAL_STORAGE_KEY = 'qinghe_study_os_state_v4_kaoyan28';
 export const LEGACY_V3_STORAGE_KEY = 'qinghe_study_os_state_v3_kaoyan28';
+export const LOCAL_META_POINTER_KEY = 'qinghe_study_os_meta_v4';
 export const PRE_SWITCH_BACKUP_KEY = 'qinghe_study_os_pre_switch_backup_v4';
 export const CURRENT_SCHEMA_VERSION = 4;
+/** Best-effort localStorage mirror ceiling (3.5 MiB) to avoid 5MB browser quota overflow */
+export const LOCAL_STORAGE_MIRROR_LIMIT_BYTES = Math.floor(3.5 * 1024 * 1024);
+
+const LEGACY_WEB_ROLLING_BACKUPS_KEY = 'qinghe_rolling_backups_v1';
+
+export interface LocalStorageMetaPointer {
+  __qhIdbPointer: true;
+  storage: 'idb';
+  version: number;
+  theme: StudyAppState['theme'];
+  profileMode: ProfileMode;
+  lastSyncedAt: string;
+  sizeBytes: number;
+}
 
 const MIN_MIGRATABLE_SCHEMA_VERSION = 3;
 
@@ -968,8 +996,119 @@ export function clearPreSwitchBackup(storageOverride?: StorageLike): void {
 }
 
 // ============================================================================
-// Primary Persistence API (Electron JSON + Web localStorage v4 with v3 fallback)
+// Primary Persistence API
+// - Electron: native local JSON file (`qinghe-study-state.json`) via IPC
+// - Web: native IndexedDB (`qinghe_study_os_idb_v1`) primary + 7-day rolling
+//   backups (`backups` store) + best-effort <3.5MB localStorage mirror &
+//   lightweight theme/profile pointer for index.html first-paint anti-flicker
 // ============================================================================
+
+function getBrowserLocalStorage(): StorageLike | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // Ignore SecurityError in restricted storage environments
+  }
+  return null;
+}
+
+function buildLocalMetaPointer(
+  state: StudyAppState,
+  sizeBytes: number
+): LocalStorageMetaPointer {
+  return {
+    __qhIdbPointer: true,
+    storage: 'idb',
+    version: CURRENT_SCHEMA_VERSION,
+    theme: state.theme === 'dark' ? 'dark' : 'light',
+    profileMode: state.profileMode === 'demo' ? 'demo' : 'formal',
+    lastSyncedAt: state.lastSyncedAt || new Date().toISOString(),
+    sizeBytes,
+  };
+}
+
+function writeLightweightMetaPointer(
+  store: StorageLike,
+  state: StudyAppState,
+  sizeBytes: number,
+  options?: { updatePrimaryKey?: boolean }
+): void {
+  const pointerJson = JSON.stringify(buildLocalMetaPointer(state, sizeBytes));
+  try {
+    store.setItem(LOCAL_META_POINTER_KEY, pointerJson);
+  } catch {
+    // Gracefully swallow QuotaExceededError
+  }
+  if (options?.updatePrimaryKey) {
+    try {
+      store.setItem(LOCAL_STORAGE_KEY, pointerJson);
+    } catch {
+      // Gracefully swallow QuotaExceededError
+    }
+  }
+}
+
+function syncAntiFlickerPointerOnLoad(state: StudyAppState): void {
+  const store = getBrowserLocalStorage();
+  if (!store) return;
+
+  try {
+    const existingPrimaryRaw = store.getItem(LOCAL_STORAGE_KEY);
+    let shouldUpdatePrimary = !existingPrimaryRaw;
+    if (existingPrimaryRaw) {
+      try {
+        const parsed = JSON.parse(existingPrimaryRaw) as Partial<LocalStorageMetaPointer> & {
+          theme?: string;
+        };
+        if (parsed && parsed.__qhIdbPointer) {
+          shouldUpdatePrimary = parsed.theme !== state.theme;
+        } else if (parsed && parsed.theme !== state.theme) {
+          // Ensure index.html anti-flicker script never reads a stale theme
+          shouldUpdatePrimary = true;
+        }
+      } catch {
+        shouldUpdatePrimary = true;
+      }
+    }
+    writeLightweightMetaPointer(store, state, 0, {
+      updatePrimaryKey: shouldUpdatePrimary,
+    });
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+function readLegacyLocalStorageState(store: StorageLike): StudyAppState | null {
+  try {
+    const rawV4 = store.getItem(LOCAL_STORAGE_KEY);
+    if (rawV4) {
+      const parsedV4 = JSON.parse(rawV4) as Partial<StudyAppState> & {
+        __qhIdbPointer?: boolean;
+      };
+      if (parsedV4 && !parsedV4.__qhIdbPointer) {
+        const hydratedV4 = migrateAndHydrateState(parsedV4);
+        if (hydratedV4) return hydratedV4;
+      }
+    }
+  } catch {
+    // Continue to legacy v3 check
+  }
+
+  try {
+    const rawV3 = store.getItem(LEGACY_V3_STORAGE_KEY);
+    if (rawV3) {
+      const parsedV3 = JSON.parse(rawV3) as Partial<StudyAppState>;
+      const migratedV3 = migrateAndHydrateState(parsedV3);
+      if (migratedV3) return migratedV3;
+    }
+  } catch {
+    // Ignore malformed v3 JSON
+  }
+
+  return null;
+}
 
 export async function loadPersistedState(): Promise<StudyAppState | null> {
   // 1) In Electron runtime, load directly from disk JSON (`qinghe-study-state.json`) via IPC
@@ -979,32 +1118,55 @@ export async function loadPersistedState(): Promise<StudyAppState | null> {
       const hydrated = migrateAndHydrateState(bridgeState);
       if (hydrated) return hydrated;
     } catch {
-      // Fallback to localStorage below
+      // Fallback to browser storage below
     }
   }
 
-  // 2) In Web/Browser runtime (or Electron fallback), check v4 key first, then seamlessly migrate legacy v3 key
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const rawV4 = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (rawV4) {
-        const parsedV4 = JSON.parse(rawV4) as Partial<StudyAppState>;
-        const hydratedV4 = migrateAndHydrateState(parsedV4);
-        if (hydratedV4) return hydratedV4;
+  // 2) In Web/Browser runtime, prioritize native IndexedDB (`qinghe_study_os_idb_v1`)
+  const idbAvailable = isIndexedDbAvailable();
+  if (idbAvailable) {
+    try {
+      const idbRaw = await readStateFromIdb();
+      const hydratedIdb = migrateAndHydrateState(idbRaw);
+      if (hydratedIdb) {
+        syncAntiFlickerPointerOnLoad(hydratedIdb);
+        return hydratedIdb;
       }
-
-      const rawV3 = window.localStorage.getItem(LEGACY_V3_STORAGE_KEY);
-      if (rawV3) {
-        const parsedV3 = JSON.parse(rawV3) as Partial<StudyAppState>;
-        const migratedV3 = migrateAndHydrateState(parsedV3);
-        if (migratedV3) return migratedV3;
-      }
+    } catch {
+      // Gracefully fall back to localStorage below
     }
-  } catch {
-    return null;
   }
 
-  return null;
+  // 3) IDB empty or unavailable -> load localStorage v4 / legacy v3 and auto-migrate into IDB
+  const store = getBrowserLocalStorage();
+  if (!store) return null;
+
+  const migratedFromLocal = readLegacyLocalStorageState(store);
+  if (!migratedFromLocal) return null;
+
+  if (idbAvailable) {
+    try {
+      const wroteIdb = await writeStateToIdb(migratedFromLocal);
+      if (wroteIdb) {
+        let sizeBytes = 0;
+        try {
+          sizeBytes = estimateUtf8ByteLength(JSON.stringify(migratedFromLocal));
+        } catch {
+          sizeBytes = 0;
+        }
+        await upsertIdbRollingBackup(migratedFromLocal, {
+          precomputedSizeBytes: sizeBytes > 0 ? sizeBytes : undefined,
+        }).catch(() => null);
+        writeLightweightMetaPointer(store, migratedFromLocal, sizeBytes, {
+          updatePrimaryKey: sizeBytes >= LOCAL_STORAGE_MIRROR_LIMIT_BYTES,
+        });
+      }
+    } catch {
+      // Return hydrated state even if IDB migration write fails
+    }
+  }
+
+  return migratedFromLocal;
 }
 
 export async function savePersistedState(state: StudyAppState): Promise<void> {
@@ -1015,31 +1177,202 @@ export async function savePersistedState(state: StudyAppState): Promise<void> {
     lastSyncedAt: new Date().toISOString(),
   };
 
+  // Electron desktop keeps native local JSON file persistence unchanged
   if (desktopBridge.isElectron()) {
     try {
       await desktopBridge.saveState(payload);
       return;
     } catch {
-      // Fall through to localStorage fallback
+      // Fall through to browser storage fallback
     }
   }
 
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  let serialized = '';
+  let sizeBytes = 0;
+  try {
+    serialized = JSON.stringify(payload);
+    sizeBytes = estimateUtf8ByteLength(serialized);
+  } catch {
+    serialized = '';
+    sizeBytes = 0;
+  }
+
+  // 1) Write lossless full state to IndexedDB + maintain 7-day rolling daily backup
+  let savedToIdb = false;
+  if (isIndexedDbAvailable()) {
+    try {
+      savedToIdb = await writeStateToIdb(payload);
+      if (savedToIdb) {
+        await upsertIdbRollingBackup(payload, {
+          precomputedSizeBytes: sizeBytes > 0 ? sizeBytes : undefined,
+        }).catch(() => null);
+      }
+    } catch {
+      savedToIdb = false;
+    }
+  }
+
+  const store = getBrowserLocalStorage();
+  if (!store) return;
+
+  // Always maintain lightweight theme/profile pointer for first-paint anti-flicker
+  writeLightweightMetaPointer(store, payload, sizeBytes);
+
+  // 2) Mirror full JSON to localStorage ONLY when < 3.5MB; swallow QuotaExceededError cleanly
+  if (serialized && sizeBytes < LOCAL_STORAGE_MIRROR_LIMIT_BYTES) {
+    try {
+      store.setItem(LOCAL_STORAGE_KEY, serialized);
+      return;
+    } catch {
+      // Handle QuotaExceededError gracefully without losing data or throwing
+      try {
+        for (const legacyKey of LEGACY_UNMIGRATABLE_KEYS) {
+          store.removeItem(legacyKey);
+        }
+        if (savedToIdb) {
+          // IDB holds the complete lossless payload; keep lightweight pointer in primary key
+          // so index.html theme anti-flicker script stays in sync with < 250 bytes
+          writeLightweightMetaPointer(store, payload, sizeBytes, {
+            updatePrimaryKey: true,
+          });
+        } else {
+          const compacted = compactPayloadForQuota(payload);
+          store.setItem(LOCAL_STORAGE_KEY, JSON.stringify(compacted));
+        }
+      } catch {
+        // Ignore quota errors in restricted / full localStorage environments
+      }
+      return;
+    }
+  }
+
+  // 3) Large payload (>= 3.5MB): skip full localStorage mirror to prevent 5MB overflow
+  try {
+    for (const legacyKey of LEGACY_UNMIGRATABLE_KEYS) {
+      store.removeItem(legacyKey);
+    }
+    if (savedToIdb) {
+      writeLightweightMetaPointer(store, payload, sizeBytes, {
+        updatePrimaryKey: true,
+      });
+    } else {
+      const compacted = compactPayloadForQuota(payload);
+      const compactedJson = JSON.stringify(compacted);
+      if (estimateUtf8ByteLength(compactedJson) < LOCAL_STORAGE_MIRROR_LIMIT_BYTES) {
+        store.setItem(LOCAL_STORAGE_KEY, compactedJson);
+      } else {
+        writeLightweightMetaPointer(store, payload, sizeBytes, {
+          updatePrimaryKey: true,
+        });
+      }
+    }
+  } catch {
+    // Gracefully swallow QuotaExceededError
+  }
+}
+
+// ============================================================================
+// Web 7-Day Rolling Backups (IDB `backups` store + legacy localStorage fallback)
+// ============================================================================
+
+async function migrateLegacyLocalRollingBackupsToIdb(): Promise<void> {
+  if (!isIndexedDbAvailable()) return;
+  const store = getBrowserLocalStorage();
+  if (!store) return;
 
   try {
-    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
+    const raw = store.getItem(LEGACY_WEB_ROLLING_BACKUPS_KEY);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+
+    const existing = await listIdbRollingBackups();
+    const existingDates = new Set(existing.map((s) => s.dateKey));
+
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const idInfo = parseRollingBackupIdentifier(key);
+      if (!idInfo || existingDates.has(idInfo.dateKey)) continue;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const rec = value as { state?: Partial<StudyAppState>; savedAt?: string };
+      const hydrated = migrateAndHydrateState(rec.state);
+      if (!hydrated) continue;
+      await upsertIdbRollingBackup(
+        {
+          ...hydrated,
+          lastSyncedAt:
+            typeof rec.savedAt === 'string' && rec.savedAt
+              ? rec.savedAt
+              : hydrated.lastSyncedAt,
+        },
+        { dateKey: idInfo.dateKey }
+      );
+    }
   } catch {
-    // Handle QuotaExceededError cleanly by compacting transient images/logs and clearing obsolete v1/v2 keys
+    // Ignore malformed legacy rolling backup map
+  }
+}
+
+export async function createWebRollingBackup(
+  state: StudyAppState,
+  dateKey?: string
+): Promise<import('../types').StateBackupSnapshotInfo | null> {
+  if (isIndexedDbAvailable()) {
+    const created = await upsertIdbRollingBackup(state, { dateKey });
+    if (created) return created;
+  }
+  return null;
+}
+
+export async function listWebRollingBackups(
+  currentState?: StudyAppState
+): Promise<import('../types').StateBackupSnapshotInfo[]> {
+  if (isIndexedDbAvailable()) {
     try {
-      for (const legacyKey of LEGACY_UNMIGRATABLE_KEYS) {
-        window.localStorage.removeItem(legacyKey);
+      let list = await listIdbRollingBackups();
+      if (list.length === 0) {
+        await migrateLegacyLocalRollingBackupsToIdb();
+        list = await listIdbRollingBackups();
       }
-      const compacted = compactPayloadForQuota(payload);
-      window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(compacted));
+      if (currentState) {
+        const todayKey = getLocalDateKey();
+        const todaySnap = list.find((s) => s.dateKey === todayKey);
+        if (!todaySnap || (currentState.lastSyncedAt && todaySnap.savedAt !== currentState.lastSyncedAt)) {
+          await upsertIdbRollingBackup(currentState, { dateKey: todayKey });
+          list = await listIdbRollingBackups();
+        }
+      }
+      if (list.length > 0) {
+        return list;
+      }
     } catch {
-      // Ignore quota issues in restricted private browsing environments
+      // Fallback to desktopBridge below
     }
   }
+
+  try {
+    const fallback = await desktopBridge.listStateBackups();
+    return Array.isArray(fallback) ? fallback : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function restoreWebRollingBackup(
+  fileNameOrKey: string
+): Promise<{ ok: boolean; state?: StudyAppState; error?: string }> {
+  const parsed = parseRollingBackupIdentifier(fileNameOrKey);
+  if (!parsed) {
+    return { ok: false, error: '非法快照文件名，已拒绝恢复。' };
+  }
+
+  if (isIndexedDbAvailable()) {
+    const idbRes = await loadIdbRollingBackup(parsed.id);
+    if (idbRes.ok && idbRes.state) {
+      return { ok: true, state: idbRes.state };
+    }
+  }
+
+  return desktopBridge.restoreStateBackup(parsed.fileName);
 }
 
 export function exportStateToJson(state: StudyAppState): string {
@@ -1097,6 +1430,7 @@ export function clearPersistedState(): void {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(LOCAL_STORAGE_KEY);
       window.localStorage.removeItem(LEGACY_V3_STORAGE_KEY);
+      window.localStorage.removeItem(LOCAL_META_POINTER_KEY);
       for (const legacyKey of LEGACY_UNMIGRATABLE_KEYS) {
         window.localStorage.removeItem(legacyKey);
       }
@@ -1104,4 +1438,10 @@ export function clearPersistedState(): void {
   } catch {
     // Ignore
   }
+  void deleteStateFromIdb().catch(() => false);
+}
+
+export async function clearPersistedStateAndIdb(): Promise<void> {
+  clearPersistedState();
+  await clearIdbStores().catch(() => false);
 }

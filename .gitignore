@@ -6,3 +6,4 @@ release/
 .DS_Store
 *.log
 *.local
+tests/e2e/last-button-audit.json

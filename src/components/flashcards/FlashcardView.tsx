@@ -1762,7 +1762,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
 
           <div className="flex flex-wrap items-center gap-3">
             {/* Daily Vocab / Flashcard Goal Card */}
-            <div className="flex min-w-[270px] flex-col gap-2 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3.5 py-2.5">
+            <div className="flex w-full sm:w-auto sm:min-w-[270px] flex-col gap-2 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3.5 py-2.5">
               <div className="flex items-center justify-between gap-3">
                 <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--qh-ink)]">
                   <Target size={14} weight="duotone" className="text-[var(--qh-accent)]" />
@@ -3328,7 +3328,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
             </div>
           ) : activeDeckCards.length === 0 ? (
             /* ================= EMPTY CUSTOM DECK STATE ================= */
-            <div className="qh-card flex min-h-[465px] flex-col items-center justify-center p-10 text-center">
+            <div className="qh-card flex min-h-[340px] sm:min-h-[465px] flex-col items-center justify-center p-6 sm:p-10 text-center">
               <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
                 <Sparkle size={28} weight="duotone" />
               </span>
@@ -3353,7 +3353,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.25 }}
-              className="qh-card flex min-h-[465px] flex-col items-center justify-center p-8 text-center sm:p-10"
+              className="qh-card flex min-h-[340px] sm:min-h-[465px] flex-col items-center justify-center p-6 text-center sm:p-10"
             >
               <span className="inline-flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
                 <Trophy size={34} weight="duotone" />
@@ -3375,7 +3375,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
               </p>
 
               {/* Session Summary Metrics */}
-              <div className="mt-6 grid w-full max-w-[460px] grid-cols-3 gap-3">
+              <div className="mt-6 grid w-full max-w-[460px] grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
                 <div className="rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3 py-3">
                   <div className="font-mono-num text-xl font-bold text-[var(--qh-ink)]">
                     {sessionDone}
@@ -3708,7 +3708,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-2.5 sm:p-4 backdrop-blur-[2px]"
             onClick={() => setCreateModalOpen(false)}
           >
             <motion.div
@@ -3719,16 +3719,16 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
               role="dialog"
               aria-modal="true"
               aria-labelledby="create-flashcard-title"
-              className="qh-float-shadow flex max-h-[88vh] w-full max-w-[580px] flex-col overflow-hidden rounded-[16px] border border-[var(--qh-border)] bg-[var(--qh-surface)]"
+              className="qh-float-shadow flex max-h-[92vh] sm:max-h-[90vh] w-full max-w-[580px] flex-col overflow-hidden rounded-[16px] border border-[var(--qh-border)] bg-[var(--qh-surface)]"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Modal Header */}
-              <div className="flex items-center justify-between border-b border-[var(--qh-border)] px-5 py-4">
-                <div className="flex items-center gap-2.5">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
+              <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[var(--qh-border)] px-4 sm:px-5 py-3.5 sm:py-4">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
                     <Plus size={16} weight="bold" />
                   </span>
-                  <div>
+                  <div className="min-w-0">
                     <h3
                       id="create-flashcard-title"
                       className="text-sm font-bold text-[var(--qh-ink)]"
@@ -3751,8 +3751,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
               </div>
 
               {/* Modal Body */}
-              <form onSubmit={handleCreateSubmit} className="flex flex-1 flex-col overflow-hidden">
-                <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              <form onSubmit={handleCreateSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 sm:px-5 py-4">
                   {/* Deck Selection */}
                   <div className="space-y-1.5">
                     <label className="block text-xs font-semibold text-[var(--qh-ink)]">
@@ -3986,7 +3986,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                 </div>
 
                 {/* Modal Footer */}
-                <div className="flex items-center justify-end gap-2.5 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-3.5">
+                <div className="shrink-0 flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 sm:px-5 py-3 sm:py-3.5">
                   <button
                     type="button"
                     onClick={() => setCreateModalOpen(false)}

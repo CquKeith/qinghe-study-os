@@ -1,17 +1,23 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowCounterClockwise,
+  ArrowsClockwise,
   DownloadSimple,
   GlobeHemisphereWest,
   ShieldCheck,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import {
+  SW_UPDATE_AVAILABLE_EVENT,
+  applyPwaUpdate,
+  hasPendingPwaUpdate,
+} from '../../services/pwaService';
 import { useStudyStore } from '../../store/useStudyStore';
 import type { ActiveRoute } from '../../types';
 import { InterviewSimulatorModal } from '../exam/InterviewSimulatorModal';
 import { QuickstartGuideModal } from '../guide/QuickstartGuideModal';
-import { Sidebar } from './Sidebar';
+import { MobileBottomNav, MobileTopBar, Sidebar } from './Sidebar';
 
 export interface AppShellProps {
   activeRoute: ActiveRoute;
@@ -44,6 +50,35 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [quickstartOpen, setQuickstartOpen] = useState(false);
   const [interviewSimOpen, setInterviewSimOpen] = useState(false);
+  const [swUpdateAvailable, setSwUpdateAvailable] = useState<boolean>(() =>
+    hasPendingPwaUpdate()
+  );
+  const [swUpdateDismissed, setSwUpdateDismissed] = useState(false);
+  const [swUpdating, setSwUpdating] = useState(false);
+
+  // Listen for PWA Service Worker new-version events (`qh:sw-update-available`)
+  useEffect(() => {
+    const onSwUpdateAvailable = () => {
+      setSwUpdateAvailable(true);
+      setSwUpdateDismissed(false);
+      setSwUpdating(false);
+    };
+    window.addEventListener(SW_UPDATE_AVAILABLE_EVENT, onSwUpdateAvailable);
+    return () => {
+      window.removeEventListener(SW_UPDATE_AVAILABLE_EVENT, onSwUpdateAvailable);
+    };
+  }, []);
+
+  const handleApplySwUpdate = useCallback(() => {
+    setSwUpdating(true);
+    const applied = applyPwaUpdate();
+    if (!applied) {
+      setSwUpdating(false);
+      if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
+    }
+  }, []);
 
   // Listen for custom open events from Sidebar / QuickstartGuide / CommandPalette / external triggers
   useEffect(() => {
@@ -163,7 +198,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   );
 
   return (
-    <div className="h-screen w-screen flex bg-[var(--qh-canvas)] text-[var(--qh-ink)] overflow-hidden">
+    <div className="h-screen w-full max-w-full flex bg-[var(--qh-canvas)] text-[var(--qh-ink)] overflow-hidden">
       <Sidebar
         activeRoute={activeRoute}
         onNavigate={onNavigate}
@@ -173,13 +208,66 @@ export const AppShell: React.FC<AppShellProps> = ({
       />
 
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[var(--qh-canvas)]">
+        {/* Compact Mobile Top Header (< md) */}
+        <MobileTopBar
+          activeRoute={activeRoute}
+          onOpenQuickstartGuide={() => setQuickstartOpen(true)}
+        />
+
+        {/* PWA Service Worker Update Available Strip */}
+        {swUpdateAvailable && !swUpdateDismissed && (
+          <div
+            role="status"
+            aria-live="polite"
+            aria-label="发现新版本提示"
+            data-testid="pwa-update-banner"
+            className="shrink-0 border-b border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 md:px-5 py-2 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0 text-[12px] text-[var(--qh-ink)]">
+              <ArrowsClockwise
+                size={15}
+                weight="duotone"
+                className={`text-[var(--qh-accent)] shrink-0 ${swUpdating ? 'animate-spin' : ''}`}
+              />
+              <span className="font-semibold truncate">
+                发现新版本 · 点击立即更新至最新离线缓存
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={swUpdating}
+                onClick={handleApplySwUpdate}
+                data-testid="pwa-update-apply-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[11.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] disabled:opacity-60 qh-focus-ring"
+              >
+                <ArrowsClockwise
+                  size={13}
+                  weight="bold"
+                  className={swUpdating ? 'animate-spin' : ''}
+                />
+                <span>{swUpdating ? '正在更新...' : '立即更新'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSwUpdateDismissed(true)}
+                aria-label="关闭更新提示"
+                className="w-6 h-6 rounded-[7px] flex items-center justify-center text-[var(--qh-ink-secondary)] hover:text-[var(--qh-ink)] hover:bg-[var(--qh-surface)]/70 transition"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Explicit Demo Profile Mode Strip (Always Visible While in Demo Mode) */}
         {profileMode === 'demo' && (
           <div
             role="status"
             aria-label="演示体验档案提示"
             data-testid="demo-profile-banner"
-            className="shrink-0 border-b border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-5 py-2 flex flex-wrap items-center justify-between gap-2.5"
+            className="shrink-0 border-b border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-3.5 md:px-5 py-2 flex flex-wrap items-center justify-between gap-2.5"
           >
             <div className="flex items-center gap-2 min-w-0 text-[12px] text-[var(--qh-ink)]">
               <WarningCircle
@@ -227,7 +315,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div
             role="region"
             aria-label="网页体验版提示"
-            className="shrink-0 border-b border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-5 py-2 flex flex-wrap items-center justify-between gap-2.5"
+            className="shrink-0 border-b border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 md:px-5 py-2 flex flex-wrap items-center justify-between gap-2"
           >
             <div className="flex items-center gap-2 min-w-0 text-[12px] text-[var(--qh-ink)]">
               <GlobeHemisphereWest
@@ -247,10 +335,11 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 type="button"
                 onClick={() => setDownloadModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[11.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-[8px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[11.5px] font-semibold whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
               >
                 <DownloadSimple size={13} weight="bold" />
-                <span>获取 Mac / Win11 桌面防摸鱼版</span>
+                <span className="sm:hidden">获取桌面版</span>
+                <span className="hidden sm:inline">获取 Mac / Win11 桌面防摸鱼版</span>
               </button>
               <button
                 type="button"
@@ -264,12 +353,17 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        <main className="flex-1 min-w-0 overflow-y-auto bg-[var(--qh-canvas)]">
-          <div className="max-w-[1240px] mx-auto px-7 py-6 pb-28">
+        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-[var(--qh-canvas)]">
+          <div className="max-w-[1240px] mx-auto px-3.5 py-4 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] md:px-7 md:py-6 md:pb-28">
             {children}
           </div>
         </main>
       </div>
+
+      {/* Fixed Mobile Bottom Navigation (< md) */}
+      {!examLock.active && (
+        <MobileBottomNav activeRoute={activeRoute} onNavigate={onNavigate} />
+      )}
 
       {/* Interactive 3-Minute Quickstart Guide Modal (Triggered by Sidebar / ? / CommandPalette) */}
       <QuickstartGuideModal

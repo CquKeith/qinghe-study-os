@@ -139,7 +139,7 @@ export const FormulasVaultPanel: React.FC = () => {
     <div className="space-y-4">
       <div className="qh-card space-y-3.5 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative min-w-[240px] flex-1">
+          <div className="relative w-full min-w-0 sm:w-auto sm:min-w-[240px] flex-1">
             <MagnifyingGlass
               size={15}
               className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[#7C8F87]"
@@ -417,7 +417,7 @@ export const LongSentencesVaultPanel: React.FC = () => {
     <div className="space-y-4">
       <div className="qh-card space-y-3.5 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative min-w-[240px] flex-1">
+          <div className="relative w-full min-w-0 sm:w-auto sm:min-w-[240px] flex-1">
             <MagnifyingGlass
               size={15}
               className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[#7C8F87]"

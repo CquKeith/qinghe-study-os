@@ -932,7 +932,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 min-w-0 max-w-full">
           {/* Segmented Dashboard Mode Switch: 全局作战台 vs 极简开工 */}
           <div
             role="radiogroup"
@@ -1280,9 +1280,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {primaryNextAction && (
             <section
               aria-label="此刻优先开工建议条"
-              className="qh-card border-l-[3px] border-l-[#1B7F5C] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+              className="qh-card border-l-[3px] border-l-[#1B7F5C] px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
             >
-              <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
+              <div className="w-full sm:w-auto flex flex-wrap items-center gap-2 sm:gap-2.5 min-w-0 sm:flex-1">
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--qh-accent-ink)] whitespace-nowrap shrink-0">
                   <Sparkle size={12} weight="fill" className="text-[var(--qh-accent)]" />
                   <span>此刻优先开工</span>
@@ -1296,7 +1296,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   />
                   <span>{primaryNextAction.subject}</span>
                 </span>
-                <span className="truncate text-[13.5px] font-semibold text-[var(--qh-ink)] min-w-0">
+                <span className="w-full sm:w-auto sm:truncate text-[13.5px] leading-snug font-semibold text-[var(--qh-ink)] min-w-0">
                   <MathText text={primaryNextAction.title} />
                 </span>
                 <span className="hidden xl:inline truncate text-[12px] text-[var(--qh-ink-muted)] max-w-[320px]">
@@ -1305,7 +1305,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setDashboardMode('focus_first')}
@@ -1698,7 +1698,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {/* Row 1: Morning Vocab Contract */}
           <div
-            className={`rounded-[12px] border p-3.5 flex items-center justify-between gap-3 transition ${
+            className={`rounded-[12px] border p-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 transition ${
               morningContractDone
                 ? 'border-[#B9DEC9] bg-[#F3FBF7]'
                 : 'border-[#DCE5DF] bg-[#FAFDFB]'
@@ -1761,7 +1761,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {/* Row 2: Evening Review Quiz Contract */}
           <div
-            className={`rounded-[12px] border p-3.5 flex items-center justify-between gap-3 transition ${
+            className={`rounded-[12px] border p-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 transition ${
               eveningContractDone
                 ? 'border-[#B9DEC9] bg-[#F3FBF7]'
                 : 'border-[#DCE5DF] bg-[#FAFDFB]'
@@ -2423,7 +2423,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 )}
               </div>
               <div
-                className="flex items-center gap-1 p-1 rounded-[10px] bg-[#EFF4F0] border border-[#DCE5DF]"
+                className="flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 rounded-[10px] bg-[#EFF4F0] border border-[#DCE5DF]"
                 role="radiogroup"
                 aria-label="电脑接管强度快捷切换"
               >

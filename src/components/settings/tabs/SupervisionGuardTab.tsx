@@ -823,7 +823,7 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
             <span
               className={`inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-1 rounded-full border whitespace-nowrap ${
                 webhookArmed
@@ -1271,7 +1271,7 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
             <span
               className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border whitespace-nowrap ${
                 morningContractDone

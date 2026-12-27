@@ -1168,7 +1168,63 @@ export type SystemPowerEventType =
   | 'lock-screen'
   | 'unlock-screen';
 
-export type LanSnapTargetKind = 'paper_mistake' | 'scratchpad_grade';
+export type LanSnapTargetKind =
+  | 'paper_mistake'
+  | 'scratchpad_grade'
+  | 'fsrs_flashcards';
+
+export type LanFsrsRatingKey = 'again' | 'hard' | 'good' | 'easy';
+
+export interface LanFsrsDueCard {
+  id: string;
+  deck: FlashcardDeckKind;
+  courseId: string;
+  front: string;
+  phonetic?: string;
+  pos?: string;
+  back: string;
+  secondaryMeaning?: string;
+  mnemonic?: string;
+  example?: string;
+  exampleZh?: string;
+  latex?: string;
+  tags: string[];
+  state: FSRSCardState;
+  reps: number;
+  lapses: number;
+  intervals?: Record<LanFsrsRatingKey, string>;
+}
+
+export interface LanFsrsDueSnapshot {
+  cards: LanFsrsDueCard[];
+  totalDue: number;
+  reviewedToday: number;
+  dailyGoal: number;
+  streakDays: number;
+  updatedAt: string;
+}
+
+export interface LanFsrsReviewItem {
+  reviewId: string;
+  cardId: string;
+  rating: LanFsrsRatingKey;
+  reviewedAt: string;
+}
+
+export interface LanFsrsReviewedEvent {
+  sessionId: string;
+  reviews: LanFsrsReviewItem[];
+  receivedAt: string;
+}
+
+export interface LanFsrsApplyResult {
+  accepted: number;
+  duplicate: number;
+  ignored: number;
+  remainingDue: number;
+  reviewedToday: number;
+  reviewedCardFronts: string[];
+}
 
 export interface LanSnapSessionInfo {
   sessionId: string;
@@ -1266,6 +1322,12 @@ export interface DesktopBridgeAPI {
   stopLanSnapSession: (sessionId?: string) => Promise<{ ok: boolean }>;
   onLanSnapPhotoReceived: (
     cb: (payload: LanSnapPhotoPayload) => void
+  ) => () => void;
+  syncLanFsrsDueCards: (
+    snapshot: LanFsrsDueSnapshot
+  ) => Promise<{ ok: boolean; dueCount: number }>;
+  onLanFsrsReviewed: (
+    cb: (payload: LanFsrsReviewedEvent) => void
   ) => () => void;
   getBrowserBridgeStatus: () => Promise<BrowserBridgeStatus>;
   regenerateBrowserBridgeToken: () => Promise<BrowserBridgeStatus>;

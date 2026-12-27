@@ -594,7 +594,7 @@ export const CommandPalette: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[85] flex items-start justify-center bg-black/50 backdrop-blur-[3px] px-4 pt-[10vh]"
+      className="fixed inset-0 z-[85] flex items-start justify-center bg-black/50 backdrop-blur-[3px] px-3 sm:px-4 pt-[4vh] sm:pt-[7vh] pb-4"
       role="dialog"
       aria-modal="true"
       aria-label="青禾全局速查与命令面板"
@@ -602,9 +602,9 @@ export const CommandPalette: React.FC = () => {
         if (e.target === e.currentTarget) closePalette();
       }}
     >
-      <div className="w-full max-w-[700px] rounded-[16px] bg-[var(--qh-surface)] border border-[var(--qh-border)] qh-float-shadow overflow-hidden flex flex-col max-h-[78vh]">
+      <div className="w-full max-w-[700px] rounded-[16px] bg-[var(--qh-surface)] border border-[var(--qh-border)] qh-float-shadow overflow-hidden flex flex-col max-h-[88vh] sm:max-h-[84vh]">
         {/* Top Search Input */}
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[var(--qh-border)]">
+        <div className="shrink-0 flex items-center gap-3 px-4 py-3 sm:py-3.5 border-b border-[var(--qh-border)]">
           <MagnifyingGlass
             size={19}
             weight="bold"
@@ -641,7 +641,7 @@ export const CommandPalette: React.FC = () => {
         </div>
 
         {/* Scope Filter Pills */}
-        <div className="px-4 py-2 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex items-center gap-1.5 overflow-x-auto">
+        <div className="shrink-0 px-3.5 sm:px-4 py-2 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center gap-1.5">
           {scopeTabs.map((tab) => {
             const active = scope === tab.key;
             return (
@@ -664,7 +664,7 @@ export const CommandPalette: React.FC = () => {
         {/* Live Search Results */}
         <div
           ref={listRef}
-          className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1"
+          className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2 space-y-1"
           role="listbox"
         >
           {results.length === 0 ? (
@@ -770,7 +770,7 @@ export const CommandPalette: React.FC = () => {
         </div>
 
         {/* Footer Telemetry & Key Hints */}
-        <div className="px-4 py-2.5 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--qh-ink-muted)]">
+        <div className="shrink-0 px-4 py-2.5 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--qh-ink-muted)]">
           <div className="flex items-center gap-3 font-mono-num">
             <span>↑↓ 切换</span>
             <span>↵ 执行/定位</span>

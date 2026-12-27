@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   quality:
-    name: Typecheck, Unit Tests, Bank Audit & Web Build
+    name: Typecheck, Unit/Versioned Suites, Bank Audit, Web Build & Button E2E
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -50,3 +50,40 @@ jobs:
 
       - name: Build Web / PWA + Landing Showcase bundle
         run: npm run build:web
+
+      - name: Run versioned regression suites (v2.7 -> v3.3 + regression guards)
+        run: |
+          npm run test:v27
+          npm run test:v28
+          npm run test:v29
+          npm run test:v30
+          npm run test:v31
+          npm run test:v33
+          npm run test:guards
+
+      - name: Ensure Chromium / Chrome browser for Playwright E2E
+        run: |
+          if command -v google-chrome >/dev/null 2>&1; then
+            echo "Found system Google Chrome: $(command -v google-chrome)"
+            echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          elif command -v chromium >/dev/null 2>&1; then
+            echo "Found system Chromium: $(command -v chromium)"
+            echo "CHROME_PATH=$(command -v chromium)" >> "$GITHUB_ENV"
+          elif command -v chromium-browser >/dev/null 2>&1; then
+            echo "Found system Chromium Browser: $(command -v chromium-browser)"
+            echo "CHROME_PATH=$(command -v chromium-browser)" >> "$GITHUB_ENV"
+          else
+            echo "System Chrome/Chromium not found; installing Playwright Chromium..."
+            npx playwright-core install --with-deps chromium
+          fi
+
+      - name: Run full-site button-by-button Playwright E2E audit (3 viewports + Light/Dark)
+        run: npm run test:e2e:buttons
+
+      - name: Upload button E2E audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: button-audit-report
+          path: tests/e2e/last-button-audit.json
+          if-no-files-found: ignore

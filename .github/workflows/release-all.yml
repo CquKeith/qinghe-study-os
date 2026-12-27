@@ -49,6 +49,9 @@ jobs:
       - name: Run TypeScript typecheck
         run: npm run typecheck
 
+      - name: Run Permanent Anti-Regression Quality Guards
+        run: npm run test:guards
+
       - name: Build renderer and Electron main process
         run: |
           npm run build
@@ -151,13 +154,27 @@ jobs:
           ls -lh
           cat SHA256SUMS.txt
 
+      - name: Extract localized Chinese release notes from CHANGELOG.md
+        id: notes
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          node scripts/extract-release-notes.mjs \
+            --tag "${TAG}" \
+            --out release-notes.md \
+            --title-out release-title.txt
+          TITLE="$(cat release-title.txt | tr -d '\r\n')"
+          echo "title=${TITLE}" >> "${GITHUB_OUTPUT}"
+          head -n 25 release-notes.md
+
       - name: Publish GitHub Release with attached binaries
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: 青禾学律 · QingHe StudyOS ${{ steps.meta.outputs.tag }}
-          generate_release_notes: true
+          name: ${{ steps.notes.outputs.title }}
+          body_path: release-notes.md
+          generate_release_notes: false
           draft: false
           prerelease: false
           fail_on_unmatched_files: true

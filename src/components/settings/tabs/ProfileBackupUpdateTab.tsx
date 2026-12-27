@@ -409,7 +409,7 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
             <p className="mt-1 text-[12.5px] text-[#52665E]">
               全部 28 考研大纲、FSRS 复习曲线、错题本与破戒记录均存储在本地设备，可随时导出迁移或在正式档与演示档之间无损切换。
             </p>
-            <div className="mt-3 grid grid-cols-4 gap-2">
+            <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] p-2.5 text-center">
                 <div className="font-mono-num text-[16px] font-semibold text-[#14241E]">
                   {state.courses.length}
@@ -989,7 +989,7 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
               {releaseInfo.winPortableAsset && (
                 <a
                   href={releaseInfo.winPortableAsset.browserDownloadUrl}

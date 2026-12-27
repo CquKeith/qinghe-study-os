@@ -209,7 +209,7 @@ export const FocusStudioModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[75] flex flex-col bg-[var(--qh-canvas)] text-[var(--qh-ink)] overflow-y-auto"
+      className="fixed inset-0 z-[75] flex flex-col overflow-hidden bg-[var(--qh-canvas)] text-[var(--qh-ink)]"
       role="dialog"
       aria-modal="true"
       aria-label="青禾沉浸自习室"
@@ -221,7 +221,7 @@ export const FocusStudioModal: React.FC = () => {
       }}
     >
       {/* Top Minimal Header */}
-      <header className="shrink-0 w-full max-w-[1060px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+      <header className="shrink-0 w-full max-w-[1060px] mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div className="flex items-center gap-2.5">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--qh-accent-tint)] border border-[var(--qh-accent-border)] text-[12px] font-semibold text-[var(--qh-accent-ink)]">
             <Headphones size={15} weight="duotone" />
@@ -283,7 +283,8 @@ export const FocusStudioModal: React.FC = () => {
       </header>
 
       {/* Center Stage: Circular SVG Ring + Active Task + Controls */}
-      <div className="flex-1 w-full max-w-[1060px] mx-auto px-6 pb-10 flex flex-col items-center justify-center gap-7">
+      <div className="min-h-0 flex-1 overflow-y-auto w-full">
+        <div className="min-h-full w-full max-w-[1060px] mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-8 sm:pb-10 flex flex-col items-center justify-start sm:justify-center gap-5 sm:gap-7">
         {/* Ring & Active Task */}
         <div className="flex flex-col items-center text-center max-w-[680px]">
           <div className="relative flex items-center justify-center">
@@ -617,6 +618,7 @@ export const FocusStudioModal: React.FC = () => {
               )}
             </div>
           </section>
+        </div>
         </div>
       </div>
     </div>

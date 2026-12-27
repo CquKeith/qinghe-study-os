@@ -11,6 +11,8 @@ import type {
   ExamLockPayload,
   GeminiCliResult,
   HudStatePayload,
+  LanFsrsDueSnapshot,
+  LanFsrsReviewedEvent,
   LanSnapPhotoPayload,
   LanSnapSessionInfo,
   LanSnapTargetKind,
@@ -1292,7 +1294,9 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
     ): Promise<{ ok: boolean; session?: LanSnapSessionInfo; error?: string }> => {
       const nowMs = Date.now();
       const safeKind: LanSnapTargetKind =
-        targetKind === 'scratchpad_grade' ? 'scratchpad_grade' : 'paper_mistake';
+        targetKind === 'scratchpad_grade' || targetKind === 'fsrs_flashcards'
+          ? targetKind
+          : 'paper_mistake';
       return {
         ok: true,
         session: {
@@ -1316,6 +1320,26 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
 
     onLanSnapPhotoReceived: (
       _cb: (payload: LanSnapPhotoPayload) => void
+    ): (() => void) => {
+      return () => {
+        // No-op in Web fallback mode
+      };
+    },
+
+    syncLanFsrsDueCards: async (
+      snapshot: LanFsrsDueSnapshot
+    ): Promise<{ ok: boolean; dueCount: number }> => ({
+      ok: true,
+      dueCount:
+        typeof snapshot?.totalDue === 'number' && Number.isFinite(snapshot.totalDue)
+          ? Math.max(0, Math.floor(snapshot.totalDue))
+          : Array.isArray(snapshot?.cards)
+            ? snapshot.cards.length
+            : 0,
+    }),
+
+    onLanFsrsReviewed: (
+      _cb: (payload: LanFsrsReviewedEvent) => void
     ): (() => void) => {
       return () => {
         // No-op in Web fallback mode
@@ -1550,6 +1574,18 @@ export const desktopBridge: DesktopBridgeAPI = {
     typeof window.qingheDesktop!.onLanSnapPhotoReceived === 'function'
       ? window.qingheDesktop!.onLanSnapPhotoReceived(cb)
       : fallbackBridge.onLanSnapPhotoReceived(cb),
+
+  syncLanFsrsDueCards: (snapshot) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.syncLanFsrsDueCards === 'function'
+      ? window.qingheDesktop!.syncLanFsrsDueCards(snapshot)
+      : fallbackBridge.syncLanFsrsDueCards(snapshot),
+
+  onLanFsrsReviewed: (cb) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.onLanFsrsReviewed === 'function'
+      ? window.qingheDesktop!.onLanFsrsReviewed(cb)
+      : fallbackBridge.onLanFsrsReviewed(cb),
 
   getBrowserBridgeStatus: () =>
     hasElectronBridge() &&

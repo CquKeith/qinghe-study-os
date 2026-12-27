@@ -928,7 +928,7 @@ export const InterviewSimulatorModal: React.FC<InterviewSimulatorModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-[84] flex items-center justify-center bg-[#0D1512]/60 backdrop-blur-[3px] p-3 sm:p-4"
+      className="fixed inset-0 z-[84] flex items-center justify-center bg-[#0D1512]/60 backdrop-blur-[3px] p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="interview-sim-modal-title"
@@ -941,9 +941,9 @@ export const InterviewSimulatorModal: React.FC<InterviewSimulatorModalProps> = (
         }
       }}
     >
-      <div className="w-full max-w-[1160px] h-[88vh] max-h-[820px] rounded-[16px] bg-[var(--qh-surface)] border border-[var(--qh-border)] qh-float-shadow flex flex-col overflow-hidden">
+      <div className="w-full max-w-[1160px] h-[92vh] sm:h-[90vh] max-h-[92vh] sm:max-h-[90vh] rounded-[16px] bg-[var(--qh-surface)] border border-[var(--qh-border)] qh-float-shadow flex flex-col overflow-hidden">
         {/* Top Cabin Header */}
-        <header className="shrink-0 px-5 py-3.5 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-3">
+        <header className="shrink-0 px-3.5 sm:px-5 py-2.5 sm:py-3.5 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-[12px] bg-[var(--qh-accent-tint)] border border-[var(--qh-accent-border)] text-[var(--qh-accent)] flex items-center justify-center shrink-0">
               <MicrophoneStage size={20} weight="duotone" />
@@ -968,7 +968,7 @@ export const InterviewSimulatorModal: React.FC<InterviewSimulatorModalProps> = (
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             {/* Live Session Timer & Round Progress */}
             <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[10px] bg-[var(--qh-canvas)] border border-[var(--qh-border)] text-[11.5px]">
               <span className="inline-flex items-center gap-1 text-[var(--qh-ink-secondary)]">
@@ -1285,7 +1285,7 @@ export const InterviewSimulatorModal: React.FC<InterviewSimulatorModalProps> = (
           /* Main Two-Column Cabin: Left Track & Script Rail + Right Dialogue/Scorecard Stage */
           <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
             {/* Left Track & Script Briefing Rail */}
-            <aside className="w-full lg:w-[344px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--qh-border)] bg-[var(--qh-canvas)] flex flex-col max-h-[36vh] lg:max-h-none overflow-hidden">
+            <aside className="w-full lg:w-[344px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--qh-border)] bg-[var(--qh-canvas)] flex flex-col max-h-[30vh] sm:max-h-[34vh] lg:max-h-none overflow-hidden">
               <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
               {/* 3 NJU Track Cards */}
               <div className="space-y-2">
@@ -1580,7 +1580,7 @@ export const InterviewSimulatorModal: React.FC<InterviewSimulatorModalProps> = (
             <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--qh-surface)] overflow-hidden">
               {/* Sub-bar when scorecard already exists so user can flip freely between Scorecard and Dialogue */}
               {scorecard && (
-                <div className="shrink-0 px-5 py-2 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex items-center justify-between gap-3">
+                <div className="shrink-0 px-3.5 sm:px-5 py-2 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                   <div className="inline-flex rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] p-0.5">
                     <button
                       type="button"
@@ -1666,7 +1666,7 @@ export const InterviewSimulatorModal: React.FC<InterviewSimulatorModalProps> = (
                       </div>
 
                       {/* Archive Record Button */}
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                         <button
                           type="button"
                           data-testid="interview-archive-record-btn"
@@ -1968,7 +1968,7 @@ export const InterviewSimulatorModal: React.FC<InterviewSimulatorModalProps> = (
                   </div>
 
                   {/* Quick Starter Suggestions + Dual-Mode Voice/Text Composer */}
-                  <div className="shrink-0 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-3.5 space-y-2.5">
+                  <div className="shrink-0 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-3.5 sm:px-5 py-2.5 sm:py-3.5 space-y-2 sm:space-y-2.5">
                     {/* Quick Starter Chips (always crisp, zero clutter) */}
                     {activeTrack.quickStarters.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5">

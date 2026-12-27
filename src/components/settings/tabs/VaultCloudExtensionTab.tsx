@@ -241,7 +241,7 @@ export const VaultCloudExtensionTab: React.FC<VaultCloudExtensionTabProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
               <button
                 type="button"
                 disabled={isScanningVault}
@@ -289,7 +289,7 @@ export const VaultCloudExtensionTab: React.FC<VaultCloudExtensionTabProps> = ({
                 ? '可随时选择本机考研资料目录，所有路径均受安全沙盒白名单保护。'
                 : '当前为浏览器模式，可在「课程与资料」页导入本地学习文件夹或单份讲义 PDF/MD。'}
             </span>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
               {isElectron && (
                 <button
                   type="button"
@@ -470,7 +470,7 @@ export const VaultCloudExtensionTab: React.FC<VaultCloudExtensionTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex-1 min-w-[220px] flex items-center justify-between gap-2 rounded-[10px] border border-[#DCE5DF] bg-white px-3 py-2">
+            <div className="w-full sm:w-auto flex-1 min-w-0 sm:min-w-[220px] flex items-center justify-between gap-2 rounded-[10px] border border-[#DCE5DF] bg-white px-3 py-2">
               <code
                 data-testid="browser-bridge-token-display"
                 className="font-mono-num text-[12.5px] text-[#14241E] break-all select-all"

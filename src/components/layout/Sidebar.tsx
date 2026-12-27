@@ -50,6 +50,142 @@ export interface SidebarProps {
   onOpenQuickstartGuide?: () => void;
 }
 
+export interface MobileTopBarProps {
+  activeRoute: ActiveRoute;
+  onOpenQuickstartGuide?: () => void;
+}
+
+export interface MobileBottomNavProps {
+  activeRoute: ActiveRoute;
+  onNavigate: (route: ActiveRoute) => void;
+}
+
+interface PrimaryNavItem {
+  route: ActiveRoute;
+  label: string;
+  mobileLabel: string;
+  icon: React.ComponentType<{ size?: number; weight?: 'regular' | 'duotone' }>;
+  badge?: number;
+  mobileBadge?: number;
+  badgeTone?: 'default' | 'accent' | 'warning';
+}
+
+const ROUTE_SHORT_TITLE: Record<ActiveRoute, string> = {
+  dashboard: '今日督学',
+  curriculum: '课程与资料库',
+  flashcards: '闪卡背词',
+  exam: '测评与错题',
+  analytics: '学情档案',
+  settings: '督学与设置',
+};
+
+function usePrimaryNavItems(): PrimaryNavItem[] {
+  const { state, todayTasks, unresolvedMistakes, dueFlashcardsByDeck } = useStudyStore();
+
+  const pendingTodayCount = todayTasks.filter(
+    (t) => t.status !== 'completed' && t.status !== 'skipped'
+  ).length;
+  const unresolvedMistakeCount = unresolvedMistakes.length;
+  const totalDueFlashcards = useMemo(
+    () =>
+      (dueFlashcardsByDeck.english_vocab?.length ?? 0) +
+      (dueFlashcardsByDeck.math_formula?.length ?? 0) +
+      (dueFlashcardsByDeck.bio_term?.length ?? 0) +
+      (dueFlashcardsByDeck.custom?.length ?? 0),
+    [dueFlashcardsByDeck]
+  );
+
+  return useMemo(
+    () => [
+      {
+        route: 'dashboard',
+        label: '今日督学',
+        mobileLabel: '督学',
+        icon: Compass,
+        badge: pendingTodayCount > 0 ? pendingTodayCount : undefined,
+        mobileBadge: pendingTodayCount > 0 ? pendingTodayCount : undefined,
+        badgeTone: 'default',
+      },
+      {
+        route: 'curriculum',
+        label: '课程与资料库',
+        mobileLabel: '课程',
+        icon: Books,
+        badge: state.courses.length,
+        badgeTone: 'default',
+      },
+      {
+        route: 'flashcards',
+        label: '闪卡背词',
+        mobileLabel: '闪卡',
+        icon: Cards,
+        badge: totalDueFlashcards > 0 ? totalDueFlashcards : undefined,
+        mobileBadge: totalDueFlashcards > 0 ? totalDueFlashcards : undefined,
+        badgeTone: 'accent',
+      },
+      {
+        route: 'exam',
+        label: '测评与错题',
+        mobileLabel: '测评',
+        icon: Exam,
+        badge: unresolvedMistakeCount > 0 ? unresolvedMistakeCount : undefined,
+        mobileBadge: unresolvedMistakeCount > 0 ? unresolvedMistakeCount : undefined,
+        badgeTone: 'warning',
+      },
+      {
+        route: 'analytics',
+        label: '学情档案',
+        mobileLabel: '档案',
+        icon: ChartLineUp,
+      },
+      {
+        route: 'settings',
+        label: '督学与设置',
+        mobileLabel: '设置',
+        icon: SlidersHorizontal,
+      },
+    ],
+    [pendingTodayCount, state.courses.length, totalDueFlashcards, unresolvedMistakeCount]
+  );
+}
+
+const QingHeLeafMark: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) => (
+  <div
+    className={
+      size === 'sm'
+        ? 'w-7 h-7 rounded-[8px] bg-[#1B7F5C] flex items-center justify-center shrink-0 shadow-[0_1px_2px_rgba(27,127,92,0.28)]'
+        : 'w-9 h-9 rounded-[10px] bg-[#1B7F5C] flex items-center justify-center shrink-0 shadow-[0_1px_3px_rgba(27,127,92,0.28)]'
+    }
+    aria-hidden="true"
+  >
+    <svg
+      width={size === 'sm' ? '16' : '20'}
+      height={size === 'sm' ? '16' : '20'}
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path
+        d="M12 20V5"
+        stroke="#FFFFFF"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <path
+        d="M12 14.5C8.5 14.5 6 12 6 8.5C9.5 8.5 12 11 12 14.5Z"
+        fill="#FFFFFF"
+        fillOpacity="0.92"
+      />
+      <path
+        d="M12 11C15.5 11 18 8.5 18 5C14.5 5 12 7.5 12 11Z"
+        fill="#FFFFFF"
+        fillOpacity="0.65"
+      />
+      <circle cx="12" cy="4.2" r="1.3" fill="#FFFFFF" />
+    </svg>
+  </div>
+);
+
 const SUPERVISION_META: Record<
   SupervisionLevel,
   { label: string; shortTag: string; toneClass: string; icon: 'lock' | 'shield' | 'bell' }
@@ -191,9 +327,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     profileMode,
     platform,
     todayKey,
-    todayTasks,
-    unresolvedMistakes,
-    dueFlashcardsByDeck,
     theme,
     toggleTheme,
     ambientSound,
@@ -208,18 +341,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform));
   const searchShortcutHint = isMac ? '⌘K' : 'Ctrl+K';
 
-  const pendingTodayCount = todayTasks.filter(
-    (t) => t.status !== 'completed' && t.status !== 'skipped'
-  ).length;
-  const unresolvedMistakeCount = unresolvedMistakes.length;
-  const totalDueFlashcards = useMemo(
-    () =>
-      (dueFlashcardsByDeck.english_vocab?.length ?? 0) +
-      (dueFlashcardsByDeck.math_formula?.length ?? 0) +
-      (dueFlashcardsByDeck.bio_term?.length ?? 0) +
-      (dueFlashcardsByDeck.custom?.length ?? 0),
-    [dueFlashcardsByDeck]
-  );
+  const navItems = usePrimaryNavItems();
 
   const supervisionMeta = SUPERVISION_META[state.supervision.level];
   const isDistracted = state.focus.isDistracted || isSimulatingDistraction;
@@ -316,88 +438,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }, 120);
   };
 
-  const navItems: Array<{
-    route: ActiveRoute;
-    label: string;
-    icon: React.ComponentType<{ size?: number; weight?: 'regular' | 'duotone' }>;
-    badge?: number;
-    badgeTone?: 'default' | 'accent' | 'warning';
-  }> = [
-    {
-      route: 'dashboard',
-      label: '今日督学',
-      icon: Compass,
-      badge: pendingTodayCount > 0 ? pendingTodayCount : undefined,
-      badgeTone: 'default',
-    },
-    {
-      route: 'curriculum',
-      label: '课程与资料库',
-      icon: Books,
-      badge: state.courses.length,
-      badgeTone: 'default',
-    },
-    {
-      route: 'flashcards',
-      label: '闪卡背词',
-      icon: Cards,
-      badge: totalDueFlashcards > 0 ? totalDueFlashcards : undefined,
-      badgeTone: 'accent',
-    },
-    {
-      route: 'exam',
-      label: '测评与错题',
-      icon: Exam,
-      badge: unresolvedMistakeCount > 0 ? unresolvedMistakeCount : undefined,
-      badgeTone: 'warning',
-    },
-    {
-      route: 'analytics',
-      label: '学情档案',
-      icon: ChartLineUp,
-    },
-    {
-      route: 'settings',
-      label: '督学与设置',
-      icon: SlidersHorizontal,
-    },
-  ];
-
   return (
-    <aside className="w-[244px] shrink-0 h-full bg-[var(--qh-surface)] border-r border-[var(--qh-border)] flex flex-col select-none">
+    <aside className="hidden md:flex w-[244px] shrink-0 h-full bg-[var(--qh-surface)] border-r border-[var(--qh-border)] flex-col select-none">
       {/* Brand Mark + Theme Toggle */}
       <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className="w-9 h-9 rounded-[10px] bg-[#1B7F5C] flex items-center justify-center shrink-0 shadow-[0_1px_3px_rgba(27,127,92,0.28)]"
-            aria-hidden="true"
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <path
-                d="M12 20V5"
-                stroke="#FFFFFF"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-              <path
-                d="M12 14.5C8.5 14.5 6 12 6 8.5C9.5 8.5 12 11 12 14.5Z"
-                fill="#FFFFFF"
-                fillOpacity="0.92"
-              />
-              <path
-                d="M12 11C15.5 11 18 8.5 18 5C14.5 5 12 7.5 12 11Z"
-                fill="#FFFFFF"
-                fillOpacity="0.65"
-              />
-              <circle cx="12" cy="4.2" r="1.3" fill="#FFFFFF" />
-            </svg>
-          </div>
+          <QingHeLeafMark size="md" />
           <div className="min-w-0">
             <div className="text-[15.5px] font-semibold tracking-tight text-[var(--qh-ink)] leading-tight">
               青禾学律
@@ -519,7 +565,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={() => onNavigate(item.route)}
               aria-current={isActive ? 'page' : undefined}
-              className={`group relative w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] text-[13.5px] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring ${
+              className={`group relative w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] text-[13.5px] whitespace-nowrap transition-colors duration-75 active:scale-[0.98] qh-focus-ring ${
                 isActive
                   ? 'bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] font-semibold'
                   : 'text-[var(--qh-ink-secondary)] font-medium hover:bg-[var(--qh-surface-subtle)] hover:text-[var(--qh-ink)]'
@@ -759,5 +805,159 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
     </aside>
+  );
+};
+
+/**
+ * Compact Mobile Header Bar (< md / < 768px)
+ * Provides brand identity, active route context, global quick-search, quickstart guide & theme toggle.
+ */
+export const MobileTopBar: React.FC<MobileTopBarProps> = ({
+  activeRoute,
+  onOpenQuickstartGuide,
+}) => {
+  const { profileMode, theme, toggleTheme, setCommandPaletteOpen } = useStudyStore();
+
+  const handleOpenGuide = () => {
+    if (onOpenQuickstartGuide) {
+      onOpenQuickstartGuide();
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('qh:open-quickstart-guide'));
+  };
+
+  return (
+    <header
+      data-testid="mobile-top-bar"
+      className="md:hidden shrink-0 h-[52px] w-full max-w-full px-3.5 bg-[var(--qh-surface)]/95 backdrop-blur-md border-b border-[var(--qh-border)] flex items-center justify-between gap-2 select-none"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <QingHeLeafMark size="sm" />
+        <div className="min-w-0 flex items-center gap-1.5">
+          <span className="text-[14.5px] font-semibold tracking-tight text-[var(--qh-ink)] whitespace-nowrap">
+            青禾学律
+          </span>
+          <span className="text-[11px] text-[var(--qh-ink-muted)] truncate">
+            · {ROUTE_SHORT_TITLE[activeRoute]}
+          </span>
+          {profileMode === 'demo' && (
+            <span className="inline-flex items-center text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full border bg-[var(--qh-warn-bg)] text-[var(--qh-warn)] border-[var(--qh-warning-border)] whitespace-nowrap shrink-0">
+              演示
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => setCommandPaletteOpen(true)}
+          title="全局速查公式 / 词汇 / 指令"
+          aria-label="全局速查"
+          data-testid="mobile-search-btn"
+          className="w-9 h-9 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
+        >
+          <MagnifyingGlass size={16} weight="bold" />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleOpenGuide}
+          title="打开 3 分钟上手手册"
+          aria-label="打开上手手册"
+          data-testid="mobile-guide-btn"
+          className="w-9 h-9 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
+        >
+          <BookOpenText size={16} weight="duotone" />
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleTheme}
+          title={theme === 'dark' ? '切换浅色学术模式' : '切换护眼深林夜间模式'}
+          aria-label={theme === 'dark' ? '切换浅色学术模式' : '切换护眼深林夜间模式'}
+          data-testid="mobile-theme-btn"
+          className="w-9 h-9 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
+        >
+          {theme === 'dark' ? (
+            <Sun size={16} weight="duotone" />
+          ) : (
+            <MoonStars size={16} weight="duotone" />
+          )}
+        </button>
+      </div>
+    </header>
+  );
+};
+
+/**
+ * Fixed Mobile Bottom Navigation Bar (< md / < 768px)
+ * Touch-friendly 6-route navigation bar with safe-area padding and capped live badges.
+ */
+export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
+  activeRoute,
+  onNavigate,
+}) => {
+  const navItems = usePrimaryNavItems();
+
+  return (
+    <nav
+      aria-label="移动端主导航"
+      data-testid="mobile-bottom-nav"
+      className="fixed bottom-0 inset-x-0 z-40 md:hidden w-full max-w-full bg-[var(--qh-surface)]/95 backdrop-blur-md border-t border-[var(--qh-border)] shadow-[0_-4px_16px_rgba(20,36,30,0.06)] pb-[env(safe-area-inset-bottom,0px)] select-none"
+    >
+      <div className="grid grid-cols-6 items-stretch h-[60px] px-1 max-w-full">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeRoute === item.route;
+          const badgeValue =
+            item.mobileBadge !== undefined && item.mobileBadge > 0
+              ? item.mobileBadge > 99
+                ? '99+'
+                : String(item.mobileBadge)
+              : null;
+
+          return (
+            <button
+              key={item.route}
+              type="button"
+              onClick={() => onNavigate(item.route)}
+              aria-current={isActive ? 'page' : undefined}
+              aria-label={item.label}
+              data-testid={`mobile-nav-${item.route}`}
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-w-0 rounded-[10px] mx-0.5 my-1 transition active:scale-[0.95] qh-focus-ring ${
+                isActive
+                  ? 'text-[var(--qh-accent-ink)] bg-[var(--qh-accent-tint)]/75 font-semibold'
+                  : 'text-[var(--qh-ink-secondary)] font-medium hover:text-[var(--qh-ink)]'
+              }`}
+            >
+              {isActive && (
+                <span
+                  className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-b-full bg-[var(--qh-accent)]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative inline-flex items-center justify-center">
+                <Icon size={19} weight={isActive ? 'duotone' : 'regular'} />
+                {badgeValue && (
+                  <span
+                    className={`absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full font-mono-num text-[9px] font-bold leading-none flex items-center justify-center border ${
+                      item.badgeTone === 'warning'
+                        ? 'bg-[var(--qh-warn-bg)] text-[var(--qh-warn)] border-[var(--qh-warning-border)]'
+                        : 'bg-[#1B7F5C] text-white border-[var(--qh-surface)]'
+                    }`}
+                  >
+                    {badgeValue}
+                  </span>
+                )}
+              </span>
+              <span className="text-[10.5px] leading-tight truncate max-w-full px-0.5">
+                {item.mobileLabel}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
   );
 };

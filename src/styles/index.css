@@ -76,8 +76,8 @@
 
   /* Ink / Typography (WCAG-AA High Contrast) */
   --qh-ink: #EBF3EF;
-  --qh-ink-secondary: #A6BDB2;
-  --qh-ink-muted: #6F897D;
+  --qh-ink-secondary: #B2C7BD;
+  --qh-ink-muted: #8CA69A;
 
   /* Primary Accent: Luminous Forest Emerald */
   --qh-accent: #2EA87B;
@@ -395,8 +395,22 @@ input[type="range"].qh-slider::-moz-range-thumb {
 
 [data-theme="dark"] .bg-\[\#EFF4F0\],
 [data-theme="dark"] .bg-\[\#E4EDE7\],
+[data-theme="dark"] .bg-\[\#E6EFE9\],
+[data-theme="dark"] .bg-\[\#F2F5F3\],
 [data-theme="dark"] .bg-\[\#DCE5DF\] {
   background-color: var(--qh-surface-subtle);
+}
+
+[data-theme="dark"] .bg-\[\#C4D3CB\] {
+  background-color: var(--qh-border-strong);
+}
+
+[data-theme="dark"] .bg-\[\#B9DEC9\] {
+  background-color: rgba(46, 168, 123, 0.35);
+}
+
+[data-theme="dark"] .bg-\[\#F2D6A2\] {
+  background-color: rgba(226, 161, 59, 0.35);
 }
 
 [data-theme="dark"] .bg-\[\#E7F4EE\],
@@ -477,9 +491,14 @@ input[type="range"].qh-slider::-moz-range-thumb {
 }
 
 [data-theme="dark"] .border-\[\#B9DEC9\],
+[data-theme="dark"] .border-\[\#B9DEC9\]\/70,
 [data-theme="dark"] .border-\[\#CFE7DA\],
 [data-theme="dark"] .border-\[\#C5E2D4\] {
   border-color: var(--qh-accent-border);
+}
+
+[data-theme="dark"] .border-\[\#7C8F87\]\/70 {
+  border-color: var(--qh-border-strong);
 }
 
 [data-theme="dark"] .border-\[\#1B7F5C\] {
@@ -530,7 +549,9 @@ input[type="range"].qh-slider::-moz-range-thumb {
 }
 
 [data-theme="dark"] .text-\[\#1B7F5C\],
-[data-theme="dark"] .text-\[\#15694B\] {
+[data-theme="dark"] .text-\[\#15694B\],
+[data-theme="dark"] .text-\[\#15694B\]\/80,
+[data-theme="dark"] .text-\[\#2F6A56\] {
   color: var(--qh-accent-ink);
 }
 
@@ -542,6 +563,7 @@ input[type="range"].qh-slider::-moz-range-thumb {
 }
 
 [data-theme="dark"] .text-\[\#C43131\],
+[data-theme="dark"] .text-\[\#C93B3B\],
 [data-theme="dark"] .text-\[\#B32626\],
 [data-theme="dark"] .text-\[\#9A2525\] {
   color: #F48383;

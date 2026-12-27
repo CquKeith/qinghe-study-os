@@ -371,7 +371,7 @@ export function CurriculumView({
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#EFF4F0] p-1">
+            <div className="flex flex-wrap items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#EFF4F0] p-1 max-w-full">
               <button
                 type="button"
                 data-bio-lab-subtab="pathway"
@@ -426,7 +426,7 @@ export function CurriculumView({
             <div
               role="tablist"
               aria-label="3D 实验室学科切换"
-              className="flex items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#EFF4F0] p-1"
+              className="flex flex-wrap items-center gap-1.5 rounded-[10px] border border-[#DCE5DF] bg-[#EFF4F0] p-1 max-w-full"
             >
               <button
                 type="button"

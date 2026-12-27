@@ -1,11 +1,14 @@
 {
+  "id": "./",
   "name": "青禾学律 · QingHe StudyOS",
   "short_name": "青禾学律",
   "description": "28 考研全周期自适应规划、FSRS 闪卡背词、AI 费曼追问与防摸鱼自律督学系统",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
+  "dir": "ltr",
   "lang": "zh-CN",
   "background_color": "#F7F9F7",
   "theme_color": "#1B7F5C",
@@ -15,13 +18,45 @@
       "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='44' fill='%231B7F5C'/%3E%3Cpath d='M54 132c0-45 31.2-75 84-78-3 52.8-33 84-78 84h-6v-6z' fill='%23FFFFFF' fill-opacity='0.96'/%3E%3Cpath d='M57 135L117 75' stroke='%231B7F5C' stroke-width='11' stroke-linecap='round'/%3E%3C/svg%3E",
       "sizes": "192x192",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' fill='%231B7F5C'/%3E%3Cpath d='M62 126c0-36 25-60 68-62-2.4 42.2-26.4 67.2-62.4 67.2H62v-5.2z' fill='%23FFFFFF' fill-opacity='0.96'/%3E%3Cpath d='M64.5 128.5L112.5 80.5' stroke='%231B7F5C' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
     },
     {
       "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%231B7F5C'/%3E%3Cpath d='M144 352c0-120 83.2-200 224-208-8 140.8-88 224-208 224h-16v-16z' fill='%23FFFFFF' fill-opacity='0.96'/%3E%3Cpath d='M152 360L312 200' stroke='%231B7F5C' stroke-width='28' stroke-linecap='round'/%3E%3C/svg%3E",
       "sizes": "512x512",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%231B7F5C'/%3E%3Cpath d='M166 336c0-96 66.5-160 180-166-6.4 112.5-70.4 179-166.4 179H166v-13z' fill='%23FFFFFF' fill-opacity='0.96'/%3E%3Cpath d='M172 342L300 214' stroke='%231B7F5C' stroke-width='24' stroke-linecap='round'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "今日督学",
+      "short_name": "督学",
+      "description": "进入今日学习计划与防摸鱼番茄专注",
+      "url": "./"
+    },
+    {
+      "name": "闪卡背词",
+      "short_name": "闪卡",
+      "description": "立即开始 FSRS 英语一与专业课记忆闪卡",
+      "url": "./#flashcards"
+    },
+    {
+      "name": "测评与错题",
+      "short_name": "测评",
+      "description": "进入全真模拟与错题 DNA 攻坚",
+      "url": "./#exam"
     }
   ]
 }

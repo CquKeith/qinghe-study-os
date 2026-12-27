@@ -336,7 +336,7 @@ export const VocabImportModal: React.FC<VocabImportModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-[72] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[72] flex items-center justify-center bg-black/45 p-2.5 sm:p-4 backdrop-blur-[2px]"
           onClick={onClose}
         >
           <motion.div
@@ -347,11 +347,11 @@ export const VocabImportModal: React.FC<VocabImportModalProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="vocab-import-modal-title"
-            className="qh-float-shadow flex max-h-[90vh] w-full max-w-[840px] flex-col overflow-hidden rounded-[16px] border border-[var(--qh-border)] bg-[var(--qh-surface)]"
+            className="qh-float-shadow flex max-h-[92vh] sm:max-h-[90vh] w-full max-w-[840px] flex-col overflow-hidden rounded-[16px] border border-[var(--qh-border)] bg-[var(--qh-surface)]"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-4">
+            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 sm:px-5 py-3.5 sm:py-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]">
                   <UploadSimple size={18} weight="duotone" />
@@ -379,7 +379,7 @@ export const VocabImportModal: React.FC<VocabImportModalProps> = ({
             </div>
 
             {/* Scrollable Body */}
-            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 sm:px-5 py-4">
               {/* Target Deck Selector */}
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -696,7 +696,7 @@ export const VocabImportModal: React.FC<VocabImportModalProps> = ({
             </div>
 
             {/* Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-5 py-3.5">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 sm:px-5 py-3 sm:py-3.5">
               <div className="text-[11.5px] text-[var(--qh-ink-secondary)]">
                 目标卡组：
                 <span className="font-semibold text-[var(--qh-ink)]">
@@ -709,7 +709,7 @@ export const VocabImportModal: React.FC<VocabImportModalProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={onClose}

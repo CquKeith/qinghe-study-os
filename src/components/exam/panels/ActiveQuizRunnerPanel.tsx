@@ -556,7 +556,7 @@ export function ReadingPassageRunner({
                     {pAnsweredCount} / {pQuestions.length} 已作答
                   </span>
                 </div>
-                <div className="mt-3 grid grid-cols-4 gap-2">
+                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {pQuestions.map((q, idx) => {
                     const hasAns = Boolean(passageDraftAnswers[q.id]);
                     const isCurrent = idx === passageQuestionIdx;

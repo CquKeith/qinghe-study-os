@@ -707,7 +707,7 @@ export const Bio3dAnatomyLab: React.FC = () => {
       {/* Main Anatomy Split Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left: 3D Specimen Viewport + Explode Slider */}
-        <div className="lg:col-span-7 space-y-3">
+        <div className="min-w-0 lg:col-span-7 space-y-3">
           {is3dEnabled ? (
             <div className="qh-card p-3 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -748,7 +748,7 @@ export const Bio3dAnatomyLab: React.FC = () => {
               </div>
 
               <ThreeViewportCore
-                className="h-[380px] sm:h-[420px]"
+                className="h-[300px] sm:h-[380px] lg:h-[420px]"
                 cameraPosition={activeModel.defaultCamera}
                 cameraTarget={activeModel.defaultTarget}
                 autoRotate={autoRotate}

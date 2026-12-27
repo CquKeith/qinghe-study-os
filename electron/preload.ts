@@ -9,6 +9,8 @@ import type {
   EnforceFocusAction,
   ExamLockPayload,
   HudStatePayload,
+  LanFsrsDueSnapshot,
+  LanFsrsReviewedEvent,
   LanSnapPhotoPayload,
   LanSnapTargetKind,
   MonitorEventPayload,
@@ -141,6 +143,12 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   onLanSnapPhotoReceived: (cb: (payload: LanSnapPhotoPayload) => void) =>
     subscribe<LanSnapPhotoPayload>('lan-snap:photo-received', cb),
+
+  syncLanFsrsDueCards: (snapshot: LanFsrsDueSnapshot) =>
+    ipcRenderer.invoke('lanSnap:syncDueCards', snapshot),
+
+  onLanFsrsReviewed: (cb: (payload: LanFsrsReviewedEvent) => void) =>
+    subscribe<LanFsrsReviewedEvent>('lanSnap:onFsrsReviewed', cb),
 
   getBrowserBridgeStatus: () => ipcRenderer.invoke('browser-bridge:status'),
 

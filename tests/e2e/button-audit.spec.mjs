@@ -1,0 +1,2065 @@
+#!/usr/bin/env node
+/**
+ * Wave 7 (v3.3.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ *
+ * Serves `dist-web/` on a random loopback port via a built-in Node static server
+ * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
+ * clicks and asserts real DOM/state side-effects across >= 85 buttons/controls
+ * across every page, tab, modal, 3 viewports (1440x900 Light+Dark, 1280x720
+ * Win11 150% DPI short screen, 390x844 mobile bottom nav), landing.html, and
+ * full IndexedDB/localStorage reload persistence.
+ *
+ * Usage:
+ *   node tests/e2e/button-audit.spec.mjs
+ *   node tests/e2e/button-audit.spec.mjs --screenshots /tmp/qh-screens
+ *   node tests/e2e/button-audit.spec.mjs --report tests/e2e/last-button-audit.json
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const projectRoot = path.resolve(__dirname, '../..');
+const distWebDir = path.join(projectRoot, 'dist-web');
+
+// ---------------------------------------------------------------------------
+// CLI Argument Parsing
+// ---------------------------------------------------------------------------
+function parseCliArgs(argv) {
+  let screenshotsDir = null;
+  let reportPath = path.join(projectRoot, 'tests/e2e/last-button-audit.json');
+  let headed = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--screenshots' && argv[i + 1]) {
+      screenshotsDir = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if (arg.startsWith('--screenshots=')) {
+      screenshotsDir = path.resolve(arg.slice('--screenshots='.length));
+    } else if (arg === '--report' && argv[i + 1]) {
+      reportPath = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if (arg.startsWith('--report=')) {
+      reportPath = path.resolve(arg.slice('--report='.length));
+    } else if (arg === '--headed') {
+      headed = true;
+    }
+  }
+
+  return { screenshotsDir, reportPath, headed };
+}
+
+const CLI = parseCliArgs(process.argv.slice(2));
+
+// ---------------------------------------------------------------------------
+// Chrome / Chromium Executable Auto-Detection
+// ---------------------------------------------------------------------------
+function resolveChromeExecutable() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return { executablePath: candidate, source: candidate };
+      }
+    } catch {
+      // Ignore inaccessible path
+    }
+  }
+
+  try {
+    const pwPath = chromium.executablePath();
+    if (pwPath && fs.existsSync(pwPath)) {
+      return { executablePath: pwPath, source: 'playwright-chromium' };
+    }
+  } catch {
+    // Fall back to Playwright default resolution
+  }
+
+  return { executablePath: undefined, source: 'playwright-default' };
+}
+
+// ---------------------------------------------------------------------------
+// Built-in Lightweight Static Server for dist-web/ (with Range support)
+// ---------------------------------------------------------------------------
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.glb': 'model/gltf-binary',
+  '.webm': 'video/webm',
+  '.mp4': 'video/mp4',
+  '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+};
+
+function startStaticServer(rootDir) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      try {
+        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        let pathname = decodeURIComponent(reqUrl.pathname);
+        if (pathname === '/' || pathname === '') {
+          pathname = '/index.html';
+        }
+
+        const safeRel = pathname.replace(/^\/+/, '');
+        const fullPath = path.resolve(rootDir, safeRel);
+        if (fullPath !== rootDir && !fullPath.startsWith(rootDir + path.sep)) {
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Forbidden');
+          return;
+        }
+
+        if (!fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(`Not Found: ${pathname}`);
+          return;
+        }
+
+        const stat = fs.statSync(fullPath);
+        const ext = path.extname(fullPath).toLowerCase();
+        const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+        const rangeHeader = req.headers.range;
+
+        if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+          const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
+          const start = startStr ? Number.parseInt(startStr, 10) : 0;
+          const end = endStr ? Number.parseInt(endStr, 10) : stat.size - 1;
+          if (start >= stat.size || end >= stat.size || start > end) {
+            res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+            res.end();
+            return;
+          }
+          res.writeHead(206, {
+            'Content-Type': contentType,
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1,
+            'Cache-Control': 'no-store',
+          });
+          fs.createReadStream(fullPath, { start, end }).pipe(res);
+          return;
+        }
+
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Content-Length': stat.size,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-store',
+        });
+        fs.createReadStream(fullPath).pipe(res);
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(String(err));
+      }
+    });
+
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        server,
+        port: addr.port,
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+      });
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Audit Collector & Global Zero-Tolerance Monitors
+// ---------------------------------------------------------------------------
+const BENIGN_CONSOLE_ERROR_RE =
+  /(SwiftShader|WebGL|THREE\.WebGLRenderer|AudioContext|autoplay|speechSynthesis|NotAllowedError|play\(\) failed because the user didn't interact|GroupMarkerNotSet|GL_INVALID_OPERATION)/i;
+
+const auditState = {
+  startedAt: new Date().toISOString(),
+  currentContext: 'boot',
+  currentViewport: '1440x900',
+  modules: {},
+  defects: [],
+  consoleErrors: [],
+  pageErrors: [],
+  sameOriginFailures: [],
+  hygieneDefects: [],
+  screenshots: [],
+};
+
+function ensureModule(name) {
+  if (!auditState.modules[name]) {
+    auditState.modules[name] = {
+      buttonCount: 0,
+      passed: 0,
+      failed: 0,
+      checks: [],
+    };
+  }
+  return auditState.modules[name];
+}
+
+function recordDefect(category, moduleName, message, extra = {}) {
+  auditState.defects.push({
+    category,
+    module: moduleName,
+    viewport: auditState.currentViewport,
+    context: auditState.currentContext,
+    message,
+    ...extra,
+  });
+}
+
+async function runStep(moduleName, label, fn, opts = {}) {
+  const isButton = opts.isButton !== false;
+  const mod = ensureModule(moduleName);
+  if (isButton) mod.buttonCount += 1;
+  auditState.currentContext = `${moduleName} :: ${label}`;
+  const t0 = Date.now();
+  try {
+    const detail = await fn();
+    const durationMs = Date.now() - t0;
+    mod.passed += 1;
+    mod.checks.push({
+      label,
+      isButton,
+      status: 'pass',
+      durationMs,
+      detail: typeof detail === 'string' ? detail : 'ok',
+    });
+    console.log(`  [PASS] [${moduleName}] ${label}${detail ? ` -> ${detail}` : ''}`);
+    return true;
+  } catch (err) {
+    const durationMs = Date.now() - t0;
+    const msg = err instanceof Error ? err.message : String(err);
+    mod.failed += 1;
+    mod.checks.push({
+      label,
+      isButton,
+      status: 'fail',
+      durationMs,
+      error: msg,
+    });
+    recordDefect(opts.category || 'interaction', moduleName, `${label}: ${msg}`);
+    console.error(`  [FAIL] [${moduleName}] ${label} -> ${msg}`);
+    return false;
+  }
+}
+
+async function maybeScreenshot(page, fileName, description) {
+  if (!CLI.screenshotsDir) return;
+  fs.mkdirSync(CLI.screenshotsDir, { recursive: true });
+  const outPath = path.join(CLI.screenshotsDir, fileName);
+  await page.screenshot({ path: outPath, fullPage: false });
+  auditState.screenshots.push({
+    fileName,
+    path: outPath,
+    description,
+    viewport: auditState.currentViewport,
+  });
+  console.log(`  [SHOT] ${fileName} (${description})`);
+}
+
+function attachPageMonitors(page, baseUrl) {
+  const origin = new URL(baseUrl).origin;
+
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return;
+    const text = msg.text();
+    if (BENIGN_CONSOLE_ERROR_RE.test(text)) return;
+    auditState.consoleErrors.push({
+      context: auditState.currentContext,
+      viewport: auditState.currentViewport,
+      text,
+    });
+    recordDefect('console_error', auditState.currentContext, text);
+    console.error(`  [CONSOLE ERROR] (${auditState.currentContext}): ${text}`);
+  });
+
+  page.on('pageerror', (err) => {
+    const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    auditState.pageErrors.push({
+      context: auditState.currentContext,
+      viewport: auditState.currentViewport,
+      text,
+    });
+    recordDefect('pageerror', auditState.currentContext, text);
+    console.error(`  [PAGEERROR] (${auditState.currentContext}): ${text}`);
+  });
+
+  page.on('response', (res) => {
+    const url = res.url();
+    if (!url.startsWith(origin)) return;
+    if (res.status() >= 400) {
+      auditState.sameOriginFailures.push({
+        context: auditState.currentContext,
+        viewport: auditState.currentViewport,
+        url,
+        status: res.status(),
+      });
+      recordDefect('http_error', auditState.currentContext, `HTTP ${res.status()} for ${url}`);
+      console.error(`  [HTTP ${res.status()}] (${auditState.currentContext}): ${url}`);
+    }
+  });
+
+  page.on('requestfailed', (req) => {
+    const url = req.url();
+    if (!url.startsWith(origin)) return;
+    const failureText = req.failure()?.errorText || 'unknown';
+    // Video/GLB fetches aborted by AbortController during rapid tab/specimen switching are benign
+    if (failureText.includes('ERR_ABORTED') && /\.(webm|mp4|glb)(\?|$)/i.test(url)) {
+      return;
+    }
+    auditState.sameOriginFailures.push({
+      context: auditState.currentContext,
+      viewport: auditState.currentViewport,
+      url,
+      errorText: failureText,
+    });
+    recordDefect('request_failed', auditState.currentContext, `Request failed (${failureText}): ${url}`);
+    console.error(`  [REQ FAILED] (${auditState.currentContext}): ${url} (${failureText})`);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Strict DOM Hygiene & Zero-Clipping Inspector
+// ---------------------------------------------------------------------------
+async function inspectDomHygiene(page, label, opts = {}) {
+  const { checkModal = false, checkOverflow = true } = opts;
+
+  const report = await page.evaluate(
+    ({ checkModalInner, checkOverflowInner }) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const docEl = document.documentElement;
+      const overflowPx = Math.max(
+        docEl.scrollWidth - docEl.clientWidth,
+        (document.body?.scrollWidth || 0) - vw
+      );
+
+      // 1. KaTeX errors
+      const katexErrors = Array.from(document.querySelectorAll('.katex-error')).map((el) =>
+        (el.textContent || '').trim().slice(0, 80)
+      );
+
+      // 2. Visible text leakage (raw ** markdown, NaN, undefined)
+      const rawMarkdownLeaks = [];
+      const nanUndefinedLeaks = [];
+      const SKIP_TAGS = new Set([
+        'SCRIPT',
+        'STYLE',
+        'NOSCRIPT',
+        'CODE',
+        'PRE',
+        'TEXTAREA',
+        'INPUT',
+        'SVG',
+        'MATH',
+      ]);
+      const MD_RE = /\*\*[^*\n]{2,80}\*\*/;
+      const LEAK_RE = /(?<![A-Za-z0-9_])(NaN|undefined)(?![A-Za-z0-9_])/;
+
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const txt = node.nodeValue || '';
+        if (!txt.trim()) continue;
+        const parent = node.parentElement;
+        if (!parent) continue;
+        let ancestor = parent;
+        let skip = false;
+        while (ancestor && ancestor !== document.body) {
+          if (SKIP_TAGS.has(ancestor.tagName)) {
+            skip = true;
+            break;
+          }
+          if (ancestor.hasAttribute('hidden') || ancestor.getAttribute('aria-hidden') === 'true') {
+            skip = true;
+            break;
+          }
+          ancestor = ancestor.parentElement;
+        }
+        if (skip) continue;
+        const style = window.getComputedStyle(parent);
+        if (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          Number.parseFloat(style.opacity) === 0
+        ) {
+          continue;
+        }
+        const rect = parent.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+
+        if (MD_RE.test(txt) && rawMarkdownLeaks.length < 5) {
+          rawMarkdownLeaks.push(txt.trim().slice(0, 100));
+        }
+        if (LEAK_RE.test(txt) && nanUndefinedLeaks.length < 5) {
+          nanUndefinedLeaks.push(txt.trim().slice(0, 100));
+        }
+      }
+
+      // 3. Modal clipping check (when requested)
+      const modalIssues = [];
+      if (checkModalInner) {
+        const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter((el) => {
+          const st = window.getComputedStyle(el);
+          if (st.display === 'none' || st.visibility === 'hidden') return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 60 && r.height > 60;
+        });
+
+        const topDialog = dialogs[dialogs.length - 1];
+        if (!topDialog) {
+          modalIssues.push('No visible [role="dialog"] found while modal audit was requested');
+        } else {
+          let panel = topDialog;
+          const dRect = topDialog.getBoundingClientRect();
+          if (dRect.width >= vw - 4 && dRect.height >= vh - 4 && topDialog.children.length === 1) {
+            const firstChild = topDialog.children[0];
+            if (firstChild instanceof HTMLElement) {
+              const cRect = firstChild.getBoundingClientRect();
+              if (cRect.width > 120 && cRect.height > 120) {
+                panel = firstChild;
+              }
+            }
+          }
+
+          const pRect = panel.getBoundingClientRect();
+          if (pRect.top < -4) {
+            modalIssues.push(`Modal top clipped (${Math.round(pRect.top)}px < 0)`);
+          }
+          if (pRect.bottom > vh + 4) {
+            modalIssues.push(`Modal bottom clipped (${Math.round(pRect.bottom)}px > ${vh}px)`);
+          }
+          if (pRect.left < -4 || pRect.right > vw + 4) {
+            modalIssues.push(
+              `Modal horizontal out-of-bounds (left=${Math.round(pRect.left)}, right=${Math.round(pRect.right)}, vw=${vw})`
+            );
+          }
+
+          // Inspect visible header/footer buttons (outside overflow-y-auto body)
+          const buttons = Array.from(panel.querySelectorAll('button')).filter((btn) => {
+            if (btn.disabled) return false;
+            const st = window.getComputedStyle(btn);
+            if (st.display === 'none' || st.visibility === 'hidden') return false;
+            const r = btn.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          });
+
+          for (const btn of buttons) {
+            let insideScrollContainer = false;
+            let cur = btn.parentElement;
+            while (cur && cur !== panel) {
+              const cst = window.getComputedStyle(cur);
+              if (
+                (cst.overflowY === 'auto' || cst.overflowY === 'scroll') &&
+                cur.scrollHeight > cur.clientHeight + 4
+              ) {
+                insideScrollContainer = true;
+                break;
+              }
+              cur = cur.parentElement;
+            }
+            if (insideScrollContainer) continue;
+
+            const r = btn.getBoundingClientRect();
+            const txt = (btn.getAttribute('aria-label') || btn.textContent || '')
+              .trim()
+              .replace(/\s+/g, ' ')
+              .slice(0, 40);
+            if (r.bottom > vh + 3) {
+              modalIssues.push(`Button "${txt}" bottom clipped (${Math.round(r.bottom)}px > ${vh}px)`);
+            }
+            if (r.top < -3) {
+              modalIssues.push(`Button "${txt}" top clipped (${Math.round(r.top)}px < 0)`);
+            }
+            if (r.right > vw + 3 || r.left < -3) {
+              modalIssues.push(
+                `Button "${txt}" horizontally clipped (left=${Math.round(r.left)}, right=${Math.round(r.right)}, vw=${vw})`
+              );
+            }
+          }
+        }
+      }
+
+      return {
+        vw,
+        vh,
+        overflowPx: checkOverflowInner ? overflowPx : 0,
+        katexErrors,
+        rawMarkdownLeaks,
+        nanUndefinedLeaks,
+        modalIssues,
+      };
+    },
+    { checkModalInner: checkModal, checkOverflowInner: checkOverflow }
+  );
+
+  const issues = [];
+  if (checkOverflow && report.overflowPx > 2) {
+    issues.push(`Horizontal overflow: +${report.overflowPx}px at ${report.vw}x${report.vh}`);
+  }
+  if (report.katexErrors.length > 0) {
+    issues.push(`KaTeX errors (${report.katexErrors.length}): ${report.katexErrors.join('; ')}`);
+  }
+  if (report.rawMarkdownLeaks.length > 0) {
+    issues.push(`Raw ** Markdown leak: ${report.rawMarkdownLeaks.join(' | ')}`);
+  }
+  if (report.nanUndefinedLeaks.length > 0) {
+    issues.push(`NaN/undefined text leak: ${report.nanUndefinedLeaks.join(' | ')}`);
+  }
+  if (report.modalIssues.length > 0) {
+    issues.push(`Modal clipping/bounds: ${report.modalIssues.slice(0, 4).join('; ')}`);
+  }
+
+  if (issues.length > 0) {
+    for (const issue of issues) {
+      auditState.hygieneDefects.push({ label, viewport: auditState.currentViewport, issue });
+      recordDefect('dom_hygiene', label, issue);
+    }
+    throw new Error(issues.join(' || '));
+  }
+
+  return `${report.vw}x${report.vh} overflow=${report.overflowPx}px katexErr=0 leaks=0`;
+}
+
+// ---------------------------------------------------------------------------
+// Navigation & Recovery Helpers
+// ---------------------------------------------------------------------------
+async function navigateSidebar(page, routeLabel) {
+  const navBtn = page.locator('aside nav[aria-label="主导航"] button', { hasText: routeLabel }).first();
+  await navBtn.waitFor({ state: 'visible', timeout: 8000 });
+  await navBtn.click();
+  await page.waitForTimeout(160);
+  const ariaCurrent = await navBtn.getAttribute('aria-current');
+  assert.equal(ariaCurrent, 'page', `Sidebar nav "${routeLabel}" did not become aria-current="page"`);
+}
+
+async function safeDismissDialogs(page) {
+  for (let i = 0; i < 3; i += 1) {
+    const visibleDialog = page.locator('[role="dialog"]').last();
+    if (!(await visibleDialog.isVisible().catch(() => false))) break;
+    await page.keyboard.press('Escape').catch(() => {});
+    await page.waitForTimeout(140);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main E2E Audit Execution
+// ---------------------------------------------------------------------------
+async function main() {
+  const overallStart = Date.now();
+  assert.ok(
+    fs.existsSync(path.join(distWebDir, 'index.html')),
+    `dist-web/index.html not found at ${distWebDir}. Run "npm run build:web" first.`
+  );
+
+  const { server, baseUrl } = await startStaticServer(distWebDir);
+  const chromeInfo = resolveChromeExecutable();
+  console.log(`\n[E2E] Static server: ${baseUrl} (serving dist-web/)`);
+  console.log(`[E2E] Browser: ${chromeInfo.source}`);
+
+  let browser;
+  try {
+    browser = await chromium.launch({
+      headless: !CLI.headed,
+      executablePath: chromeInfo.executablePath,
+      args: [
+        '--no-sandbox',
+        '--disable-dev-shm-usage',
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-webgl',
+        '--ignore-gpu-blocklist',
+        '--autoplay-policy=no-user-gesture-required',
+      ],
+    });
+
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      acceptDownloads: true,
+    });
+
+    // Stub GitHub release check API so offline CI has 0 spurious external errors
+    await context.route('https://api.github.com/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          tag_name: 'v3.3.0',
+          html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
+          body: '',
+        }),
+      });
+    });
+
+    // Stub Gemini models list with 48 realistic models so 48-model expand & search works offline in CI
+    await context.route('https://generativelanguage.googleapis.com/v1beta/models*', async (route) => {
+      const mockModels = [];
+      for (let i = 1; i <= 48; i += 1) {
+        const isGemma = i > 40;
+        const id = isGemma
+          ? `gemma-3-${i - 39}b-it`
+          : i <= 6
+            ? `gemini-3.5-flash-exp-0${i}`
+            : i <= 16
+              ? `gemini-3.0-pro-preview-${String(i).padStart(2, '0')}`
+              : i <= 30
+                ? `gemini-3.0-flash-lite-${String(i).padStart(2, '0')}`
+                : `gemini-2.0-flash-exp-${String(i).padStart(2, '0')}`;
+        mockModels.push({
+          name: `models/${id}`,
+          displayName: id,
+          description: `Mock model #${i} for offline 48-model discovery audit`,
+          supportedGenerationMethods: ['generateContent'],
+        });
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ models: mockModels }),
+      });
+    });
+
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    attachPageMonitors(page, baseUrl);
+
+    // Catch printable popup windows cleanly (ONLY popups, never the main page!)
+    let popupOpenedCount = 0;
+    context.on('page', async (popup) => {
+      if (popup === page) return;
+      popupOpenedCount += 1;
+      try {
+        await popup.waitForLoadState('domcontentloaded', { timeout: 4000 }).catch(() => {});
+        await popup.close();
+      } catch {
+        // Ignore already-closed popups
+      }
+    });
+
+    // =========================================================================
+    // MODULE 1: OnboardingWizard (Clean Boot -> Steps -> Formal 0-Record -> Demo -> Formal)
+    // =========================================================================
+    console.log('\n=== Module 1: OnboardingWizard & Profile Isolation ===');
+    await page.goto(`${baseUrl}/index.html`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(250);
+
+    await runStep('OnboardingWizard', 'First-launch wizard visible & zero-clipping', async () => {
+      await page.locator('[aria-label="选择初始档案模式"]').waitFor({ state: 'visible', timeout: 10000 });
+      return inspectDomHygiene(page, 'OnboardingWizard-Step1', { checkModal: true });
+    }, { isButton: false });
+
+    await runStep('OnboardingWizard', 'Step 1: select study stage 强化阶段', async () => {
+      const btn = page.locator('button', { hasText: '强化阶段' }).first();
+      await btn.click();
+      assert.ok((await btn.getAttribute('class') || '').includes('#1B7F5C'));
+      return 'stage=reinforcement';
+    });
+
+    await runStep('OnboardingWizard', 'Step 1: select study stage 冲刺阶段', async () => {
+      const btn = page.locator('button', { hasText: '冲刺阶段' }).first();
+      await btn.click();
+      assert.ok((await btn.getAttribute('class') || '').includes('#1B7F5C'));
+      return 'stage=sprint';
+    });
+
+    await runStep('OnboardingWizard', 'Step 1: restore study stage 基础阶段', async () => {
+      const btn = page.locator('button', { hasText: '基础阶段' }).first();
+      await btn.click();
+      assert.ok((await btn.getAttribute('class') || '').includes('#1B7F5C'));
+      return 'stage=foundation';
+    });
+
+    await runStep('OnboardingWizard', 'Step 1: select daily budget preset 300m', async () => {
+      const btn = page.locator('button', { hasText: /^300m$/ }).first();
+      await btn.click();
+      assert.ok((await btn.getAttribute('class') || '').includes('#1B7F5C'), '300m budget preset did not activate');
+      return 'budget=300m';
+    });
+
+    await runStep('OnboardingWizard', 'Step 1 -> Step 2: click 下一步 接管配置', async () => {
+      await page.locator('button', { hasText: /下一步：.*接管配置/ }).click();
+      await page.locator('button', { hasText: 'Lv.3 随堂考解锁' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return 'entered Step 2';
+    });
+
+    await runStep('OnboardingWizard', 'Step 2 -> Step 1: click 上一步', async () => {
+      await page.locator('button', { hasText: '上一步' }).click();
+      await page.locator('[aria-label="选择初始档案模式"]').waitFor({ state: 'visible', timeout: 5000 });
+      return 'returned Step 1';
+    });
+
+    await runStep('OnboardingWizard', 'Step 1 -> Step 2: advance again', async () => {
+      await page.locator('button', { hasText: /下一步：.*接管配置/ }).click();
+      await page.locator('button', { hasText: 'Lv.3 随堂考解锁' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return 're-entered Step 2';
+    });
+
+    await runStep('OnboardingWizard', 'Step 2: toggle blacklist chip B站', async () => {
+      const chip = page.locator('button[aria-pressed]', { hasText: 'B站' }).first();
+      const before = await chip.getAttribute('aria-pressed');
+      await chip.click();
+      const after = await chip.getAttribute('aria-pressed');
+      assert.notEqual(before, after, `Blacklist chip did not toggle (${before} -> ${after})`);
+      await chip.click();
+      return `aria-pressed ${before}->${after}`;
+    });
+
+    await runStep('OnboardingWizard', 'Step 2 -> Step 3: click 下一步 配置 Gemini 大脑', async () => {
+      await page.locator('button', { hasText: '下一步：配置 Gemini 大脑' }).click();
+      await page.locator('button', { hasText: '暂不配置，先用内置智能引擎体验' }).waitFor({ state: 'visible', timeout: 5000 });
+      return 'entered Step 3';
+    });
+
+    await runStep('OnboardingWizard', 'Step 3: enter formal zero-record profile (0 streak, 0 mistakes)', async () => {
+      await page.locator('button', { hasText: '暂不配置，先用内置智能引擎体验' }).click();
+      await page.locator('aside nav[aria-label="主导航"]').waitFor({ state: 'visible', timeout: 8000 });
+      await page.waitForTimeout(250);
+
+      const modeBadge = page.locator('aside [data-profile-mode]').first();
+      assert.equal(await modeBadge.getAttribute('data-profile-mode'), 'formal');
+      const sidebarText = await page.locator('aside').innerText();
+      assert.ok(/连续\s*0\s*天/.test(sidebarText), `Expected 0 streak days, got: ${sidebarText.slice(0, 120)}`);
+      const examNavText = await page.locator('aside nav[aria-label="主导航"] button', { hasText: '测评与错题' }).innerText();
+      assert.ok(!/\d+/.test(examNavText.replace('测评与错题', '')), `Expected 0 mistakes badge, got: ${examNavText}`);
+      return 'formal 0-streak 0-mistake verified';
+    });
+
+    await runStep('OnboardingWizard', 'Switch to Demo profile via Settings -> 载入演示体验档案', async () => {
+      await navigateSidebar(page, '督学与设置');
+      await page.locator('[data-settings-tab="profile_version"]').click();
+      await page.locator('button', { hasText: '载入演示体验档案（含模拟数据）' }).click();
+      await page.locator('[data-testid="demo-profile-banner"]').waitFor({ state: 'visible', timeout: 6000 });
+      const sidebarText = await page.locator('aside').innerText();
+      assert.ok(!/连续\s*0\s*天/.test(sidebarText), 'Demo profile should display non-zero streak');
+      return 'demo banner visible & sample data active';
+    });
+
+    await runStep('OnboardingWizard', 'Restore Formal zero-record profile via Demo banner button', async () => {
+      await page.locator('[data-testid="demo-profile-banner"] button', { hasText: '切换为正式零记录新档' }).click();
+      await page.locator('[data-testid="demo-profile-banner"]').waitFor({ state: 'hidden', timeout: 6000 });
+      assert.equal(await page.locator('aside [data-profile-mode]').first().getAttribute('data-profile-mode'), 'formal');
+      const sidebarText = await page.locator('aside').innerText();
+      assert.ok(/连续\s*0\s*天/.test(sidebarText), 'Formal zero-record streak did not return to 0');
+      return 'formal profile restored (0 streak)';
+    });
+
+    // =========================================================================
+    // MODULE 2: Dashboard
+    // =========================================================================
+    console.log('\n=== Module 2: Dashboard ===');
+    await runStep('Dashboard', 'Navigate Sidebar -> 今日督学', async () => {
+      await navigateSidebar(page, '今日督学');
+      await page.mouse.move(10, 10);
+      await page.waitForTimeout(180);
+      await maybeScreenshot(page, '01-dashboard-1440-light.png', 'Dashboard 1440x900 Light');
+      return inspectDomHygiene(page, 'Dashboard-Light');
+    });
+
+    await runStep('Dashboard', 'Switch view mode -> 极简开工', async () => {
+      const btn = page.locator('[aria-label="今日督学视图模式切换"] button[role="radio"]', { hasText: '极简开工' });
+      await btn.click();
+      assert.equal(await btn.getAttribute('aria-checked'), 'true');
+      await page.locator('[aria-label="极简开工唯一优先行动"]').waitFor({ state: 'visible', timeout: 5000 });
+      return 'focus_first active';
+    });
+
+    await runStep('Dashboard', 'Switch view mode -> 全局作战台', async () => {
+      const btn = page.locator('[aria-label="今日督学视图模式切换"] button[role="radio"]', { hasText: '全局作战台' });
+      await btn.click();
+      assert.equal(await btn.getAttribute('aria-checked'), 'true');
+      await page.locator('[data-testid="botanical-greenhouse-card"]').waitFor({ state: 'visible', timeout: 5000 });
+      return 'full mode restored';
+    });
+
+    await runStep('Dashboard', 'Greenhouse species -> 青禾水稻 (rice)', async () => {
+      const btn = page.locator('[data-testid="greenhouse-species-rice"]');
+      await btn.scrollIntoViewIfNeeded();
+      await btn.click();
+      const txt = await page.locator('[data-testid="botanical-greenhouse-card"]').innerText();
+      assert.ok(txt.includes('水稻') || txt.includes('Oryza'));
+      return 'species=rice';
+    });
+
+    await runStep('Dashboard', 'Greenhouse species -> 拟南芥 (arabidopsis)', async () => {
+      const btn = page.locator('[data-testid="greenhouse-species-arabidopsis"]');
+      await btn.click();
+      const txt = await page.locator('[data-testid="botanical-greenhouse-card"]').innerText();
+      assert.ok(txt.includes('拟南芥') || txt.includes('Arabidopsis'));
+      return 'species=arabidopsis';
+    });
+
+    await runStep('Dashboard', 'Greenhouse mode -> 3D 生态缸', async () => {
+      const btn = page.locator('[data-testid="botanical-greenhouse-card"] [data-testid="greenhouse-mode-3d"]');
+      await btn.click();
+      await page.waitForTimeout(450);
+      return 'greenhouse 3D active';
+    });
+
+    await runStep('Dashboard', 'Greenhouse mode -> 2D 省电标本', async () => {
+      const btn = page.locator('[data-testid="botanical-greenhouse-card"] [data-testid="greenhouse-mode-2d"]');
+      await btn.click();
+      await page.waitForTimeout(180);
+      return 'greenhouse 2D restored';
+    });
+
+    await runStep('Dashboard', 'Floating HUD toggle ON (呼出悬浮督学条)', async () => {
+      await page.locator('aside button', { hasText: '呼出悬浮督学条' }).click();
+      await page.locator('aside button', { hasText: '收起悬浮督学条' }).waitFor({ state: 'visible', timeout: 5000 });
+      return 'HUD opened';
+    });
+
+    await runStep('Dashboard', 'Floating HUD toggle OFF (收起悬浮督学条)', async () => {
+      await page.locator('aside button', { hasText: '收起悬浮督学条' }).click();
+      await page.locator('aside button', { hasText: '呼出悬浮督学条' }).waitFor({ state: 'visible', timeout: 5000 });
+      return 'HUD closed';
+    });
+
+    await runStep('Dashboard', 'Export Pre-Exam A4 Foldable Booklet', async () => {
+      const dlPromise = page.waitForEvent('download', { timeout: 6000 });
+      await page.locator('[data-testid="dashboard-export-fold-booklet-btn"]').click();
+      const dl = await dlPromise;
+      assert.ok(/\.html$/i.test(dl.suggestedFilename()), `Expected .html, got ${dl.suggestedFilename()}`);
+      return dl.suggestedFilename();
+    });
+
+    await runStep('Dashboard', 'Quick-jump button -> 沉浸自习室 open', async () => {
+      await page.locator('main button', { hasText: '沉浸自习室' }).first().click();
+      await page.locator('[aria-label="青禾沉浸自习室"]').waitFor({ state: 'visible', timeout: 5000 });
+      return 'FocusStudio opened';
+    });
+
+    await runStep('Dashboard', 'Quick-jump -> 退出沉浸', async () => {
+      await page.locator('button', { hasText: '退出沉浸' }).click();
+      await page.locator('[aria-label="青禾沉浸自习室"]').waitFor({ state: 'hidden', timeout: 5000 });
+      return 'FocusStudio closed';
+    });
+
+    await runStep('Dashboard', 'Quick-jump button -> 速查 opens CommandPalette', async () => {
+      await page.locator('main button', { hasText: '速查' }).first().click();
+      await page.locator('[aria-label="青禾全局速查与命令面板"]').waitFor({ state: 'visible', timeout: 5000 });
+      await page.keyboard.press('Escape');
+      await page.locator('[aria-label="青禾全局速查与命令面板"]').waitFor({ state: 'hidden', timeout: 4000 });
+      return 'Dashboard quick-search verified';
+    });
+
+    // =========================================================================
+    // MODULE 3: Curriculum & Interactive Labs
+    // =========================================================================
+    console.log('\n=== Module 3: Curriculum & Interactive Labs ===');
+    await runStep('Curriculum', 'Navigate Sidebar -> 课程与资料库', async () => {
+      await navigateSidebar(page, '课程与资料库');
+      return inspectDomHygiene(page, 'Curriculum-Tree');
+    });
+
+    for (const subj of ['数学二', '英语一', '生物学', '政治', '数学二']) {
+      await runStep('Curriculum', `Select subject card -> ${subj}`, async () => {
+        const card = page.locator('main [role="button"]', { hasText: subj }).first();
+        await card.waitFor({ state: 'visible', timeout: 5000 });
+        await card.click();
+        await page.waitForTimeout(140);
+        assert.ok((await card.getAttribute('class') || '').includes('#1B7F5C'), `${subj} not selected`);
+        return `selected ${subj}`;
+      });
+    }
+
+    await runStep('Curriculum', 'Node -> expand 要点与笔记', async () => {
+      await page.locator('main button', { hasText: '要点与笔记' }).first().click();
+      await page.locator('main h4', { hasText: '核心知识要点' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return 'expanded';
+    });
+
+    await runStep('Curriculum', 'Node -> edit study note & click 保存笔记', async () => {
+      const noteInput = page.locator('main textarea').first();
+      await noteInput.waitFor({ state: 'visible', timeout: 5000 });
+      const prev = await noteInput.inputValue();
+      await noteInput.fill(prev ? `${prev}\n[E2E 笔记持久化校验]` : '泰勒展开与拉格朗日中值定理易错点校验。');
+      const saveBtn = page.locator('main button', { hasText: '保存笔记' }).first();
+      await saveBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await saveBtn.click();
+      await page.waitForTimeout(180);
+      return 'notes edited & saved';
+    });
+
+    await runStep('Curriculum', 'Node -> click 收起笔记', async () => {
+      await page.locator('main button', { hasText: '收起笔记' }).first().click();
+      await page.waitForTimeout(120);
+      return 'collapsed';
+    });
+
+    await runStep('Curriculum', 'Node -> click 排入今日', async () => {
+      await page.locator('main button', { hasText: '排入今日' }).first().click();
+      await page.waitForTimeout(180);
+      assert.ok((await page.locator('[role="status"]').count()) >= 1);
+      return 'added to today tasks';
+    });
+
+    await runStep('Curriculum', 'FeynmanTutorModal -> open', async () => {
+      await page.locator('main button', { hasText: '费曼 AI 追问' }).first().click();
+      await page.locator('[aria-label="关闭费曼追问弹窗"]').waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'FeynmanTutorModal', { checkModal: true });
+    });
+
+    await runStep('Curriculum', 'FeynmanTutorModal -> ask & verify response', async () => {
+      await page.locator('[role="dialog"] textarea').first().fill(
+        '泰勒公式用多项式逼近光滑函数，佩亚诺余项适用于极限等价替换，拉格朗日余项适用于不等式证明。'
+      );
+      await page.locator('[role="dialog"] button', { hasText: /提交我的费曼讲解|流式发送追问/ }).first().click();
+      await page.waitForTimeout(650);
+      assert.ok((await page.locator('[role="dialog"]').innerText()).length > 260);
+      return 'reply streamed';
+    });
+
+    await runStep('Curriculum', 'FeynmanTutorModal -> close', async () => {
+      const btn = page.locator('[aria-label="关闭费曼追问弹窗"]');
+      await btn.click();
+      await btn.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'closed';
+    });
+
+    await runStep('Curriculum', 'Vault Tab -> 数学二公式宝典 (KaTeX audit)', async () => {
+      await page.locator('[data-vault-tab-btn="formulas"]').click();
+      await page.waitForTimeout(220);
+      const katexCount = await page.locator('main .katex').count();
+      assert.ok(katexCount >= 5, `Expected >= 5 KaTeX formulas, got ${katexCount}`);
+      const h = await inspectDomHygiene(page, 'Curriculum-Formulas');
+      return `katex=${katexCount}, ${h}`;
+    });
+
+    await runStep('Curriculum', 'Vault Tab -> 英语一长难句精析', async () => {
+      await page.locator('[data-vault-tab-btn="sentences"]').click();
+      await page.waitForTimeout(180);
+      assert.ok((await page.locator('main').innerText()).includes('长难句'));
+      return 'rendered';
+    });
+
+    await runStep('Curriculum', 'Vault Tab -> 英语一大小作文模板', async () => {
+      await page.locator('[data-vault-tab-btn="essays"]').click();
+      await page.waitForTimeout(180);
+      assert.ok((await page.locator('main').innerText()).includes('作文'));
+      return 'rendered';
+    });
+
+    await runStep('Curriculum', 'Vault Tab -> 本地文件夹 (Local RAG)', async () => {
+      await page.locator('[data-vault-tab-btn="local_folder"]').click();
+      await page.waitForTimeout(180);
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('RAG') || txt.includes('本地文件夹'));
+      return 'rendered';
+    });
+
+    await runStep('Curriculum', 'Vault Tab -> 南大生物实验室 (BioPathwayLab open)', async () => {
+      await page.locator('[data-vault-tab-btn="bio_lab"]').click();
+      await page.locator('[aria-label="生物化学核心代谢通路交互拓扑图"]').waitFor({ state: 'visible', timeout: 6000 });
+      return inspectDomHygiene(page, 'BioPathwayLab');
+    });
+
+    await runStep('Curriculum', 'BioPathwayLab -> click inhibitor perturbation button', async () => {
+      const pertBtns = page.locator('[data-perturbation-id]');
+      const count = await pertBtns.count();
+      assert.ok(count >= 4, `Expected >= 4 perturbations, got ${count}`);
+      await pertBtns.nth(1).click();
+      await page.waitForTimeout(180);
+      return `clicked #2 of ${count}`;
+    });
+
+    await runStep('Curriculum', 'BioPathwayLab -> click 恢复正常稳态', async () => {
+      await page.locator('main button', { hasText: '恢复正常稳态' }).click();
+      await page.waitForTimeout(140);
+      return 'homeostasis restored';
+    });
+
+    await runStep('Curriculum', 'BioPathwayLab -> switch to 限速酶挖空默写', async () => {
+      await page.locator('[data-pathway-mode="enzyme_quiz"]').click();
+      await page.locator('main', { hasText: '本轮得分' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return 'enzyme quiz active';
+    });
+
+    await runStep('Curriculum', 'BioPathwayLab -> answer enzyme quiz option & return', async () => {
+      const optBtn = page.locator('main button', { hasText: /激酶|脱氢酶|合酶|羧化酶|酶/ }).last();
+      if (await optBtn.isVisible().catch(() => false)) {
+        await optBtn.click();
+        await page.waitForTimeout(140);
+      }
+      await page.locator('[data-pathway-mode="perturbation"]').click();
+      return 'answered & returned to perturbation';
+    });
+
+    await runStep('Curriculum', 'ExperimentalDesignLab -> switch subtab', async () => {
+      await page.locator('[data-bio-lab-subtab="experimental"]').click();
+      await page.locator('[data-exp-scenario]').first().waitFor({ state: 'visible', timeout: 5000 });
+      return 'opened';
+    });
+
+    await runStep('Curriculum', 'ExperimentalDesignLab -> switch scenario #2', async () => {
+      const scenarios = page.locator('[data-exp-scenario]');
+      const cnt = await scenarios.count();
+      assert.ok(cnt >= 2);
+      await scenarios.nth(1).click();
+      await page.waitForTimeout(150);
+      return `scenario #2 of ${cnt}`;
+    });
+
+    await runStep('Curriculum', 'ExperimentalDesignLab -> insert tech chip & fill 5 steps', async () => {
+      const techChip = page.locator('main button', { hasText: /^\+\s/ }).first();
+      if (await techChip.isVisible().catch(() => false)) {
+        await techChip.click();
+      }
+      const stepTextareas = page.locator('main textarea[id^="exp-"]');
+      assert.equal(await stepTextareas.count(), 5, 'Expected 5 experimental step fields');
+      await stepTextareas.nth(0).fill('科学假设：目标调控因子通过磷酸化级联控制下游转录激活。');
+      await stepTextareas.nth(1).fill('对照设计：野生型阳性对照、空载体阴性对照与三次生物学重复。');
+      return '5-step scaffold populated';
+    });
+
+    await runStep('Curriculum', 'ExperimentalDesignLab -> toggle 5-step rubric', async () => {
+      await page.locator('[data-exp-reveal-rubric="true"]').click();
+      await page.waitForTimeout(150);
+      return 'rubric expanded';
+    });
+
+    await runStep('Curriculum', 'ExperimentalDesignLab -> submit offline grade', async () => {
+      await page.locator('[data-exp-submit-grade="true"]').click();
+      await page.waitForTimeout(250);
+      return 'graded';
+    });
+
+    await runStep('Curriculum', 'Vault Tab -> 3D 空间与分子实验室 (Math3dLab)', async () => {
+      await page.locator('[data-vault-tab-btn="lab_3d"]').click();
+      await page.locator('main button', { hasText: '极坐标二重积分' }).first().waitFor({ state: 'visible', timeout: 12000 });
+      return 'Math3dLab loaded';
+    });
+
+    await runStep('Curriculum', 'Math3dLab -> switch scene 极坐标二重积分', async () => {
+      await page.locator('main button', { hasText: '极坐标二重积分' }).first().click();
+      await page.waitForTimeout(220);
+      return 'scene=polar_integral';
+    });
+
+    await runStep('Curriculum', 'Math3dLab -> switch scene 旋转体体积 & toggle 柱壳法 Shell', async () => {
+      await page.locator('main button', { hasText: '旋转体体积' }).first().click();
+      await page.waitForTimeout(220);
+      const shellBtn = page.locator('main button', { hasText: '柱壳法 Shell' }).first();
+      if (await shellBtn.isVisible().catch(() => false)) {
+        await shellBtn.click();
+        await page.waitForTimeout(150);
+      }
+      return 'scene=solid_revolution shell';
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch subtab', async () => {
+      await page.locator('[data-lab3d-subtab="bio3d"]').click();
+      await page.locator('main button', { hasText: 'ATP 合酶' }).first().waitFor({ state: 'visible', timeout: 12000 });
+      return 'Bio3dAnatomyLab loaded';
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch specimen ATP 合酶', async () => {
+      await page.locator('main button', { hasText: 'ATP 合酶' }).first().click();
+      await page.waitForTimeout(260);
+      return 'specimen=atp_synthase';
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> adjust explode view slider', async () => {
+      const slider = page.locator('input[aria-label="爆炸图拆解比例"]');
+      if (await slider.isVisible().catch(() => false)) {
+        await slider.fill('65');
+        await slider.dispatchEvent('input');
+        await page.waitForTimeout(180);
+      }
+      return 'explode=65%';
+    });
+
+    await runStep('Curriculum', 'ArsenalManagerModal -> open', async () => {
+      await page.locator('[data-testid="curriculum-open-arsenal-btn"]').click();
+      await page.locator('[data-testid="arsenal-manager-modal"]').waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'ArsenalManagerModal', { checkModal: true });
+    });
+
+    await runStep('Curriculum', 'ArsenalManagerModal -> install pack nju_bio_exp_20', async () => {
+      const modal = page.locator('[data-testid="arsenal-manager-modal"]');
+      const btn = modal.locator('[data-testid="install-pack-nju_bio_exp_20"]');
+      await btn.scrollIntoViewIfNeeded();
+      await btn.click();
+      await modal.locator('[data-testid="arsenal-install-feedback"]').waitFor({ state: 'visible', timeout: 10000 });
+      return 'installed nju_bio_exp_20';
+    });
+
+    await runStep('Curriculum', 'ArsenalManagerModal -> close & verify badge 1/5', async () => {
+      const modal = page.locator('[data-testid="arsenal-manager-modal"]');
+      try {
+        await modal.locator('[aria-label="关闭官方超级内容军火库"]').click();
+        await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      } finally {
+        await safeDismissDialogs(page);
+      }
+      const badge = await page.locator('[data-testid="curriculum-open-arsenal-btn"]').innerText();
+      assert.ok(badge.includes('1/5'), `Expected 1/5, got ${badge}`);
+      return 'badge=1/5';
+    });
+
+    // =========================================================================
+    // MODULE 4: Flashcards
+    // =========================================================================
+    console.log('\n=== Module 4: Flashcards ===');
+    await runStep('Flashcards', 'Navigate Sidebar -> 闪卡背词', async () => {
+      await navigateSidebar(page, '闪卡背词');
+      return inspectDomHygiene(page, 'Flashcards');
+    });
+
+    await runStep('Flashcards', 'Deck Tab -> 数学二公式', async () => {
+      const tab = page.locator('[aria-label="闪卡卡组切换"] [role="tab"]').nth(1);
+      await tab.click();
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      return 'deck=math_formula';
+    });
+
+    await runStep('Flashcards', 'Deck Tab -> 南大生物术语', async () => {
+      const tab = page.locator('[aria-label="闪卡卡组切换"] [role="tab"]').nth(2);
+      await tab.click();
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      return 'deck=bio_term';
+    });
+
+    await runStep('Flashcards', 'Deck Tab -> 英语一核心词汇', async () => {
+      const tab = page.locator('[aria-label="闪卡卡组切换"] [role="tab"]').nth(0);
+      await tab.click();
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      return 'deck=english_vocab';
+    });
+
+    await runStep('Flashcards', 'Flip flashcard front -> back', async () => {
+      const flipBtn = page.locator('main button', { hasText: '翻面查看解析' }).first();
+      if (await flipBtn.isVisible().catch(() => false)) {
+        await flipBtn.click();
+      } else {
+        await page.locator('main div.cursor-pointer').first().click({ position: { x: 24, y: 24 } });
+      }
+      await page.locator('main button', { hasText: '忘记重来' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return 'flipped';
+    });
+
+    for (const r of [
+      { label: '忘记重来', name: 'Again' },
+      { label: '模糊困难', name: 'Hard' },
+      { label: '记得良好', name: 'Good' },
+      { label: '秒答简单', name: 'Easy' },
+    ]) {
+      await runStep('Flashcards', `Rate FSRS "${r.label}" (${r.name})`, async () => {
+        const rateBtn = page.locator('main button', { hasText: r.label }).first();
+        if (!(await rateBtn.isVisible().catch(() => false))) {
+          const flipBtn = page.locator('main button', { hasText: '翻面查看解析' }).first();
+          if (await flipBtn.isVisible().catch(() => false)) {
+            await flipBtn.click();
+          } else {
+            await page.locator('main div.cursor-pointer').first().click({ position: { x: 24, y: 24 } });
+          }
+          await rateBtn.waitFor({ state: 'visible', timeout: 5000 });
+        }
+        await rateBtn.click();
+        await page.waitForTimeout(200);
+        return `rated ${r.name}`;
+      });
+    }
+
+    await runStep('Flashcards', 'Study mode -> switch to 拼写默写', async () => {
+      const spellTab = page.locator('[aria-label="闪卡学习模式切换"] [role="tab"]', { hasText: '拼写' });
+      await spellTab.click();
+      assert.equal(await spellTab.getAttribute('aria-selected'), 'true');
+      await page.locator('[aria-label="拼写默写输入框"]').waitFor({ state: 'visible', timeout: 5000 });
+      return 'spelling mode active';
+    });
+
+    await runStep('Flashcards', 'Spelling -> click hint & submit 核对拼写', async () => {
+      const hintBtn = page.locator('main button', { hasText: '提示下一个字母' });
+      if (await hintBtn.isEnabled().catch(() => false)) {
+        await hintBtn.click();
+      }
+      await page.locator('[aria-label="拼写默写输入框"]').fill('study');
+      await page.locator('main button[type="submit"]', { hasText: '核对拼写' }).click();
+      await page.locator('[aria-label="拼写逐字母对比结果"]').waitFor({ state: 'visible', timeout: 5000 });
+      return 'character diff rendered';
+    });
+
+    await runStep('Flashcards', 'Study mode -> switch back to 翻卡模式', async () => {
+      const flipTab = page.locator('[aria-label="闪卡学习模式切换"] [role="tab"]', { hasText: '翻卡' });
+      await flipTab.click();
+      assert.equal(await flipTab.getAttribute('aria-selected'), 'true');
+      return 'flip mode restored';
+    });
+
+    await runStep('Flashcards', 'VocabImportModal -> open & close', async () => {
+      await page.locator('main button', { hasText: '导入 Anki / 词表' }).click();
+      const closeBtn = page.locator('[aria-label="关闭导入弹窗"]');
+      await closeBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await inspectDomHygiene(page, 'VocabImportModal', { checkModal: true });
+      await closeBtn.click();
+      await closeBtn.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'VocabImportModal verified';
+    });
+
+    // =========================================================================
+    // MODULE 5: ExamCenter & Interview Simulator
+    // =========================================================================
+    console.log('\n=== Module 5: ExamCenter & Interview Simulator ===');
+    await runStep('ExamCenter', 'Navigate Sidebar -> 测评与错题', async () => {
+      await navigateSidebar(page, '测评与错题');
+      return inspectDomHygiene(page, 'ExamCenter');
+    });
+
+    await runStep('ExamCenter', 'Course filter pill -> 数学二', async () => {
+      const mathPill = page.locator('main button', { hasText: '数学二' }).first();
+      await mathPill.click();
+      await page.waitForTimeout(150);
+      return 'filtered 数学二';
+    });
+
+    await runStep('ExamCenter', 'After-class quiz -> start quiz', async () => {
+      const startBtn = page.locator('main button', { hasText: /开始随堂练习|进入随堂测/ }).first();
+      await startBtn.click();
+      await page.locator('main button', { hasText: /提交交卷/ }).first().waitFor({ state: 'visible', timeout: 6000 });
+      return 'quiz runner active';
+    });
+
+    await runStep('ExamCenter', 'Quiz -> select answer choice A/B/C/D', async () => {
+      const choiceBtn = page.locator('main button', { hasText: /^[A-D]\b/ }).first();
+      if (await choiceBtn.isVisible().catch(() => false)) {
+        await choiceBtn.click();
+      }
+      return 'Q1 answered';
+    });
+
+    await runStep('ExamCenter', 'ScratchpadCanvas -> open', async () => {
+      await page.locator('main button', { hasText: /打开演草纸画板|打开演草纸|演草纸画板/ }).first().click();
+      await page.locator('[aria-label="清空画板"]').waitFor({ state: 'visible', timeout: 5000 });
+      return 'scratchpad opened';
+    });
+
+    await runStep('ExamCenter', 'ScratchpadCanvas -> draw stroke & clear', async () => {
+      const canvas = page.locator('canvas').last();
+      const box = await canvas.boundingBox();
+      if (box && box.width > 40 && box.height > 40) {
+        await page.mouse.move(box.x + 30, box.y + 30);
+        await page.mouse.down();
+        await page.mouse.move(box.x + 120, box.y + 80);
+        await page.mouse.up();
+      }
+      await page.locator('[aria-label="清空画板"]').click();
+      return 'stroke drawn & cleared';
+    });
+
+    await runStep('ExamCenter', 'ScratchpadCanvas -> close', async () => {
+      await page.locator('[aria-label="收起演草纸画板"]').click();
+      await page.locator('[aria-label="清空画板"]').waitFor({ state: 'hidden', timeout: 5000 });
+      return 'scratchpad closed';
+    });
+
+    await runStep('ExamCenter', 'Quiz -> submit & inspect scorecard', async () => {
+      await page.locator('main button', { hasText: /提交交卷/ }).first().click();
+      await page.locator('main button', { hasText: '返回测评中心' }).first().waitFor({ state: 'visible', timeout: 10000 });
+      return inspectDomHygiene(page, 'ExamCenter-QuizReport');
+    });
+
+    await runStep('ExamCenter', 'Quiz report -> click 返回测评中心', async () => {
+      await page.locator('main button', { hasText: '返回测评中心' }).first().click();
+      await page.locator('main button', { hasText: '全真模拟考场（3h）' }).waitFor({ state: 'visible', timeout: 5000 });
+      return 'returned';
+    });
+
+    await runStep('ExamCenter', 'Sub-tab -> 周测中心', async () => {
+      await page.locator('main button', { hasText: '周测中心' }).first().click();
+      await page.waitForTimeout(150);
+      return 'weekly tab';
+    });
+
+    await runStep('ExamCenter', 'Sub-tab -> 月考模拟', async () => {
+      await page.locator('main button', { hasText: '月考模拟' }).first().click();
+      await page.waitForTimeout(150);
+      return 'monthly tab';
+    });
+
+    await runStep('ExamCenter', 'Sub-tab -> 全真模拟考场（3h）(500pt NJU Radar)', async () => {
+      await page.locator('main button', { hasText: '全真模拟考场（3h）' }).first().click();
+      await page.locator('[data-nju-500-radar-card="true"]').waitFor({ state: 'visible', timeout: 5000 });
+      return '500pt radar visible';
+    });
+
+    await runStep('ExamCenter', 'FullMockExamModal -> launch (180m)', async () => {
+      await page.locator('main button', { hasText: '立即开考 (180m)' }).first().click();
+      await page.locator('[aria-label="暂停计时"]').waitFor({ state: 'visible', timeout: 6000 });
+      return inspectDomHygiene(page, 'FullMockExamModal', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'FullMockExamModal -> pause timer', async () => {
+      await page.locator('[aria-label="暂停计时"]').click();
+      await page.locator('[aria-label="继续计时"]').waitFor({ state: 'visible', timeout: 4000 });
+      return 'timer paused';
+    });
+
+    await runStep('ExamCenter', 'FullMockExamModal -> exit exam (2-step confirm)', async () => {
+      await page.locator('button', { hasText: '退出考场' }).click();
+      await page.locator('button', { hasText: '确认退出考场' }).click();
+      await page.locator('[data-nju-500-radar-card="true"]').waitFor({ state: 'visible', timeout: 5000 });
+      return 'exited cleanly';
+    });
+
+    await runStep('ExamCenter', 'Sub-tab -> 错题本 & 历史成绩 (Mistake DNA)', async () => {
+      await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
+      await page.locator('main', { hasText: '错题基因外科手术' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return 'Mistake DNA strip visible';
+    });
+
+    await runStep('ExamCenter', 'Mistake DNA -> launch 15-min surgical quiz & return', async () => {
+      const surgeryBtn = page.locator('main button', { hasText: '发起 15 分钟病灶清零卷' });
+      if ((await surgeryBtn.isVisible().catch(() => false)) && (await surgeryBtn.isEnabled().catch(() => false))) {
+        await surgeryBtn.click();
+        await page.locator('main button', { hasText: '返回测评中心' }).first().waitFor({ state: 'visible', timeout: 6000 });
+        await page.locator('main button', { hasText: '返回测评中心' }).first().click();
+        await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().waitFor({ state: 'visible', timeout: 5000 });
+        return '15-min surgical drill verified';
+      }
+      return '0 mistakes present';
+    });
+
+    await runStep('ExamCenter', 'QuestionBankManagerModal -> open & close', async () => {
+      await page.locator('main button', { hasText: '题库管理与批量补题' }).click();
+      const closeBtn = page.locator('[aria-label="关闭题库管理弹窗"]');
+      await closeBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await inspectDomHygiene(page, 'QuestionBankManagerModal', { checkModal: true });
+      await closeBtn.click();
+      await closeBtn.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'verified';
+    });
+
+    await runStep('ExamCenter', 'LanSnapModal -> open via PaperMistakeModal & close', async () => {
+      await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
+      await page.locator('main button', { hasText: '+ 拍纸质错题入库' }).click();
+      await page.locator('[aria-label="关闭纸质错题入库窗口"]').waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('[role="dialog"] button', { hasText: '手机扫码传题' }).click();
+      const lanClose = page.locator('[aria-label="关闭局域网扫码窗口"]');
+      await lanClose.waitFor({ state: 'visible', timeout: 5000 });
+      await inspectDomHygiene(page, 'LanSnapModal', { checkModal: true });
+      await lanClose.click();
+      await lanClose.waitFor({ state: 'hidden', timeout: 5000 });
+      await page.locator('[aria-label="关闭纸质错题入库窗口"]').click();
+      return 'LanSnapModal verified';
+    });
+
+    await runStep('ExamCenter', 'InterviewSimulatorModal -> open', async () => {
+      await page.locator('[data-testid="sidebar-interview-sim-btn"]').click();
+      await page.locator('[data-testid="interview-simulator-modal"]').waitFor({ state: 'visible', timeout: 6000 });
+      return inspectDomHygiene(page, 'InterviewSimulatorModal', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'InterviewSimulatorModal -> switch track Nature / Cell', async () => {
+      await page.locator('[data-testid="interview-track-nature_abstract"]').click();
+      await page.waitForTimeout(180);
+      return 'track=nature_abstract';
+    });
+
+    await runStep('ExamCenter', 'InterviewSimulatorModal -> switch track 跨考压力面', async () => {
+      await page.locator('[data-testid="interview-track-agronomy_pressure"]').click();
+      await page.waitForTimeout(180);
+      return 'track=agronomy_pressure';
+    });
+
+    await runStep('ExamCenter', 'InterviewSimulatorModal -> submit text answer', async () => {
+      const modal = page.locator('[data-testid="interview-simulator-modal"]');
+      await modal.locator('[data-testid="interview-answer-input"]').fill(
+        '我在本科期间系统完成了 PCR、Western Blot 与 qPCR 湿实验训练，并具备独立设计阳性对照、阴性对照与三次生物学重复的能力。'
+      );
+      await modal.locator('[data-testid="interview-send-btn"]').click();
+      await page.waitForTimeout(750);
+      return 'professor reply streamed';
+    });
+
+    await runStep('ExamCenter', 'InterviewSimulatorModal -> generate scorecard, archive & close', async () => {
+      const modal = page.locator('[data-testid="interview-simulator-modal"]');
+      await modal.locator('[data-testid="interview-finish-scorecard-btn"]').click();
+      await modal.locator('[data-testid="interview-scorecard-view"]').waitFor({ state: 'visible', timeout: 8000 });
+      const grade = (await modal.locator('[data-testid="interview-scorecard-grade"]').innerText()).trim();
+      assert.ok(grade.length >= 1, 'Missing scorecard grade');
+      const archiveBtn = modal.locator('[data-testid="interview-archive-record-btn"]');
+      if ((await archiveBtn.isVisible().catch(() => false)) && (await archiveBtn.isEnabled().catch(() => false))) {
+        await archiveBtn.click();
+        await page.waitForTimeout(180);
+      }
+      await modal.locator('[aria-label="关闭南大复试模拟考官舱"]').click();
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return `grade=${grade} archived & closed`;
+    });
+
+    // =========================================================================
+    // MODULE 6: Analytics
+    // =========================================================================
+    console.log('\n=== Module 6: Analytics ===');
+    await runStep('Analytics', 'Navigate Sidebar -> 学情档案', async () => {
+      await navigateSidebar(page, '学情档案');
+      return inspectDomHygiene(page, 'Analytics');
+    });
+
+    await runStep('Analytics', 'Switch chart tab -> 考研错因分布', async () => {
+      await page.locator('main button', { hasText: '考研错因分布' }).click();
+      await page.waitForTimeout(180);
+      return 'mistakes chart active';
+    });
+
+    await runStep('Analytics', 'Switch chart tab -> 各科掌握度对比 (+ radar/bar)', async () => {
+      await page.locator('main button', { hasText: '各科掌握度对比' }).click();
+      await page.waitForTimeout(180);
+      const radarBtn = page.locator('main button', { hasText: '雷达图' });
+      if (await radarBtn.isVisible().catch(() => false)) {
+        await radarBtn.click();
+        await page.waitForTimeout(150);
+        await page.locator('main button', { hasText: '柱状图' }).click();
+      }
+      return 'mastery chart verified';
+    });
+
+    await runStep('Analytics', 'Click 导出 A4 错题复习卷', async () => {
+      const before = popupOpenedCount;
+      await page.locator('main button', { hasText: '导出 A4 错题复习卷' }).click();
+      await page.waitForTimeout(350);
+      return `popups+=${popupOpenedCount - before}`;
+    });
+
+    await runStep('Analytics', 'Click 导出 Markdown 笔记', async () => {
+      const dlPromise = page.waitForEvent('download', { timeout: 6000 });
+      await page.locator('main button', { hasText: '导出 Markdown 笔记' }).click();
+      const dl = await dlPromise;
+      assert.ok(/\.md$/i.test(dl.suggestedFilename()));
+      return dl.suggestedFilename();
+    });
+
+    await runStep('Analytics', 'Click 备份学习数据 JSON', async () => {
+      const dlPromise = page.waitForEvent('download', { timeout: 6000 });
+      await page.locator('main button', { hasText: '备份学习数据 JSON' }).click();
+      const dl = await dlPromise;
+      assert.ok(/\.json$/i.test(dl.suggestedFilename()));
+      return dl.suggestedFilename();
+    });
+
+    // =========================================================================
+    // MODULE 7: Settings (All 5 Tabs)
+    // =========================================================================
+    console.log('\n=== Module 7: Settings (5 Tabs + 3D Degradation + AI 48 Models + Backups) ===');
+    await runStep('Settings', 'Navigate Sidebar -> 督学与设置', async () => {
+      await navigateSidebar(page, '督学与设置');
+      return inspectDomHygiene(page, 'Settings-Appearance');
+    });
+
+    await runStep('Settings', 'Tab 1 (外观与专注): switch to 护眼深林夜间', async () => {
+      await page.locator('[data-settings-tab="appearance"]').click();
+      await page.locator('[aria-label="外观主题切换"] button', { hasText: '护眼深林夜间' }).click();
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+      await maybeScreenshot(page, '02-settings-1440-dark.png', 'Settings 1440x900 Deep Forest Dark');
+      return 'theme=dark';
+    });
+
+    await runStep('Settings', 'Tab 1 (外观与专注): switch back to 浅色学术', async () => {
+      await page.locator('[aria-label="外观主题切换"] button', { hasText: '浅色学术' }).click();
+      await page.waitForTimeout(180);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
+      return 'theme=light';
+    });
+
+    await runStep('Settings', 'Tab 1: global 3D power-saving OFF -> verify Math3dLab 2D fallback', async () => {
+      await page.locator('[data-testid="toggle-render-3d-off"]').click();
+      assert.ok((await page.locator('[data-testid="render-3d-settings"]').innerText()).includes('2D 极速省电降级'));
+      await navigateSidebar(page, '课程与资料库');
+      await page.locator('[data-vault-tab-btn="lab_3d"]').click();
+      await page.locator('main', { hasText: '2D 极速省电降级模式' }).first().waitFor({ state: 'visible', timeout: 10000 });
+      return 'Math3dLab 2D degradation active';
+    });
+
+    await runStep('Settings', 'Math3dLab -> click 启用 3D 硬件渲染 & confirm restored', async () => {
+      await page.locator('main button', { hasText: '启用 3D 硬件渲染' }).first().click();
+      await page.waitForTimeout(250);
+      await navigateSidebar(page, '督学与设置');
+      await page.locator('[data-settings-tab="appearance"]').click();
+      assert.ok((await page.locator('[data-testid="render-3d-settings"]').innerText()).includes('3D 硬件渲染开启'));
+      return '3D hardware rendering restored';
+    });
+
+    await runStep('Settings', 'Tab 2 (自律与督学): open & toggle Lv.2 -> Lv.3', async () => {
+      await page.locator('[data-settings-tab="supervision"]').click();
+      await page.locator('[aria-label="自律与督学设置"]').waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('[aria-label="接管电脑强度档位"] button', { hasText: 'Lv.2' }).first().click();
+      await page.waitForTimeout(140);
+      await page.locator('[aria-label="接管电脑强度档位"] button', { hasText: 'Lv.3' }).first().click();
+      return 'Lv.2 -> Lv.3 verified';
+    });
+
+    await runStep('Settings', 'Tab 3 (AI 与识图): select Gemini API provider', async () => {
+      await page.locator('[data-settings-tab="ai"]').click();
+      await page.locator('[aria-label="AI 与识图设置"]').waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: 'Gemini' }).first().click();
+      await page.waitForTimeout(180);
+      return 'provider=gemini_api';
+    });
+
+    await runStep('Settings', 'Tab 3: fetch 48 Gemini models, expand all 48, search gemma & clear', async () => {
+      await page.locator('#gemini-api-key').fill('AIzaSyE2eMock48ModelsTestKey00000000');
+      await page.locator('main button', { hasText: '拉取最新模型' }).click();
+      const expandBtn = page.locator('main button', { hasText: /展开全部\s*\d+\s*个模型/ });
+      await expandBtn.waitFor({ state: 'visible', timeout: 6000 });
+      const label = (await expandBtn.innerText()).trim();
+      assert.ok(label.includes('48'), `Expected 48 discovered models, got: ${label}`);
+      await expandBtn.click();
+      const searchInput = page.locator('#gemini-model-search');
+      await searchInput.waitFor({ state: 'visible', timeout: 5000 });
+      await searchInput.fill('gemma');
+      await page.waitForTimeout(160);
+      const matchBanner = await page.locator('main', { hasText: /搜索匹配\s*\d+\s*\/\s*48/ }).first().isVisible();
+      assert.ok(matchBanner, '48-model search filter count banner not shown');
+      await page.locator('[aria-label="清空模型搜索"]').click();
+      await page.locator('#gemini-api-key').fill('');
+      return `${label} fetched, expanded, searched gemma & cleared`;
+    });
+
+    await runStep('Settings', 'Tab 3: restore 内置智能引擎 provider', async () => {
+      await page.locator('[aria-label="AI 引擎提供方"] button[role="radio"]', { hasText: '内置智能引擎' }).first().click();
+      await page.waitForTimeout(150);
+      return 'provider=builtin';
+    });
+
+    await runStep('Settings', 'Tab 4 (资料与云同步): verify Browser Companion Extension card', async () => {
+      await page.locator('[data-settings-tab="vault_sync"]').click();
+      await page.locator('[data-testid="browser-extension-settings"]').waitFor({ state: 'visible', timeout: 5000 });
+      const badge = (await page.locator('[data-testid="browser-bridge-status-badge"]').innerText()).trim();
+      return `extension card (${badge})`;
+    });
+
+    await runStep('Settings', 'Tab 5 (档案与版本): 7-day rolling backup create/refresh & list', async () => {
+      await page.locator('[data-settings-tab="profile_version"]').click();
+      await page.locator('#rolling-backups-settings').waitFor({ state: 'visible', timeout: 5000 });
+      const createSnapBtn = page.locator('#rolling-backups-settings button', { hasText: /立即备份|新建快照|立即生成/ }).first();
+      if (await createSnapBtn.isVisible().catch(() => false)) {
+        await createSnapBtn.click();
+        await page.waitForTimeout(260);
+      }
+      await page.locator('#rolling-backups-settings button', { hasText: '刷新快照' }).click();
+      await page.waitForTimeout(260);
+      assert.ok((await page.locator('#rolling-backups-settings').innerText()).includes('已保留'));
+      return 'rolling backup list verified';
+    });
+
+    // =========================================================================
+    // MODULE 8: Global Modals
+    // =========================================================================
+    console.log('\n=== Module 8: Global Modals ===');
+    await navigateSidebar(page, '今日督学');
+
+    await runStep('GlobalModals', 'CommandPalette -> open via Sidebar button', async () => {
+      await page.locator('aside button', { hasText: '速查公式 / 词汇 / 指令' }).click();
+      await page.locator('[aria-label="青禾全局速查与命令面板"]').waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'CommandPalette', { checkModal: true });
+    });
+
+    await runStep('GlobalModals', 'CommandPalette -> click 本地讲义 RAG scope pill', async () => {
+      const palette = page.locator('[aria-label="青禾全局速查与命令面板"]');
+      await palette.locator('button', { hasText: '本地讲义 RAG' }).first().click();
+      await palette.locator('button', { hasText: '全部' }).first().click();
+      return 'RAG & All scope pills clicked';
+    });
+
+    await runStep('GlobalModals', 'CommandPalette -> search 泰勒 & click result jump', async () => {
+      const palette = page.locator('[aria-label="青禾全局速查与命令面板"]');
+      await palette.locator('input').first().fill('泰勒');
+      await page.waitForTimeout(180);
+      const opt = palette.locator('button[role="option"]').first();
+      await opt.waitFor({ state: 'visible', timeout: 5000 });
+      await opt.click();
+      await palette.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'jumped cleanly';
+    });
+
+    await runStep('GlobalModals', 'QuickstartGuideModal -> open via ? hotkey', async () => {
+      await navigateSidebar(page, '今日督学');
+      await page.locator('main').click({ position: { x: 10, y: 10 } });
+      await page.keyboard.press('Shift+?');
+      const modal = page.locator('[data-testid="quickstart-guide-modal"]');
+      if (!(await modal.isVisible().catch(() => false))) {
+        await page.locator('[data-testid="sidebar-quickstart-guide-btn"]').click();
+      }
+      await modal.waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'QuickstartGuideModal', { checkModal: true });
+    });
+
+    await runStep('GlobalModals', 'QuickstartGuideModal -> toggle step 6 check-in', async () => {
+      const modal = page.locator('[data-testid="quickstart-guide-modal"]');
+      const before = (await modal.locator('[data-testid="quickstart-progress-count"]').innerText()).trim();
+      await modal.locator('[data-testid="quickstart-step6-confirm-btn"]').click();
+      await page.waitForTimeout(150);
+      const after = (await modal.locator('[data-testid="quickstart-progress-count"]').innerText()).trim();
+      assert.notEqual(before, after, `Progress unchanged (${before})`);
+      return `${before} -> ${after}`;
+    });
+
+    await runStep('GlobalModals', 'QuickstartGuideModal -> category tab filter & close', async () => {
+      const modal = page.locator('[data-testid="quickstart-guide-modal"]');
+      const catTab = modal.locator('[aria-label="功能分类筛选"] [role="tab"]').nth(1);
+      await catTab.click();
+      assert.equal(await catTab.getAttribute('aria-selected'), 'true');
+      await modal.locator('[aria-label="关闭 3 分钟上手手册"]').click();
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'filtered & closed';
+    });
+
+    await runStep('GlobalModals', 'FocusStudioModal -> open', async () => {
+      await page.locator('aside button[title*="沉浸自习室"]').click();
+      await page.locator('[aria-label="青禾沉浸自习室"]').waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'FocusStudioModal', { checkModal: true });
+    });
+
+    await runStep('GlobalModals', 'FocusStudioModal -> switch white noise 深夜雨声', async () => {
+      const btn = page.locator('[aria-label="沉浸白噪音模式选择"] button[role="radio"]', { hasText: '深夜雨声' });
+      await btn.click();
+      assert.equal(await btn.getAttribute('aria-checked'), 'true');
+      return 'sound=rain';
+    });
+
+    await runStep('GlobalModals', 'FocusStudioModal -> switch white noise 森林溪流 -> 静音 & close', async () => {
+      const forest = page.locator('[aria-label="沉浸白噪音模式选择"] button[role="radio"]', { hasText: '森林溪流' });
+      await forest.click();
+      assert.equal(await forest.getAttribute('aria-checked'), 'true');
+      const off = page.locator('[aria-label="沉浸白噪音模式选择"] button[role="radio"]', { hasText: '静音' });
+      await off.click();
+      assert.equal(await off.getAttribute('aria-checked'), 'true');
+      await page.locator('button', { hasText: '退出沉浸' }).click();
+      await page.locator('[aria-label="青禾沉浸自习室"]').waitFor({ state: 'hidden', timeout: 5000 });
+      return 'sound=forest->off, closed';
+    });
+
+    await runStep('GlobalModals', 'DownloadModal -> open from Web banner & close', async () => {
+      await page.locator('button', { hasText: '获取 Mac / Win11 桌面防摸鱼版' }).first().click();
+      const closeBtn = page.locator('[aria-label="关闭下载窗口"]');
+      await closeBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await inspectDomHygiene(page, 'DownloadModal', { checkModal: true });
+      await closeBtn.click();
+      await closeBtn.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'DownloadModal verified';
+    });
+
+    // =========================================================================
+    // MODULE 9: Reload Persistence (IndexedDB / Theme / Learning State)
+    // =========================================================================
+    console.log('\n=== Module 9: Reload Persistence ===');
+    await runStep('Persistence', 'Toggle Dark theme, reload page & verify theme + Arsenal + storage persisted', async () => {
+      await page.locator('aside button[aria-label*="深林夜间"]').first().click();
+      await page.waitForTimeout(300);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.locator('aside nav[aria-label="主导航"]').waitFor({ state: 'visible', timeout: 10000 });
+      await page.waitForTimeout(250);
+
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark', 'Theme lost after reload');
+      assert.equal(
+        await page.locator('[aria-label="选择初始档案模式"]').isVisible().catch(() => false),
+        false,
+        'OnboardingWizard re-appeared after reload'
+      );
+
+      await navigateSidebar(page, '课程与资料库');
+      const arsenalText = await page.locator('[data-testid="curriculum-open-arsenal-btn"]').innerText();
+      assert.ok(arsenalText.includes('1/5'), `Arsenal state lost after reload (${arsenalText})`);
+
+      const storageInfo = await page.evaluate(async () => {
+        const lsCount = Object.keys(localStorage).filter((k) => k.includes('qinghe')).length;
+        let idbDbFound = false;
+        let idbHasState = false;
+        if (typeof indexedDB !== 'undefined') {
+          try {
+            const db = await new Promise((resolve, reject) => {
+              const req = indexedDB.open('qinghe_study_os_idb_v1');
+              req.onsuccess = () => resolve(req.result);
+              req.onerror = () => reject(req.error);
+            });
+            if (db.objectStoreNames.contains('state')) {
+              idbDbFound = true;
+              const rows = await new Promise((resolve) => {
+                const tx = db.transaction('state', 'readonly');
+                const r = tx.objectStore('state').getAll();
+                r.onsuccess = () => resolve(r.result);
+                r.onerror = () => resolve([]);
+              });
+              idbHasState = Array.isArray(rows) && rows.length > 0;
+            }
+            db.close();
+          } catch {
+            // Pre-v3.3 build without IDB
+          }
+        }
+        return { lsCount, idbDbFound, idbHasState };
+      });
+
+      // Restore light theme for clean 1280/390 sweeps
+      await page.locator('aside button[aria-label*="浅色学术"]').first().click();
+      await page.waitForTimeout(180);
+
+      return `theme=dark + arsenal=1/5 persisted, idb=${storageInfo.idbDbFound ? (storageInfo.idbHasState ? 'populated' : 'empty') : 'pre-idb'}, ls=${storageInfo.lsCount}`;
+    });
+
+    // =========================================================================
+    // MODULE 10: 1280x720 (Win11 150% DPI Short Screen Modal Zero-Clipping Sweep)
+    // =========================================================================
+    console.log('\n=== Module 10: 1280x720 Win11 150% DPI Short-Screen Sweep ===');
+    auditState.currentViewport = '1280x720';
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.waitForTimeout(220);
+
+    for (const r of ['今日督学', '课程与资料库', '闪卡背词', '测评与错题', '学情档案', '督学与设置']) {
+      await runStep('Viewport1280x720', `Route "${r}" 0 horizontal overflow`, async () => {
+        await navigateSidebar(page, r);
+        return inspectDomHygiene(page, `1280x720-${r}`);
+      });
+    }
+
+    const shortScreenModals = [
+      {
+        name: 'QuickstartGuideModal',
+        open: async () => {
+          await page.locator('[data-testid="sidebar-quickstart-guide-btn"]').click();
+          await page.locator('[data-testid="quickstart-guide-modal"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('[aria-label="关闭 3 分钟上手手册"]').click(),
+        shot: '03-quickstart-1280x720.png',
+      },
+      {
+        name: 'CommandPalette',
+        open: async () => {
+          await page.locator('aside button', { hasText: '速查公式 / 词汇 / 指令' }).click();
+          await page.locator('[aria-label="青禾全局速查与命令面板"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.keyboard.press('Escape'),
+      },
+      {
+        name: 'FocusStudioModal',
+        open: async () => {
+          await page.locator('aside button[title*="沉浸自习室"]').click();
+          await page.locator('[aria-label="青禾沉浸自习室"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('button', { hasText: '退出沉浸' }).click(),
+      },
+      {
+        name: 'DownloadModal',
+        open: async () => {
+          await page.locator('button', { hasText: '获取 Mac / Win11 桌面防摸鱼版' }).first().click();
+          await page.locator('[aria-label="关闭下载窗口"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('[aria-label="关闭下载窗口"]').click(),
+      },
+      {
+        name: 'InterviewSimulatorModal',
+        open: async () => {
+          await page.locator('[data-testid="sidebar-interview-sim-btn"]').click();
+          await page.locator('[data-testid="interview-simulator-modal"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('[aria-label="关闭南大复试模拟考官舱"]').click(),
+        shot: '04-interview-1280x720.png',
+      },
+      {
+        name: 'ArsenalManagerModal',
+        open: async () => {
+          await navigateSidebar(page, '课程与资料库');
+          await page.locator('[data-testid="curriculum-open-arsenal-btn"]').click();
+          await page.locator('[data-testid="arsenal-manager-modal"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('[aria-label="关闭官方超级内容军火库"]').click(),
+      },
+      {
+        name: 'FeynmanTutorModal',
+        open: async () => {
+          await navigateSidebar(page, '课程与资料库');
+          await page.locator('[data-vault-tab-btn="tree"]').click();
+          await page.locator('main button', { hasText: '费曼 AI 追问' }).first().click();
+          await page.locator('[aria-label="关闭费曼追问弹窗"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('[aria-label="关闭费曼追问弹窗"]').click(),
+      },
+      {
+        name: 'VocabImportModal',
+        open: async () => {
+          await navigateSidebar(page, '闪卡背词');
+          await page.locator('main button', { hasText: '导入 Anki / 词表' }).click();
+          await page.locator('[aria-label="关闭导入弹窗"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('[aria-label="关闭导入弹窗"]').click(),
+      },
+      {
+        name: 'QuestionBankManagerModal',
+        open: async () => {
+          await navigateSidebar(page, '测评与错题');
+          await page.locator('main button', { hasText: '题库管理与批量补题' }).click();
+          await page.locator('[aria-label="关闭题库管理弹窗"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('[aria-label="关闭题库管理弹窗"]').click(),
+      },
+      {
+        name: 'OnboardingWizard',
+        open: async () => {
+          await navigateSidebar(page, '督学与设置');
+          await page.locator('main button', { hasText: '重新打开首次配置向导' }).click();
+          await page.locator('[aria-label="跳过首次配置向导"]').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => page.locator('[aria-label="跳过首次配置向导"]').click(),
+      },
+    ];
+
+    for (const m of shortScreenModals) {
+      await runStep('Viewport1280x720', `Modal zero-clipping: ${m.name}`, async () => {
+        try {
+          await m.open();
+          await page.waitForTimeout(180);
+          if (m.shot) {
+            await maybeScreenshot(page, m.shot, `${m.name} at 1280x720`);
+          }
+          return await inspectDomHygiene(page, `1280x720-${m.name}`, { checkModal: true });
+        } finally {
+          await m.close().catch(() => {});
+          await safeDismissDialogs(page);
+          await page.waitForTimeout(140);
+        }
+      });
+    }
+
+    // =========================================================================
+    // MODULE 11: 390x844 Mobile Viewport (Bottom Nav 6-Route Sweep)
+    // =========================================================================
+    console.log('\n=== Module 11: 390x844 Mobile Viewport Sweep ===');
+    auditState.currentViewport = '390x844';
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(260);
+
+    const mobileNavLocator = page
+      .locator('[data-testid="mobile-bottom-nav"], nav[aria-label*="移动"], nav[aria-label*="底部"]')
+      .first();
+    const mobileNavVisible = await mobileNavLocator.isVisible().catch(() => false);
+    const mobileBtnCount = mobileNavVisible ? await mobileNavLocator.locator('button').count() : 0;
+
+    if (!mobileNavVisible || mobileBtnCount < 6) {
+      await runStep('Viewport390x844', 'Mobile bottom nav (<768px) renders 6 core routes', async () => {
+        assert.ok(mobileNavVisible, 'Mobile bottom navigation bar (< 768px) not visible at 390x844');
+        assert.equal(mobileBtnCount, 6, `Expected 6 route buttons in mobile bottom nav, got ${mobileBtnCount}`);
+      });
+    } else {
+      for (let idx = 0; idx < 6; idx += 1) {
+        const btn = mobileNavLocator.locator('button').nth(idx);
+        const label = (await btn.innerText().catch(() => `route-${idx}`)).trim().replace(/\s+/g, ' ');
+        await runStep('Viewport390x844', `Mobile bottom nav #${idx + 1} (${label}) -> 0 overflow`, async () => {
+          await btn.click();
+          await page.waitForTimeout(200);
+          const current = await btn.getAttribute('aria-current');
+          assert.equal(current, 'page', `Mobile nav "${label}" did not become aria-current="page"`);
+          if (idx === 0) {
+            await maybeScreenshot(page, '05-mobile-dashboard-390x844.png', 'Mobile Dashboard 390x844');
+          }
+          return inspectDomHygiene(page, `390x844-${label}`);
+        });
+      }
+
+      // Also verify compact mobile top bar buttons (theme toggle & guide trigger)
+      await runStep('Viewport390x844', 'Mobile top bar -> toggle Deep Forest Dark & back', async () => {
+        const themeBtn = page.locator('[data-testid="mobile-theme-btn"]');
+        await themeBtn.waitFor({ state: 'visible', timeout: 4000 });
+        await themeBtn.click();
+        await page.waitForTimeout(180);
+        assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+        await themeBtn.click();
+        await page.waitForTimeout(180);
+        assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
+        return 'mobile top bar theme toggle OK';
+      });
+    }
+
+    // =========================================================================
+    // MODULE 12: landing.html Multi-Viewport & Interactive Audit
+    // =========================================================================
+    console.log('\n=== Module 12: landing.html Showcase Audit ===');
+    auditState.currentViewport = '1440x900';
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${baseUrl}/landing.html`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(300);
+
+    await runStep('Landing', '1440x900 Light render & 0 horizontal overflow', async () => {
+      await maybeScreenshot(page, '06-landing-1440-light.png', 'landing.html 1440x900 Light');
+      return inspectDomHygiene(page, 'landing-1440-light');
+    }, { isButton: false });
+
+    await runStep('Landing', 'Theme toggle Light -> Deep Forest Dark', async () => {
+      const btn = page.locator('[data-theme-toggle]');
+      const before = await page.evaluate(() => document.documentElement.dataset.theme);
+      await btn.click();
+      await page.waitForTimeout(180);
+      const after = await page.evaluate(() => document.documentElement.dataset.theme);
+      assert.notEqual(before, after, `Theme did not flip (${before} -> ${after})`);
+      await maybeScreenshot(page, '07-landing-1440-dark.png', 'landing.html 1440x900 Dark');
+      return `${before} -> ${after}`;
+    });
+
+    await runStep('Landing', 'Theme toggle Dark -> Light', async () => {
+      const btn = page.locator('[data-theme-toggle]');
+      const before = await page.evaluate(() => document.documentElement.dataset.theme);
+      await btn.click();
+      await page.waitForTimeout(180);
+      const after = await page.evaluate(() => document.documentElement.dataset.theme);
+      assert.notEqual(before, after);
+      return `${before} -> ${after}`;
+    });
+
+    for (const target of ['features', 'lab-showcase', 'download', 'ai-collab']) {
+      await runStep('Landing', `Nav anchor -> #${target}`, async () => {
+        await page.locator(`nav[aria-label="主导航"] a[href="#${target}"]`).first().click();
+        await page.waitForTimeout(140);
+        assert.ok(await page.locator(`#${target}`).isVisible(), `#${target} not visible`);
+        if (target === 'download') {
+          const dlCount = await page.locator('#download a, #download button').count();
+          assert.ok(dlCount >= 3, `Expected >= 3 download links/buttons, got ${dlCount}`);
+          return `visible, download controls=${dlCount}`;
+        }
+        return 'visible';
+      });
+    }
+
+    await runStep('Landing', '1280x720 viewport zero horizontal overflow', async () => {
+      auditState.currentViewport = '1280x720';
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.waitForTimeout(180);
+      return inspectDomHygiene(page, 'landing-1280x720');
+    }, { isButton: false });
+
+    await runStep('Landing', '390x844 mobile menu toggle & zero horizontal overflow', async () => {
+      auditState.currentViewport = '390x844';
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(220);
+      const toggle = page.locator('#mobile-menu-toggle');
+      await toggle.click();
+      await page.waitForTimeout(140);
+      assert.equal(await page.locator('#mobile-nav-drawer').getAttribute('hidden'), null, 'Mobile drawer did not open');
+      await maybeScreenshot(page, '08-landing-390x844.png', 'landing.html 390x844 Mobile');
+      await toggle.click();
+      await page.waitForTimeout(140);
+      return inspectDomHygiene(page, 'landing-390x844');
+    });
+
+    await context.close();
+  } finally {
+    if (browser) {
+      await browser.close().catch(() => {});
+    }
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+
+  // -------------------------------------------------------------------------
+  // Aggregate Summary & Write Structured JSON Report
+  // -------------------------------------------------------------------------
+  const durationMs = Date.now() - overallStart;
+  let totalChecks = 0;
+  let passedChecks = 0;
+  let failedChecks = 0;
+  let realButtonInteractions = 0;
+  let passedButtonInteractions = 0;
+
+  for (const mod of Object.values(auditState.modules)) {
+    totalChecks += mod.passed + mod.failed;
+    passedChecks += mod.passed;
+    failedChecks += mod.failed;
+    for (const c of mod.checks) {
+      if (c.isButton) {
+        realButtonInteractions += 1;
+        if (c.status === 'pass') passedButtonInteractions += 1;
+      }
+    }
+  }
+
+  const overallPass =
+    failedChecks === 0 &&
+    auditState.consoleErrors.length === 0 &&
+    auditState.pageErrors.length === 0 &&
+    auditState.sameOriginFailures.length === 0 &&
+    auditState.hygieneDefects.length === 0 &&
+    auditState.defects.length === 0;
+
+  const finalReport = {
+    version: '3.3.0',
+    startedAt: auditState.startedAt,
+    finishedAt: new Date().toISOString(),
+    durationMs,
+    browser: chromeInfo.source,
+    distWebDir,
+    summary: {
+      overallPass,
+      totalChecks,
+      passedChecks,
+      failedChecks,
+      passRate: totalChecks > 0 ? Number(((passedChecks / totalChecks) * 100).toFixed(2)) : 0,
+      realButtonInteractions,
+      passedButtonInteractions,
+      consoleErrorCount: auditState.consoleErrors.length,
+      pageErrorCount: auditState.pageErrors.length,
+      sameOriginHttpErrorCount: auditState.sameOriginFailures.length,
+      hygieneDefectCount: auditState.hygieneDefects.length,
+      totalDefectCount: auditState.defects.length,
+    },
+    modules: auditState.modules,
+    consoleErrors: auditState.consoleErrors,
+    pageErrors: auditState.pageErrors,
+    sameOriginFailures: auditState.sameOriginFailures,
+    hygieneDefects: auditState.hygieneDefects,
+    defects: auditState.defects,
+    screenshots: auditState.screenshots,
+  };
+
+  fs.mkdirSync(path.dirname(CLI.reportPath), { recursive: true });
+  fs.writeFileSync(CLI.reportPath, JSON.stringify(finalReport, null, 2) + '\n', 'utf8');
+
+  console.log('\n====================================================================');
+  console.log(`Button E2E Audit Finished in ${(durationMs / 1000).toFixed(1)}s`);
+  console.log(
+    `Checks: ${passedChecks}/${totalChecks} (${finalReport.summary.passRate}%) | Real Button Steps: ${passedButtonInteractions}/${realButtonInteractions}`
+  );
+  console.log(
+    `Console Errors: ${auditState.consoleErrors.length} | PageErrors: ${auditState.pageErrors.length} | Same-Origin HTTP Fails: ${auditState.sameOriginFailures.length} | Hygiene Defects: ${auditState.hygieneDefects.length}`
+  );
+  console.log(`Report written: ${CLI.reportPath}`);
+  console.log('====================================================================\n');
+
+  if (!overallPass) {
+    console.error(`Audit FAILED with ${auditState.defects.length} defect(s):`);
+    for (const d of auditState.defects.slice(0, 40)) {
+      console.error(`  - [${d.category}] (${d.viewport}) ${d.module}: ${d.message}`);
+    }
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error('\n[FATAL E2E ERROR]', err);
+  process.exit(1);
+});

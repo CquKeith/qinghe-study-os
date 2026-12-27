@@ -238,7 +238,7 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0D1512]/55 backdrop-blur-[3px] p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0D1512]/55 backdrop-blur-[3px] p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="arsenal-modal-title"
@@ -249,9 +249,9 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
         }
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-[980px] flex-col overflow-hidden rounded-[16px] border border-[var(--qh-border)] bg-[var(--qh-surface)] qh-float-shadow">
+      <div className="flex max-h-[92vh] sm:max-h-[90vh] w-full max-w-[980px] flex-col overflow-hidden rounded-[16px] border border-[var(--qh-border)] bg-[var(--qh-surface)] qh-float-shadow">
         {/* Sticky Header */}
-        <div className="shrink-0 flex items-start justify-between gap-4 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-6 py-4">
+        <div className="shrink-0 flex items-start justify-between gap-3 sm:gap-4 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 sm:px-6 py-3.5 sm:py-4">
           <div className="flex items-start gap-3.5 min-w-0">
             <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent)]">
               <Package size={21} weight="duotone" />
@@ -291,7 +291,7 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--qh-canvas)] px-6 py-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--qh-canvas)] px-4 sm:px-6 py-4 sm:py-5 space-y-4">
           {/* Live Feedback Banner */}
           {lastInstallFeedback && (
             <div
@@ -522,7 +522,7 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
 
                     {/* Special 3-column Multi-Solution highlight preview for Math II Mother Pack */}
                     {pack.id === 'math2_mother_120' ? (
-                      <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-0.5">
                         <div className="flex items-center justify-center gap-1 rounded-[8px] border border-[#B9DEC9] bg-[#E7F4EE] px-2 py-1 text-[11px] font-semibold text-[#15694B]">
                           <Lightning size={12} weight="fill" />
                           <span>考场巧解</span>
@@ -550,7 +550,7 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 border-t border-[#EFF4F0] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFF4F0] pt-3">
                     <span className="font-mono-num text-[11px] text-[#7C8F87]">
                       {pack.countBadge} · {pack.sizeLabel}
                     </span>
@@ -589,7 +589,7 @@ export const ArsenalManagerModal: React.FC<ArsenalManagerModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-6 py-3 text-[11.5px] text-[var(--qh-ink-secondary)]">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] px-4 sm:px-6 py-3 text-[11.5px] text-[var(--qh-ink-secondary)]">
           <span>
             全部 5 套官方内容包均为纯本地离线静态分片，装入后自动按 ID / 词条去重，零网络依赖且绝不覆盖已有复习记录。
           </span>

@@ -844,7 +844,7 @@ export const ExperimentalDesignLab: React.FC = () => {
             {currentGrading ? (
               <div className="space-y-3.5">
                 {/* Score Hero */}
-                <div className="flex items-center justify-between rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE] px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE] px-4 py-3">
                   <div>
                     <div className="text-[11px] font-semibold text-[#15694B]">
                       本案综合得分（满分 100）
@@ -864,7 +864,7 @@ export const ExperimentalDesignLab: React.FC = () => {
                 </div>
 
                 {/* 5-Step Completion Strip */}
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                   {currentGrading.stepBreakdown.map((step) => (
                     <div
                       key={step.key}

@@ -43,7 +43,10 @@ import type {
   ToastMessage,
 } from '../types';
 import { useAssessmentQuizSlice } from './slices/assessmentQuizSlice';
-import { useFlashcardsFeynmanSlice } from './slices/flashcardsFeynmanSlice';
+import {
+  buildLanFsrsDueSnapshot,
+  useFlashcardsFeynmanSlice,
+} from './slices/flashcardsFeynmanSlice';
 import { useProfileBackupSlice } from './slices/profileBackupSlice';
 import {
   applyAiAttributionToConfig,
@@ -545,6 +548,35 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     pushToast,
   });
 
+  const applyPhoneFsrsReviewsRef = useRef(flashcardsSlice.applyPhoneFsrsReviews);
+  applyPhoneFsrsReviewsRef.current = flashcardsSlice.applyPhoneFsrsReviews;
+
+  useEffect(() => {
+    const unsubscribe = desktopBridge.onLanFsrsReviewed((payload) => {
+      if (payload && Array.isArray(payload.reviews) && payload.reviews.length > 0) {
+        applyPhoneFsrsReviewsRef.current(payload.reviews);
+      }
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    const timer = setTimeout(() => {
+      const snapshot = buildLanFsrsDueSnapshot(stateRef.current);
+      void desktopBridge.syncLanFsrsDueCards(snapshot).catch(() => undefined);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [
+    isHydrated,
+    state.flashcards,
+    state.vocabReviewedToday,
+    state.dailyVocabGoal,
+    state.studentProfile.streakDays,
+  ]);
+
   const refreshPreSwitchBackupRef = useRef(profileSlice.refreshPreSwitchBackupFlag);
   refreshPreSwitchBackupRef.current = profileSlice.refreshPreSwitchBackupFlag;
 
@@ -865,6 +897,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       setAmbientVolume,
       dueFlashcardsByDeck: flashcardsSlice.dueFlashcardsByDeck,
       reviewFlashcardCard: flashcardsSlice.reviewFlashcardCard,
+      applyPhoneFsrsReviews: flashcardsSlice.applyPhoneFsrsReviews,
       addCustomFlashcard: flashcardsSlice.addCustomFlashcard,
       importFlashcardsBatch: flashcardsSlice.importFlashcardsBatch,
       setDailyVocabGoal: flashcardsSlice.setDailyVocabGoal,

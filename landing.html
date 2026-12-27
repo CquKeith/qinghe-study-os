@@ -7,10 +7,10 @@
     <meta name="theme-color" content="#1B7F5C" />
     <meta
       name="description"
-      content="青禾学律 · QingHe StudyOS v3.2.0 — 为 28 考研与南京大学生物学打造的 100% 本地化强自律学习工作台，覆盖三端融合、3D 数学与分子解剖台、纯离线本地讲义 RAG、四科 500 分全真模考与 AI 语音复试模拟考官舱。"
+      content="青禾学律 · QingHe StudyOS v3.3.0 — 为 28 考研与南京大学生物学打造的 100% 本地化强自律学习工作台，覆盖三端融合、离线 PWA + IndexedDB、3D 数学与分子解剖台、纯离线本地讲义 RAG、四科 500 分全真模考与 AI 语音复试模拟考官舱。"
     />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="青禾学律 · QingHe StudyOS v3.2.0 — 开源产品展示" />
+    <meta property="og:title" content="青禾学律 · QingHe StudyOS v3.3.0 — 开源产品展示" />
     <meta
       property="og:description"
       content="325 精编题 + 1,200 高频词 + 500 生物卡，Win11 / macOS / Web + Chrome/Edge 网课伴侣插件，100% 纯本地隐私优先。"
@@ -21,7 +21,7 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231B7F5C'/%3E%3Cpath d='M9 22c0-7.5 5.2-12.5 14-13-0.5 8.8-5.5 14-13 14h-1v-1z' fill='%23FFFFFF' fill-opacity='0.95'/%3E%3Cpath d='M9.5 22.5L19.5 12.5' stroke='%231B7F5C' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
     />
-    <title>青禾学律 · QingHe StudyOS v3.2.0 — 28 考研本地化强自律学习工作台</title>
+    <title>青禾学律 · QingHe StudyOS v3.3.0 — 28 考研本地化强自律学习工作台</title>
     <script>
       (function () {
         try {
@@ -44,6 +44,110 @@
         } catch (e) {}
       })();
     </script>
+    <style>
+      /* Wave 7 (v3.3.0) Responsive & WCAG-AA Dark Contrast Precision Overrides */
+      html[data-theme="dark"] {
+        --qh-ink-secondary: #B2C7BD;
+        --qh-ink-muted: #8CA69A;
+      }
+
+      /* Win11 1280x720 (150% DPI laptop short screen) crisp above-the-fold balance */
+      @media (max-height: 780px) and (min-width: 1141px) {
+        header.qh-nav .qh-nav-inner {
+          height: 60px;
+        }
+
+        main section.qh-hero {
+          padding-block: 24px 30px;
+        }
+
+        main .qh-hero-layout {
+          gap: 32px;
+        }
+
+        main .qh-eyebrow-pill {
+          margin-bottom: 12px;
+        }
+
+        main .qh-hero-title {
+          margin-bottom: 12px;
+          font-size: clamp(27px, 2.55vw, 36px);
+        }
+
+        main .qh-hero-lead {
+          margin-bottom: 16px;
+          font-size: 14.5px;
+          line-height: 1.65;
+        }
+
+        main .qh-proof-pills {
+          margin-bottom: 18px;
+        }
+
+        main .qh-hero-ctas {
+          margin-bottom: 12px;
+        }
+
+        main .qh-btn-lg {
+          padding: 11px 18px;
+          font-size: 14px;
+        }
+      }
+
+      /* Mobile 390x844 touch ergonomics & zero-clipping alignment */
+      @media (max-width: 640px) {
+        main .qh-eyebrow-pill {
+          flex-wrap: wrap;
+          max-width: 100%;
+          row-gap: 4px;
+        }
+
+        main .qh-hero-ctas > a {
+          flex: 1 1 100%;
+          width: 100%;
+        }
+
+        main .qh-window-chrome {
+          padding: 9px 12px;
+          gap: 8px;
+        }
+
+        main .qh-window-bar {
+          min-width: 0;
+          max-width: 100%;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        main .qh-video-deck {
+          padding: 10px 12px 12px;
+        }
+
+        main .qh-video-controls-row {
+          flex-wrap: wrap;
+          gap: 8px 10px;
+        }
+
+        main .qh-video-time {
+          margin-left: auto;
+        }
+
+        main .qh-scrubber-wrap {
+          order: 3;
+          flex: 1 0 100%;
+        }
+
+        main .qh-collab-actions > a {
+          flex: 1 1 auto;
+        }
+
+        main .qh-code-foot {
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+      }
+    </style>
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳至主要内容</a>
@@ -72,7 +176,7 @@
             <span class="qh-brand-sep" aria-hidden="true">/</span>
             <span class="qh-brand-sub">QingHe StudyOS</span>
           </span>
-          <span class="qh-version-pill mono-num">v3.2.0</span>
+          <span class="qh-version-pill mono-num">v3.3.0</span>
         </a>
 
         <nav class="qh-nav-links" aria-label="主导航">
@@ -169,7 +273,7 @@
           <div class="qh-hero-editorial">
             <div class="qh-eyebrow-pill">
               <span class="qh-live-dot" aria-hidden="true"></span>
-              <span class="mono-num">OPEN SOURCE · RELEASE v3.2.0</span>
+              <span class="mono-num">OPEN SOURCE · RELEASE v3.3.0</span>
               <span class="qh-eyebrow-divider" aria-hidden="true"></span>
               <span>2028 考研开源工作台</span>
             </div>
@@ -1094,7 +1198,7 @@ npm run typecheck &amp;&amp; npm run audit:bank</code></pre>
       <div class="qh-container qh-footer-inner">
         <div class="qh-footer-brand">
           <span class="qh-brand-title">青禾学律 · QingHe StudyOS</span>
-          <span class="qh-version-pill mono-num">v3.2.0</span>
+          <span class="qh-version-pill mono-num">v3.3.0</span>
           <span class="qh-footer-note">100% Local-First · 面向 2028 考研与南京大学生物学开源构建</span>
         </div>
         <div class="qh-footer-links">

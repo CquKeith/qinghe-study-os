@@ -786,7 +786,7 @@ export const FullMockExamModal: React.FC = () => {
       role="dialog"
       aria-modal="true"
       aria-label={activeFullMock.title}
-      className="fixed inset-0 z-50 flex flex-col bg-[var(--qh-canvas)] text-[var(--qh-ink)]"
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--qh-canvas)] text-[var(--qh-ink)]"
     >
       {/* Deep Forest Exam Hall Header Strip */}
       <header className="shrink-0 border-b border-[#1E4033] bg-[#0F261E] px-4 py-3 text-[#EBF3EF] sm:px-6">
@@ -1039,7 +1039,7 @@ export const FullMockExamModal: React.FC = () => {
       {/* ==================================================================== */}
       {/* Main Scrollable Content Area                                         */}
       {/* ==================================================================== */}
-      <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+      <main className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
         <div className="mx-auto max-w-[1440px]">
           {submittedReport ? (
             /* ============================================================== */

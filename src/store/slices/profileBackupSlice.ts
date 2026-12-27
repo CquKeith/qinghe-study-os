@@ -10,12 +10,15 @@ import { desktopBridge } from '../../services/desktopBridge';
 import { STUDY_STAGE_META, applyStageCourseWeights } from '../../services/planner';
 import {
   clearPreSwitchBackup,
+  createWebRollingBackup,
   exportStateToJson,
   hasMeaningfulUserProgress,
   hasPreSwitchBackup as hasPreSwitchBackupStorage,
+  listWebRollingBackups,
   loadPreSwitchBackup,
   migrateAndHydrateState,
   parseImportedStateJson,
+  restoreWebRollingBackup,
   savePersistedState,
   savePreSwitchBackup,
 } from '../../services/storage';
@@ -415,17 +418,37 @@ export function useProfileBackupSlice({
 
   const listRollingBackups = useCallback(async (): Promise<StateBackupSnapshotInfo[]> => {
     try {
-      const list = await desktopBridge.listStateBackups();
+      if (desktopBridge.isElectron()) {
+        const list = await desktopBridge.listStateBackups();
+        return Array.isArray(list) ? list : [];
+      }
+      const list = await listWebRollingBackups(stateRef.current);
       return Array.isArray(list) ? list : [];
     } catch {
       return [];
     }
-  }, []);
+  }, [stateRef]);
+
+  const createRollingBackup = useCallback(async (): Promise<StateBackupSnapshotInfo | null> => {
+    try {
+      const current = stateRef.current;
+      if (desktopBridge.isElectron()) {
+        await savePersistedState(current);
+        const list = await desktopBridge.listStateBackups();
+        return Array.isArray(list) && list.length > 0 ? list[0] : null;
+      }
+      return await createWebRollingBackup(current);
+    } catch {
+      return null;
+    }
+  }, [stateRef]);
 
   const restoreRollingBackup = useCallback(
     async (fileName: string): Promise<{ ok: boolean; message: string }> => {
       try {
-        const res = await desktopBridge.restoreStateBackup(fileName);
+        const res = desktopBridge.isElectron()
+          ? await desktopBridge.restoreStateBackup(fileName)
+          : await restoreWebRollingBackup(fileName);
         if (!res.ok || !res.state) {
           const errMsg = res.error || '未能读取指定的本地历史快照。';
           pushToast({
@@ -472,7 +495,7 @@ export function useProfileBackupSlice({
         return { ok: false, message: msg };
       }
     },
-    [pushToast]
+    [onResetTransientState, pushToast, setSelectedCourseId, setState]
   );
 
   const resetDemoData = useCallback(() => {
@@ -493,6 +516,7 @@ export function useProfileBackupSlice({
       exportStateJson,
       importStateJson,
       listRollingBackups,
+      createRollingBackup,
       restoreRollingBackup,
       resetDemoData,
     }),
@@ -509,6 +533,7 @@ export function useProfileBackupSlice({
       exportStateJson,
       importStateJson,
       listRollingBackups,
+      createRollingBackup,
       restoreRollingBackup,
       resetDemoData,
     ]

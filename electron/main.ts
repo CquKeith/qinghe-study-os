@@ -38,6 +38,8 @@ import type {
   ExamLockPayload,
   GeminiCliResult,
   HudStatePayload,
+  LanFsrsDueSnapshot,
+  LanFsrsReviewedEvent,
   LanSnapPhotoPayload,
   LanSnapTargetKind,
   LocalVaultFile,
@@ -119,6 +121,9 @@ const monitorEngine = new StudyMonitorEngine({
 const lanSnapBridge = new LanSnapBridgeManager({
   onPhotoReceived: (payload: LanSnapPhotoPayload) => {
     sendToMain('lan-snap:photo-received', payload);
+  },
+  onFsrsReviewed: (payload: LanFsrsReviewedEvent) => {
+    sendToMain('lanSnap:onFsrsReviewed', payload);
   },
 });
 
@@ -2935,7 +2940,9 @@ function registerIpcHandlers(): void {
     'lan-snap:start',
     async (_event, targetKind: LanSnapTargetKind) => {
       const safeKind: LanSnapTargetKind =
-        targetKind === 'scratchpad_grade' ? 'scratchpad_grade' : 'paper_mistake';
+        targetKind === 'scratchpad_grade' || targetKind === 'fsrs_flashcards'
+          ? targetKind
+          : 'paper_mistake';
       return lanSnapBridge.startSession(safeKind);
     }
   );
@@ -2947,6 +2954,13 @@ function registerIpcHandlers(): void {
         : undefined;
     return lanSnapBridge.stopSession(safeSessionId);
   });
+
+  ipcMain.handle(
+    'lanSnap:syncDueCards',
+    async (_event, snapshot: LanFsrsDueSnapshot) => {
+      return lanSnapBridge.syncDueCards(snapshot);
+    }
+  );
 
   ipcMain.handle('browser-bridge:status', async () => {
     const status = browserBridge.getStatus();

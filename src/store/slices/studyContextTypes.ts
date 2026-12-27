@@ -39,6 +39,8 @@ import type {
   HudStatePayload,
   InterviewSessionRecord,
   KnowledgeNode,
+  LanFsrsApplyResult,
+  LanFsrsReviewItem,
   LocalVaultFile,
   LocalVaultScanResult,
   MemoryRescueSummary,
@@ -140,6 +142,7 @@ export interface StudyContextValue {
   // Flashcards (FSRS)
   dueFlashcardsByDeck: Record<FlashcardDeckKind, FlashcardItem[]>;
   reviewFlashcardCard: (cardId: string, rating: FSRSRating) => FlashcardItem | null;
+  applyPhoneFsrsReviews: (reviews: LanFsrsReviewItem[]) => LanFsrsApplyResult;
   addCustomFlashcard: (
     card: Omit<FlashcardItem, 'id' | 'fsrs'> & { id?: string; fsrs?: FSRSState }
   ) => FlashcardItem;

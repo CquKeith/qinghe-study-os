@@ -4,6 +4,28 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [3.3.0] - 2026-12-27
+
+稳态大容量存储、离线 PWA、手机双向背词与全站逐按钮魔鬼验收：升级原生 IndexedDB 大容量引擎彻底根治 Web 5MB 存储溢出、落地真正可离线安装的 PWA（`sw.js` + 手机端 6 路由底栏导航）、升级局域网手机伴侣双向 FSRS 闪卡实时同步、完成 Win11 `1280×720` 矮屏与手机 `390×844` 全站 16+ 页面/弹窗响应式大扫雷，并将 **156 项真实按钮逐一点击的 Playwright 魔鬼回归测试 + 7 大永久防回归门禁 + 自动化中文 Release Notes 生成器** 正式接入 GitHub Actions CI。
+
+### Added
+- **原生 IndexedDB 大容量本地引擎 (`src/services/idbStorage.ts`, `src/services/storage.ts`, `src/store/slices/profileBackupSlice.ts`, `src/__tests__/storageIdb.test.ts`)**：
+  - Web 端接入原生 IndexedDB（`qinghe_study_os_idb_v1`，含 `state` 与 `backups` 双库），支持 >6MB 全量军火库（1,200 词 + 500 生物卡 + 20 篇外刊精读 + 演草纸图）与 Web 端 **7 天滚动每日快照** 持久化，无损自动迁移旧 `localStorage` v3/v4 存档，保留极轻主题指针避免首屏闪烁，并优雅免疫 `QuotaExceededError` 与无痕模式回退。
+- **真正可离线安装的 PWA 与手机端底栏导航 (`public/sw.js`, `public/manifest.webmanifest`, `src/services/pwaService.ts`, `src/main.tsx`, `src/components/layout/AppShell.tsx`, `src/components/layout/Sidebar.tsx`)**：
+  - 新增 `public/sw.js`（`qinghe-study-os-cache-v3.3.0`）缓存应用壳、KaTeX 字体与同源静态资产，发版切换自动清理旧缓存，严格放行非 GET、外域 AI/GitHub/WebDAV/Webhook 接口及 `127.0.0.1` / `localhost` 本地桥接请求；检测到新版本时在顶部展示「发现新版本 · 立即更新」提示条。
+  - 新增 `< 768px` 移动端固定 6 路由底栏与紧凑顶栏（品牌/速查/上手手册/深浅切换），在 `390×844` 手机视口下畅快背词刷题且 0 横向溢出。
+- **局域网手机伴侣双向 FSRS 闪卡同步 (`electron/lanSnapBridge.ts`, `electron/main.ts`, `electron/preload.ts`, `src/types/index.ts`, `src/services/desktopBridge.ts`, `src/store/slices/flashcardsFeynmanSlice.ts`, `src/store/useStudyStore.tsx`, `src/components/exam/LanSnapModal.tsx`, `src/__tests__/lanFsrsSync.test.ts`)**：
+  - 局域网手机页在完整保留 Tab 1「拍照传错题/演草纸」基础上，新增 Tab 2 **「今日 FSRS 闪卡」**（支持学科筛选、触控翻卡、音标/例句/助记、Web Speech 朗读、Again/Hard/Good/Easy 四档评分、离线暂存与 0.5 秒自动/一键同步回电脑主库）。
+  - 后端新增 timing-safe 会话令牌鉴权路由 `GET /api/fsrs/due` 与 `POST /api/fsrs/sync`（单批上限 200 条、256 KB 体积限制、`reviewId` 幂等去重），电脑端实时合入 FSRS 记忆曲线、每日学习统计与连胜并弹出 Toast 提示。
+- **全站逐按钮魔鬼回归套件、永久防回归门禁与中文 Release Notes 自动化 (`tests/e2e/button-audit.spec.mjs`, `scripts/test-v33.mjs`, `scripts/test-regression-guards.mjs`, `scripts/extract-release-notes.mjs`, `.github/workflows/ci-quality.yml`, `.github/workflows/release-all.yml`)**：
+  - 新增 `npm run test:e2e:buttons` 真实点击验证全站 **156 项核心按钮/控件交互（159/159 PASS）**，覆盖 `1440×900`（Light/Dark）、`1280×720`（Win11 150% DPI 矮屏）、`390×844`（手机）、`landing.html` 与 `page.reload()` IndexedDB 持久化，执行 0 console error / 0 pageerror / 0 404 / 0 横向溢出 / 0 按钮裁切 / 0 `.katex-error` / 0 `**` / 0 `NaN` 零容忍门禁。
+  - 新增 `npm run test:guards` 永久固化 7 大历史问题防回归红线，升级 `.github/workflows/release-all.yml` 自动从 `CHANGELOG.md` 提取完整中文更新日志与下载选型表发布至 GitHub Releases，彻底根治空洞发布说明。
+
+### Fixed
+- **Win11 `1280×720` 矮屏与手机 `390×844` 全站 16+ 页面/弹窗响应式大扫雷（29 个组件 + `src/styles/index.css` + `landing.html`）**：
+  - 统一全部 14 个核心弹窗/抽屉采用 `max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden` + `min-h-0 flex-1 overflow-y-auto` 结构，根治 `720px` 高度下提交/关闭按钮被裁切问题（含修复 `InterviewSimulatorModal` 390px 顶栏关闭按钮出界、`FlashcardView` 新建闪卡表单缺失 `min-h-0`、`CommandPalette` 芯片栏右溢、`FocusStudioModal` 矮屏顶出视口）。
+  - 深林暗色模式 `--qh-ink-muted` 对比度由 `3.72:1` 提升至 `5.50:1–6.24:1`（全面达 WCAG-AA 标准），同步补齐 10 处遗留色深色映射与 `landing.html` 720p/390px 精调。
+
 ## [3.2.0] - 2026-12-26
 
 Engineering Modularization, NJU School of Life Sciences AI Voice Re-Exam Interview Simulator, Standalone Botanical Open-Source Product Showcase & Vitest/CI Quality Gate: **Zero-Cycle Store/AI/Views Refactoring (`src/services/ai/*`, `src/store/slices/*`, `src/components/{settings/tabs,exam/panels,curriculum/panels}/*`)**, **NJU Biology AI Voice Re-Exam Cabin (`InterviewSimulatorModal.tsx` + `interviewScripts.ts` + `interviewEngine.ts`)**, **Standalone Multi-Page Product Showcase (`landing.html` + `src/landing/*`)**, **Post-Submission `multiSolution` 3-Column Quiz Cards**, and **Vitest 5 Unit Suite + GitHub Actions CI Quality Gate (`.github/workflows/ci-quality.yml`)**.

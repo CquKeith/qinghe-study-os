@@ -216,7 +216,7 @@ export function PaperMistakeModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#14241E]/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#14241E]/45 p-2.5 sm:p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="拍纸质错题入库"
@@ -226,9 +226,9 @@ export function PaperMistakeModal({
         }
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[16px] border border-[#DCE5DF] bg-white qh-float-shadow">
+      <div className="flex max-h-[92vh] sm:max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[16px] border border-[#DCE5DF] bg-white qh-float-shadow">
         {/* Modal Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[#DCE5DF] bg-[#F7F9F7] px-6 py-4">
+        <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#DCE5DF] bg-[#F7F9F7] px-4 sm:px-6 py-3.5 sm:py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Camera
@@ -260,7 +260,7 @@ export function PaperMistakeModal({
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
           {!paperResult ? (
             <>
               {needsMultimodalSetup && (
@@ -637,7 +637,7 @@ export function PaperMistakeModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#DCE5DF] bg-[#F7F9F7] px-6 py-3.5">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#DCE5DF] bg-[#F7F9F7] px-4 sm:px-6 py-3 sm:py-3.5">
           {!paperResult ? (
             <>
               <button

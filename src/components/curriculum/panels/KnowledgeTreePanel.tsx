@@ -304,7 +304,8 @@ export const KnowledgeTreePanel: React.FC<KnowledgeTreePanelProps> = ({
         </div>
 
         {/* 7-Day Columns */}
-        <div className="grid grid-cols-7 gap-2.5">
+        <div className="overflow-x-auto pb-1">
+          <div className="grid min-w-[540px] grid-cols-7 gap-2 sm:gap-2.5">
           {sevenDayWorkload.map((day) => {
             const isSelected = selectedDay === day.date;
             const totalHeightPct = Math.min(
@@ -389,6 +390,7 @@ export const KnowledgeTreePanel: React.FC<KnowledgeTreePanelProps> = ({
               </button>
             );
           })}
+          </div>
         </div>
 
         {/* Selected Day Task Preview Strip */}
@@ -413,7 +415,7 @@ export const KnowledgeTreePanel: React.FC<KnowledgeTreePanelProps> = ({
           </div>
 
           {selectedDayTasks.length === 0 ? (
-            <div className="flex items-center justify-between rounded-[10px] border border-dashed border-[#DCE5DF] bg-white px-4 py-3 text-xs text-[#7C8F87]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-dashed border-[#DCE5DF] bg-white px-4 py-3 text-xs text-[#7C8F87]">
               <span>
                 该日暂无已排期任务，可点击右上角“补全 7 日自动排期”智能填充。
               </span>
@@ -981,7 +983,7 @@ export const KnowledgeTreePanel: React.FC<KnowledgeTreePanelProps> = ({
                       </div>
 
                       {/* Right: Actions */}
-                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleAddNodeToToday(node)}

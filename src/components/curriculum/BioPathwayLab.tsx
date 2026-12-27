@@ -695,7 +695,7 @@ export const BioPathwayLab: React.FC = () => {
       {/* Main Layout: Interactive Scientific SVG Canvas + Diagnosis / Quiz Panel */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         {/* Left/Main: Interactive SVG Metabolic Network (8 cols on xl) */}
-        <div className="qh-card flex flex-col overflow-hidden xl:col-span-8">
+        <div className="qh-card min-w-0 flex flex-col overflow-hidden xl:col-span-8">
           {/* Map Legend Strip */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE5DF] bg-[#FAFDFB] px-4 py-2.5">
             <span className="text-xs font-semibold text-[#14241E]">
@@ -1375,7 +1375,7 @@ export const BioPathwayLab: React.FC = () => {
                     正确 {quizCorrectCount} / {activeQuizSlots.length}
                   </span>
                 </div>
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                   {activeQuizSlots.map((slot, idx) => {
                     const ans = quizAnswers[slot.id];
                     const isCurrent = currentQuizSlot?.id === slot.id;

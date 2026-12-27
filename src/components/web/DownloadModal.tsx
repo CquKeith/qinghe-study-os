@@ -158,7 +158,7 @@ export const DownloadModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 backdrop-blur-[3px] p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 backdrop-blur-[3px] p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="获取青禾学律 Mac / Win11 桌面防摸鱼版"
@@ -166,14 +166,14 @@ export const DownloadModal: React.FC = () => {
         if (e.target === e.currentTarget) setDownloadModalOpen(false);
       }}
     >
-      <div className="w-full max-w-[920px] max-h-[88vh] rounded-[16px] bg-[var(--qh-surface)] border border-[var(--qh-border)] qh-float-shadow flex flex-col overflow-hidden">
+      <div className="w-full max-w-[920px] max-h-[92vh] sm:max-h-[90vh] rounded-[16px] bg-[var(--qh-surface)] border border-[var(--qh-border)] qh-float-shadow flex flex-col overflow-hidden">
         {/* Header */}
-        <header className="px-6 py-4 border-b border-[var(--qh-border)] flex items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
+        <header className="shrink-0 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--qh-border)] flex items-start justify-between gap-3 sm:gap-4">
+          <div className="flex items-start gap-3 min-w-0">
             <div className="w-10 h-10 rounded-[11px] bg-[var(--qh-accent-tint)] border border-[var(--qh-accent-border)] text-[var(--qh-accent)] flex items-center justify-center shrink-0">
               <ShieldCheck size={22} weight="duotone" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-[18px] font-semibold tracking-tight text-[var(--qh-ink)]">
                 获取青禾学律 · Mac / Win11 桌面防摸鱼版
               </h2>
@@ -194,7 +194,7 @@ export const DownloadModal: React.FC = () => {
         </header>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {/* 3-Platform Comparison Grid */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {editions.map((ed) => {
@@ -331,11 +331,11 @@ export const DownloadModal: React.FC = () => {
         </div>
 
         {/* Footer with 1-Click Share Copy */}
-        <footer className="px-6 py-3.5 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-3">
+        <footer className="shrink-0 px-4 sm:px-6 py-3 sm:py-3.5 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="text-[12px] text-[var(--qh-ink-secondary)]">
             想推荐给 28 考研研友？一键复制完整介绍发给同学：
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => void handleCopyShareText()}

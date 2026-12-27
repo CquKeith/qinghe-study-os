@@ -488,7 +488,7 @@ export function QuestionBankManagerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#14241E]/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#14241E]/50 p-2.5 sm:p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="题库管理与批量补题"
@@ -498,9 +498,9 @@ export function QuestionBankManagerModal({
         }
       }}
     >
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[16px] border border-[var(--qh-border)] bg-[var(--qh-surface)] qh-float-shadow">
+      <div className="flex max-h-[92vh] sm:max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-[16px] border border-[var(--qh-border)] bg-[var(--qh-surface)] qh-float-shadow">
         {/* Modal Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--qh-border)] bg-[var(--qh-canvas)] px-6 py-4">
+        <div className="shrink-0 flex items-start justify-between gap-3 sm:gap-4 border-b border-[var(--qh-border)] bg-[var(--qh-canvas)] px-4 sm:px-6 py-3.5 sm:py-4">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <Database
@@ -535,7 +535,7 @@ export function QuestionBankManagerModal({
         </div>
 
         {/* 3 Crisp Navigation Tabs */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--qh-border)] bg-[var(--qh-surface)] px-6 py-2.5">
+        <div className="shrink-0 flex flex-wrap items-center gap-1.5 sm:gap-2 border-b border-[var(--qh-border)] bg-[var(--qh-surface)] px-4 sm:px-6 py-2.5">
           {[
             {
               id: 'import' as const,
@@ -573,7 +573,7 @@ export function QuestionBankManagerModal({
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5">
           {/* ============================================================== */}
           {/* TAB 1: Batch Question Import (JSON / Markdown / CSV)           */}
           {/* ============================================================== */}
@@ -1015,7 +1015,7 @@ export function QuestionBankManagerModal({
                         className="space-y-2.5 rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] p-4"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span
                               className="h-2.5 w-2.5 shrink-0 rounded-full"
                               style={{ backgroundColor: item.course.color }}
@@ -1390,7 +1390,7 @@ export function QuestionBankManagerModal({
         </div>
 
         {/* Sticky Modal Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--qh-border)] bg-[var(--qh-canvas)] px-6 py-3.5">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-t border-[var(--qh-border)] bg-[var(--qh-canvas)] px-4 sm:px-6 py-3 sm:py-3.5">
           {activeTab === 'import' ? (
             <>
               <div className="font-mono-num text-xs text-[var(--qh-ink-secondary)]">
@@ -1403,7 +1403,7 @@ export function QuestionBankManagerModal({
                   <span>支持粘贴文本、拖拽文件，或一键载入示例模板测试</span>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={onClose}

@@ -776,7 +776,7 @@ export function FeynmanTutorModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#14241E]/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#14241E]/45 p-2.5 sm:p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="feynman-modal-title"
@@ -786,9 +786,9 @@ export function FeynmanTutorModal({
         }
       }}
     >
-      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-[16px] border border-[#DCE5DF] bg-white shadow-2xl">
+      <div className="flex max-h-[92vh] sm:max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[16px] border border-[#DCE5DF] bg-white shadow-2xl">
         {/* Top Header */}
-        <div className="shrink-0 border-b border-[#DCE5DF] bg-[#F7F9F7] px-5 py-4">
+        <div className="shrink-0 border-b border-[#DCE5DF] bg-[#F7F9F7] px-4 sm:px-5 py-3 sm:py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -1051,7 +1051,7 @@ export function FeynmanTutorModal({
         </div>
 
         {/* Scrollable Socratic Dialogue Stream */}
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#F7F9F7] px-5 pt-4 pb-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#F7F9F7] px-4 sm:px-5 pt-4 pb-5">
           {/* Initial Socratic Tutor Welcome Card */}
           <div className="flex items-start gap-3">
             <div className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#B9DEC9] bg-[#E7F4EE] text-[#1B7F5C]">
@@ -1395,7 +1395,7 @@ export function FeynmanTutorModal({
         </div>
 
         {/* Bottom Multi-Turn Streaming Socratic Input & 4 Quick Prompt Chips */}
-        <div className="shrink-0 border-t border-[#DCE5DF] bg-white px-5 py-3.5 space-y-2.5">
+        <div className="shrink-0 border-t border-[#DCE5DF] bg-white px-4 sm:px-5 py-3 sm:py-3.5 space-y-2.5">
           {/* 4 Quick Prompt Chips + Local RAG Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">

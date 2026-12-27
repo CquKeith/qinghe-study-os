@@ -628,7 +628,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[82] flex items-center justify-center bg-[#0D1512]/55 backdrop-blur-[3px] p-4"
+      className="fixed inset-0 z-[82] flex items-center justify-center bg-[#0D1512]/55 backdrop-blur-[3px] p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="quickstart-guide-title"
@@ -637,9 +637,9 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[960px] max-h-[88vh] rounded-[16px] bg-[var(--qh-surface)] border border-[var(--qh-border)] qh-float-shadow flex flex-col overflow-hidden">
+      <div className="w-full max-w-[960px] max-h-[92vh] sm:max-h-[90vh] rounded-[16px] bg-[var(--qh-surface)] border border-[var(--qh-border)] qh-float-shadow flex flex-col overflow-hidden">
         {/* Sticky Header */}
-        <div className="shrink-0 px-6 py-4 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex items-start justify-between gap-4">
+        <div className="shrink-0 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex items-start justify-between gap-3 sm:gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
             <div className="w-10 h-10 rounded-[12px] bg-[var(--qh-accent-tint)] border border-[var(--qh-accent-border)] text-[var(--qh-accent)] flex items-center justify-center shrink-0">
               <BookOpenText size={20} weight="duotone" />
@@ -675,7 +675,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-6 bg-[var(--qh-canvas)]">
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5 sm:space-y-6 bg-[var(--qh-canvas)]">
           {/* Section 1: 6-Step Live Progress Checklist */}
           <section
             aria-label="6 步 3 分钟通关打卡条"
@@ -973,7 +973,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         </div>
 
         {/* Clean Footer */}
-        <div className="shrink-0 px-6 py-3 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-2.5 text-[11.5px] text-[var(--qh-ink-secondary)]">
+        <div className="shrink-0 px-4 sm:px-6 py-3 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] flex flex-wrap items-center justify-between gap-2.5 text-[11.5px] text-[var(--qh-ink-secondary)]">
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5">
               <Keyboard size={14} weight="duotone" className="text-[var(--qh-accent)] shrink-0" />

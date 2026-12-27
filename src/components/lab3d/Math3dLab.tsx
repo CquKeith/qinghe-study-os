@@ -1131,7 +1131,7 @@ export const Math3dLab: React.FC = () => {
               </div>
 
               <ThreeViewportCore
-                className="h-[380px] sm:h-[420px]"
+                className="h-[300px] sm:h-[380px] lg:h-[420px]"
                 cameraPosition={activeMeta.defaultCamera}
                 cameraTarget={activeMeta.defaultTarget}
                 autoRotate={autoRotate && !paused}
@@ -1251,7 +1251,7 @@ export const Math3dLab: React.FC = () => {
                   <div className="text-xs font-medium text-[var(--qh-ink-secondary)]">
                     经典曲面预设
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {SADDLE_PRESETS.map((preset) => {
                       const active = saddlePreset === preset.id;
                       return (
