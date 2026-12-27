@@ -2120,7 +2120,7 @@ async function main() {
     console.log('\n=== Module 9: Reload Persistence ===');
     await runStep('Persistence', 'Toggle Dark theme, reload page & verify theme + Arsenal + storage persisted', async () => {
       await page.locator('aside button[aria-label*="深林夜间"]').first().click();
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(700);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
 
       await page.reload({ waitUntil: 'networkidle' });

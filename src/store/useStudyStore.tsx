@@ -436,15 +436,30 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const setTheme = useCallback((mode: ThemeMode) => {
-    setState((prev) => (prev.theme === mode ? prev : { ...prev, theme: mode }));
-  }, []);
+    setState((prev) => {
+      if (prev.theme === mode) return prev;
+      const next = { ...prev, theme: mode };
+      stateRef.current = next;
+      if (isHydrated) {
+        void savePersistedState(next);
+      }
+      return next;
+    });
+  }, [isHydrated]);
 
   const toggleTheme = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      theme: prev.theme === 'dark' ? 'light' : 'dark',
-    }));
-  }, []);
+    setState((prev) => {
+      const next: StudyAppState = {
+        ...prev,
+        theme: prev.theme === 'dark' ? 'light' : 'dark',
+      };
+      stateRef.current = next;
+      if (isHydrated) {
+        void savePersistedState(next);
+      }
+      return next;
+    });
+  }, [isHydrated]);
 
   const setAmbientSound = useCallback((type: AmbientSoundType) => {
     const vol = stateRef.current.ambientVolume;
@@ -642,13 +657,39 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, []);
 
+  const pendingSaveRef = useRef(false);
+
   useEffect(() => {
     if (!isHydrated) return;
+    pendingSaveRef.current = true;
     const timer = setTimeout(() => {
+      pendingSaveRef.current = false;
       void savePersistedState(state);
-    }, 350);
+    }, 220);
     return () => clearTimeout(timer);
   }, [state, isHydrated]);
+
+  useEffect(() => {
+    if (!isHydrated || typeof window === 'undefined') return;
+    const flushPendingSave = () => {
+      if (!pendingSaveRef.current) return;
+      pendingSaveRef.current = false;
+      void savePersistedState(stateRef.current);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSave();
+      }
+    };
+    window.addEventListener('pagehide', flushPendingSave);
+    window.addEventListener('beforeunload', flushPendingSave);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingSave);
+      window.removeEventListener('beforeunload', flushPendingSave);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isHydrated]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
