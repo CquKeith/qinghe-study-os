@@ -199,9 +199,18 @@ function removeDirBestEffort(dirPath) {
   }
 }
 
+function stripBenignClixmlProgress(stderr) {
+  return String(stderr ?? '')
+    .replace(/^#<\s*CLIXML\r?\n?/i, '')
+    .replace(/<Obj\s+S="progress"[\s\S]*?<\/Obj>/gi, '')
+    .replace(/<Objs[^>]*>\s*<\/Objs>/gi, '')
+    .trim();
+}
+
 async function queryChildPowerShellProcessesWin32(parentPid) {
   const psScript = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 $procs = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${parentPid}" | Where-Object {
   $_.ProcessId -ne $PID -and ($_.Name -ieq 'powershell.exe' -or $_.Name -ieq 'pwsh.exe')
@@ -226,7 +235,11 @@ $pids = @($procs | ForEach-Object { [int]$_.ProcessId })
     { timeoutMs: 15_000 }
   );
 
-  assert.equal(stderr.trim(), '', `Unexpected stderr while querying child PowerShell processes: ${stderr}`);
+  assert.equal(
+    stripBenignClixmlProgress(stderr),
+    '',
+    `Unexpected stderr while querying child PowerShell processes: ${stderr}`
+  );
   const cleaned = stdout.replace(/^\uFEFF/, '').trim();
   const parsed = JSON.parse(cleaned);
   const pids = Array.isArray(parsed.pids)
@@ -481,14 +494,8 @@ async function runCheck1Monitor(monitorMod) {
       // PowerShell 5.1 on fresh Windows runners may emit benign CLIXML progress records
       // ("Preparing modules for first use") on stderr; strip progress-only CLIXML while
       // still failing loudly on any real C# Add-Type or runtime error stream output.
-      const cleanedStderr = probeOut.stderr
-        .replace(/^#<\s*CLIXML\r?\n?/i, '')
-        .replace(/<Obj\s+S="progress"[\s\S]*?<\/Obj>/gi, '')
-        .replace(/<Objs[^>]*>\s*<\/Objs>/gi, '')
-        .trim();
-
       assert.equal(
-        cleanedStderr,
+        stripBenignClixmlProgress(probeOut.stderr),
         '',
         `C# Add-Type Win32 probe produced non-empty stderr: ${probeOut.stderr}`
       );
