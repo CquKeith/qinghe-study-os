@@ -4,6 +4,32 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [3.10.0] - 2026-12-28
+
+局域网 4 合 1 手机伴侣、Win11 防分心守卫 2.0 与 AI 每周复盘教练：在严格守住「6 项一级主导航零臃肿」与「Guard 8 首屏主入口 `<= 1.80 MiB`」双红线的前提下，将零服务器局域网手机伴侣全面升级为 4 合 1 双向同步（新增错题快刷、夜间磨耳朵听背与今日任务一键幂等合并），上线 Win11 防分心守卫 2.0（关闭主窗口最小化托盘保活、专注白名单独占模式兼顾网课标题放行、番茄钟结束后温和 20-20-20 护眼补水提醒绝不打断考试），并推出「AI 每周复盘教练 + 下周计划补丁」（聚合近 7 日耗时黑洞、5 维错因 DNA 与 FSRS 遗忘风险 Top 5，支持补丁预览、幂等一键应用与一键无损撤回）；Vitest 单元测试扩至 **28 套件 / 222 用例**，8 大永久防回归门禁全绿。
+
+### Added
+- **零服务器局域网手机伴侣 4 合 1 双向同步 (`electron/lanSnapBridge.ts`, `src/services/lanCompanionSync.ts`, `src/components/exam/LanSnapModal.tsx`, `electron/main.ts`, `electron/preload.ts`, `src/services/desktopBridge.ts`, `src/store/useStudyStore.tsx`, `src/store/slices/studyContextTypes.ts`, `src/types/index.ts`, `src/__tests__/lanCompanionSync.test.ts`)**：
+  - 同 Wi-Fi 扫码直连无需公网服务器，手机伴侣由 2 合 1 升级为 **4 合 1 移动复习终端**：Tab 1 纸质错题与手写演草纸扫码秒传、Tab 2 双向 FSRS 闪卡复习、**新增 Tab 3 错题快刷**（优先推送到期与逾期未解决错题，上限 40 题，自动清洗 Markdown / LaTeX 符号防乱码，支持 1/3/7/21 天间隔回写与已掌握归档）、**新增 Tab 4 夜间磨耳朵听背与今日任务勾选**（跨英一/南大生物/政治均衡抽取 40 条听背素材 + 当日最多 25 条今日任务一键打勾同步）。
+  - 局域网安全回环桥新增 `/api/companion/snapshot` 与 `/api/companion/sync` 端点（沿用 24 位 Hex 随机令牌 + `crypto.timingSafeEqual` 强校验、载荷大小上限 `413` 防护、零落盘 15 分钟自动过期），桌面端通过 `syncLanCompanionSnapshot` / `onLanCompanionMutation` IPC 与 `applyLanCompanionSyncBatch` 按 `mutationId` 执行**严格幂等防重合并**，断网重传或重复点击绝不产生脏记录。
+- **Win11 防分心守卫 2.0：托盘保活、专注白名单独占与 20-20-20 护眼轻提醒 (`electron/trayManager.ts`, `electron/monitor.ts`, `electron/main.ts`, `electron/preload.ts`, `src/components/focus/EyeCareReminderBanner.tsx`, `src/components/settings/tabs/SupervisionGuardTab.tsx`, `src/store/slices/supervisionSyncSlice.ts`, `src/App.tsx`, `src/__tests__/guardV2.test.ts`)**：
+  - **系统托盘最小化保活（`minimizeToTray`，默认开启）**：新增无运行时 Electron 依赖的纯函数策略与托盘菜单模块 `electron/trayManager.ts`（`shouldInterceptCloseToTray`、`buildTrayMenuTemplate`）及 `tray:set-minimize-to-tray` / `tray:get-status` / `tray:action` IPC；关闭主窗口时平滑隐藏至系统托盘继续执行自律守护，右键托盘可直接启停专注、显隐悬浮 HUD、切换保活开关或执行紧急逃生解锁（`Ctrl+Shift+Alt+E` / `Cmd+Shift+Alt+E`），Lv.3 考试锁屏期间严禁绕过退出。
+  - **专注白名单独占模式（`whitelistOnlyDuringFocus`，默认关闭）**：在 `electron/monitor.ts`（`classifyWindow` / `classifyActiveWindow`）中支持严格白名单独占策略——开启后除青禾本体、系统受保护进程、用户白名单应用以及浏览器中命中 `studyTitleWhitelist`（高数/武忠祥/考研英语/生物化学等 21 词）的网课标签页外，其余微信/社交/娱乐与未知窗口一律判定为偏离（独立游戏客户端即便伪装学习标题仍严格拦截）。
+  - **温和 20-20-20 护眼补水轻提醒（`eyeCareReminderEnabled`，默认开启）**：新增 `EyeCareReminderBanner` 非阻塞右下角轻提示，仅在番茄钟或专注轮次自然结算后柔和提醒远眺 6 米、眨眼补水并提供 20 秒缓冲倒计时与 `ESC` 一键关闭；通过 `shouldShowEyeCareReminder` 硬门禁确保在随堂测、全真模考或 Lv.3 考场锁屏期间**严格静默、绝不打断考试**。
+- **AI 每周复盘教练 + 下周计划补丁与一键无损撤回 (`src/services/ai/weeklyCoach.ts`, `src/components/analytics/WeeklyCoachCard.tsx`, `src/components/analytics/AnalyticsView.tsx`, `src/store/useStudyStore.tsx`, `src/store/slices/studyContextTypes.ts`, `src/__tests__/weeklyCoach.test.ts`)**：
+  - 在「学情档案」内置纯本地确定性诊断引擎 + 可选外部 AI 润色双层架构（`buildDeterministicWeeklyCoachReport` / `generateWeeklyCoachReport`）：自动聚合近 7 天真实专注学时、考场单题耗时黑洞、5 维错因 DNA 与 **FSRS 遗忘风险 Top 5** 考点；零记录正式新档诚实展示起步指引（0 `NaN`），外部 AI 仅润色复盘文案并严格标注 `AiRuntimeAttribution`（失败平滑回退本地引擎，绝不篡改统计数值与计划补丁，全程 0 裸露 `**`、0 Emoji）。
+  - 自动生成下周 7 天可执行补弱计划补丁（定向新增补弱任务并安全重排至多 6 条逾期任务防过载），支持卡片内展开预览、`applyWeeklyCoachPatch` 幂等一键应用与 `undoWeeklyCoachPatch` 一键无损撤回（完整还原原有任务日期与状态）。
+
+### Changed
+- **全仓版本同步、单测扩容与工程文档对齐 (`package.json`, `package-lock.json`, `browser-extension/manifest.json`, `src/services/updateChecker.ts`, `public/sw.js`, `landing.html`, `src/components/guide/QuickstartGuideModal.tsx`, `AGENTS.md`, `README.md`, `docs/VERIFICATION_MATRIX.md`)**：
+  - 统一升级版本号至 `3.10.0`，同步更新 `SESSION_CACHE_KEY` 为 `qh_github_latest_release_cache_v310`、PWA Service Worker 缓存桶升级为 `qinghe-study-os-cache-v3.10.0`（0 内网源、0 隐私路径、0 Emoji）。
+  - 新增 3 套 Vitest 单元测试（`guardV2.test.ts` 14 用例、`lanCompanionSync.test.ts` 4 用例、`weeklyCoach.test.ts` 6 用例），全仓单测扩至 **28 套件 / 222 用例**，8 大永久防回归门禁全绿，主包 `index-*.js` 稳守 `<= 1.80 MiB` 红线。
+  - 同步更新 `landing.html`、《新手引导与上手手册》（新增 `v3.10.0` 三大实战导览）、`AGENTS.md`、`README.md` 与 `docs/VERIFICATION_MATRIX.md`。
+
+### 升级与诚实核验提示
+- 升级前建议在「督学与设置 → 档案与版本」先导出 JSON 备份；网页版与桌面版独立保存进度，桌面安装包未签名，请结合下方下载选型表与 `SHA256SUMS.txt` 核验后使用。
+- **Windows 11 实体机真机验证状态**：本轮全量构建、28 套件 222 单测、题库与 KaTeX 审计、8 大防回归门禁与浏览器自动化验收均在 macOS Apple Silicon 本地隔离环境完成；Windows 11 实体机下的系统托盘最小化保活、Win32 白名单独占监控、局域网防火墙放行与安装包运行当前仍标明为 **`未实测（待 Win11 实体机验证）`**，详见 `docs/VERIFICATION_MATRIX.md`。
+
 ## [3.9.0] - 2026-12-28
 
 英语一小三门、错题一题三变、高数 2D/生物酶动实验室与 10 套 3D 标本：在严格守住「6 项一级主导航零臃肿」与「Guard 8 首屏主入口 `<= 1.80 MiB`」双红线的前提下，补齐英语一 100 分全题型闭环（新增完形 10 篇 / 新题型 10 篇 / Part C 翻译 10 套 50 句），上线「错题 FSRS 遗忘复刷 + 一题三变举一反三通关」「4 源沉浸挖空带背 & 磨耳朵」「考场单题耗时热力图 + 3 套 2024/2025/2026 仿真套卷（全库扩至 511 精编题）」「高数 2D 纯 Canvas 动态画板」「南大生物米氏/双倒数酶动力学与 12 组矢量实验图谱排障」，并经 Blender 5.3 扩容至 10 套生物 3D 标本（+1 生态缸）与 7 条循环机理微动画，全库 8,248 条 KaTeX 表达式 0 错、Vitest 单测扩至 25 套件 198 用例。

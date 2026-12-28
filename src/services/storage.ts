@@ -817,6 +817,18 @@ export function migrateAndHydrateState(
         typeof raw.supervision?.multiMonitorLockMask === 'boolean'
           ? raw.supervision.multiMonitorLockMask
           : true,
+      whitelistOnlyDuringFocus:
+        typeof raw.supervision?.whitelistOnlyDuringFocus === 'boolean'
+          ? raw.supervision.whitelistOnlyDuringFocus
+          : false,
+      minimizeToTray:
+        typeof raw.supervision?.minimizeToTray === 'boolean'
+          ? raw.supervision.minimizeToTray
+          : true,
+      eyeCareReminderEnabled:
+        typeof raw.supervision?.eyeCareReminderEnabled === 'boolean'
+          ? raw.supervision.eyeCareReminderEnabled
+          : true,
       studyTitleWhitelist: Array.isArray(raw.supervision?.studyTitleWhitelist)
         ? raw.supervision.studyTitleWhitelist
             .filter(

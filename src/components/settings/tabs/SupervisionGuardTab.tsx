@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Alarm,
+  AppWindow,
   ArrowCounterClockwise,
   ArrowsClockwise,
   Bell,
@@ -11,6 +12,7 @@ import {
   CheckCircle,
   ClockCountdown,
   Desktop,
+  Drop,
   Eye,
   EyeSlash,
   GlobeSimpleX,
@@ -32,6 +34,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { useStudyStore } from '../../../store/useStudyStore';
+import { EyeCareReminderBanner } from '../../focus/EyeCareReminderBanner';
 import {
   DEFAULT_STUDY_TITLE_WHITELIST,
   type SupervisionLevel,
@@ -251,6 +254,7 @@ export interface SupervisionGuardTabProps {
 export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
   pulsingSectionId,
 }) => {
+  const store = useStudyStore();
   const {
     state,
     isElectron,
@@ -269,7 +273,13 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
     setAutoLaunch,
     toggleHostsBlock,
     pushToast,
-  } = useStudyStore();
+  } = store;
+
+  const triggerEyeCareReminderFromStore = (
+    store as unknown as {
+      triggerEyeCareReminder?: (minutes?: number, forcePreview?: boolean) => void;
+    }
+  ).triggerEyeCareReminder;
 
   const { supervision, webhookConfig, webhookLogs, dailyContract } = state;
 
@@ -277,12 +287,16 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
   const [sendingRescueNotify, setSendingRescueNotify] = useState(false);
   const [togglingAutoLaunch, setTogglingAutoLaunch] = useState(false);
   const [togglingHosts, setTogglingHosts] = useState(false);
+  const [localEyeCarePreviewOpen, setLocalEyeCarePreviewOpen] = useState(false);
 
   const idlePauseMinutes =
     typeof supervision.idlePauseMinutes === 'number'
       ? supervision.idlePauseMinutes
       : 5;
   const multiMonitorLockMask = supervision.multiMonitorLockMask !== false;
+  const whitelistOnlyDuringFocus = supervision.whitelistOnlyDuringFocus === true;
+  const minimizeToTray = supervision.minimizeToTray !== false;
+  const eyeCareReminderEnabled = supervision.eyeCareReminderEnabled !== false;
   const webhookSectionPulse = pulsingSectionId === 'webhook-settings';
   const dailyContractSectionPulse =
     pulsingSectionId === 'daily-contract-settings';
@@ -374,6 +388,20 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
       await sendMemoryRescueNotificationNow();
     } finally {
       setSendingRescueNotify(false);
+    }
+  };
+
+  const handleToggleMinimizeToTray = (next: boolean) => {
+    if (isSettingsLocked && !next && minimizeToTray) return;
+    updateSettings({ minimizeToTray: next });
+  };
+
+  const handlePreviewEyeCare = () => {
+    const previewMinutes = supervision.pomodoroMinutes || 25;
+    if (typeof triggerEyeCareReminderFromStore === 'function') {
+      triggerEyeCareReminderFromStore(previewMinutes, true);
+    } else {
+      setLocalEyeCarePreviewOpen(true);
     }
   };
 
@@ -798,6 +826,205 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Section 2.2: Win11 Anti-Distraction Guard 2.0 */}
+      <section
+        id="win11-guard-v2-settings"
+        className="qh-card p-6 space-y-5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <ShieldCheck
+              size={20}
+              weight="duotone"
+              className="text-[#1B7F5C] shrink-0 mt-0.5"
+            />
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                Win11 防分心守卫 2.0 · 托盘保活 / 白名单独占 / 护眼轻提醒
+              </h2>
+              <p className="text-[12.5px] text-[#52665E] mt-0.5 leading-relaxed">
+                面向长时间 28 考研自习的桌面常驻加固：防误关退守、未登记软件一键拦截与温和护眼节奏
+              </p>
+            </div>
+          </div>
+          <span className="font-mono-num text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9] shrink-0 whitespace-nowrap">
+            Guard 2.0
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* 1. Whitelist-Only Mode During Focus */}
+          <div
+            className={`rounded-[12px] border p-4 flex items-start justify-between gap-3 min-w-0 ${
+              whitelistOnlyDuringFocus
+                ? 'border-[#B9DEC9] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-[#FAFDFB]'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <LockKey
+                size={18}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0 mt-0.5"
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[13.5px] font-semibold text-[#14241E]">
+                    专注期白名单独占模式
+                  </span>
+                  <span
+                    className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                      whitelistOnlyDuringFocus
+                        ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                        : 'bg-white text-[#52665E] border-[#DCE5DF]'
+                    }`}
+                  >
+                    {whitelistOnlyDuringFocus ? '已开启' : '未启用'}
+                  </span>
+                  {isSettingsLocked && whitelistOnlyDuringFocus && (
+                    <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#9A5507] border border-[#F2D6A2] whitespace-nowrap">
+                      已锁定
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 text-[12px] text-[#52665E] leading-relaxed break-words">
+                  开启后，专注期仅放行青禾学律、系统桌面/任务栏与白名单学习软件，其余未登记应用一律判定偏离；B站与浏览器中命中「网课标题白名单」关键词的窗口依然自动放行。
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              data-testid="guard-whitelist-only-toggle"
+              aria-label="专注期白名单独占模式"
+              checked={whitelistOnlyDuringFocus}
+              disabled={isSettingsLocked && whitelistOnlyDuringFocus}
+              onChange={(e) =>
+                updateSettings({ whitelistOnlyDuringFocus: e.target.checked })
+              }
+              className="w-4 h-4 mt-1 accent-[#1B7F5C] rounded shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+            />
+          </div>
+
+          {/* 2. Minimize to System Tray Persistence */}
+          <div
+            className={`rounded-[12px] border p-4 flex items-start justify-between gap-3 min-w-0 ${
+              minimizeToTray
+                ? 'border-[#B9DEC9] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-[#FAFDFB]'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <AppWindow
+                size={18}
+                weight="duotone"
+                className="text-[#1B7F5C] shrink-0 mt-0.5"
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[13.5px] font-semibold text-[#14241E]">
+                    关闭主窗口最小化至系统托盘保活
+                  </span>
+                  <span
+                    className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                      minimizeToTray
+                        ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                        : 'bg-white text-[#52665E] border-[#DCE5DF]'
+                    }`}
+                  >
+                    {minimizeToTray ? '托盘常驻' : '直接退出'}
+                  </span>
+                  {isSettingsLocked && minimizeToTray && (
+                    <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#9A5507] border border-[#F2D6A2] whitespace-nowrap">
+                      已锁定
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 text-[12px] text-[#52665E] leading-relaxed break-words">
+                  点击右上角关闭按钮时自动隐藏到 {isMac ? 'macOS 顶部菜单栏' : 'Win11 系统托盘'}，后台保活督学与番茄钟计时，防止误点关闭中断自习；右键托盘可随时恢复或退出。
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              data-testid="guard-minimize-tray-toggle"
+              aria-label="关闭主窗口最小化至系统托盘保活"
+              checked={minimizeToTray}
+              disabled={isSettingsLocked && minimizeToTray}
+              onChange={(e) => handleToggleMinimizeToTray(e.target.checked)}
+              className="w-4 h-4 mt-1 accent-[#1B7F5C] rounded shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+            />
+          </div>
+
+          {/* 3. Gentle 20-20-20 Eye-Care & Hydration Reminder */}
+          <div
+            className={`rounded-[12px] border p-4 flex flex-col justify-between gap-3 min-w-0 ${
+              eyeCareReminderEnabled
+                ? 'border-[#B9DEC9] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-[#FAFDFB]'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <Drop
+                  size={18}
+                  weight="duotone"
+                  className="text-[#1B7F5C] shrink-0 mt-0.5"
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[13.5px] font-semibold text-[#14241E]">
+                      20-20-20 护眼与补水轻提醒
+                    </span>
+                    <span
+                      className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                        eyeCareReminderEnabled
+                          ? 'bg-[#E7F4EE] text-[#15694B] border-[#B9DEC9]'
+                          : 'bg-white text-[#52665E] border-[#DCE5DF]'
+                      }`}
+                    >
+                      {eyeCareReminderEnabled ? '已启用' : '已关闭'}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[12px] text-[#52665E] leading-relaxed break-words">
+                    番茄钟结束后右下角温和提示远眺 6 米 20 秒并补水，按 ESC 可立即收起；随堂考、刷题与锁屏期间绝不弹出打断。
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="guard-eyecare-toggle"
+                aria-label="番茄钟结束后 20-20-20 护眼与补水轻提醒"
+                checked={eyeCareReminderEnabled}
+                onChange={(e) =>
+                  updateSettings({ eyeCareReminderEnabled: e.target.checked })
+                }
+                className="w-4 h-4 mt-1 accent-[#1B7F5C] rounded shrink-0"
+              />
+            </div>
+
+            <div className="flex items-center justify-end pt-1">
+              <button
+                type="button"
+                data-testid="guard-eyecare-preview-btn"
+                onClick={handlePreviewEyeCare}
+                className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#B9DEC9] bg-white px-3 py-1.5 text-[12px] font-medium text-[#15694B] transition hover:bg-[#E7F4EE] qh-focus-ring"
+              >
+                <Eye size={14} weight="duotone" />
+                <span>预览护眼轻提醒</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {localEyeCarePreviewOpen && (
+        <EyeCareReminderBanner
+          open={localEyeCarePreviewOpen}
+          onDismiss={() => setLocalEyeCarePreviewOpen(false)}
+          completedMinutes={supervision.pomodoroMinutes || 25}
+        />
+      )}
 
       {/* Section 2.5: Remote Guardian Supervision Webhook (Feishu / WeCom / DingTalk / Custom) */}
       <section

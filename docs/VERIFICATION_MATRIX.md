@@ -1,8 +1,20 @@
-# 青禾学律 · QingHe StudyOS `v3.9.0` 验证矩阵
+# 青禾学律 · QingHe StudyOS `v3.10.0` 验证矩阵
 
 > **诚实口径声明**：本文档严格区分 **「macOS Apple Silicon 本机隔离环境已实测通过的构建、单测、题库审计、防回归门禁与本地浏览器检查」** 与 **「必须在 Windows 11 实体机或远端 GitHub Actions 流水线核验、当前尚未实测的项目」**。移动端以浏览器视口模拟，未作 Windows 11 实体机安装或运行验证；云端同步与周报校验使用离线桩数据，未向真实外部接收方发送消息。
 
-## `v3.9.0`（Wave 11）本地验收记录（2026-12-28 · macOS Apple Silicon）
+## `v3.10.0`（Wave 12）本地验收记录（2026-12-28 · macOS Apple Silicon）
+
+| 验证维度 | 复现命令 | 实测结果（`v3.10.0` · 2026-12-28） | 说明与覆盖范围 |
+| :--- | :--- | :---: | :--- |
+| **双端 TypeScript 静态类型检查** | `npm run typecheck` | **PASS** | 渲染进程（`tsconfig.json`，含 Wave 12 全部新模块 `lanCompanionSync.ts` / `weeklyCoach.ts` / `WeeklyCoachCard.tsx` / `EyeCareReminderBanner.tsx` 及单测）与 Electron 主/预加载进程（`tsconfig.electron.json`，含 `electron/trayManager.ts`）0 错误 |
+| **全量题库、专项包与 KaTeX 刚性审计** | `npm run audit:bank` | **PASS** | 0 错误：**511 题**（475 + 36 年份仿真卷）、**200 项英一小三门空/句**、**4 酶抑制模式 + 12 组矢量实验图谱**、116 公式、82 长难句、16 范文、1,200 词、500 生物卡、20 实验全案、5 政治框架、38 节点、**288 纯 `.latex`**、**8,248 条 KaTeX 表达式** |
+| **Vitest 5 全仓单元测试套组** | `npm run test:unit` | **PASS（28/28 套件，222/222 用例）** | 含 Wave 12 新增 3 套件：`guardV2.test.ts`（14：白名单独占、托盘最小化保活策略、动态托盘菜单与护眼非打断门禁）、`lanCompanionSync.test.ts`（4：4 合 1 快照上限与文本净化、`mutationId` 幂等合并、真实 `/api/companion/*` 回环协议）、`weeklyCoach.test.ts`（6：0 `NaN` 零记录起步、7 日黑洞/错因 DNA/FSRS Top-5、补丁幂等应用与无损撤回、诚实 AI 归因），及全部历史 25 套件 198 用例 |
+| **8 大永久防回归红线门禁 & Web/PWA 构建** | `npm run build:web && npm run test:guards` | **PASS（8/8 Guards · 主包 `1.58 MiB`）** | 校验 `CHANGELOG.md [3.10.0]` 中文 Release Notes 抽取（5,879 字符 + 下载选型表，Guard 1）、Gemini CLI 安全白名单（Guard 2）、0 过时模型（Guard 3）、零记录正式档（Guard 4）、`audit:bank` CI（Guard 5）、`GH_TOKEN: ""` 与 0 隐私/内网源泄漏（Guard 6）、E2E 门禁（Guard 7）、主入口 `index-*.js = 1.58 MiB (1,653.31 kB <= 1.80 MiB)` 与 7 Vendor + 6 军火库懒加载分片隔离（Guard 8），`public/sw.js` 缓存桶升级为 `qinghe-study-os-cache-v3.10.0` |
+| **全站逐按钮魔鬼 Playwright E2E（Wave 12 扩容）** | `npm run build:web && npm run test:e2e:buttons` | **由 E2E 专项验收通道紧随本轮同步执行** | 详见 **[docs/BUTTON_AUDIT_REPORT.md](./BUTTON_AUDIT_REPORT.md)**（以该报告最新落盘实测结果为准；含 Wave 12 AI 每周复盘教练与可撤回补丁、Guard 2.0 设置开关与护眼轻提醒、4 合 1 手机伴侣 UI 及 `landing.html v3.10.0` 截图验收） |
+
+---
+
+## `v3.9.0`（Wave 11）本地验收记录（历史留档 · 2026-12-28）
 
 | 验证维度 | 复现命令 | 实测结果（`v3.9.0` · 2026-12-28） | 说明与覆盖范围 |
 | :--- | :--- | :---: | :--- |
@@ -127,15 +139,15 @@ SHA-256 为 `a36b96140d5f7119182b38511d39708513581395444b917be0fec6aa75069366`�
 
 > **诚实阻塞条件说明**：
 > 1. **无 Windows 11 实体机硬件环境**：当前开发与验证环境为 macOS Apple Silicon，无法在本地真实运行 Win32 原生 API（`GetForegroundWindow` 常驻 PowerShell 守护进程、多屏深林锁屏遮罩与 800ms 焦点抢回）、Windows Defender SmartScreen / 防火墙弹窗、`winget` / `%APPDATA%\npm` / PowerShell 交互终端下的 Gemini CLI 安装与 OAuth 登录、Edge/Chrome 实机 `127.0.0.1` 插件联调、Win11 剪贴板写入 `1080×1840` PNG 直接粘贴至微信客户端、Win11 纸质打印预览 A4 双栏口袋打印册、Win11 集显 WebGL 功耗表现或 `%APPDATA%` 真实落盘。
-> 2. **远端 GitHub Actions 云端流水线**：推送 `main` 与 `v3.9.0` Tag 后触发云端实跑，详见下方 B9。
+> 2. **远端 GitHub Actions 云端流水线**：推送 `main` 与 `v3.10.0` Tag 后触发云端实跑，详见下方 B9。
 
-在将 `v3.9.0` 交付给 Windows 11 主力机长期备考前，请在 **Windows 11 x64 实体机** 上逐项核验：
+在将 `v3.10.0` 交付给 Windows 11 主力机长期备考前，请在 **Windows 11 x64 实体机** 上逐项核验：
 
-### B1. `v3.9.0` 安装包运行与 Windows SmartScreen 放行
+### B1. `v3.10.0` 安装包运行与 Windows SmartScreen 放行
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
-- [ ] 分别测试绿色单文件版 `QingHe-StudyOS-3.9.0-win-x64-portable.exe`（放入含中文路径如 `D:\28考研\`）与标准安装器 `QingHe-StudyOS-3.9.0-win-x64-nsis.exe`。
+- [ ] 分别测试绿色单文件版 `QingHe-StudyOS-3.10.0-win-x64-portable.exe`（放入含中文路径如 `D:\28考研\`）与标准安装器 `QingHe-StudyOS-3.10.0-win-x64-nsis.exe`。
 - [ ] 安装前验证 GitHub 下载来源和 SHA-256，记录 Windows Defender SmartScreen 是否提示。来源或校验不符时停止。
-- [ ] 确认 NSIS 安装器支持自定义目录并创建快捷方式；系统托盘图标与右键菜单（显示主窗口、悬浮 HUD、紧急逃生解锁、退出）响应正常。
+- [ ] 确认 NSIS 安装器支持自定义目录并创建快捷方式；系统托盘图标与右键菜单（打开主窗口、开始/暂停/继续专注、悬浮 HUD、关闭最小化托盘保活复选、紧急逃生解锁、退出）响应正常。
 
 ### B2. 首次启动向导（零记录正式档 & 诚实说明核对）
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
@@ -145,10 +157,12 @@ SHA-256 为 `a36b96140d5f7119182b38511d39708513581395444b917be0fec6aa75069366`�
 - [ ] 正式档点「开始新手引导」，翻卡评分、提交一组随堂题，重练错题后查看学习记录与今日任务。重启后核对历史成绩。
 - [ ] 选一次「忘记重来」，换页再回到闪卡，确认待重学卡片仍在。当天对它再次评分，核对今日张数只计一次。
 
-### B3. Win32 强自律防线、B 站白名单与多屏锁屏实测
+### B3. Win32 防分心守卫 2.0、托盘保活、白名单独占与多屏锁屏实测
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
+- [ ] **关闭主窗口最小化托盘保活（`minimizeToTray`）**：确认默认开启时点击窗口右上角 `×` 自动隐藏至 Windows 11 托盘区且后台守护不中断；右键托盘可一键切换专注、显隐悬浮 HUD、复选保活开关或彻底退出（Lv.3 锁屏期间托盘退出项不可绕过）。
 - [ ] **常驻低耗 Win32 守护与悬浮 HUD**：开启专注任务与悬浮自律条，确认任务管理器无周期性 PowerShell 闪窗或高 CPU 抖动。
-- [ ] **B 站网课白名单放行**：在 Edge / Chrome 播放标题含「高数 / 武忠祥 / 考研英语 / 生物化学」的网课视频，等待 >30 秒确认保持放行。
+- [ ] **专注白名单独占模式（`whitelistOnlyDuringFocus`）与 B 站网课白名单**：在「督学与设置 → 专注守护」开启白名单独占模式后，验证微信/聊天与未知应用被判定偏离，而 Edge / Chrome 播放标题含「高数 / 武忠祥 / 考研英语 / 生物化学」的网课视频持续放行 >30 秒，且独立游戏客户端伪装学习标题仍被拦截。
+- [ ] **温和 20-20-20 护眼补水轻提醒（`eyeCareReminderEnabled`）**：番茄钟结束后核验右下角轻提醒弹出与 20 秒倒计时 / `ESC` 关闭；同时核验进行随堂测、全真模考或 Lv.3 锁屏时严格静默不打断。
 - [ ] **娱乐 / 游戏触发 Lv.3 全屏锁屏与逃生热键**：切至非白名单娱乐网页或独立游戏客户端，确认 30 秒宽限后触发全屏随堂考锁屏（双屏设备同步出现副屏深林绿遮罩），验证随堂答题解锁及随时按 **`Ctrl + Shift + Alt + E`** 立即解除锁屏（绝不锁死电脑）。
 - [ ] **（可选）管理员模式 Hosts 屏蔽与崩溃还原**：验证启用 Hosts 屏蔽与正常/异常退出后自动清理 `# >>> QINGHE_STUDY_OS_BLOCK_START` 区块。
 
@@ -157,33 +171,34 @@ SHA-256 为 `a36b96140d5f7119182b38511d39708513581395444b917be0fec6aa75069366`�
 - [ ] 在「设置 → AI 引擎」切入 **「本机 Gemini CLI（省钱推荐）」**，验证自动体检能否准确识别 `%APPDATA%\npm`、`C:\Program Files\nodejs`、NVM/Volta/Scoop 等 Win11 路径（含带空格路径）。
 - [ ] 验证一键安装 `@google/gemini-cli`、唤起 PowerShell 完成 Google OAuth 登录、开启混合识图路由，以及纯 CLI 传演草纸图片后 `%TEMP%` 目录下无 `qinghe-cli-snap-*.png` 残留文件。
 
-### B5. `v3.5.0`–`v3.9.0` 核心工作台、Wave 11 新舱与 A4 口袋册打印 Win11 150% DPI 矮屏实测
+### B5. `v3.5.0`–`v3.10.0` 核心工作台、Wave 11/12 新舱与 A4 口袋册打印 Win11 150% DPI 矮屏实测
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
+- [ ] **Wave 12（`v3.10.0`）AI 每周复盘教练与下周计划补丁**：在等效 `1280×720` 下打开「学情档案 → AI 每周复盘教练」，核验零记录与有记录状态下的 7 日耗时黑洞 / 5 维错因 DNA / FSRS 遗忘 Top 5 呈现无溢出，验证计划补丁预览、一键幂等应用到下周日程及一键无损撤回还原。
 - [ ] **Wave 11（`v3.9.0`）新增实战舱 150% DPI 矮屏核验**：在等效 `1280×720` 下逐一核查「英语一 30 分小三门实战舱」（含 Part C 翻译输入热键隔离）、「错题一题三变通关舱」、「沉浸挖空带背与磨耳朵（含 Windows 中文/英文系统 TTS 播报与关窗静默）」、「考场单题耗时热力图与 2024/2025/2026 年份仿真套卷」、「高数 2D 纯 Canvas 动态画板（泰勒 / ODE RK4 / 黎曼和）」及「南大生物酶动力学双倒数 + 12 组矢量实验图谱」无按钮裁切与横向溢出。
 - [ ] **A4 双栏数二/英一口袋打印册打印预览**：分别在「课程与资料库 → 数学二公式宝典 / 英语一长难句 / 作文模板」导出 `.html` 并用 Win11 Edge 打开按 `Ctrl+P` 检查 A4 纵向双栏分页与离线 KaTeX MathML 公式清晰度。
 - [ ] **英语一 30 分作文限时精批工作台**：在 Win11 150% 缩放轻薄本（等效 `1280×720`）打开弹窗，确认输入 `Space`/`?`/`1`/`s` 不误触外层快捷键，验证实时词数标尺、提交精批 4 维评分与逐句升格、历史归档刷新保留及 `ESC` 关闭零裁切。
 - [ ] **整套真题 PDF/文本智能拆卷一键开考**：上传本地中文路径考研真题 `.pdf` 文件或粘贴整卷文本，确认拆题、KaTeX 渲染、逐题微调及点击 **「一键导入套卷并立刻开考」** 直达考场答题流畅无报错。
 - [ ] **本周备考战报长图 PNG 导出与微信粘贴**：验证浅/深双主题 `1080×1840` 长图预览高清、点击「复制图片到剪贴板」后在 Windows 微信桌面端直接 `Ctrl+V` 清晰发送无水印，并验证「下载 PNG」落盘正常。
 
-### B6. 局域网手机伴侣（扫码拍题 + 双向 FSRS 闪卡同步）Win11 防火墙实测
+### B6. 零服务器局域网 4 合 1 手机伴侣（拍题 / 闪卡 / 错题快刷 / 夜间听背与任务）Win11 防火墙实测
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
-- [ ] 打开「手机扫码传题 / 手机刷闪卡」，若 Windows Defender 防火墙首次弹窗，勾选专用网络放行后用同一 Wi-Fi 手机扫码访问，验证 Tab 1 传图与 Tab 2 双向 FSRS 闪卡 0.5 秒同步及 `reviewId` 幂等去重。
+- [ ] 打开「局域网手机伴侣」，若 Windows Defender 防火墙首次弹窗，勾选专用网络放行后用同一 Wi-Fi 手机扫码访问，逐一验证 Tab 1 拍照传题、Tab 2 双向 FSRS 闪卡（`reviewId` 幂等）、Tab 3 错题 1/3/7/21 天快刷、Tab 4 夜间磨耳朵听背与今日任务勾选一键同步回电脑主库（`mutationId` 幂等去重）。
 
 ### B7. Chrome / Edge MV3 伴侣插件与集显 2D/3D 省电实机体验
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
-- [ ] 解压 `QingHe-StudyOS-browser-extension-v3.9.0.zip` 加载至 Win11 Edge / Chrome，复制 `127.0.0.1:47821` 与 32 位 Token 配对，验证 B 站 `?t=N` 视频截帧入笔记与专注期免管理员标签页护航。
-- [ ] 在 Win11 轻薄本验证高数 2D 动态画板、5 套数二 3D 场景、10 套生物 3D 标本（含新增 CRISPR-Cas9 / 叶绿体光合链 / RNA 聚合酶 II）、7 条循环机理微动画与「2D 极速省电降级」开关瞬时停用 WebGL 渲染。
+- [ ] 解压 `QingHe-StudyOS-browser-extension-v3.10.0.zip` 加载至 Win11 Edge / Chrome，复制 `127.0.0.1:47821` 与 32 位 Token 配对，验证 B 站 `?t=N` 视频截帧入笔记与专注期免管理员标签页护航。
+- [ ] 在 Win11 轻薄本验证高数 2D 动态画板、5 套数二 3D 场景、10 套生物 3D 标本（含 CRISPR-Cas9 / 叶绿体光合链 / RNA 聚合酶 II）、7 条循环机理微动画与「2D 极速省电降级」开关瞬时停用 WebGL 渲染。
 
 ### B8. 主题切换即时落盘（`2e8a830`）、完全退出重启持久化 & 旧版本覆盖升级核验
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
 - [ ] 切换「草本浅色 ↔ 深林夜间」后**1 秒内**直接点击窗口关闭按钮或系统托盘「退出」，重新启动应用确认新主题 100% 保留（验证 `2e8a830` 瞬时落盘热修生效）。
 - [ ] 核对任务管理器无残留进程，`%APPDATA%\qinghe-study-os\qinghe-study-state.json` 和 `backups\` 7 天滚动快照正常写入。
-- [ ] 在隔离的 Win11 测试账户分别准备 `v3.3.0`–`v3.8.0` 测试档。升级前从「督学与设置 → 档案与版本」导出 JSON 备份。在同一账户保留应用数据目录升级到 `v3.9.0`，重启后逐项核对学习记录、错题、闪卡进度与配置均保留。
+- [ ] 在隔离的 Win11 测试账户分别准备 `v3.3.0`–`v3.9.0` 测试档。升级前从「督学与设置 → 档案与版本」导出 JSON 备份。在同一账户保留应用数据目录升级到 `v3.10.0`，重启后逐项核对学习记录、错题、闪卡进度与配置均保留。
 
 ### B9. 远端 GitHub Actions 云端流水线跑绿核验
-- [ ] `v3.9.0` 远端工作流待核验。
-- [ ] 推送 `main` 与 `v3.9.0` Tag 后在 GitHub Actions 核查：
-  1. `.github/workflows/ci-quality.yml`（`ubuntu-latest`, Node 24）：`typecheck`、`test:unit`（25 套件 / 198 用例）、`test:p0`、`audit:bank`（511 题 / 200 英一小三门 / 12 生物图谱 / 116 公式 / 82 长难句 / 16 范文 / 8,248 KaTeX）、`build:web`、`test:v27`–`test:v35`、`test:guards`（8/8 红线含 Guard 8 主包 `<= 1.80 MiB`）与 `test:e2e:buttons` 全部跑绿。
-  2. `.github/workflows/deploy-web.yml`（GitHub Pages）部署后，核对 `https://cqukeith.github.io/qinghe-study-os/` 与 `landing.html` 的版本。确认新版 Service Worker 激活后缓存前缀为 `qinghe-study-os-cache-v3.9.0-`，原有学习记录仍在。
+- [ ] `v3.10.0` 远端工作流待核验。
+- [ ] 推送 `main` 与 `v3.10.0` Tag 后在 GitHub Actions 核查：
+  1. `.github/workflows/ci-quality.yml`（`ubuntu-latest`, Node 24）：`typecheck`、`test:unit`（28 套件 / 222 用例）、`test:p0`、`audit:bank`（511 题 / 200 英一小三门 / 12 生物图谱 / 116 公式 / 82 长难句 / 16 范文 / 8,248 KaTeX）、`build:web`、`test:v27`–`test:v35`、`test:guards`（8/8 红线含 Guard 8 主包 `<= 1.80 MiB`）与 `test:e2e:buttons` 全部跑绿。
+  2. `.github/workflows/deploy-web.yml`（GitHub Pages）部署后，核对 `https://cqukeith.github.io/qinghe-study-os/` 与 `landing.html` 的版本。确认新版 Service Worker 激活后缓存前缀为 `qinghe-study-os-cache-v3.10.0-`，原有学习记录仍在。
   3. `.github/workflows/build-windows.yml`（`windows-latest`）：无 `GH_TOKEN` 报错并产出 Windows 11 构件。
-  4. `.github/workflows/release-all.yml`（`v3.9.0` Tag）：Win11 和 macOS 各自构建并独立发布，核对两个平台的安装包 + `QingHe-StudyOS-browser-extension-v3.9.0.zip` + `SHA256SUMS.txt`，且 GitHub Release 页面自动渲染完整中文 `v3.9.0` 更新日志与下载选型表。
+  4. `.github/workflows/release-all.yml`（`v3.10.0` Tag）：Win11 和 macOS 各自构建并独立发布，核对两个平台的安装包 + `QingHe-StudyOS-browser-extension-v3.10.0.zip` + `SHA256SUMS.txt`，且 GitHub Release 页面自动渲染完整中文 `v3.10.0` 更新日志与下载选型表。

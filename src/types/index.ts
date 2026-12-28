@@ -444,6 +444,9 @@ export interface SupervisionConfig {
   breakMinutes: number;
   idlePauseMinutes?: number; // Default 5 (空闲防挂机自动暂停分钟数，0 为关闭)
   multiMonitorLockMask?: boolean; // Default true (多显示器锁屏副屏深林遮罩)
+  whitelistOnlyDuringFocus?: boolean; // Default false (专注期白名单独占模式：非白名单应用一律视为偏离)
+  minimizeToTray?: boolean; // Default true (桌面端关闭主窗口时最小化至系统托盘保活督学)
+  eyeCareReminderEnabled?: boolean; // Default true (番茄钟结算后温和 20-20-20 护眼补水提醒)
 }
 
 export interface BreakageLog {
@@ -1111,6 +1114,8 @@ export interface StudyAppState {
   installedArsenalPacks?: string[];
   interviewRecords?: InterviewSessionRecord[];
   lastAiAttribution?: AiRuntimeAttribution;
+  lastWeeklyCoachReport?: WeeklyCoachReport;
+  lastWeeklyCoachUndo?: WeeklyCoachUndoSnapshot | null;
   lastSyncedAt: string;
 }
 
@@ -1249,7 +1254,195 @@ export type SystemPowerEventType =
 export type LanSnapTargetKind =
   | 'paper_mistake'
   | 'scratchpad_grade'
-  | 'fsrs_flashcards';
+  | 'fsrs_flashcards'
+  | 'companion_hub';
+
+export type LanCompanionMistakeInterval = 1 | 3 | 7 | 21;
+
+export interface LanCompanionMistakeItem {
+  id: string;
+  courseId: string;
+  courseName: string;
+  nodeTitle: string;
+  prompt: string;
+  correctAnswer: string;
+  explanation: string;
+  errorTag: string;
+  wrongCount: number;
+  nextReviewDate?: string;
+  stabilityDays?: number;
+  reviewReps?: number;
+  resolved: boolean;
+}
+
+export interface LanCompanionTaskItem {
+  id: string;
+  courseId: string;
+  courseName: string;
+  title: string;
+  date: string;
+  estimatedMinutes: number;
+  status: TaskStatus;
+  category: TaskCategory;
+}
+
+export interface LanCompanionAudioItem {
+  id: string;
+  deck: FlashcardDeckKind;
+  courseName: string;
+  title: string;
+  speakText: string;
+  translation?: string;
+  tags: string[];
+}
+
+export interface LanCompanionSnapshot {
+  mistakes: LanCompanionMistakeItem[];
+  tasks: LanCompanionTaskItem[];
+  audioItems: LanCompanionAudioItem[];
+  stats: {
+    dueMistakes: number;
+    todayTasksDone: number;
+    todayTasksTotal: number;
+    audioReadyCount: number;
+    streakDays: number;
+  };
+  updatedAt: string;
+}
+
+export interface LanCompanionMistakeMutation {
+  mutationId: string;
+  mistakeId: string;
+  intervalDays: LanCompanionMistakeInterval;
+  markResolved?: boolean;
+  reviewedAt: string;
+}
+
+export interface LanCompanionTaskMutation {
+  mutationId: string;
+  taskId: string;
+  completed: boolean;
+  updatedAt: string;
+}
+
+export interface LanCompanionSyncBatchEvent {
+  sessionId: string;
+  mistakeReviews: LanCompanionMistakeMutation[];
+  taskUpdates: LanCompanionTaskMutation[];
+  receivedAt: string;
+}
+
+export interface LanCompanionApplyResult {
+  mistakesAccepted: number;
+  mistakesDuplicate: number;
+  tasksAccepted: number;
+  tasksDuplicate: number;
+  ignored: number;
+  remainingDueMistakes: number;
+  todayTasksDone: number;
+  todayTasksTotal: number;
+}
+
+export type TrayActionType =
+  | 'toggle_focus'
+  | 'open_focus_studio'
+  | 'open_dashboard';
+
+export interface TrayStatusInfo {
+  supported: boolean;
+  minimizeToTray: boolean;
+  isMinimizedToTray: boolean;
+}
+
+// ============================================================================
+// v3.10.0 AI Weekly Review Coach & Schedule Patch Contracts
+// ============================================================================
+
+export interface WeeklyCoachOvertimeNode {
+  nodeId: string;
+  title: string;
+  courseId: string;
+  courseName: string;
+  avgSeconds: number;
+  expectedSeconds: number;
+  overtimeRatio: number;
+  wrongCount: number;
+}
+
+export interface WeeklyCoachMistakeDna {
+  tag: string;
+  count: number;
+  pct: number;
+  advice: string;
+}
+
+export interface WeeklyCoachForgettingNode {
+  nodeId: string;
+  title: string;
+  courseId: string;
+  courseName: string;
+  retentionPct: number;
+  masteryScore: number;
+  urgency: 'critical' | 'warning' | 'watch';
+}
+
+export interface WeeklyCoachPatchTaskDraft {
+  id: string;
+  courseId: string;
+  courseName: string;
+  nodeId?: string;
+  title: string;
+  date: string;
+  estimatedMinutes: number;
+  category: TaskCategory;
+  priority: 1 | 2 | 3;
+  reason: string;
+}
+
+export interface WeeklyCoachSchedulePatch {
+  patchId: string;
+  weekStartDate: string;
+  weekEndDate: string;
+  summary: string;
+  totalAddedMinutes: number;
+  tasks: WeeklyCoachPatchTaskDraft[];
+  rescheduledOverdueIds: string[];
+}
+
+export interface WeeklyCoachReport {
+  id: string;
+  generatedAt: string;
+  windowStartDate: string;
+  windowEndDate: string;
+  hasEnoughData: boolean;
+  headline: string;
+  executiveSummary: string;
+  metrics: {
+    activeStudyMinutes7d: number;
+    quizzesDone7d: number;
+    tasksCompleted7d: number;
+    unresolvedMistakes: number;
+    avgRetentionPct: number;
+  };
+  overtimeBlackholes: WeeklyCoachOvertimeNode[];
+  mistakeDna: WeeklyCoachMistakeDna[];
+  topForgettingNodes: WeeklyCoachForgettingNode[];
+  actionBullets: string[];
+  schedulePatch: WeeklyCoachSchedulePatch;
+  attribution: AiRuntimeAttribution;
+}
+
+export interface WeeklyCoachUndoSnapshot {
+  patchId: string;
+  appliedAt: string;
+  addedTaskIds: string[];
+  previousTaskStates: Array<{
+    taskId: string;
+    previousDate: string;
+    previousStatus: TaskStatus;
+  }>;
+  summary: string;
+}
 
 export type LanFsrsRatingKey = 'again' | 'hard' | 'good' | 'easy';
 
@@ -1410,6 +1603,17 @@ export interface DesktopBridgeAPI {
   onLanFsrsReviewed: (
     cb: (payload: LanFsrsReviewedEvent) => void
   ) => () => void;
+  syncLanCompanionSnapshot: (
+    snapshot: LanCompanionSnapshot
+  ) => Promise<{ ok: boolean; dueMistakes: number; taskCount: number }>;
+  onLanCompanionMutation: (
+    cb: (payload: LanCompanionSyncBatchEvent) => void
+  ) => () => void;
+  setMinimizeToTray: (
+    enabled: boolean
+  ) => Promise<{ ok: boolean; enabled: boolean }>;
+  getTrayStatus: () => Promise<TrayStatusInfo>;
+  onTrayAction: (cb: (action: TrayActionType) => void) => () => void;
   getBrowserBridgeStatus: () => Promise<BrowserBridgeStatus>;
   regenerateBrowserBridgeToken: () => Promise<BrowserBridgeStatus>;
   syncBrowserBridgeFocusState: (payload: {

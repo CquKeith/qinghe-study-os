@@ -8,9 +8,17 @@ import React, {
   useState,
 } from 'react';
 import { decomposeCourseSyllabus } from '../services/aiAgent';
+import {
+  applyWeeklyCoachPatchToState,
+  undoWeeklyCoachPatchFromState,
+} from '../services/ai/weeklyCoach';
 import { ambientAudioEngine } from '../services/ambientAudio';
 import { desktopBridge } from '../services/desktopBridge';
 import { isNodeDue } from '../services/fsrs';
+import {
+  applyLanCompanionMutations,
+  buildLanCompanionSnapshot,
+} from '../services/lanCompanionSync';
 import {
   calculateWorkloadMetrics,
   daysBetween,
@@ -37,11 +45,14 @@ import type {
   DashboardMode,
   GreenhouseViewMode,
   HudStatePayload,
+  LanCompanionApplyResult,
+  LanCompanionSyncBatchEvent,
   MemoryRescueSummary,
   StudyAppState,
   StudyTask,
   ThemeMode,
   ToastMessage,
+  WeeklyCoachReport,
 } from '../types';
 import { useAssessmentQuizSlice } from './slices/assessmentQuizSlice';
 import {
@@ -911,6 +922,171 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [hudPayload, isHydrated]);
 
   // ============================================================================
+  // v3.10.0 LAN Companion Bidirectional Sync, Tray Actions & AI Weekly Coach
+  // ============================================================================
+
+  const seenCompanionMutationIdsRef = useRef<Set<string>>(new Set());
+
+  const applyLanCompanionSyncBatch = useCallback(
+    (batch: LanCompanionSyncBatchEvent): LanCompanionApplyResult => {
+      const current = stateRef.current;
+      const { nextMistakes, nextTasks, result, updatedSeenIds } =
+        applyLanCompanionMutations(
+          current,
+          batch,
+          seenCompanionMutationIdsRef.current
+        );
+      for (const id of updatedSeenIds) {
+        seenCompanionMutationIdsRef.current.add(id);
+      }
+      if (seenCompanionMutationIdsRef.current.size > 500) {
+        const trimmed = Array.from(seenCompanionMutationIdsRef.current).slice(-400);
+        seenCompanionMutationIdsRef.current = new Set(trimmed);
+      }
+
+      if (result.mistakesAccepted > 0 || result.tasksAccepted > 0) {
+        const key = formatDateKey();
+        setState((prev) => {
+          const todayDoneCount = nextTasks.filter(
+            (t) => t.date === key && t.status === 'completed'
+          ).length;
+          const todayPlannedCount = nextTasks.filter(
+            (t) => t.date === key && t.status !== 'skipped'
+          ).length;
+          const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, key, {
+            setTasksDone: todayDoneCount,
+            quizzesDone: result.mistakesAccepted > 0 ? 1 : 0,
+          });
+          const nextProfile = updateStreakOnActivity(
+            prev.studentProfile,
+            prev.heatmapHistory,
+            nextHeatmap,
+            key
+          );
+          return {
+            ...prev,
+            mistakes: nextMistakes,
+            tasks: nextTasks,
+            studentProfile: nextProfile,
+            dailyStats: upsertDailyStat(
+              prev.dailyStats,
+              key,
+              {
+                targetMinutes: prev.supervision.dailyBudgetMinutes,
+                tasksPlanned: todayPlannedCount,
+              },
+              (entry) => ({
+                ...entry,
+                tasksCompleted: todayDoneCount,
+                tasksPlanned: todayPlannedCount,
+              })
+            ),
+            heatmapHistory: nextHeatmap,
+          };
+        });
+        pushToast({
+          kind: 'success',
+          title: '手机局域网伴侣双向同步完成',
+          detail: `已合并 ${result.mistakesAccepted} 条错题复刷与 ${result.tasksAccepted} 项任务状态。`,
+        });
+      }
+      return result;
+    },
+    [pushToast]
+  );
+
+  useEffect(() => {
+    if (!isHydrated || !desktopBridge.isElectron()) return;
+    const snapshot = buildLanCompanionSnapshot(state, todayKey);
+    void desktopBridge.syncLanCompanionSnapshot(snapshot);
+  }, [isHydrated, state.mistakes, state.tasks, state.flashcards, state.studentProfile.streakDays, todayKey]);
+
+  useEffect(() => {
+    if (!isHydrated || !desktopBridge.isElectron()) return;
+    return desktopBridge.onLanCompanionMutation((batch) => {
+      applyLanCompanionSyncBatch(batch);
+    });
+  }, [isHydrated, applyLanCompanionSyncBatch]);
+
+  useEffect(() => {
+    if (!isHydrated || !desktopBridge.isElectron()) return;
+    return desktopBridge.onTrayAction((action) => {
+      if (action === 'toggle_focus') {
+        const focus = stateRef.current.focus;
+        if (!focus.isActive) {
+          supervisionSlice.startQuickFocus();
+        } else if (focus.isPaused) {
+          supervisionSlice.resumeFocus();
+        } else {
+          supervisionSlice.pauseFocus();
+        }
+      } else if (action === 'open_focus_studio') {
+        setFocusStudioOpen(true);
+      } else if (action === 'open_dashboard') {
+        setActiveRoute('dashboard');
+      }
+    });
+  }, [isHydrated, supervisionSlice.startQuickFocus, supervisionSlice.pauseFocus, supervisionSlice.resumeFocus, setActiveRoute]);
+
+  const saveWeeklyCoachReport = useCallback((report: WeeklyCoachReport) => {
+    setState((prev) => ({
+      ...prev,
+      lastWeeklyCoachReport: report,
+      aiConfig: applyAiAttributionToConfig(prev.aiConfig, report.attribution),
+      lastAiAttribution: report.attribution ?? prev.lastAiAttribution,
+    }));
+  }, []);
+
+  const applyWeeklyCoachPatch = useCallback(
+    (report: WeeklyCoachReport) => {
+      const current = stateRef.current;
+      const applied = applyWeeklyCoachPatchToState(current, report);
+      setState((prev) => ({
+        ...prev,
+        tasks: applied.nextTasks,
+        lastWeeklyCoachReport: report,
+        lastWeeklyCoachUndo: applied.undoSnapshot,
+      }));
+      pushToast({
+        kind: applied.addedCount > 0 || applied.rescheduledCount > 0 ? 'success' : 'info',
+        title:
+          applied.addedCount > 0 || applied.rescheduledCount > 0
+            ? '下周计划补丁已写入日程'
+            : '该周复盘补丁已在计划中',
+        detail: `新增 ${applied.addedCount} 项定向补强任务，重排 ${applied.rescheduledCount} 项逾期任务，可随时一键撤回。`,
+      });
+      return {
+        addedCount: applied.addedCount,
+        rescheduledCount: applied.rescheduledCount,
+      };
+    },
+    [pushToast]
+  );
+
+  const undoWeeklyCoachPatch = useCallback(() => {
+    const current = stateRef.current;
+    const undo = current.lastWeeklyCoachUndo;
+    if (!undo) {
+      return { removedCount: 0, restoredCount: 0 };
+    }
+    const undone = undoWeeklyCoachPatchFromState(current, undo);
+    setState((prev) => ({
+      ...prev,
+      tasks: undone.nextTasks,
+      lastWeeklyCoachUndo: null,
+    }));
+    pushToast({
+      kind: 'info',
+      title: '已撤回上次周复盘计划补丁',
+      detail: `移除 ${undone.removedCount} 项新增任务并恢复 ${undone.restoredCount} 项原定日期。`,
+    });
+    return {
+      removedCount: undone.removedCount,
+      restoredCount: undone.restoredCount,
+    };
+  }, [pushToast]);
+
+  // ============================================================================
   // Context Value Assembly
   // ============================================================================
 
@@ -1103,6 +1279,14 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       browserBridgeStatus: supervisionSlice.browserBridgeStatus,
       refreshBrowserBridgeStatus: supervisionSlice.refreshBrowserBridgeStatus,
       regenerateBrowserBridgeToken: supervisionSlice.regenerateBrowserBridgeToken,
+      eyeCareReminderOpen: supervisionSlice.eyeCareReminderOpen,
+      eyeCareCompletedMinutes: supervisionSlice.eyeCareCompletedMinutes,
+      triggerEyeCareReminder: supervisionSlice.triggerEyeCareReminder,
+      dismissEyeCareReminder: supervisionSlice.dismissEyeCareReminder,
+      applyLanCompanionSyncBatch,
+      saveWeeklyCoachReport,
+      applyWeeklyCoachPatch,
+      undoWeeklyCoachPatch,
     }),
     [
       state,
@@ -1158,6 +1342,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       toggleTaskComplete,
       skipTask,
       applyExamRebalance,
+      applyLanCompanionSyncBatch,
+      saveWeeklyCoachReport,
+      applyWeeklyCoachPatch,
+      undoWeeklyCoachPatch,
       profileSlice,
       supervisionSlice,
       vaultSlice,

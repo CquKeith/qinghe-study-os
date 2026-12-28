@@ -1,21 +1,26 @@
 #!/usr/bin/env node
 /**
- * Wave 11 (v3.9.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ * Wave 12 (v3.10.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
  *
  * Serves `dist-web/` on a random loopback port via a built-in Node static server
  * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
- * clicks and asserts real DOM/state side-effects across >= 265 real checks
- * across every page, tab, modal (including v3.9.0 English I 30-Point Small-Three
- * Studio [Cloze/NewType/Translation + keyboard isolation], Mistake Book FSRS Due
- * Review + 1-to-3 Isomorphic Variant Modal, Cloze Recitation & Ear-Training Modal,
- * Exam Per-Question Timing Heatmap + 2024/2025/2026 Lazy Simulation Year Papers,
- * Math II 2D Pure-Canvas Interactive Lab, NJU Bio Enzyme Kinetics & 12-Case
- * WB/PCR/ChIP/FACS Assay Lab, 10 Blender Bio 3D Specimens incl. CRISPR-Cas9 /
- * Chloroplast PS / RNA Pol II, v3.6.0 5-route lazy code-splitting & A4 pocket
- * handbooks, v3.5.0 Essay Studio / Paper Splitter / Weekly Report PNG, strict
- * 6-item primary sidebar guard), 3 viewports (1440x900 Light+Dark, 1280x720 Win11
- * 150% DPI short screen across 16 core modals, 390x844 mobile bottom nav),
- * landing.html v3.9.0, and full IndexedDB/localStorage reload persistence.
+ * clicks and asserts real DOM/state side-effects across >= 283 real checks
+ * across every page, tab, modal (including v3.10.0 Win11 Anti-Distraction Guard
+ * 2.0 [whitelist-only mode / minimize-to-tray / 20-20-20 Eye-Care Reminder Banner],
+ * AI Weekly Review Coach + Next-Week Schedule Patch [preview / Light+Dark / apply
+ * / lossless one-click undo], Zero-Server LAN 4-in-1 Mobile Companion Modal
+ * [拍照传图 / FSRS 闪卡 / 错题快刷 / 磨耳朵 + push sync + 1280x720 zero-clipping],
+ * v3.9.0 English I 30-Point Small-Three Studio [Cloze/NewType/Translation +
+ * keyboard isolation], Mistake Book FSRS Due Review + 1-to-3 Isomorphic Variant
+ * Modal, Cloze Recitation & Ear-Training Modal, Exam Per-Question Timing Heatmap
+ * + 2024/2025/2026 Lazy Simulation Year Papers, Math II 2D Pure-Canvas
+ * Interactive Lab, NJU Bio Enzyme Kinetics & 12-Case WB/PCR/ChIP/FACS Assay Lab,
+ * 10 Blender Bio 3D Specimens incl. CRISPR-Cas9 / Chloroplast PS / RNA Pol II,
+ * v3.6.0 5-route lazy code-splitting & A4 pocket handbooks, v3.5.0 Essay Studio /
+ * Paper Splitter / Weekly Report PNG, strict 6-item primary sidebar guard), 3
+ * viewports (1440x900 Light+Dark, 1280x720 Win11 150% DPI short screen across 17
+ * core modals, 390x844 mobile bottom nav), landing.html v3.10.0, and full
+ * IndexedDB/localStorage reload persistence.
  *
  * Usage:
  *   node tests/e2e/button-audit.spec.mjs
@@ -588,6 +593,15 @@ async function safeDismissDialogs(page) {
   }
 }
 
+async function dismissVisibleToasts(page) {
+  for (let i = 0; i < 4; i += 1) {
+    const closeBtn = page.locator('[role="status"] button[aria-label="关闭通知"]').first();
+    if (!(await closeBtn.isVisible().catch(() => false))) break;
+    await closeBtn.click().catch(() => {});
+    await page.waitForTimeout(100);
+  }
+}
+
 async function getSidebarMistakeBadgeCount(page) {
   const txt = await page
     .locator('aside nav[aria-label="主导航"] button', { hasText: '测评与错题' })
@@ -709,7 +723,7 @@ async function main() {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          tag_name: 'v3.9.0',
+          tag_name: 'v3.10.0',
           html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
           body: '',
         }),
@@ -2699,18 +2713,49 @@ async function main() {
       return `mistake badge ${calcDrillMistakesBefore} -> ${after}`;
     });
 
-    await runStep('ExamCenter', 'LanSnapModal -> open via PaperMistakeModal & close', async () => {
+    // --- Wave 12 (v3.10.0): LAN Companion 4-in-1 Bidirectional Sync Modal ---
+    await runStep('ExamCenter', 'LanSnapModal -> open via PaperMistakeModal & verify 4-in-1 companion indicators', async () => {
       await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
       await page.locator('main button', { hasText: '+ 拍纸质错题入库' }).click();
       await page.locator('[aria-label="关闭纸质错题入库窗口"]').waitFor({ state: 'visible', timeout: 5000 });
       await page.locator('[role="dialog"] button', { hasText: '手机扫码传题' }).click();
       const lanClose = page.locator('[aria-label="关闭局域网扫码窗口"]');
       await lanClose.waitFor({ state: 'visible', timeout: 5000 });
-      await inspectDomHygiene(page, 'LanSnapModal', { checkModal: true });
-      await lanClose.click();
+      const lanDialog = page.locator('[role="dialog"][aria-labelledby="lan-snap-modal-title"]');
+      await lanDialog.waitFor({ state: 'visible', timeout: 5000 });
+      const modalText = await lanDialog.innerText();
+      for (const cap of ['拍照传图', 'FSRS 闪卡', '错题快刷', '磨耳朵']) {
+        assert.ok(modalText.includes(cap), `LanSnapModal missing 4-in-1 capability indicator: ${cap}`);
+      }
+      return inspectDomHygiene(page, 'LanSnapModal-4in1', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'LanSnapModal -> click lan-companion-push-btn & verify sync feedback', async () => {
+      const lanDialog = page.locator('[role="dialog"][aria-labelledby="lan-snap-modal-title"]');
+      const pushBtn = lanDialog.locator('[data-testid="lan-companion-push-btn"]');
+      await pushBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await pushBtn.click();
+      await lanDialog.locator('text=/已推送\\s*\\d+\\s*道(?:待刷|可刷)错题/').waitFor({ state: 'visible', timeout: 5000 });
+      const modalText = await lanDialog.innerText();
+      assert.ok(
+        (modalText.includes('待刷错题') || modalText.includes('可刷错题')) &&
+          modalText.includes('今日任务') &&
+          modalText.includes('听背词条'),
+        'LanSnapModal push feedback missing expected bidirectional metrics'
+      );
+      return inspectDomHygiene(page, 'LanSnapModal-Pushed', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'LanSnapModal -> close cleanly via ESC & dismiss PaperMistakeModal', async () => {
+      const lanClose = page.locator('[aria-label="关闭局域网扫码窗口"]');
+      await page.keyboard.press('Escape');
       await lanClose.waitFor({ state: 'hidden', timeout: 5000 });
-      await page.locator('[aria-label="关闭纸质错题入库窗口"]').click();
-      return 'LanSnapModal verified';
+      const paperClose = page.locator('[aria-label="关闭纸质错题入库窗口"]');
+      if (await paperClose.isVisible().catch(() => false)) {
+        await paperClose.click();
+        await paperClose.waitFor({ state: 'hidden', timeout: 5000 });
+      }
+      return 'LanSnapModal ESC closed & PaperMistakeModal dismissed';
     });
 
     await runStep('ExamCenter', 'InterviewSimulatorModal -> open', async () => {
@@ -2764,6 +2809,111 @@ async function main() {
     await runStep('Analytics', 'Navigate Sidebar -> 学情档案', async () => {
       await navigateSidebar(page, '学情档案');
       return inspectDomHygiene(page, 'Analytics');
+    });
+
+    // --- Wave 12 (v3.10.0): AI Weekly Review Coach + Actionable Next-Week Schedule Patch ---
+    await runStep('Analytics', 'WeeklyCoachCard -> verify lazy card renders cleanly & 0 NaN', async () => {
+      const card = page.locator('[data-testid="weekly-coach-card"]');
+      await card.waitFor({ state: 'visible', timeout: 8000 });
+      await card.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(140);
+      return inspectDomHygiene(page, 'Analytics-WeeklyCoach-Initial');
+    }, { isButton: false });
+
+    await runStep('Analytics', 'WeeklyCoachCard -> generate report, verify headline/KPIs/3 panels/patch preview & Light screenshot', async () => {
+      const card = page.locator('[data-testid="weekly-coach-card"]');
+      const genBtn = card.locator('[data-testid="weekly-coach-generate-btn"]');
+      await genBtn.scrollIntoViewIfNeeded();
+      await genBtn.click();
+      const patchPreview = card.locator('[data-testid="weekly-coach-patch-preview"]');
+      await patchPreview.waitFor({ state: 'visible', timeout: 10000 });
+      await page.waitForTimeout(240);
+
+      const cardText = await card.innerText();
+      const headline = (await card.locator('h3').first().innerText()).trim();
+      assert.ok(headline.length >= 6, `Expected non-empty WeeklyCoach headline, got "${headline}"`);
+      for (const kpi of ['7 日专注分钟', '测验次数', '完成任务', '平均保持率']) {
+        assert.ok(cardText.includes(kpi), `WeeklyCoachCard missing KPI label: ${kpi}`);
+      }
+      for (const panel of ['耗时黑洞 Top', '错因 DNA', 'FSRS 高遗忘 Top 5']) {
+        assert.ok(cardText.includes(panel), `WeeklyCoachCard missing diagnostic panel: ${panel}`);
+      }
+      const patchText = await patchPreview.innerText();
+      assert.ok(
+        /新增\s*\d+\s*项/.test(patchText) && patchText.includes('分钟'),
+        `WeeklyCoachCard patch preview missing task count/minutes: ${patchText.slice(0, 120)}`
+      );
+      assert.ok(!/\bNaN\b/.test(cardText), 'NaN leaked inside WeeklyCoachCard');
+
+      await card.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(180);
+      const h = await inspectDomHygiene(page, 'Analytics-WeeklyCoach-Light');
+      await maybeScreenshot(
+        page,
+        '02-v310-weekly-coach-light-1440.png',
+        'AI Weekly Review Coach + Schedule Patch Preview - Light Mode (1440x900)'
+      );
+      return `headline="${headline.slice(0, 28)}", ${h}`;
+    });
+
+    await runStep('Analytics', 'WeeklyCoachCard -> toggle schedule patch preview collapse & re-expand', async () => {
+      const patchPreview = page.locator('[data-testid="weekly-coach-patch-preview"]');
+      const toggleBtn = patchPreview.locator('button', { hasText: '下周计划补丁预览' }).first();
+      await toggleBtn.click();
+      await page.waitForTimeout(120);
+      await toggleBtn.click();
+      await page.waitForTimeout(120);
+      await patchPreview.locator('[data-testid="weekly-coach-apply-btn"]').waitFor({ state: 'visible', timeout: 4000 });
+      return 'patch preview collapsed & restored';
+    });
+
+    await runStep('Analytics', 'WeeklyCoachCard -> toggle Dark theme, capture Dark screenshot & restore Light', async () => {
+      const card = page.locator('[data-testid="weekly-coach-card"]');
+      await page.locator('aside button[aria-label*="深林夜间"]').first().click();
+      await page.waitForTimeout(240);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+      await card.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+      await page.waitForTimeout(180);
+      const h = await inspectDomHygiene(page, 'Analytics-WeeklyCoach-Dark');
+      await maybeScreenshot(
+        page,
+        '03-v310-weekly-coach-dark-1440.png',
+        'AI Weekly Review Coach + Schedule Patch Preview - Deep Forest Dark (1440x900)'
+      );
+      await page.locator('aside button[aria-label*="浅色学术"]').first().click();
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
+      return `dark screenshot captured & light restored, ${h}`;
+    });
+
+    await runStep('Analytics', 'WeeklyCoachCard -> click weekly-coach-apply-btn & verify undo button enabled', async () => {
+      const card = page.locator('[data-testid="weekly-coach-card"]');
+      const applyBtn = card.locator('[data-testid="weekly-coach-apply-btn"]');
+      await applyBtn.scrollIntoViewIfNeeded();
+      await applyBtn.click();
+      const undoBtn = card.locator('[data-testid="weekly-coach-undo-btn"]');
+      await undoBtn.waitFor({ state: 'visible', timeout: 6000 });
+      assert.equal(await undoBtn.isEnabled(), true, 'weekly-coach-undo-btn should be enabled after apply');
+      assert.equal(await applyBtn.isDisabled(), true, 'weekly-coach-apply-btn should be disabled once applied');
+      assert.ok((await applyBtn.innerText()).includes('已应用到下周计划'), 'Apply button did not reflect applied state');
+      return inspectDomHygiene(page, 'Analytics-WeeklyCoach-Applied');
+    });
+
+    await runStep('Analytics', 'WeeklyCoachCard -> click weekly-coach-undo-btn & verify lossless undo toast + state', async () => {
+      const card = page.locator('[data-testid="weekly-coach-card"]');
+      const undoBtn = card.locator('[data-testid="weekly-coach-undo-btn"]');
+      await undoBtn.scrollIntoViewIfNeeded();
+      await undoBtn.click();
+      const undoToast = page.locator('[role="status"]', { hasText: /已撤回上次.*计划补丁/ }).last();
+      await undoToast.waitFor({ state: 'visible', timeout: 6000 });
+      const toastText = (await undoToast.innerText()).trim().replace(/\s+/g, ' ');
+      await undoBtn.waitFor({ state: 'hidden', timeout: 5000 });
+      const applyBtn = card.locator('[data-testid="weekly-coach-apply-btn"]');
+      assert.equal(await applyBtn.isEnabled(), true, 'weekly-coach-apply-btn did not re-enable after undo');
+      assert.ok((await applyBtn.innerText()).includes('一键应用到下周计划'), 'Apply button label did not restore after undo');
+      const h = await inspectDomHygiene(page, 'Analytics-WeeklyCoach-Undone');
+      return `toast="${toastText.slice(0, 48)}", ${h}`;
     });
 
     await runStep('Analytics', 'Switch chart tab -> 考研错因分布', async () => {
@@ -2983,6 +3133,79 @@ async function main() {
       await page.waitForTimeout(140);
       await page.locator('[aria-label="接管电脑强度档位"] button', { hasText: 'Lv.3' }).first().click();
       return 'Lv.2 -> Lv.3 verified';
+    });
+
+    // --- Wave 12 (v3.10.0): Win11 Anti-Distraction Guard 2.0 (Whitelist-Only / Tray / Eye-Care) ---
+    await runStep('Settings', 'Tab 2 (Win11 Guard 2.0): toggle guard-whitelist-only-toggle ON & back OFF', async () => {
+      const section = page.locator('#win11-guard-v2-settings');
+      await section.scrollIntoViewIfNeeded();
+      await section.waitFor({ state: 'visible', timeout: 5000 });
+      const toggle = page.locator('[data-testid="guard-whitelist-only-toggle"]');
+      await toggle.waitFor({ state: 'visible', timeout: 4000 });
+      const before = await toggle.isChecked();
+      await toggle.click();
+      await page.waitForTimeout(140);
+      const mid = await toggle.isChecked();
+      assert.notEqual(before, mid, 'guard-whitelist-only-toggle did not flip state');
+      await toggle.click();
+      await page.waitForTimeout(140);
+      assert.equal(await toggle.isChecked(), before, 'guard-whitelist-only-toggle did not restore');
+      return `whitelist-only ${before}->${mid}->${before}`;
+    });
+
+    await runStep('Settings', 'Tab 2 (Win11 Guard 2.0): verify & toggle guard-minimize-tray-toggle', async () => {
+      const toggle = page.locator('[data-testid="guard-minimize-tray-toggle"]');
+      await toggle.waitFor({ state: 'visible', timeout: 4000 });
+      const before = await toggle.isChecked();
+      await toggle.click();
+      await page.waitForTimeout(140);
+      const mid = await toggle.isChecked();
+      assert.notEqual(before, mid, 'guard-minimize-tray-toggle did not flip state');
+      await toggle.click();
+      await page.waitForTimeout(140);
+      assert.equal(await toggle.isChecked(), before, 'guard-minimize-tray-toggle did not restore');
+      return `minimize-to-tray ${before}->${mid}->${before}`;
+    });
+
+    await runStep('Settings', 'Tab 2 (Win11 Guard 2.0): verify & toggle guard-eyecare-toggle', async () => {
+      const toggle = page.locator('[data-testid="guard-eyecare-toggle"]');
+      await toggle.waitFor({ state: 'visible', timeout: 4000 });
+      const before = await toggle.isChecked();
+      await toggle.click();
+      await page.waitForTimeout(140);
+      const mid = await toggle.isChecked();
+      assert.notEqual(before, mid, 'guard-eyecare-toggle did not flip state');
+      await toggle.click();
+      await page.waitForTimeout(140);
+      assert.equal(await toggle.isChecked(), before, 'guard-eyecare-toggle did not restore');
+      return `eyecare-toggle ${before}->${mid}->${before}`;
+    });
+
+    await runStep('Settings', 'Tab 2 (Win11 Guard 2.0): preview eye-care-reminder-banner, screenshot & dismiss via eye-care-done-btn', async () => {
+      const section = page.locator('#win11-guard-v2-settings');
+      await section.scrollIntoViewIfNeeded();
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(120);
+      const previewBtn = page.locator('[data-testid="guard-eyecare-preview-btn"]');
+      await previewBtn.click();
+      const banner = page.locator('[data-testid="eye-care-reminder-banner"]');
+      await banner.waitFor({ state: 'visible', timeout: 5000 });
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(200);
+      const bannerText = await banner.innerText();
+      assert.ok(bannerText.includes('20-20-20 护眼轻提醒'), `Eye-care banner missing title: ${bannerText.slice(0, 80)}`);
+      assert.ok(!/\bNaN\b/.test(bannerText), `NaN leaked in EyeCareReminderBanner: ${bannerText}`);
+      const countdownText = (await banner.locator('[data-testid="eye-care-countdown"]').innerText()).trim();
+      assert.ok(/^\d+s$|^已完成$/.test(countdownText), `Unexpected eye-care countdown text: "${countdownText}"`);
+      const h = await inspectDomHygiene(page, 'Settings-Guard2-EyeCareBanner');
+      await maybeScreenshot(
+        page,
+        '01-v310-guard2-eyecare-1440.png',
+        'Win11 Guard 2.0 Settings Card + 20-20-20 Eye-Care Reminder Banner (1440x900)'
+      );
+      await banner.locator('[data-testid="eye-care-done-btn"]').click();
+      await banner.waitFor({ state: 'hidden', timeout: 5000 });
+      return `countdown=${countdownText} dismissed cleanly, ${h}`;
     });
 
     await runStep('Settings', 'Tab 3 (AI 与识图): verify 省钱推荐 & 极速/识图 dual badges', async () => {
@@ -3438,6 +3661,33 @@ async function main() {
         close: async () => page.keyboard.press('Escape'),
       },
       {
+        name: 'LanSnapModal (v3.10.0 4-in-1 Companion)',
+        open: async () => {
+          await navigateSidebar(page, '测评与错题');
+          await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
+          await page.locator('main button', { hasText: '+ 拍纸质错题入库' }).click();
+          await page.locator('[aria-label="关闭纸质错题入库窗口"]').waitFor({ state: 'visible', timeout: 5000 });
+          await page.locator('[role="dialog"] button', { hasText: '手机扫码传题' }).click();
+          const lanDialog = page.locator('[role="dialog"][aria-labelledby="lan-snap-modal-title"]');
+          await lanDialog.waitFor({ state: 'visible', timeout: 5000 });
+          const txt = await lanDialog.innerText();
+          for (const cap of ['拍照传图', 'FSRS 闪卡', '错题快刷', '磨耳朵']) {
+            assert.ok(txt.includes(cap), `1280x720 LanSnapModal missing indicator: ${cap}`);
+          }
+          await lanDialog.locator('[data-testid="lan-companion-push-btn"]').click();
+          await lanDialog.locator('text=/已推送\\s*\\d+\\s*道(?:待刷|可刷)错题/').waitFor({ state: 'visible', timeout: 5000 });
+        },
+        close: async () => {
+          await page.keyboard.press('Escape');
+          await page.locator('[aria-label="关闭局域网扫码窗口"]').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+          const paperClose = page.locator('[aria-label="关闭纸质错题入库窗口"]');
+          if (await paperClose.isVisible().catch(() => false)) {
+            await paperClose.click();
+          }
+        },
+        shot: '04-v310-lan-companion-1280x720.png',
+      },
+      {
         name: 'OnboardingWizard',
         open: async () => {
           await navigateSidebar(page, '督学与设置');
@@ -3563,9 +3813,11 @@ async function main() {
     await page.goto(`${baseUrl}/landing.html`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(300);
 
-    await runStep('Landing', '1440x900 Light render & 0 horizontal overflow', async () => {
-      await maybeScreenshot(page, '06-v35-landing-v35-1440.png', 'landing.html Showcase (1440x900 Light)');
-      await maybeScreenshot(page, '08-v39-landing-v39-1440.png', 'landing.html v3.9.0 Showcase (1440x900 Light)');
+    await runStep('Landing', '1440x900 Light render (v3.10.0) & 0 horizontal overflow', async () => {
+      const bodyText = await page.locator('body').innerText();
+      assert.ok(bodyText.includes('v3.10.0'), 'landing.html missing v3.10.0 version label');
+      await maybeScreenshot(page, '05-v310-landing-1440.png', 'landing.html v3.10.0 Showcase (1440x900 Light)');
+      await maybeScreenshot(page, '06-v35-landing-v35-1440.png', 'landing.html Showcase Compat (1440x900 Light)');
       return inspectDomHygiene(page, 'landing-1440-light');
     }, { isButton: false });
 
@@ -3662,7 +3914,7 @@ async function main() {
     auditState.defects.length === 0;
 
   const finalReport = {
-    version: '3.9.0',
+    version: '3.10.0',
     startedAt: auditState.startedAt,
     finishedAt: new Date().toISOString(),
     durationMs,

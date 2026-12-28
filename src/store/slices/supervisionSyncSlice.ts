@@ -63,6 +63,33 @@ import {
   type SetStudyStateFn,
 } from './storeHelpers';
 
+export interface EyeCareReminderGuardInput {
+  enabled: boolean;
+  hasActiveQuiz: boolean;
+  hasExamLock: boolean;
+  forcePreview?: boolean;
+}
+
+/**
+ * Pure safety policy for 20-20-20 Eye-Care reminder banner:
+ * Strictly returns false whenever an active quiz or exam lock is in progress
+ * (unless explicit Settings preview mode is requested).
+ */
+export function shouldShowEyeCareReminder({
+  enabled,
+  hasActiveQuiz,
+  hasExamLock,
+  forcePreview = false,
+}: EyeCareReminderGuardInput): boolean {
+  if (hasActiveQuiz || hasExamLock) {
+    return Boolean(forcePreview);
+  }
+  if (forcePreview) {
+    return true;
+  }
+  return Boolean(enabled);
+}
+
 export interface SupervisionSyncSliceDeps {
   state: StudyAppState;
   stateRef: React.MutableRefObject<StudyAppState>;
@@ -97,16 +124,60 @@ export function useSupervisionSyncSlice({
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
   const [systemIdleSeconds, setSystemIdleSeconds] = useState(0);
   const [isIdlePaused, setIsIdlePaused] = useState(false);
+  const [eyeCareReminderOpen, setEyeCareReminderOpen] = useState(false);
+  const [eyeCareCompletedMinutes, setEyeCareCompletedMinutes] = useState(0);
   const [lastDiagnosticResult, setLastDiagnosticResult] =
     useState<AiDiagnosticResult | null>(null);
   const [browserBridgeStatus, setBrowserBridgeStatus] =
     useState<BrowserBridgeStatus>(DEFAULT_BROWSER_BRIDGE_STATUS);
+
+  const dismissEyeCareReminder = useCallback(() => {
+    setEyeCareReminderOpen(false);
+  }, []);
+
+  const triggerEyeCareReminder = useCallback(
+    (minutes?: number, forcePreview = false): boolean => {
+      const current = stateRef.current;
+      const enabled = current.supervision.eyeCareReminderEnabled !== false;
+      const hasActiveQuiz = Boolean(current.activeQuiz);
+      const hasExamLock = Boolean(
+        current.examLockQuiz || current.focus.examLockActive
+      );
+
+      if (
+        !shouldShowEyeCareReminder({
+          enabled,
+          hasActiveQuiz,
+          hasExamLock,
+          forcePreview,
+        })
+      ) {
+        return false;
+      }
+
+      const resolvedMinutes =
+        typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0
+          ? Math.round(minutes)
+          : Math.max(
+              1,
+              current.supervision.pomodoroMinutes ||
+                current.focus.targetMinutes ||
+                25
+            );
+
+      setEyeCareCompletedMinutes(resolvedMinutes);
+      setEyeCareReminderOpen(true);
+      return true;
+    },
+    []
+  );
 
   const lastDailyQuizDateRef = useRef<string | null>(null);
   const lastEveningNotifiedDateRef = useRef<string | null>(null);
   const lastDailyReportDateRef = useRef<string | null>(null);
   const lastIdleReminderDateRef = useRef<string | null>(null);
   const lastMemoryRescueNotifiedMsRef = useRef<number>(0);
+  const didSyncInitialTrayRef = useRef<boolean>(false);
   const simTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const simAppRef = useRef<{ appName: string; windowTitle: string }>({
     appName: 'Steam / Bilibili',
@@ -875,12 +946,50 @@ export function useSupervisionSyncSlice({
     pauseFocusForIdleOrLock,
   ]);
 
+  // Never keep eye-care banner open if a quiz or exam lock starts
+  useEffect(() => {
+    if (
+      eyeCareReminderOpen &&
+      (state.activeQuiz || state.examLockQuiz || state.focus.examLockActive)
+    ) {
+      setEyeCareReminderOpen(false);
+    }
+  }, [
+    eyeCareReminderOpen,
+    state.activeQuiz,
+    state.examLockQuiz,
+    state.focus.examLockActive,
+  ]);
+
+  // Sync persisted minimize-to-tray preference to desktop tray once on hydration
+  useEffect(() => {
+    if (!isHydrated || didSyncInitialTrayRef.current) return;
+    didSyncInitialTrayRef.current = true;
+    const minimizeToTray = stateRef.current.supervision.minimizeToTray !== false;
+    void desktopBridge.setMinimizeToTray(minimizeToTray).catch(() => undefined);
+  }, [isHydrated]);
+
   // 1-second focus timer tick
   useEffect(() => {
     if (!state.focus.isActive || state.focus.isPaused || state.focus.examLockActive) {
       return;
     }
     const timer = setInterval(() => {
+      const curSnapshot = stateRef.current;
+      const shouldCheckPomodoroEnd =
+        curSnapshot.focus.isActive &&
+        !curSnapshot.focus.isPaused &&
+        !curSnapshot.focus.examLockActive;
+      const predictedNextElapsed = shouldCheckPomodoroEnd
+        ? curSnapshot.focus.elapsedSeconds + 1
+        : 0;
+      const pomodoroIntervalMins = Math.max(
+        1,
+        curSnapshot.supervision.pomodoroMinutes ||
+          curSnapshot.focus.targetMinutes ||
+          25
+      );
+
       setState((prev) => {
         if (!prev.focus.isActive || prev.focus.isPaused || prev.focus.examLockActive) {
           return prev;
@@ -931,10 +1040,23 @@ export function useSupervisionSyncSlice({
           },
         };
       });
+
+      if (
+        shouldCheckPomodoroEnd &&
+        predictedNextElapsed > 0 &&
+        predictedNextElapsed % (pomodoroIntervalMins * 60) === 0
+      ) {
+        triggerEyeCareReminder(Math.round(predictedNextElapsed / 60), false);
+      }
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [state.focus.isActive, state.focus.isPaused, state.focus.examLockActive]);
+  }, [
+    state.focus.isActive,
+    state.focus.isPaused,
+    state.focus.examLockActive,
+    triggerEyeCareReminder,
+  ]);
 
   // Cleanup simulated distraction timer on unmount
   useEffect(() => {
@@ -1642,6 +1764,20 @@ export function useSupervisionSyncSlice({
           delete sanitizedPatch.multiMonitorLockMask;
           blockedAttempt = true;
         }
+        if (
+          sanitizedPatch.whitelistOnlyDuringFocus === false &&
+          cur.whitelistOnlyDuringFocus === true
+        ) {
+          delete sanitizedPatch.whitelistOnlyDuringFocus;
+          blockedAttempt = true;
+        }
+        if (
+          sanitizedPatch.minimizeToTray === false &&
+          cur.minimizeToTray !== false
+        ) {
+          delete sanitizedPatch.minimizeToTray;
+          blockedAttempt = true;
+        }
         if (Array.isArray(sanitizedPatch.blacklistApps)) {
           const nextSet = new Set(sanitizedPatch.blacklistApps);
           const removedAny = cur.blacklistApps.some((app) => !nextSet.has(app));
@@ -1670,6 +1806,12 @@ export function useSupervisionSyncSlice({
 
       if (Object.keys(sanitizedPatch).length === 0) {
         return;
+      }
+
+      if (typeof sanitizedPatch.minimizeToTray === 'boolean') {
+        void desktopBridge
+          .setMinimizeToTray(Boolean(sanitizedPatch.minimizeToTray))
+          .catch(() => undefined);
       }
 
       setState((prev) => {
@@ -2379,6 +2521,10 @@ export function useSupervisionSyncSlice({
       isCloudSyncing,
       systemIdleSeconds,
       isIdlePaused,
+      eyeCareReminderOpen,
+      eyeCareCompletedMinutes,
+      triggerEyeCareReminder,
+      dismissEyeCareReminder,
       lastDiagnosticResult,
       browserBridgeStatus,
       clearIdleAndDiagState,
@@ -2427,6 +2573,10 @@ export function useSupervisionSyncSlice({
       isCloudSyncing,
       systemIdleSeconds,
       isIdlePaused,
+      eyeCareReminderOpen,
+      eyeCareCompletedMinutes,
+      triggerEyeCareReminder,
+      dismissEyeCareReminder,
       lastDiagnosticResult,
       browserBridgeStatus,
       clearIdleAndDiagState,

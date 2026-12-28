@@ -6,7 +6,7 @@ import {
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, Notification, shell } from 'electron';
+import type { BrowserWindow } from 'electron';
 import {
   DEFAULT_STUDY_TITLE_WHITELIST as SHARED_STUDY_TITLE_WHITELIST,
   type ActiveWindowInfo,
@@ -16,11 +16,34 @@ import {
   type WindowClassification,
 } from '../src/types/index';
 
+type ElectronRuntimeModule = typeof import('electron');
+
+let cachedElectronRuntime: ElectronRuntimeModule | null | undefined;
+
+function getElectronRuntime(): ElectronRuntimeModule | null {
+  if (cachedElectronRuntime !== undefined) {
+    return cachedElectronRuntime;
+  }
+  try {
+    if (typeof require === 'function') {
+      const mod = require('electron') as ElectronRuntimeModule | string;
+      if (mod && typeof mod === 'object') {
+        cachedElectronRuntime = mod;
+        return mod;
+      }
+    }
+  } catch {
+    // Non-Electron runtime (e.g., Vitest unit tests)
+  }
+  cachedElectronRuntime = null;
+  return null;
+}
+
 export const DEFAULT_STUDY_TITLE_WHITELIST: string[] = [
   ...SHARED_STUDY_TITLE_WHITELIST,
 ];
 
-interface RawActiveWindow {
+export interface RawActiveWindow {
   appName: string;
   windowTitle: string;
   pid?: number;
@@ -1277,11 +1300,77 @@ export function classifyActiveWindow(
     };
   }
 
+  // 5. Win11 Anti-Distraction Guard 2.0: Whitelist-Only Mode during focus.
+  // Any window that is not self, OS protected system shell/desktop, explicit whitelistApps,
+  // or a browser/video window matched by studyTitleWhitelist is classified as blacklist.
+  if (config.whitelistOnlyDuringFocus === true) {
+    if (isOsProtectedShellProcess(raw)) {
+      return {
+        ...raw,
+        classification: 'neutral',
+        matchedRule: 'system:protected-shell',
+      };
+    }
+    return {
+      ...raw,
+      classification: 'blacklist',
+      matchedRule: 'whitelist-only-guard',
+      reason: '专注白名单独占模式：当前窗口未在学习白名单中',
+    };
+  }
+
   const classification: WindowClassification = 'neutral';
   return {
     ...raw,
     classification,
   };
+}
+
+export const classifyWindow = classifyActiveWindow;
+
+const OS_PROTECTED_SHELL_NAMES = new Set([
+  'windows explorer',
+  'file explorer',
+  '文件资源管理器',
+  'program manager',
+  'lockapp',
+  'textinputhost',
+  'searchapp',
+  'searchui',
+  'desktopwindowxaml',
+  'com.apple.finder',
+  'com.apple.dock',
+  'com.apple.systemuiserver',
+  'com.apple.controlcenter',
+  'com.apple.notificationcenterui',
+  'com.apple.spotlight',
+  'com.apple.loginwindow',
+  'com.apple.windowserver',
+]);
+
+function isOsProtectedShellProcess(raw: RawActiveWindow): boolean {
+  if (isProtectedProcess(raw.appName)) {
+    return true;
+  }
+  const appNameBase = normalizeProcessName(raw.appName);
+  if (appNameBase && OS_PROTECTED_SHELL_NAMES.has(appNameBase)) {
+    return true;
+  }
+  const bundleLower = normalizeToken(raw.bundleId ?? '');
+  if (bundleLower && OS_PROTECTED_SHELL_NAMES.has(bundleLower)) {
+    return true;
+  }
+  const pathLower = normalizeToken(raw.processPath ?? '');
+  if (pathLower) {
+    const pathBase = (pathLower.split(/[\\/]/).pop() ?? '').replace(/\.exe$/i, '');
+    if (
+      pathBase &&
+      (PROTECTED_PROCESSES.has(pathBase) || OS_PROTECTED_SHELL_NAMES.has(pathBase))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isProtectedProcess(appName?: string): boolean {
@@ -1387,12 +1476,13 @@ export async function enforceFocusActionOnSystem(
   action: EnforceFocusAction,
   mainWindow: BrowserWindow | null
 ): Promise<{ ok: boolean; error?: string }> {
+  const electronMod = getElectronRuntime();
   try {
     switch (action.type) {
       case 'bring_to_front': {
-        if (process.platform === 'darwin') {
+        if (process.platform === 'darwin' && electronMod?.app) {
           try {
-            app.focus({ steal: true });
+            electronMod.app.focus({ steal: true });
           } catch {
             // ignore focus steal failure
           }
@@ -1405,8 +1495,12 @@ export async function enforceFocusActionOnSystem(
           mainWindow.focus();
           mainWindow.moveTop();
         }
-        if ((action.title || action.body) && Notification.isSupported()) {
-          const notification = new Notification({
+        if (
+          (action.title || action.body) &&
+          electronMod?.Notification &&
+          electronMod.Notification.isSupported()
+        ) {
+          const notification = new electronMod.Notification({
             title: action.title || '青禾学律 · 专注督学提醒',
             body: action.body || '已将学习窗口拉回前台。',
             silent: false,
@@ -1417,21 +1511,21 @@ export async function enforceFocusActionOnSystem(
       }
 
       case 'sound_alert': {
-        shell.beep();
+        electronMod?.shell?.beep();
         return { ok: true };
       }
 
       case 'notify': {
-        if (Notification.isSupported()) {
-          const notification = new Notification({
+        if (electronMod?.Notification && electronMod.Notification.isSupported()) {
+          const notification = new electronMod.Notification({
             title: action.title || '青禾学律 · 专注督学提醒',
             body: action.body || '检测到你偏离当前学习任务，请尽快回到学习窗口。',
             silent: false,
           });
           notification.on('click', () => {
-            if (process.platform === 'darwin') {
+            if (process.platform === 'darwin' && electronMod?.app) {
               try {
-                app.focus({ steal: true });
+                electronMod.app.focus({ steal: true });
               } catch {
                 // ignore focus steal failure
               }

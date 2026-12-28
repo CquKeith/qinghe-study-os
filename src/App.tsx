@@ -8,6 +8,7 @@ import {
 } from '@phosphor-icons/react';
 import { ViewFallback } from './components/common/ViewFallback';
 import { DashboardView } from './components/dashboard/DashboardView';
+import { EyeCareReminderBanner } from './components/focus/EyeCareReminderBanner';
 import { FloatingHudView } from './components/hud/FloatingHudView';
 import { AppShell } from './components/layout/AppShell';
 import { ExamLockOverlay } from './components/lock/ExamLockOverlay';
@@ -104,8 +105,14 @@ const TOAST_STYLES: Record<
 };
 
 function ToastViewport() {
-  const { toasts, dismissToast, examLock, floatingHudOpen, isElectron } =
-    useStudyStore();
+  const {
+    toasts,
+    dismissToast,
+    examLock,
+    floatingHudOpen,
+    isElectron,
+    eyeCareReminderOpen,
+  } = useStudyStore();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
@@ -120,13 +127,14 @@ function ToastViewport() {
   if (toasts.length === 0 || examLock.active) return null;
 
   const visibleToasts = toasts.slice(-2);
-  // Shift cleanly to bottom-left when a right-hand slide-over drawer is open
-  // so toasts never overlap drawer action footers.
-  const positionClass = drawerOpen
-    ? 'left-4 bottom-4'
-    : floatingHudOpen && !isElectron
-      ? 'right-4 bottom-[116px]'
-      : 'right-4 bottom-4';
+  // Shift cleanly to bottom-left when a right-hand slide-over drawer or Eye-Care banner is open
+  // so toasts never overlap drawer action footers or the 20-20-20 Eye-Care reminder.
+  const positionClass =
+    drawerOpen || eyeCareReminderOpen
+      ? 'left-4 bottom-4'
+      : floatingHudOpen && !isElectron
+        ? 'right-4 bottom-[116px]'
+        : 'right-4 bottom-4';
 
   return (
     <div
@@ -201,6 +209,9 @@ function MainAppContent() {
     examLock,
     isElectron,
     closeActiveQuiz,
+    eyeCareReminderOpen,
+    eyeCareCompletedMinutes,
+    dismissEyeCareReminder,
   } = useStudyStore();
 
   // Global ⌘K / Ctrl+K shortcut to toggle the Command Palette
@@ -343,6 +354,13 @@ function MainAppContent() {
 
       {/* Fullscreen Lv.3 Exam Lock Overlay */}
       {examLock.active && <ExamLockOverlay />}
+
+      {/* Gentle 20-20-20 Eye-Care & Hydration Post-Pomodoro Reminder (never interrupts quizzes/exam lock) */}
+      <EyeCareReminderBanner
+        open={eyeCareReminderOpen && !examLock.active && !state.activeQuiz}
+        completedMinutes={eyeCareCompletedMinutes}
+        onDismiss={dismissEyeCareReminder}
+      />
 
       {/* Clean Botanical Precision Toast Notifications */}
       <ToastViewport />

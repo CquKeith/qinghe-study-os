@@ -15,6 +15,8 @@ import type {
   GeminiCliResult,
   GeminiCliRunOptions,
   HudStatePayload,
+  LanCompanionSnapshot,
+  LanCompanionSyncBatchEvent,
   LanFsrsDueSnapshot,
   LanFsrsReviewedEvent,
   LanSnapPhotoPayload,
@@ -27,6 +29,8 @@ import type {
   StudyAppState,
   SupervisionConfig,
   SystemPowerEventType,
+  TrayActionType,
+  TrayStatusInfo,
 } from '../types/index';
 
 const STORAGE_KEY = 'qinghe_study_os_state_v2_kaoyan28';
@@ -1377,6 +1381,41 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
       };
     },
 
+    syncLanCompanionSnapshot: async (
+      snapshot: LanCompanionSnapshot
+    ): Promise<{ ok: boolean; dueMistakes: number; taskCount: number }> => ({
+      ok: true,
+      dueMistakes: Array.isArray(snapshot?.mistakes) ? snapshot.mistakes.length : 0,
+      taskCount: Array.isArray(snapshot?.tasks) ? snapshot.tasks.length : 0,
+    }),
+
+    onLanCompanionMutation: (
+      _cb: (payload: LanCompanionSyncBatchEvent) => void
+    ): (() => void) => {
+      return () => {
+        // No-op in Web fallback mode
+      };
+    },
+
+    setMinimizeToTray: async (
+      enabled: boolean
+    ): Promise<{ ok: boolean; enabled: boolean }> => ({
+      ok: true,
+      enabled: Boolean(enabled),
+    }),
+
+    getTrayStatus: async (): Promise<TrayStatusInfo> => ({
+      supported: false,
+      minimizeToTray: false,
+      isMinimizedToTray: false,
+    }),
+
+    onTrayAction: (_cb: (action: TrayActionType) => void): (() => void) => {
+      return () => {
+        // No-op in Web fallback mode
+      };
+    },
+
     getBrowserBridgeStatus: async (): Promise<BrowserBridgeStatus> => ({
       running: false,
       port: 47821,
@@ -1635,6 +1674,36 @@ export const desktopBridge: DesktopBridgeAPI = {
     typeof window.qingheDesktop!.onLanFsrsReviewed === 'function'
       ? window.qingheDesktop!.onLanFsrsReviewed(cb)
       : fallbackBridge.onLanFsrsReviewed(cb),
+
+  syncLanCompanionSnapshot: (snapshot) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.syncLanCompanionSnapshot === 'function'
+      ? window.qingheDesktop!.syncLanCompanionSnapshot(snapshot)
+      : fallbackBridge.syncLanCompanionSnapshot(snapshot),
+
+  onLanCompanionMutation: (cb) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.onLanCompanionMutation === 'function'
+      ? window.qingheDesktop!.onLanCompanionMutation(cb)
+      : fallbackBridge.onLanCompanionMutation(cb),
+
+  setMinimizeToTray: (enabled) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.setMinimizeToTray === 'function'
+      ? window.qingheDesktop!.setMinimizeToTray(enabled)
+      : fallbackBridge.setMinimizeToTray(enabled),
+
+  getTrayStatus: () =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.getTrayStatus === 'function'
+      ? window.qingheDesktop!.getTrayStatus()
+      : fallbackBridge.getTrayStatus(),
+
+  onTrayAction: (cb) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.onTrayAction === 'function'
+      ? window.qingheDesktop!.onTrayAction(cb)
+      : fallbackBridge.onTrayAction(cb),
 
   getBrowserBridgeStatus: () =>
     hasElectronBridge() &&

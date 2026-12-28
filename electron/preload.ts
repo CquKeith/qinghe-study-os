@@ -10,6 +10,8 @@ import type {
   ExamLockPayload,
   GeminiCliRunOptions,
   HudStatePayload,
+  LanCompanionSnapshot,
+  LanCompanionSyncBatchEvent,
   LanFsrsDueSnapshot,
   LanFsrsReviewedEvent,
   LanSnapPhotoPayload,
@@ -18,6 +20,7 @@ import type {
   StudyAppState,
   SupervisionConfig,
   SystemPowerEventType,
+  TrayActionType,
 } from '../src/types/index';
 
 function subscribe<T>(
@@ -160,6 +163,20 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   onLanFsrsReviewed: (cb: (payload: LanFsrsReviewedEvent) => void) =>
     subscribe<LanFsrsReviewedEvent>('lanSnap:onFsrsReviewed', cb),
+
+  syncLanCompanionSnapshot: (snapshot: LanCompanionSnapshot) =>
+    ipcRenderer.invoke('lanSnap:syncCompanionSnapshot', snapshot),
+
+  onLanCompanionMutation: (cb: (payload: LanCompanionSyncBatchEvent) => void) =>
+    subscribe<LanCompanionSyncBatchEvent>('lanSnap:onCompanionMutation', cb),
+
+  setMinimizeToTray: (enabled: boolean) =>
+    ipcRenderer.invoke('tray:set-minimize-to-tray', enabled),
+
+  getTrayStatus: () => ipcRenderer.invoke('tray:get-status'),
+
+  onTrayAction: (cb: (action: TrayActionType) => void) =>
+    subscribe<TrayActionType>('tray:action', cb),
 
   getBrowserBridgeStatus: () => ipcRenderer.invoke('browser-bridge:status'),
 

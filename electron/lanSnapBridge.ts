@@ -15,6 +15,15 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import os from 'node:os';
 import type {
+  FlashcardDeckKind,
+  LanCompanionAudioItem,
+  LanCompanionMistakeInterval,
+  LanCompanionMistakeItem,
+  LanCompanionMistakeMutation,
+  LanCompanionSnapshot,
+  LanCompanionSyncBatchEvent,
+  LanCompanionTaskItem,
+  LanCompanionTaskMutation,
   LanFsrsDueCard,
   LanFsrsDueSnapshot,
   LanFsrsRatingKey,
@@ -23,6 +32,8 @@ import type {
   LanSnapPhotoPayload,
   LanSnapSessionInfo,
   LanSnapTargetKind,
+  TaskCategory,
+  TaskStatus,
 } from '../src/types/index';
 
 export const LAN_SNAP_DEFAULT_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -30,12 +41,43 @@ export const LAN_SNAP_MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 export const LAN_FSRS_MAX_SYNC_BYTES = 256 * 1024; // 256 KB
 export const LAN_FSRS_MAX_BATCH_REVIEWS = 200;
 export const LAN_FSRS_MAX_DUE_CARDS = 200;
+export const LAN_COMPANION_MAX_SYNC_BYTES = 256 * 1024; // 256 KB
+export const LAN_COMPANION_MAX_MISTAKES = 40;
+export const LAN_COMPANION_MAX_TASKS = 25;
+export const LAN_COMPANION_MAX_AUDIO_ITEMS = 40;
+export const LAN_COMPANION_MAX_BATCH_MUTATIONS = 200;
 const LAN_FSRS_MAX_DEDUPE_IDS = 5000;
+const LAN_COMPANION_MAX_DEDUPE_IDS = 5000;
 const VALID_LAN_FSRS_RATINGS = new Set<LanFsrsRatingKey>([
   'again',
   'hard',
   'good',
   'easy',
+]);
+const VALID_COMPANION_INTERVALS = new Set<LanCompanionMistakeInterval>([
+  1,
+  3,
+  7,
+  21,
+]);
+const VALID_TASK_STATUSES = new Set<TaskStatus>([
+  'pending',
+  'in_progress',
+  'completed',
+  'skipped',
+  'overdue',
+]);
+const VALID_TASK_CATEGORIES = new Set<TaskCategory>([
+  'new_learn',
+  'review',
+  'practice',
+  'mistake',
+]);
+const VALID_FLASHCARD_DECKS = new Set<FlashcardDeckKind>([
+  'english_vocab',
+  'math_formula',
+  'bio_term',
+  'custom',
 ]);
 
 // ============================================================================
@@ -1058,6 +1100,386 @@ function parseAndValidateFsrsSyncReviews(
   return { ok: true, reviews: normalized };
 }
 
+function createEmptyCompanionSnapshot(): LanCompanionSnapshot {
+  return {
+    mistakes: [],
+    tasks: [],
+    audioItems: [],
+    stats: {
+      dueMistakes: 0,
+      todayTasksDone: 0,
+      todayTasksTotal: 0,
+      audioReadyCount: 0,
+      streakDays: 0,
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function sanitizeLanCompanionMistake(raw: unknown): LanCompanionMistakeItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Partial<LanCompanionMistakeItem>;
+  const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 128) : '';
+  const prompt = typeof obj.prompt === 'string' ? obj.prompt.trim().slice(0, 600) : '';
+  if (!id || !prompt) return null;
+
+  const cleanStr = (val: unknown, fallback: string, maxLen: number): string => {
+    if (typeof val !== 'string') return fallback;
+    const trimmed = val.trim().slice(0, maxLen);
+    return trimmed || fallback;
+  };
+
+  const nextReviewDate =
+    typeof obj.nextReviewDate === 'string' && obj.nextReviewDate.trim()
+      ? obj.nextReviewDate.trim().slice(0, 32)
+      : undefined;
+  const stabilityDays =
+    typeof obj.stabilityDays === 'number' && Number.isFinite(obj.stabilityDays)
+      ? Math.max(1, Math.min(365, Math.floor(obj.stabilityDays)))
+      : undefined;
+  const reviewReps =
+    typeof obj.reviewReps === 'number' && Number.isFinite(obj.reviewReps)
+      ? Math.max(0, Math.floor(obj.reviewReps))
+      : undefined;
+
+  return {
+    id,
+    courseId: cleanStr(obj.courseId, 'course-general', 64),
+    courseName: cleanStr(obj.courseName, '错题复刷', 64),
+    nodeTitle: cleanStr(obj.nodeTitle, '核心考点', 128),
+    prompt,
+    correctAnswer: cleanStr(obj.correctAnswer, '参见解析', 400),
+    explanation: cleanStr(obj.explanation, '复盘关键解题思路与易错条件。', 800),
+    errorTag: cleanStr(obj.errorTag, '易错点', 48),
+    wrongCount:
+      typeof obj.wrongCount === 'number' && Number.isFinite(obj.wrongCount)
+        ? Math.max(1, Math.floor(obj.wrongCount))
+        : 1,
+    ...(nextReviewDate ? { nextReviewDate } : {}),
+    ...(stabilityDays !== undefined ? { stabilityDays } : {}),
+    ...(reviewReps !== undefined ? { reviewReps } : {}),
+    resolved: Boolean(obj.resolved),
+  };
+}
+
+function sanitizeLanCompanionTask(raw: unknown): LanCompanionTaskItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Partial<LanCompanionTaskItem>;
+  const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 128) : '';
+  const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 200) : '';
+  if (!id || !title) return null;
+
+  const status: TaskStatus =
+    typeof obj.status === 'string' && VALID_TASK_STATUSES.has(obj.status as TaskStatus)
+      ? (obj.status as TaskStatus)
+      : 'pending';
+  const category: TaskCategory =
+    typeof obj.category === 'string' &&
+    VALID_TASK_CATEGORIES.has(obj.category as TaskCategory)
+      ? (obj.category as TaskCategory)
+      : 'review';
+
+  return {
+    id,
+    courseId:
+      typeof obj.courseId === 'string' && obj.courseId.trim()
+        ? obj.courseId.trim().slice(0, 64)
+        : 'course-general',
+    courseName:
+      typeof obj.courseName === 'string' && obj.courseName.trim()
+        ? obj.courseName.trim().slice(0, 64)
+        : '今日学习',
+    title,
+    date:
+      typeof obj.date === 'string' && obj.date.trim()
+        ? obj.date.trim().slice(0, 32)
+        : new Date().toISOString().slice(0, 10),
+    estimatedMinutes:
+      typeof obj.estimatedMinutes === 'number' && Number.isFinite(obj.estimatedMinutes)
+        ? Math.max(5, Math.min(480, Math.floor(obj.estimatedMinutes)))
+        : 25,
+    status,
+    category,
+  };
+}
+
+function sanitizeLanCompanionAudioItem(raw: unknown): LanCompanionAudioItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Partial<LanCompanionAudioItem>;
+  const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 128) : '';
+  const speakText =
+    typeof obj.speakText === 'string' ? obj.speakText.trim().slice(0, 600) : '';
+  if (!id || !speakText) return null;
+
+  const deck: FlashcardDeckKind =
+    typeof obj.deck === 'string' &&
+    VALID_FLASHCARD_DECKS.has(obj.deck as FlashcardDeckKind)
+      ? (obj.deck as FlashcardDeckKind)
+      : 'custom';
+  const title =
+    typeof obj.title === 'string' && obj.title.trim()
+      ? obj.title.trim().slice(0, 160)
+      : speakText.slice(0, 64);
+  const translation =
+    typeof obj.translation === 'string' && obj.translation.trim()
+      ? obj.translation.trim().slice(0, 600)
+      : undefined;
+  const tags = Array.isArray(obj.tags)
+    ? obj.tags
+        .filter((t): t is string => typeof t === 'string' && Boolean(t.trim()))
+        .map((t) => t.trim().slice(0, 48))
+        .slice(0, 6)
+    : [];
+
+  return {
+    id,
+    deck,
+    courseName:
+      typeof obj.courseName === 'string' && obj.courseName.trim()
+        ? obj.courseName.trim().slice(0, 64)
+        : '夜间听背',
+    title,
+    speakText,
+    ...(translation ? { translation } : {}),
+    tags,
+  };
+}
+
+function sanitizeLanCompanionSnapshot(
+  input: Partial<LanCompanionSnapshot> | null | undefined
+): LanCompanionSnapshot {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return createEmptyCompanionSnapshot();
+  }
+
+  const mistakes: LanCompanionMistakeItem[] = [];
+  const seenMistakeIds = new Set<string>();
+  if (Array.isArray(input.mistakes)) {
+    for (const raw of input.mistakes) {
+      if (mistakes.length >= LAN_COMPANION_MAX_MISTAKES) break;
+      const clean = sanitizeLanCompanionMistake(raw);
+      if (!clean || seenMistakeIds.has(clean.id)) continue;
+      seenMistakeIds.add(clean.id);
+      mistakes.push(clean);
+    }
+  }
+
+  const tasks: LanCompanionTaskItem[] = [];
+  const seenTaskIds = new Set<string>();
+  if (Array.isArray(input.tasks)) {
+    for (const raw of input.tasks) {
+      if (tasks.length >= LAN_COMPANION_MAX_TASKS) break;
+      const clean = sanitizeLanCompanionTask(raw);
+      if (!clean || seenTaskIds.has(clean.id)) continue;
+      seenTaskIds.add(clean.id);
+      tasks.push(clean);
+    }
+  }
+
+  const audioItems: LanCompanionAudioItem[] = [];
+  const seenAudioIds = new Set<string>();
+  if (Array.isArray(input.audioItems)) {
+    for (const raw of input.audioItems) {
+      if (audioItems.length >= LAN_COMPANION_MAX_AUDIO_ITEMS) break;
+      const clean = sanitizeLanCompanionAudioItem(raw);
+      if (!clean || seenAudioIds.has(clean.id)) continue;
+      seenAudioIds.add(clean.id);
+      audioItems.push(clean);
+    }
+  }
+
+  const rawStats =
+    input.stats && typeof input.stats === 'object' && !Array.isArray(input.stats)
+      ? input.stats
+      : undefined;
+  const completedInTasks = tasks.filter((t) => t.status === 'completed').length;
+  const dueMistakes =
+    typeof rawStats?.dueMistakes === 'number' && Number.isFinite(rawStats.dueMistakes)
+      ? Math.max(0, Math.floor(rawStats.dueMistakes))
+      : mistakes.filter((m) => !m.resolved).length;
+  const todayTasksTotal =
+    typeof rawStats?.todayTasksTotal === 'number' &&
+    Number.isFinite(rawStats.todayTasksTotal)
+      ? Math.max(tasks.length, Math.floor(rawStats.todayTasksTotal))
+      : tasks.length;
+  const todayTasksDone =
+    typeof rawStats?.todayTasksDone === 'number' &&
+    Number.isFinite(rawStats.todayTasksDone)
+      ? Math.max(0, Math.min(todayTasksTotal, Math.floor(rawStats.todayTasksDone)))
+      : completedInTasks;
+  const audioReadyCount =
+    typeof rawStats?.audioReadyCount === 'number' &&
+    Number.isFinite(rawStats.audioReadyCount)
+      ? Math.max(audioItems.length, Math.floor(rawStats.audioReadyCount))
+      : audioItems.length;
+  const streakDays =
+    typeof rawStats?.streakDays === 'number' && Number.isFinite(rawStats.streakDays)
+      ? Math.max(0, Math.floor(rawStats.streakDays))
+      : 0;
+  const updatedAt =
+    typeof input.updatedAt === 'string' && Number.isFinite(Date.parse(input.updatedAt))
+      ? input.updatedAt
+      : new Date().toISOString();
+
+  return {
+    mistakes,
+    tasks,
+    audioItems,
+    stats: {
+      dueMistakes,
+      todayTasksDone,
+      todayTasksTotal,
+      audioReadyCount,
+      streakDays,
+    },
+    updatedAt,
+  };
+}
+
+function parseAndValidateCompanionMutations(
+  rawMistakes: unknown,
+  rawTasks: unknown
+):
+  | {
+      ok: true;
+      mistakeReviews: LanCompanionMistakeMutation[];
+      taskUpdates: LanCompanionTaskMutation[];
+    }
+  | { ok: false; error: string } {
+  if (rawMistakes === undefined && rawTasks === undefined) {
+    return {
+      ok: false,
+      error: '请求体必须包含 mistakeReviews 或 taskUpdates 数组。',
+    };
+  }
+  if (rawMistakes !== undefined && !Array.isArray(rawMistakes)) {
+    return { ok: false, error: 'mistakeReviews 必须为数组。' };
+  }
+  if (rawTasks !== undefined && !Array.isArray(rawTasks)) {
+    return { ok: false, error: 'taskUpdates 必须为数组。' };
+  }
+
+  const mistakesArr = Array.isArray(rawMistakes) ? rawMistakes : [];
+  const tasksArr = Array.isArray(rawTasks) ? rawTasks : [];
+  if (mistakesArr.length + tasksArr.length > LAN_COMPANION_MAX_BATCH_MUTATIONS) {
+    return {
+      ok: false,
+      error: `单次伴侣同步记录数超过上限（最多 ${LAN_COMPANION_MAX_BATCH_MUTATIONS} 条）。`,
+    };
+  }
+
+  const mistakeReviews: LanCompanionMistakeMutation[] = [];
+  for (let i = 0; i < mistakesArr.length; i += 1) {
+    const item = mistakesArr[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: `mistakeReviews[${i}] 格式无效，必须为对象。` };
+    }
+    const rec = item as Record<string, unknown>;
+    const mutationId =
+      typeof rec.mutationId === 'string' ? rec.mutationId.trim() : '';
+    const mistakeId =
+      typeof rec.mistakeId === 'string' ? rec.mistakeId.trim() : '';
+    const intervalDays = rec.intervalDays;
+    const reviewedAt =
+      typeof rec.reviewedAt === 'string' ? rec.reviewedAt.trim() : '';
+
+    if (!mutationId || mutationId.length > 128) {
+      return {
+        ok: false,
+        error: `mistakeReviews[${i}].mutationId 缺失或超过长度限制。`,
+      };
+    }
+    if (!mistakeId || mistakeId.length > 128) {
+      return {
+        ok: false,
+        error: `mistakeReviews[${i}].mistakeId 缺失或超过长度限制。`,
+      };
+    }
+    if (
+      typeof intervalDays !== 'number' ||
+      !VALID_COMPANION_INTERVALS.has(intervalDays as LanCompanionMistakeInterval)
+    ) {
+      return {
+        ok: false,
+        error: `mistakeReviews[${i}].intervalDays 无效，仅允许 1 / 3 / 7 / 21。`,
+      };
+    }
+    if (rec.markResolved !== undefined && typeof rec.markResolved !== 'boolean') {
+      return {
+        ok: false,
+        error: `mistakeReviews[${i}].markResolved 必须为布尔值。`,
+      };
+    }
+    const parsedTs = Date.parse(reviewedAt);
+    if (!reviewedAt || !Number.isFinite(parsedTs)) {
+      return {
+        ok: false,
+        error: `mistakeReviews[${i}].reviewedAt 必须为合法 ISO 时间字符串。`,
+      };
+    }
+
+    mistakeReviews.push({
+      mutationId,
+      mistakeId,
+      intervalDays: intervalDays as LanCompanionMistakeInterval,
+      ...(typeof rec.markResolved === 'boolean'
+        ? { markResolved: rec.markResolved }
+        : {}),
+      reviewedAt: new Date(parsedTs).toISOString(),
+    });
+  }
+
+  const taskUpdates: LanCompanionTaskMutation[] = [];
+  for (let i = 0; i < tasksArr.length; i += 1) {
+    const item = tasksArr[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: `taskUpdates[${i}] 格式无效，必须为对象。` };
+    }
+    const rec = item as Record<string, unknown>;
+    const mutationId =
+      typeof rec.mutationId === 'string' ? rec.mutationId.trim() : '';
+    const taskId = typeof rec.taskId === 'string' ? rec.taskId.trim() : '';
+    const completed = rec.completed;
+    const updatedAt =
+      typeof rec.updatedAt === 'string' ? rec.updatedAt.trim() : '';
+
+    if (!mutationId || mutationId.length > 128) {
+      return {
+        ok: false,
+        error: `taskUpdates[${i}].mutationId 缺失或超过长度限制。`,
+      };
+    }
+    if (!taskId || taskId.length > 128) {
+      return {
+        ok: false,
+        error: `taskUpdates[${i}].taskId 缺失或超过长度限制。`,
+      };
+    }
+    if (typeof completed !== 'boolean') {
+      return {
+        ok: false,
+        error: `taskUpdates[${i}].completed 必须为布尔值。`,
+      };
+    }
+    const parsedTs = Date.parse(updatedAt);
+    if (!updatedAt || !Number.isFinite(parsedTs)) {
+      return {
+        ok: false,
+        error: `taskUpdates[${i}].updatedAt 必须为合法 ISO 时间字符串。`,
+      };
+    }
+
+    taskUpdates.push({
+      mutationId,
+      taskId,
+      completed,
+      updatedAt: new Date(parsedTs).toISOString(),
+    });
+  }
+
+  return { ok: true, mistakeReviews, taskUpdates };
+}
+
 function extractMultipartFile(
   rawBody: Buffer,
   contentType: string
@@ -1125,15 +1547,22 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+type MobileCompanionTab = 'snap' | 'fsrs' | 'mistakes' | 'audio';
+
 function buildMobileSnapHtml(
   token: string,
   targetKind: LanSnapTargetKind,
   expiresAtIso: string,
-  initialTabOverride?: 'snap' | 'fsrs'
+  initialTabOverride?: MobileCompanionTab
 ): string {
   const isScratchpad = targetKind === 'scratchpad_grade';
-  const defaultTab: 'snap' | 'fsrs' =
-    initialTabOverride || (targetKind === 'fsrs_flashcards' ? 'fsrs' : 'snap');
+  const defaultTab: MobileCompanionTab =
+    initialTabOverride ||
+    (targetKind === 'fsrs_flashcards'
+      ? 'fsrs'
+      : targetKind === 'companion_hub'
+        ? 'mistakes'
+        : 'snap');
   const heading = isScratchpad
     ? '拍摄草稿演算纸 · 直传 AI 批改'
     : '拍摄纸质错题 · 直传电脑入库';
@@ -1696,6 +2125,284 @@ function buildMobileSnapHtml(
   }
   .empty-card h2 { font-size: 17px; margin-bottom: 6px; }
   .empty-card p { font-size: 13px; color: var(--ink-2); line-height: 1.55; margin-bottom: 14px; }
+  /* Tab 3: Mistake Quick-Review + Today Tasks */
+  .mistake-stage {
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    background: linear-gradient(180deg, var(--surface) 0%, var(--subtle) 100%);
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .mistake-prompt {
+    font-size: 15.5px;
+    font-weight: 600;
+    line-height: 1.6;
+    color: var(--ink);
+    word-break: break-word;
+  }
+  .mistake-answer-box {
+    border-radius: 12px;
+    border: 1px solid var(--accent-border);
+    background: var(--accent-tint);
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mistake-answer-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent-ink);
+    letter-spacing: 0.02em;
+  }
+  .mistake-answer-text {
+    font-size: 14.5px;
+    font-weight: 700;
+    line-height: 1.5;
+    color: var(--ink);
+    word-break: break-word;
+  }
+  .mistake-explain {
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--ink-2);
+    padding-top: 6px;
+    border-top: 1px solid var(--accent-border);
+    word-break: break-word;
+  }
+  .tasks-card {
+    margin-top: 14px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--subtle);
+    overflow: hidden;
+  }
+  .tasks-header {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 11px 13px;
+    border: none;
+    background: transparent;
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: left;
+  }
+  .tasks-header-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .tasks-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 0 11px 11px;
+  }
+  .tasks-list.collapsed { display: none; }
+  .task-item {
+    width: 100%;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 11px;
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.15s ease, opacity 0.15s ease;
+  }
+  .task-item.done {
+    border-color: var(--accent-border);
+    background: var(--accent-tint);
+    opacity: 0.85;
+  }
+  .task-check {
+    width: 19px;
+    height: 19px;
+    margin-top: 1px;
+    border-radius: 6px;
+    border: 1.5px solid var(--border);
+    background: var(--surface);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: #FFFFFF;
+  }
+  .task-item.done .task-check {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+  .task-body { flex: 1; min-width: 0; }
+  .task-title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.45;
+    word-break: break-word;
+  }
+  .task-item.done .task-title {
+    text-decoration: line-through;
+    color: var(--ink-2);
+  }
+  .task-meta {
+    margin-top: 3px;
+    font-size: 11px;
+    color: var(--ink-3);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Tab 4: Nighttime Ear-Training Audio Player */
+  .audio-hero {
+    border-radius: 16px;
+    border: 1px solid var(--accent-border);
+    background: linear-gradient(180deg, var(--surface) 0%, var(--subtle) 100%);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .audio-title {
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--ink);
+    word-break: break-word;
+  }
+  .audio-speak-text {
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--ink-2);
+    word-break: break-word;
+  }
+  .audio-translation {
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--accent-ink);
+    padding: 9px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--accent-border);
+    background: var(--accent-tint);
+    word-break: break-word;
+  }
+  .audio-controls {
+    display: grid;
+    grid-template-columns: 1fr 1.6fr 1fr;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .audio-btn-main {
+    min-height: 48px;
+    border-radius: 13px;
+    border: none;
+    background: var(--accent);
+    color: #FFFFFF;
+    font-size: 14px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    cursor: pointer;
+  }
+  .audio-btn-main:active { transform: scale(0.98); }
+  .audio-btn-sub {
+    min-height: 48px;
+    border-radius: 13px;
+    border: 1px solid var(--border);
+    background: var(--subtle);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .audio-btn-sub:active { transform: scale(0.98); }
+  .audio-btn-main:disabled, .audio-btn-sub:disabled { opacity: 0.45; cursor: default; }
+  .audio-settings-card {
+    margin-top: 12px;
+    padding: 11px 12px;
+    border-radius: 13px;
+    border: 1px solid var(--border);
+    background: var(--subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .audio-setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .audio-setting-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .audio-pill-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .audio-playlist {
+    margin-top: 12px;
+    max-height: 180px;
+    overflow-y: auto;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--subtle);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .audio-track {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 12.5px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .audio-track.active {
+    border-color: var(--accent-border);
+    background: var(--accent-tint);
+    color: var(--accent-ink);
+    font-weight: 700;
+  }
+  .audio-track-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .audio-track-course {
+    font-size: 11px;
+    color: var(--ink-3);
+    flex-shrink: 0;
+  }
   .privacy-note {
     margin-top: 16px;
     padding-top: 13px;
@@ -1708,22 +2415,47 @@ function buildMobileSnapHtml(
     color: var(--ink-3);
   }
   .icon { width: 17px; height: 17px; flex-shrink: 0; }
+  .icon-sm { width: 15px; height: 15px; flex-shrink: 0; }
 </style>
 </head>
 <body>
   <main class="shell">
     <div class="brand-row">
-      <span class="brand-pill"><span class="dot"></span>青禾学律 · 局域网伴侣</span>
+      <span class="brand-pill"><span class="dot"></span>青禾学律 · 局域网全能伴侣</span>
       <span id="ttlLabel" class="ttl">有效期内</span>
     </div>
 
-    <div class="tab-bar" role="tablist" aria-label="手机伴侣功能切换">
+    <div class="tab-bar" role="tablist" aria-label="手机伴侣四合一功能切换">
       <button id="tabBtnSnap" type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="snap">
-        <span>拍照传题</span>
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+        <span>拍照传图</span>
       </button>
       <button id="tabBtnFsrs" type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="fsrs">
-        <span>今日 FSRS 闪卡</span>
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="5" width="16" height="14" rx="2"/>
+          <path d="M22 9v8a2 2 0 0 1-2 2H8"/>
+        </svg>
+        <span>FSRS 闪卡</span>
         <span id="fsrsTabBadge" class="tab-badge zero">0</span>
+      </button>
+      <button id="tabBtnMistakes" type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="mistakes">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 11l3 3L22 4"/>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+        </svg>
+        <span>错题快刷</span>
+        <span id="mistakesTabBadge" class="tab-badge zero">0</span>
+      </button>
+      <button id="tabBtnAudio" type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="audio">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 18v-6a9 9 0 0 1 18 0v6"/>
+          <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
+        </svg>
+        <span>磨耳朵听背</span>
+        <span id="audioTabBadge" class="tab-badge zero">0</span>
       </button>
     </div>
 
@@ -1795,12 +2527,119 @@ function buildMobileSnapHtml(
       </div>
     </section>
 
+    <!-- Tab 3: Mistake Quick-Review + Today Tasks Bidirectional Sync -->
+    <section id="panelMistakes" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnMistakes">
+      <div class="fsrs-top">
+        <div id="companionMetrics" class="fsrs-metrics">正在拉取错题与今日任务...</div>
+        <button id="companionRefreshBtn" type="button" class="btn-chip">刷新队列</button>
+      </div>
+
+      <div id="mistakeStageRoot"></div>
+      <div id="mistakeActionArea"></div>
+
+      <div class="tasks-card">
+        <button id="tasksToggleBtn" type="button" class="tasks-header" aria-expanded="true">
+          <span class="tasks-header-left">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="8" y1="6" x2="21" y2="6"/>
+              <line x1="8" y1="12" x2="21" y2="12"/>
+              <line x1="8" y1="18" x2="21" y2="18"/>
+              <line x1="3" y1="6" x2="3.01" y2="6"/>
+              <line x1="3" y1="12" x2="3.01" y2="12"/>
+              <line x1="3" y1="18" x2="3.01" y2="18"/>
+            </svg>
+            <span>今日任务快勾</span>
+          </span>
+          <span id="tasksProgressBadge" class="card-badge muted">0/0</span>
+        </button>
+        <div id="tasksListRoot" class="tasks-list"></div>
+      </div>
+
+      <div class="sync-bar">
+        <div id="companionSyncInfo" class="sync-info">错题复习与任务勾选将自动双向同步回电脑端。</div>
+        <button id="companionSyncNowBtn" type="button" class="sync-now-btn" disabled>一键同步回电脑</button>
+      </div>
+
+      <div id="companionStatusBox" class="status-box" role="status" aria-live="polite">
+        <div id="companionStatusTitle" class="status-title"></div>
+        <div id="companionStatusDetail"></div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Nighttime Ear-Training Audio Player -->
+    <section id="panelAudio" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnAudio">
+      <div class="fsrs-top">
+        <div id="audioMetrics" class="fsrs-metrics">正在加载夜间磨耳朵听背词条...</div>
+        <button id="audioRefreshBtn" type="button" class="btn-chip">刷新词条</button>
+      </div>
+
+      <div id="audioUnsupportedBox" class="status-box error" role="alert">
+        <div class="status-title">当前浏览器暂不支持 Web Speech 语音合成</div>
+        <div>您仍可在下方浏览今日听背词条与译文；建议在 iOS Safari、Android Chrome 或 Edge 中开启夜间磨耳朵朗读。</div>
+      </div>
+
+      <div id="audioStageRoot"></div>
+
+      <div class="audio-controls">
+        <button id="audioPrevBtn" type="button" class="audio-btn-sub" aria-label="上一条">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="19 20 9 12 19 4 19 20"/>
+            <line x1="5" y1="19" x2="5" y2="5"/>
+          </svg>
+          <span>上一条</span>
+        </button>
+        <button id="audioPlayPauseBtn" type="button" class="audio-btn-main" aria-label="播放或暂停">
+          <svg id="audioPlayIcon" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="5 3 19 12 5 21 5 3"/>
+          </svg>
+          <span id="audioPlayPauseText">开始听背</span>
+        </button>
+        <button id="audioNextBtn" type="button" class="audio-btn-sub" aria-label="下一条">
+          <span>下一条</span>
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="5 4 15 12 5 20 5 4"/>
+            <line x1="19" y1="5" x2="19" y2="19"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="audio-settings-card">
+        <div class="audio-setting-row">
+          <span class="audio-setting-label">播报语速</span>
+          <div id="audioSpeedGroup" class="audio-pill-group">
+            <button type="button" class="deck-pill" data-rate="0.85">0.85×</button>
+            <button type="button" class="deck-pill active" data-rate="1">1.0×</button>
+            <button type="button" class="deck-pill" data-rate="1.25">1.25×</button>
+          </div>
+        </div>
+        <div class="audio-setting-row">
+          <span class="audio-setting-label">睡眠定时 <span id="audioSleepBadge" class="ttl"></span></span>
+          <div id="audioSleepGroup" class="audio-pill-group">
+            <button type="button" class="deck-pill" data-sleep="15">15m</button>
+            <button type="button" class="deck-pill" data-sleep="30">30m</button>
+            <button type="button" class="deck-pill active" data-sleep="0">关</button>
+          </div>
+        </div>
+        <div class="audio-setting-row">
+          <span class="audio-setting-label">播放模式</span>
+          <button id="audioLoopToggleBtn" type="button" class="deck-pill active">列表循环：开</button>
+        </div>
+      </div>
+
+      <div id="audioPlaylistRoot" class="audio-playlist"></div>
+
+      <div id="audioStatusBox" class="status-box" role="status" aria-live="polite">
+        <div id="audioStatusTitle" class="status-title"></div>
+        <div id="audioStatusDetail"></div>
+      </div>
+    </section>
+
     <div class="privacy-note">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
         <polyline points="9 12 11 14 15 10"/>
       </svg>
-      <span>纯局域网本地直连 · 拍照与闪卡复习均不经第三方云端 · 关窗立即销毁临时端口</span>
+      <span>纯局域网本地直连 · 拍照、闪卡、错题、任务与听背均不经第三方云端 · 关窗立即销毁临时端口</span>
     </div>
   </main>
 
@@ -1812,13 +2651,20 @@ function buildMobileSnapHtml(
   var MAX_DIM = 1600;
   var JPEG_QUALITY = 0.88;
   var QUEUE_STORAGE_KEY = 'qh_lan_fsrs_queue_v1';
+  var COMPANION_QUEUE_STORAGE_KEY = 'qh_lan_companion_queue_v1';
 
   var ttlLabel = document.getElementById('ttlLabel');
   var tabBtnSnap = document.getElementById('tabBtnSnap');
   var tabBtnFsrs = document.getElementById('tabBtnFsrs');
+  var tabBtnMistakes = document.getElementById('tabBtnMistakes');
+  var tabBtnAudio = document.getElementById('tabBtnAudio');
   var panelSnap = document.getElementById('panelSnap');
   var panelFsrs = document.getElementById('panelFsrs');
+  var panelMistakes = document.getElementById('panelMistakes');
+  var panelAudio = document.getElementById('panelAudio');
   var fsrsTabBadge = document.getElementById('fsrsTabBadge');
+  var mistakesTabBadge = document.getElementById('mistakesTabBadge');
+  var audioTabBadge = document.getElementById('audioTabBadge');
 
   // Tab 1 refs
   var cameraInput = document.getElementById('cameraInput');
@@ -1848,25 +2694,68 @@ function buildMobileSnapHtml(
   var fsrsStatusTitle = document.getElementById('fsrsStatusTitle');
   var fsrsStatusDetail = document.getElementById('fsrsStatusDetail');
 
+  // Tab 3 refs
+  var companionMetrics = document.getElementById('companionMetrics');
+  var companionRefreshBtn = document.getElementById('companionRefreshBtn');
+  var mistakeStageRoot = document.getElementById('mistakeStageRoot');
+  var mistakeActionArea = document.getElementById('mistakeActionArea');
+  var tasksToggleBtn = document.getElementById('tasksToggleBtn');
+  var tasksProgressBadge = document.getElementById('tasksProgressBadge');
+  var tasksListRoot = document.getElementById('tasksListRoot');
+  var companionSyncInfo = document.getElementById('companionSyncInfo');
+  var companionSyncNowBtn = document.getElementById('companionSyncNowBtn');
+  var companionStatusBox = document.getElementById('companionStatusBox');
+  var companionStatusTitle = document.getElementById('companionStatusTitle');
+  var companionStatusDetail = document.getElementById('companionStatusDetail');
+
+  // Tab 4 refs
+  var audioMetrics = document.getElementById('audioMetrics');
+  var audioRefreshBtn = document.getElementById('audioRefreshBtn');
+  var audioUnsupportedBox = document.getElementById('audioUnsupportedBox');
+  var audioStageRoot = document.getElementById('audioStageRoot');
+  var audioPrevBtn = document.getElementById('audioPrevBtn');
+  var audioPlayPauseBtn = document.getElementById('audioPlayPauseBtn');
+  var audioPlayPauseText = document.getElementById('audioPlayPauseText');
+  var audioNextBtn = document.getElementById('audioNextBtn');
+  var audioSpeedGroup = document.getElementById('audioSpeedGroup');
+  var audioSleepGroup = document.getElementById('audioSleepGroup');
+  var audioSleepBadge = document.getElementById('audioSleepBadge');
+  var audioLoopToggleBtn = document.getElementById('audioLoopToggleBtn');
+  var audioPlaylistRoot = document.getElementById('audioPlaylistRoot');
+  var audioStatusBox = document.getElementById('audioStatusBox');
+  var audioStatusTitle = document.getElementById('audioStatusTitle');
+  var audioStatusDetail = document.getElementById('audioStatusDetail');
+
   var sessionExpired = false;
-  var activeTab = DEFAULT_TAB === 'fsrs' ? 'fsrs' : 'snap';
+  var VALID_TABS = { snap: true, fsrs: true, mistakes: true, audio: true };
+  var activeTab = VALID_TABS[DEFAULT_TAB] ? DEFAULT_TAB : 'snap';
 
   function switchTab(nextTab) {
-    activeTab = nextTab === 'fsrs' ? 'fsrs' : 'snap';
-    var isFsrs = activeTab === 'fsrs';
-    tabBtnSnap.classList.toggle('active', !isFsrs);
-    tabBtnSnap.setAttribute('aria-selected', String(!isFsrs));
-    tabBtnFsrs.classList.toggle('active', isFsrs);
-    tabBtnFsrs.setAttribute('aria-selected', String(isFsrs));
-    panelSnap.classList.toggle('active', !isFsrs);
-    panelFsrs.classList.toggle('active', isFsrs);
-    if (isFsrs && !fsrsLoadedOnce) {
+    activeTab = VALID_TABS[nextTab] ? nextTab : 'snap';
+    var pairs = [
+      ['snap', tabBtnSnap, panelSnap],
+      ['fsrs', tabBtnFsrs, panelFsrs],
+      ['mistakes', tabBtnMistakes, panelMistakes],
+      ['audio', tabBtnAudio, panelAudio]
+    ];
+    for (var i = 0; i < pairs.length; i += 1) {
+      var isCurrent = activeTab === pairs[i][0];
+      pairs[i][1].classList.toggle('active', isCurrent);
+      pairs[i][1].setAttribute('aria-selected', String(isCurrent));
+      pairs[i][2].classList.toggle('active', isCurrent);
+    }
+    if (activeTab === 'fsrs' && !fsrsLoadedOnce) {
       fetchDueCards(false);
+    }
+    if ((activeTab === 'mistakes' || activeTab === 'audio') && !companionLoadedOnce) {
+      fetchCompanionSnapshot(false);
     }
   }
 
   tabBtnSnap.addEventListener('click', function () { switchTab('snap'); });
   tabBtnFsrs.addEventListener('click', function () { switchTab('fsrs'); });
+  tabBtnMistakes.addEventListener('click', function () { switchTab('mistakes'); });
+  tabBtnAudio.addEventListener('click', function () { switchTab('audio'); });
 
   function setBusy(busy) {
     cameraBtn.classList.toggle('btn-disabled', busy);
@@ -1891,18 +2780,41 @@ function buildMobileSnapHtml(
     fsrsStatusDetail.textContent = detail;
   }
 
-  function updateCountdown() {
-    if (!Number.isFinite(EXPIRES_AT)) return;
-    var remSec = Math.max(0, Math.floor((EXPIRES_AT - Date.now()) / 1000));
-    var mm = String(Math.floor(remSec / 60)).padStart(2, '0');
-    var ss = String(remSec % 60).padStart(2, '0');
-    ttlLabel.textContent = remSec > 0 ? '剩余 ' + mm + ':' + ss : '会话已过期';
-    if (remSec === 0 && !sessionExpired) {
-      sessionExpired = true;
-      setBusy(true);
-      showStatus('error', '临时传图通道已过期', '请在电脑端青禾学律中重新生成新的扫码二维码。');
-      showFsrsStatus('error', '局域网同步会话已过期', '未同步的本地队列已保存在手机浏览器中，重新扫码后可继续同步。');
+  function showCompanionStatus(kind, title, detail) {
+    if (!title && !detail) {
+      companionStatusBox.className = 'status-box';
+      return;
     }
+    companionStatusBox.className = 'status-box visible' + (kind ? ' ' + kind : '');
+    companionStatusTitle.textContent = title;
+    companionStatusDetail.textContent = detail;
+  }
+
+  function showAudioStatus(kind, title, detail) {
+    if (!title && !detail) {
+      audioStatusBox.className = 'status-box';
+      return;
+    }
+    audioStatusBox.className = 'status-box visible' + (kind ? ' ' + kind : '');
+    audioStatusTitle.textContent = title;
+    audioStatusDetail.textContent = detail;
+  }
+
+  function updateCountdown() {
+    if (Number.isFinite(EXPIRES_AT)) {
+      var remSec = Math.max(0, Math.floor((EXPIRES_AT - Date.now()) / 1000));
+      var mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+      var ss = String(remSec % 60).padStart(2, '0');
+      ttlLabel.textContent = remSec > 0 ? '剩余 ' + mm + ':' + ss : '会话已过期';
+      if (remSec === 0 && !sessionExpired) {
+        sessionExpired = true;
+        setBusy(true);
+        showStatus('error', '临时传图通道已过期', '请在电脑端青禾学律中重新生成新的扫码二维码。');
+        showFsrsStatus('error', '局域网同步会话已过期', '未同步的本地队列已保存在手机浏览器中，重新扫码后可继续同步。');
+        showCompanionStatus('error', '局域网同步会话已过期', '错题复习与任务勾选举已暂存至本地浏览器，重新扫码后可一键回传。');
+      }
+    }
+    updateSleepTimerTick();
   }
   updateCountdown();
   setInterval(updateCountdown, 1000);
@@ -2513,8 +3425,763 @@ function buildMobileSnapHtml(
   fsrsRefreshBtn.addEventListener('click', function () { fetchDueCards(true); });
   fsrsSyncNowBtn.addEventListener('click', function () { syncPendingReviews(true); });
 
+  // ---------------- Tab 3 & Tab 4: Companion Mistakes, Tasks & Audio ----------------
+  var companionLoadedOnce = false;
+  var companionMistakes = [];
+  var companionTasks = [];
+  var companionAudioItems = [];
+  var companionStats = { dueMistakes: 0, todayTasksDone: 0, todayTasksTotal: 0, audioReadyCount: 0, streakDays: 0 };
+  var mistakeAnswerRevealed = false;
+  var tasksCollapsed = false;
+  var companionIsSyncing = false;
+  var companionAutoSyncTimer = null;
+  var companionSessionSyncedCount = 0;
+  var companionQueue = loadCompanionQueue();
+
+  var TASK_CAT_LABELS = {
+    new_learn: '新学',
+    review: '复习',
+    practice: '刷题',
+    mistake: '错题'
+  };
+
+  function loadCompanionQueue() {
+    try {
+      var raw = window.localStorage && window.localStorage.getItem(COMPANION_QUEUE_STORAGE_KEY);
+      if (!raw) return { mistakeReviews: [], taskUpdates: [] };
+      var parsed = JSON.parse(raw);
+      return {
+        mistakeReviews: Array.isArray(parsed && parsed.mistakeReviews) ? parsed.mistakeReviews.slice(0, 150) : [],
+        taskUpdates: Array.isArray(parsed && parsed.taskUpdates) ? parsed.taskUpdates.slice(0, 150) : []
+      };
+    } catch (_err) {
+      return { mistakeReviews: [], taskUpdates: [] };
+    }
+  }
+
+  function saveCompanionQueue() {
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(COMPANION_QUEUE_STORAGE_KEY, JSON.stringify({
+          mistakeReviews: companionQueue.mistakeReviews.slice(0, 150),
+          taskUpdates: companionQueue.taskUpdates.slice(0, 150)
+        }));
+      }
+    } catch (_err) {
+      // Ignore private-mode storage restrictions
+    }
+  }
+
+  function makeMutationId(prefix) {
+    return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
+  }
+
+  function getCompanionPendingTotal() {
+    return companionQueue.mistakeReviews.length + companionQueue.taskUpdates.length;
+  }
+
+  function updateCompanionBadges() {
+    var mCount = companionMistakes.length;
+    mistakesTabBadge.textContent = String(mCount);
+    mistakesTabBadge.classList.toggle('zero', mCount === 0);
+
+    var aCount = companionAudioItems.length;
+    audioTabBadge.textContent = String(aCount);
+    audioTabBadge.classList.toggle('zero', aCount === 0);
+  }
+
+  function updateCompanionSyncBar() {
+    var pending = getCompanionPendingTotal();
+    companionSyncNowBtn.disabled = companionIsSyncing || pending === 0 || sessionExpired;
+    if (companionIsSyncing) {
+      companionSyncNowBtn.textContent = '同步中...';
+      companionSyncInfo.textContent = '正在回传 ' + pending + ' 条错题/任务更新至电脑...';
+    } else if (pending > 0) {
+      companionSyncNowBtn.textContent = '一键同步回电脑 (' + pending + ')';
+      companionSyncInfo.textContent = '离线队列暂存 ' + pending + ' 条 · 本次已双向同步 ' + companionSessionSyncedCount + ' 条';
+    } else if (companionSessionSyncedCount > 0) {
+      companionSyncNowBtn.textContent = '已全部同步';
+      companionSyncInfo.textContent = '双向同步完成 · 本次已回写 ' + companionSessionSyncedCount + ' 条错题与任务记录';
+    } else {
+      companionSyncNowBtn.textContent = '一键同步回电脑';
+      companionSyncInfo.textContent = '错题复习与任务勾选将自动双向同步回电脑端。';
+    }
+  }
+
+  function renderMistakeView() {
+    updateCompanionBadges();
+    updateCompanionSyncBar();
+
+    var doneTasks = 0;
+    for (var ti = 0; ti < companionTasks.length; ti += 1) {
+      if (companionTasks[ti].status === 'completed') doneTasks += 1;
+    }
+    var totalTasks = Math.max(companionTasks.length, companionStats.todayTasksTotal || 0);
+    tasksProgressBadge.textContent = doneTasks + '/' + totalTasks;
+
+    companionMetrics.textContent = '';
+    var mSeg1 = document.createTextNode('待刷错题 ');
+    var mStrong1 = document.createElement('strong');
+    mStrong1.textContent = String(companionMistakes.length);
+    var mSeg2 = document.createTextNode(' 道 · 今日任务 ');
+    var mStrong2 = document.createElement('strong');
+    mStrong2.textContent = doneTasks + '/' + totalTasks;
+    companionMetrics.appendChild(mSeg1);
+    companionMetrics.appendChild(mStrong1);
+    companionMetrics.appendChild(mSeg2);
+    companionMetrics.appendChild(mStrong2);
+
+    mistakeStageRoot.textContent = '';
+    mistakeActionArea.textContent = '';
+
+    if (companionMistakes.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'empty-card';
+      var h2 = document.createElement('h2');
+      h2.textContent = '当前待刷错题已全部清零';
+      var p = document.createElement('p');
+      p.textContent = '本次已在手机端同步 ' + companionSessionSyncedCount + ' 条记录，可在下方勾选今日任务或切至「磨耳朵听背」。';
+      var rBtn = document.createElement('button');
+      rBtn.type = 'button';
+      rBtn.className = 'btn-secondary';
+      rBtn.textContent = '从电脑重新拉取错题';
+      rBtn.addEventListener('click', function () { fetchCompanionSnapshot(true); });
+      empty.appendChild(h2);
+      empty.appendChild(p);
+      empty.appendChild(rBtn);
+      mistakeStageRoot.appendChild(empty);
+    } else {
+      var item = companionMistakes[0];
+      var stage = document.createElement('div');
+      stage.className = 'mistake-stage';
+
+      var metaRow = document.createElement('div');
+      metaRow.className = 'card-meta-row';
+      var badges = document.createElement('div');
+      badges.className = 'card-badges';
+      var cBadge = document.createElement('span');
+      cBadge.className = 'card-badge';
+      cBadge.textContent = item.courseName || '错题';
+      var tBadge = document.createElement('span');
+      tBadge.className = 'card-badge muted';
+      tBadge.textContent = item.errorTag || '易错点';
+      var wBadge = document.createElement('span');
+      wBadge.className = 'card-badge muted';
+      wBadge.textContent = '错 ' + (item.wrongCount || 1) + ' 次';
+      badges.appendChild(cBadge);
+      badges.appendChild(tBadge);
+      badges.appendChild(wBadge);
+
+      var nodeSpan = document.createElement('span');
+      nodeSpan.className = 'ttl';
+      nodeSpan.textContent = item.nodeTitle || '';
+      metaRow.appendChild(badges);
+      metaRow.appendChild(nodeSpan);
+      stage.appendChild(metaRow);
+
+      var promptEl = document.createElement('div');
+      promptEl.className = 'mistake-prompt';
+      promptEl.textContent = item.prompt || '';
+      stage.appendChild(promptEl);
+
+      if (mistakeAnswerRevealed) {
+        var ansBox = document.createElement('div');
+        ansBox.className = 'mistake-answer-box';
+        var ansLbl = document.createElement('div');
+        ansLbl.className = 'mistake-answer-label';
+        ansLbl.textContent = '参考答案与错因解析';
+        var ansText = document.createElement('div');
+        ansText.className = 'mistake-answer-text';
+        ansText.textContent = item.correctAnswer || '参见解析';
+        var expText = document.createElement('div');
+        expText.className = 'mistake-explain';
+        expText.textContent = item.explanation || '';
+        ansBox.appendChild(ansLbl);
+        ansBox.appendChild(ansText);
+        if (item.explanation) ansBox.appendChild(expText);
+        stage.appendChild(ansBox);
+      }
+
+      mistakeStageRoot.appendChild(stage);
+
+      if (!mistakeAnswerRevealed) {
+        var revealBtn = document.createElement('button');
+        revealBtn.type = 'button';
+        revealBtn.className = 'btn-primary';
+        revealBtn.style.marginTop = '12px';
+        revealBtn.textContent = '点击查看答案与解析';
+        revealBtn.addEventListener('click', function () {
+          mistakeAnswerRevealed = true;
+          renderMistakeView();
+        });
+        mistakeActionArea.appendChild(revealBtn);
+      } else {
+        var grid = document.createElement('div');
+        grid.className = 'rating-grid';
+        var intervalDefs = [
+          { days: 1, label: '1天重练', sub: '未掌握', cls: 'rate-again', resolve: false },
+          { days: 3, label: '3天巩固', sub: '有卡顿', cls: 'rate-hard', resolve: false },
+          { days: 7, label: '7天掌握', sub: '较熟练', cls: 'rate-good', resolve: false },
+          { days: 21, label: '21天已斩', sub: '彻底攻克', cls: 'rate-easy', resolve: true }
+        ];
+        for (var d = 0; d < intervalDefs.length; d += 1) {
+          var def = intervalDefs[d];
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'rate-btn ' + def.cls;
+          var lSpan = document.createElement('span');
+          lSpan.className = 'rate-label';
+          lSpan.textContent = def.label;
+          var sSpan = document.createElement('span');
+          sSpan.className = 'rate-sub';
+          sSpan.textContent = def.sub;
+          b.appendChild(lSpan);
+          b.appendChild(sSpan);
+          b.addEventListener('click', (function (targetItem, ivDays, markRes) {
+            return function () { handleMistakeInterval(targetItem, ivDays, markRes); };
+          })(item, def.days, def.resolve));
+          grid.appendChild(b);
+        }
+        mistakeActionArea.appendChild(grid);
+      }
+    }
+
+    renderTasksList();
+  }
+
+  function renderTasksList() {
+    tasksListRoot.classList.toggle('collapsed', tasksCollapsed);
+    tasksToggleBtn.setAttribute('aria-expanded', String(!tasksCollapsed));
+    tasksListRoot.textContent = '';
+
+    if (companionTasks.length === 0) {
+      var emptyRow = document.createElement('div');
+      emptyRow.className = 'flip-hint';
+      emptyRow.style.padding = '8px 4px';
+      emptyRow.textContent = '今日暂无待勾选计划任务，可在电脑端排期后刷新。';
+      tasksListRoot.appendChild(emptyRow);
+      return;
+    }
+
+    for (var i = 0; i < companionTasks.length; i += 1) {
+      var task = companionTasks[i];
+      var isDone = task.status === 'completed';
+      var rowBtn = document.createElement('button');
+      rowBtn.type = 'button';
+      rowBtn.className = 'task-item' + (isDone ? ' done' : '');
+
+      var checkBox = document.createElement('span');
+      checkBox.className = 'task-check';
+      if (isDone) {
+        var svgNS = 'http://www.w3.org/2000/svg';
+        var svgEl = document.createElementNS(svgNS, 'svg');
+        svgEl.setAttribute('viewBox', '0 0 24 24');
+        svgEl.setAttribute('width', '13');
+        svgEl.setAttribute('height', '13');
+        svgEl.setAttribute('fill', 'none');
+        svgEl.setAttribute('stroke', 'currentColor');
+        svgEl.setAttribute('stroke-width', '3');
+        svgEl.setAttribute('stroke-linecap', 'round');
+        svgEl.setAttribute('stroke-linejoin', 'round');
+        svgEl.setAttribute('aria-hidden', 'true');
+        var poly = document.createElementNS(svgNS, 'polyline');
+        poly.setAttribute('points', '20 6 9 17 4 12');
+        svgEl.appendChild(poly);
+        checkBox.appendChild(svgEl);
+      }
+
+      var body = document.createElement('div');
+      body.className = 'task-body';
+      var titleEl = document.createElement('div');
+      titleEl.className = 'task-title';
+      titleEl.textContent = task.title || '';
+      var metaEl = document.createElement('div');
+      metaEl.className = 'task-meta';
+      var catLabel = TASK_CAT_LABELS[task.category] || '学习';
+      metaEl.textContent = (task.courseName || '计划') + ' · ' + catLabel + ' · ' + (task.estimatedMinutes || 25) + ' 分钟';
+
+      body.appendChild(titleEl);
+      body.appendChild(metaEl);
+      rowBtn.appendChild(checkBox);
+      rowBtn.appendChild(body);
+      rowBtn.addEventListener('click', (function (targetTask) {
+        return function () { handleToggleTask(targetTask); };
+      })(task));
+      tasksListRoot.appendChild(rowBtn);
+    }
+  }
+
+  function handleMistakeInterval(item, intervalDays, markResolved) {
+    if (!item) return;
+    companionQueue.mistakeReviews.push({
+      mutationId: makeMutationId('mrev'),
+      mistakeId: item.id,
+      intervalDays: intervalDays,
+      markResolved: Boolean(markResolved),
+      reviewedAt: new Date().toISOString()
+    });
+    saveCompanionQueue();
+
+    companionMistakes = companionMistakes.filter(function (m) { return m.id !== item.id; });
+    companionStats.dueMistakes = Math.max(0, (companionStats.dueMistakes || 1) - 1);
+    mistakeAnswerRevealed = false;
+    showCompanionStatus('', '', '');
+    renderMistakeView();
+    scheduleCompanionAutoSync();
+  }
+
+  function handleToggleTask(task) {
+    if (!task) return;
+    var nextCompleted = task.status !== 'completed';
+    task.status = nextCompleted ? 'completed' : 'pending';
+    companionQueue.taskUpdates.push({
+      mutationId: makeMutationId('tupd'),
+      taskId: task.id,
+      completed: nextCompleted,
+      updatedAt: new Date().toISOString()
+    });
+    saveCompanionQueue();
+    showCompanionStatus('', '', '');
+    renderMistakeView();
+    scheduleCompanionAutoSync();
+  }
+
+  function scheduleCompanionAutoSync() {
+    if (companionAutoSyncTimer) clearTimeout(companionAutoSyncTimer);
+    companionAutoSyncTimer = setTimeout(function () {
+      companionAutoSyncTimer = null;
+      syncCompanionQueue(false);
+    }, 180);
+  }
+
+  function syncCompanionQueue(isManual) {
+    var pendingTotal = getCompanionPendingTotal();
+    if (companionIsSyncing || sessionExpired || pendingTotal === 0) {
+      updateCompanionSyncBar();
+      return;
+    }
+
+    var mBatch = companionQueue.mistakeReviews.slice(0, 100);
+    var tBatch = companionQueue.taskUpdates.slice(0, 100);
+    var mIds = {};
+    var tIds = {};
+    for (var i = 0; i < mBatch.length; i += 1) mIds[mBatch[i].mutationId] = true;
+    for (var j = 0; j < tBatch.length; j += 1) tIds[tBatch[j].mutationId] = true;
+
+    companionIsSyncing = true;
+    updateCompanionSyncBar();
+    var startedAt = Date.now();
+
+    fetch('/api/companion/sync?token=' + encodeURIComponent(TOKEN), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Lan-Token': TOKEN
+      },
+      body: JSON.stringify({
+        mistakeReviews: mBatch,
+        taskUpdates: tBatch
+      })
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || ('伴侣同步失败（HTTP ' + res.status + '）'));
+        }
+        companionQueue.mistakeReviews = companionQueue.mistakeReviews.filter(function (x) { return !mIds[x.mutationId]; });
+        companionQueue.taskUpdates = companionQueue.taskUpdates.filter(function (x) { return !tIds[x.mutationId]; });
+        saveCompanionQueue();
+
+        var acceptedM = Number(data.acceptedMistakes || 0);
+        var acceptedT = Number(data.acceptedTasks || 0);
+        companionSessionSyncedCount += acceptedM + acceptedT;
+        if (data.stats && typeof data.stats === 'object') {
+          companionStats = data.stats;
+        }
+        var elapsed = Math.max(1, Date.now() - startedAt);
+        if (isManual) {
+          showCompanionStatus(
+            'success',
+            '已同步 ' + (acceptedM + acceptedT) + ' 条变更回电脑端',
+            '错题 ' + acceptedM + ' 条 · 任务 ' + acceptedT + ' 条 · 耗时 ' + elapsed + ' ms。'
+          );
+        }
+      });
+    }).catch(function (err) {
+      var msg = (err && err.message) ? err.message : 'Wi-Fi 波动，变更已安全暂存于手机本地，稍后点「一键同步回电脑」。';
+      showCompanionStatus('error', '同步暂未完成（已本地暂存）', msg);
+    }).finally(function () {
+      companionIsSyncing = false;
+      renderMistakeView();
+      if (getCompanionPendingTotal() > 0 && !sessionExpired && isManual) {
+        syncCompanionQueue(false);
+      }
+    });
+  }
+
+  // ---------------- Tab 4: Nighttime Ear-Training Audio Player ----------------
+  var hasSpeechSupport =
+    typeof window.speechSynthesis !== 'undefined' &&
+    typeof window.SpeechSynthesisUtterance !== 'undefined';
+  var audioIndex = 0;
+  var audioPlaying = false;
+  var audioRate = 1.0;
+  var audioLoop = true;
+  var audioPlayToken = 0;
+  var audioGapTimer = null;
+  var audioSleepMinutes = 0;
+  var audioSleepEndsAt = 0;
+
+  if (!hasSpeechSupport && audioUnsupportedBox) {
+    audioUnsupportedBox.classList.add('visible');
+  }
+
+  function stopAudioSpeech(keepPlayingFlag) {
+    audioPlayToken += 1;
+    if (audioGapTimer) {
+      clearTimeout(audioGapTimer);
+      audioGapTimer = null;
+    }
+    if (!keepPlayingFlag) {
+      audioPlaying = false;
+    }
+    if (hasSpeechSupport) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_err) {
+        // Ignore cancel errors
+      }
+    }
+  }
+
+  function updateSleepTimerTick() {
+    if (!audioSleepBadge) return;
+    if (!audioSleepEndsAt) {
+      audioSleepBadge.textContent = '';
+      return;
+    }
+    var remSec = Math.max(0, Math.floor((audioSleepEndsAt - Date.now()) / 1000));
+    if (remSec <= 0) {
+      audioSleepEndsAt = 0;
+      audioSleepMinutes = 0;
+      syncSleepPillActive();
+      if (audioPlaying) {
+        stopAudioSpeech(false);
+        renderAudioView();
+        showAudioStatus('success', '睡眠定时已到 · 自动暂停听背', '祝晚安好眠，明日继续高效率复盘。');
+      } else {
+        audioSleepBadge.textContent = '';
+      }
+      return;
+    }
+    var mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+    var ss = String(remSec % 60).padStart(2, '0');
+    audioSleepBadge.textContent = '（剩余 ' + mm + ':' + ss + '）';
+  }
+
+  function syncSleepPillActive() {
+    var btns = audioSleepGroup.querySelectorAll('button[data-sleep]');
+    for (var i = 0; i < btns.length; i += 1) {
+      var val = Number(btns[i].getAttribute('data-sleep'));
+      btns[i].classList.toggle('active', val === audioSleepMinutes);
+    }
+  }
+
+  function syncSpeedPillActive() {
+    var btns = audioSpeedGroup.querySelectorAll('button[data-rate]');
+    for (var i = 0; i < btns.length; i += 1) {
+      var val = Number(btns[i].getAttribute('data-rate'));
+      btns[i].classList.toggle('active', Math.abs(val - audioRate) < 0.01);
+    }
+  }
+
+  function speakCurrentAudioItem() {
+    if (!hasSpeechSupport || companionAudioItems.length === 0) {
+      audioPlaying = false;
+      renderAudioView();
+      return;
+    }
+    if (audioIndex < 0 || audioIndex >= companionAudioItems.length) {
+      audioIndex = 0;
+    }
+    stopAudioSpeech(true);
+    audioPlaying = true;
+    var myToken = audioPlayToken;
+    var item = companionAudioItems[audioIndex];
+    renderAudioView();
+
+    try {
+      var utter = new window.SpeechSynthesisUtterance(item.speakText || item.title);
+      var asciiLetters = ((item.speakText || '').match(/[A-Za-z]/g) || []).length;
+      utter.lang =
+        item.deck === 'english_vocab' || asciiLetters >= Math.max(4, (item.speakText || '').length * 0.45)
+          ? 'en-US'
+          : 'zh-CN';
+      utter.rate = audioRate;
+      utter.onend = function () {
+        if (myToken !== audioPlayToken || !audioPlaying) return;
+        audioGapTimer = setTimeout(function () {
+          audioGapTimer = null;
+          if (myToken !== audioPlayToken || !audioPlaying) return;
+          if (audioIndex + 1 < companionAudioItems.length) {
+            audioIndex += 1;
+            speakCurrentAudioItem();
+          } else if (audioLoop && companionAudioItems.length > 0) {
+            audioIndex = 0;
+            speakCurrentAudioItem();
+          } else {
+            audioPlaying = false;
+            renderAudioView();
+            showAudioStatus('success', '本轮磨耳朵听背已播完', '可点击开始听背再听一轮。');
+          }
+        }, 900);
+      };
+      utter.onerror = function () {
+        if (myToken !== audioPlayToken) return;
+        audioPlaying = false;
+        renderAudioView();
+        showAudioStatus('error', '语音播报受限', '请确认手机未静音，并点击「开始听背」重新触发播放。');
+      };
+      window.speechSynthesis.speak(utter);
+    } catch (_err) {
+      audioPlaying = false;
+      renderAudioView();
+      showAudioStatus('error', '语音播报启动失败', '当前浏览器暂不允许后台连续合成，请手动点击播放。');
+    }
+  }
+
+  function renderAudioView() {
+    updateCompanionBadges();
+    var total = companionAudioItems.length;
+    if (audioIndex >= total) audioIndex = 0;
+
+    audioMetrics.textContent = '';
+    var seg1 = document.createTextNode('夜间听背词条 ');
+    var st = document.createElement('strong');
+    st.textContent = total > 0 ? (audioIndex + 1) + ' / ' + total : '0';
+    var seg2 = document.createTextNode(audioPlaying ? ' · 正在循环播报' : ' · 已暂停');
+    audioMetrics.appendChild(seg1);
+    audioMetrics.appendChild(st);
+    audioMetrics.appendChild(seg2);
+
+    var controlsDisabled = total === 0 || !hasSpeechSupport;
+    audioPrevBtn.disabled = total <= 1;
+    audioNextBtn.disabled = total <= 1;
+    audioPlayPauseBtn.disabled = controlsDisabled;
+    audioPlayPauseText.textContent = audioPlaying ? '暂停听背' : '开始听背';
+    audioLoopToggleBtn.textContent = audioLoop ? '列表循环：开' : '列表循环：关';
+    audioLoopToggleBtn.classList.toggle('active', audioLoop);
+
+    audioStageRoot.textContent = '';
+    audioPlaylistRoot.textContent = '';
+
+    if (total === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'empty-card';
+      var h2 = document.createElement('h2');
+      h2.textContent = '暂无到期听背词条';
+      var p = document.createElement('p');
+      p.textContent = '电脑端同步英语、南大生物或政治到期闪卡后，即可开启夜间闭眼磨耳朵。';
+      empty.appendChild(h2);
+      empty.appendChild(p);
+      audioStageRoot.appendChild(empty);
+      return;
+    }
+
+    var current = companionAudioItems[audioIndex];
+    var hero = document.createElement('div');
+    hero.className = 'audio-hero';
+
+    var metaRow = document.createElement('div');
+    metaRow.className = 'card-meta-row';
+    var badges = document.createElement('div');
+    badges.className = 'card-badges';
+    var cBadge = document.createElement('span');
+    cBadge.className = 'card-badge';
+    cBadge.textContent = current.courseName || '夜间听背';
+    var dBadge = document.createElement('span');
+    dBadge.className = 'card-badge muted';
+    dBadge.textContent = DECK_LABELS[current.deck] || '词条';
+    badges.appendChild(cBadge);
+    badges.appendChild(dBadge);
+    metaRow.appendChild(badges);
+    hero.appendChild(metaRow);
+
+    var titleEl = document.createElement('div');
+    titleEl.className = 'audio-title';
+    titleEl.textContent = current.title || '';
+    hero.appendChild(titleEl);
+
+    if (current.speakText && current.speakText !== current.title) {
+      var spEl = document.createElement('div');
+      spEl.className = 'audio-speak-text';
+      spEl.textContent = current.speakText;
+      hero.appendChild(spEl);
+    }
+
+    if (current.translation) {
+      var trEl = document.createElement('div');
+      trEl.className = 'audio-translation';
+      trEl.textContent = current.translation;
+      hero.appendChild(trEl);
+    }
+
+    if (Array.isArray(current.tags) && current.tags.length > 0) {
+      var tWrap = document.createElement('div');
+      tWrap.className = 'card-tags';
+      for (var k = 0; k < Math.min(4, current.tags.length); k += 1) {
+        var tg = document.createElement('span');
+        tg.className = 'card-tag';
+        tg.textContent = '#' + current.tags[k];
+        tWrap.appendChild(tg);
+      }
+      hero.appendChild(tWrap);
+    }
+
+    audioStageRoot.appendChild(hero);
+
+    for (var idx = 0; idx < total; idx += 1) {
+      var track = companionAudioItems[idx];
+      var trBtn = document.createElement('button');
+      trBtn.type = 'button';
+      trBtn.className = 'audio-track' + (idx === audioIndex ? ' active' : '');
+      var trTitle = document.createElement('span');
+      trTitle.className = 'audio-track-title';
+      trTitle.textContent = (idx + 1) + '. ' + (track.title || '');
+      var trCourse = document.createElement('span');
+      trCourse.className = 'audio-track-course';
+      trCourse.textContent = track.courseName || '';
+      trBtn.appendChild(trTitle);
+      trBtn.appendChild(trCourse);
+      trBtn.addEventListener('click', (function (targetIdx) {
+        return function () {
+          audioIndex = targetIdx;
+          if (hasSpeechSupport) {
+            speakCurrentAudioItem();
+          } else {
+            renderAudioView();
+          }
+        };
+      })(idx));
+      audioPlaylistRoot.appendChild(trBtn);
+    }
+  }
+
+  function fetchCompanionSnapshot(showToast) {
+    if (sessionExpired) return;
+    companionRefreshBtn.disabled = true;
+    audioRefreshBtn.disabled = true;
+    fetch('/api/companion/snapshot?token=' + encodeURIComponent(TOKEN), {
+      method: 'GET',
+      headers: { 'X-Lan-Token': TOKEN }
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || ('拉取伴侣数据失败（HTTP ' + res.status + '）'));
+        }
+        companionLoadedOnce = true;
+
+        var pendingMistakeIds = {};
+        for (var i = 0; i < companionQueue.mistakeReviews.length; i += 1) {
+          pendingMistakeIds[companionQueue.mistakeReviews[i].mistakeId] = true;
+        }
+        var pendingTaskStates = {};
+        for (var j = 0; j < companionQueue.taskUpdates.length; j += 1) {
+          var tu = companionQueue.taskUpdates[j];
+          pendingTaskStates[tu.taskId] = tu.completed ? 'completed' : 'pending';
+        }
+
+        var rawMistakes = Array.isArray(data.mistakes) ? data.mistakes : [];
+        companionMistakes = rawMistakes.filter(function (m) { return !pendingMistakeIds[m.id]; });
+
+        var rawTasks = Array.isArray(data.tasks) ? data.tasks : [];
+        companionTasks = rawTasks.map(function (t) {
+          var copy = Object.assign({}, t);
+          if (Object.prototype.hasOwnProperty.call(pendingTaskStates, copy.id)) {
+            copy.status = pendingTaskStates[copy.id];
+          }
+          return copy;
+        });
+
+        companionAudioItems = Array.isArray(data.audioItems) ? data.audioItems : [];
+        if (data.stats && typeof data.stats === 'object') {
+          companionStats = data.stats;
+        }
+        mistakeAnswerRevealed = false;
+        if (showToast) {
+          showCompanionStatus('success', '已刷新错题、今日任务与听背词条', '待刷错题 ' + companionMistakes.length + ' 道 · 今日任务 ' + companionTasks.length + ' 项 · 听背 ' + companionAudioItems.length + ' 条。');
+        }
+        renderMistakeView();
+        renderAudioView();
+        if (getCompanionPendingTotal() > 0) {
+          syncCompanionQueue(false);
+        }
+      });
+    }).catch(function (err) {
+      var msg = (err && err.message) ? err.message : '无法连接电脑端青禾学律，请确认仍在同一局域网 Wi-Fi。';
+      companionMetrics.textContent = '拉取错题与任务失败';
+      showCompanionStatus('error', '未能获取伴侣快照', msg);
+      renderMistakeView();
+      renderAudioView();
+    }).finally(function () {
+      companionRefreshBtn.disabled = false;
+      audioRefreshBtn.disabled = false;
+    });
+  }
+
+  tasksToggleBtn.addEventListener('click', function () {
+    tasksCollapsed = !tasksCollapsed;
+    renderTasksList();
+  });
+  companionRefreshBtn.addEventListener('click', function () { fetchCompanionSnapshot(true); });
+  audioRefreshBtn.addEventListener('click', function () { fetchCompanionSnapshot(true); });
+  companionSyncNowBtn.addEventListener('click', function () { syncCompanionQueue(true); });
+
+  audioPlayPauseBtn.addEventListener('click', function () {
+    if (audioPlaying) {
+      stopAudioSpeech(false);
+      renderAudioView();
+    } else {
+      showAudioStatus('', '', '');
+      speakCurrentAudioItem();
+    }
+  });
+  audioPrevBtn.addEventListener('click', function () {
+    if (companionAudioItems.length === 0) return;
+    audioIndex = (audioIndex - 1 + companionAudioItems.length) % companionAudioItems.length;
+    if (audioPlaying) speakCurrentAudioItem(); else renderAudioView();
+  });
+  audioNextBtn.addEventListener('click', function () {
+    if (companionAudioItems.length === 0) return;
+    audioIndex = (audioIndex + 1) % companionAudioItems.length;
+    if (audioPlaying) speakCurrentAudioItem(); else renderAudioView();
+  });
+  audioLoopToggleBtn.addEventListener('click', function () {
+    audioLoop = !audioLoop;
+    renderAudioView();
+  });
+  audioSpeedGroup.addEventListener('click', function (ev) {
+    var target = ev.target && ev.target.closest ? ev.target.closest('button[data-rate]') : null;
+    if (!target) return;
+    var nextRate = Number(target.getAttribute('data-rate'));
+    if (!Number.isFinite(nextRate) || nextRate <= 0) return;
+    audioRate = nextRate;
+    syncSpeedPillActive();
+    if (audioPlaying) speakCurrentAudioItem();
+  });
+  audioSleepGroup.addEventListener('click', function (ev) {
+    var target = ev.target && ev.target.closest ? ev.target.closest('button[data-sleep]') : null;
+    if (!target) return;
+    var mins = Number(target.getAttribute('data-sleep'));
+    if (!Number.isFinite(mins) || mins < 0) return;
+    audioSleepMinutes = mins;
+    audioSleepEndsAt = mins > 0 ? Date.now() + mins * 60000 : 0;
+    syncSleepPillActive();
+    updateSleepTimerTick();
+  });
+
   switchTab(activeTab);
   fetchDueCards(false);
+  fetchCompanionSnapshot(false);
 })();
 </script>
 </body>
@@ -2528,6 +4195,7 @@ function buildMobileSnapHtml(
 export interface LanSnapBridgeManagerOptions {
   onPhotoReceived?: (payload: LanSnapPhotoPayload) => void;
   onFsrsReviewed?: (payload: LanFsrsReviewedEvent) => void;
+  onCompanionMutation?: (payload: LanCompanionSyncBatchEvent) => void;
   sessionTtlMs?: number;
   maxUploadBytes?: number;
 }
@@ -2543,11 +4211,16 @@ interface ActiveLanSnapRuntime {
 export class LanSnapBridgeManager {
   private readonly onPhotoReceived?: (payload: LanSnapPhotoPayload) => void;
   private readonly onFsrsReviewed?: (payload: LanFsrsReviewedEvent) => void;
+  private readonly onCompanionMutation?: (
+    payload: LanCompanionSyncBatchEvent
+  ) => void;
   private readonly sessionTtlMs: number;
   private readonly maxUploadBytes: number;
   private active: ActiveLanSnapRuntime | null = null;
   private fsrsSnapshot: LanFsrsDueSnapshot = createEmptyFsrsSnapshot();
   private readonly processedReviewIds = new Set<string>();
+  private companionSnapshot: LanCompanionSnapshot = createEmptyCompanionSnapshot();
+  private readonly processedCompanionMutationIds = new Set<string>();
 
   constructor(
     optionsOrCallback?:
@@ -2561,6 +4234,7 @@ export class LanSnapBridgeManager {
     } else {
       this.onPhotoReceived = optionsOrCallback?.onPhotoReceived;
       this.onFsrsReviewed = optionsOrCallback?.onFsrsReviewed;
+      this.onCompanionMutation = optionsOrCallback?.onCompanionMutation;
       this.sessionTtlMs = Math.max(
         10_000,
         optionsOrCallback?.sessionTtlMs ?? LAN_SNAP_DEFAULT_TTL_MS
@@ -2593,12 +4267,46 @@ export class LanSnapBridgeManager {
     };
   }
 
+  public syncCompanionSnapshot(
+    snapshot: Partial<LanCompanionSnapshot> | null | undefined
+  ): { ok: boolean; dueMistakes: number; taskCount: number } {
+    this.companionSnapshot = sanitizeLanCompanionSnapshot(snapshot);
+    return {
+      ok: true,
+      dueMistakes: this.companionSnapshot.stats.dueMistakes,
+      taskCount: this.companionSnapshot.tasks.length,
+    };
+  }
+
+  public getCompanionSnapshot(): LanCompanionSnapshot {
+    return {
+      mistakes: this.companionSnapshot.mistakes.map((m) => ({ ...m })),
+      tasks: this.companionSnapshot.tasks.map((t) => ({ ...t })),
+      audioItems: this.companionSnapshot.audioItems.map((a) => ({
+        ...a,
+        tags: [...a.tags],
+      })),
+      stats: { ...this.companionSnapshot.stats },
+      updatedAt: this.companionSnapshot.updatedAt,
+    };
+  }
+
   private rememberReviewId(reviewId: string): void {
     this.processedReviewIds.add(reviewId);
     if (this.processedReviewIds.size > LAN_FSRS_MAX_DEDUPE_IDS) {
       const oldest = this.processedReviewIds.values().next().value;
       if (typeof oldest === 'string') {
         this.processedReviewIds.delete(oldest);
+      }
+    }
+  }
+
+  private rememberCompanionMutationId(mutationId: string): void {
+    this.processedCompanionMutationIds.add(mutationId);
+    if (this.processedCompanionMutationIds.size > LAN_COMPANION_MAX_DEDUPE_IDS) {
+      const oldest = this.processedCompanionMutationIds.values().next().value;
+      if (typeof oldest === 'string') {
+        this.processedCompanionMutationIds.delete(oldest);
       }
     }
   }
@@ -2616,7 +4324,9 @@ export class LanSnapBridgeManager {
     await this.stopSession();
 
     const safeTargetKind: LanSnapTargetKind =
-      targetKind === 'scratchpad_grade' || targetKind === 'fsrs_flashcards'
+      targetKind === 'scratchpad_grade' ||
+      targetKind === 'fsrs_flashcards' ||
+      targetKind === 'companion_hub'
         ? targetKind
         : 'paper_mistake';
     const sessionId = `lan-${crypto.randomBytes(6).toString('hex')}`;
@@ -2865,6 +4575,41 @@ export class LanSnapBridgeManager {
       return;
     }
 
+    if (pathname === '/api/companion/snapshot') {
+      if (!providedToken || !tokensMatch(providedToken, current.info.token)) {
+        this.sendJson(res, 401, { ok: false, error: '访问令牌无效或缺失。' });
+        return;
+      }
+      if (method !== 'GET') {
+        this.sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' });
+        return;
+      }
+      const snap = this.getCompanionSnapshot();
+      this.sendJson(res, 200, {
+        ok: true,
+        sessionId: current.info.sessionId,
+        mistakes: snap.mistakes,
+        tasks: snap.tasks,
+        audioItems: snap.audioItems,
+        stats: snap.stats,
+        updatedAt: snap.updatedAt,
+      });
+      return;
+    }
+
+    if (pathname === '/api/companion/sync') {
+      if (providedToken && !tokensMatch(providedToken, current.info.token)) {
+        this.sendJson(res, 401, { ok: false, error: '访问令牌无效。' });
+        return;
+      }
+      if (method !== 'POST') {
+        this.sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' });
+        return;
+      }
+      this.handleCompanionSync(req, res, current, Boolean(providedToken));
+      return;
+    }
+
     if (!tokensMatch(providedToken, current.info.token)) {
       this.sendJson(res, 403, { ok: false, error: '访问令牌无效或缺失。' });
       return;
@@ -2872,8 +4617,13 @@ export class LanSnapBridgeManager {
 
     if (method === 'GET' && (pathname === '/snap' || pathname === '/')) {
       const requestedTab = parsedUrl.searchParams.get('tab');
-      const initialTabOverride =
-        requestedTab === 'fsrs' ? 'fsrs' : requestedTab === 'snap' ? 'snap' : undefined;
+      const initialTabOverride: MobileCompanionTab | undefined =
+        requestedTab === 'fsrs' ||
+        requestedTab === 'snap' ||
+        requestedTab === 'mistakes' ||
+        requestedTab === 'audio'
+          ? requestedTab
+          : undefined;
       this.setSecurityHeaders(res);
       res.setHeader(
         'Content-Security-Policy',
@@ -2899,6 +4649,9 @@ export class LanSnapBridgeManager {
         targetKind: current.info.targetKind,
         expiresAt: current.info.expiresAt,
         dueFlashcards: this.fsrsSnapshot.cards.length,
+        dueMistakes: this.companionSnapshot.stats.dueMistakes,
+        todayTasks: this.companionSnapshot.tasks.length,
+        audioItems: this.companionSnapshot.audioItems.length,
       });
       return;
     }
@@ -3054,6 +4807,200 @@ export class LanSnapBridgeManager {
         remainingDue: this.fsrsSnapshot.totalDue,
         totalDue: this.fsrsSnapshot.totalDue,
         reviewedToday: this.fsrsSnapshot.reviewedToday,
+        syncedAt: receivedAt,
+      });
+    });
+  }
+
+  private handleCompanionSync(
+    req: IncomingMessage,
+    res: ServerResponse,
+    runtime: ActiveLanSnapRuntime,
+    tokenAlreadyVerified: boolean
+  ): void {
+    const contentLengthHeader = req.headers['content-length'];
+    if (contentLengthHeader) {
+      const declaredLen = Number(contentLengthHeader);
+      if (Number.isFinite(declaredLen) && declaredLen > LAN_COMPANION_MAX_SYNC_BYTES) {
+        this.sendJson(res, 413, {
+          ok: false,
+          error: '伴侣同步请求体超过 256 KB 安全上限，已拒绝接收。',
+        });
+        req.resume();
+        return;
+      }
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let aborted = false;
+
+    req.on('data', (chunk: Buffer | string) => {
+      if (aborted) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > LAN_COMPANION_MAX_SYNC_BYTES) {
+        aborted = true;
+        this.sendJson(res, 413, {
+          ok: false,
+          error: '伴侣同步请求体超过 256 KB 安全上限，已拒绝接收。',
+        });
+        req.destroy();
+        return;
+      }
+      chunks.push(buf);
+    });
+
+    req.on('error', () => {
+      if (aborted) return;
+      aborted = true;
+      this.sendJson(res, 400, { ok: false, error: '接收伴侣同步请求体失败。' });
+    });
+
+    req.on('end', () => {
+      if (aborted) return;
+
+      if (!this.active || this.active.info.sessionId !== runtime.info.sessionId) {
+        this.sendJson(res, 403, { ok: false, error: '同步会话已关闭。' });
+        return;
+      }
+
+      const rawText = Buffer.concat(chunks, totalBytes).toString('utf8').trim();
+      let parsed: unknown;
+      try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        if (!tokenAlreadyVerified) {
+          this.sendJson(res, 401, { ok: false, error: '缺少访问令牌。' });
+          return;
+        }
+        this.sendJson(res, 400, { ok: false, error: '请求体必须为合法 JSON 对象。' });
+        return;
+      }
+
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        if (!tokenAlreadyVerified) {
+          this.sendJson(res, 401, { ok: false, error: '缺少访问令牌。' });
+          return;
+        }
+        this.sendJson(res, 400, { ok: false, error: '请求体必须为 JSON 对象。' });
+        return;
+      }
+
+      const bodyObj = parsed as Record<string, unknown>;
+      if (!tokenAlreadyVerified) {
+        const bodyToken = typeof bodyObj.token === 'string' ? bodyObj.token.trim() : '';
+        if (!bodyToken || !tokensMatch(bodyToken, runtime.info.token)) {
+          this.sendJson(res, 401, { ok: false, error: '访问令牌无效或缺失。' });
+          return;
+        }
+      }
+
+      const validation = parseAndValidateCompanionMutations(
+        bodyObj.mistakeReviews,
+        bodyObj.taskUpdates
+      );
+      if (!validation.ok) {
+        this.sendJson(res, 400, { ok: false, error: validation.error });
+        return;
+      }
+
+      const freshMistakes: LanCompanionMistakeMutation[] = [];
+      let duplicateMistakes = 0;
+      for (const rev of validation.mistakeReviews) {
+        if (this.processedCompanionMutationIds.has(rev.mutationId)) {
+          duplicateMistakes += 1;
+          continue;
+        }
+        this.rememberCompanionMutationId(rev.mutationId);
+        freshMistakes.push(rev);
+      }
+
+      const freshTasks: LanCompanionTaskMutation[] = [];
+      let duplicateTasks = 0;
+      for (const upd of validation.taskUpdates) {
+        if (this.processedCompanionMutationIds.has(upd.mutationId)) {
+          duplicateTasks += 1;
+          continue;
+        }
+        this.rememberCompanionMutationId(upd.mutationId);
+        freshTasks.push(upd);
+      }
+
+      const acceptedMistakes = freshMistakes.length;
+      const acceptedTasks = freshTasks.length;
+      const receivedAt = new Date().toISOString();
+
+      if (acceptedMistakes > 0 || acceptedTasks > 0) {
+        let nextMistakes = this.companionSnapshot.mistakes;
+        let nextDueMistakes = this.companionSnapshot.stats.dueMistakes;
+
+        if (acceptedMistakes > 0) {
+          const reviewedIds = new Set(freshMistakes.map((r) => r.mistakeId));
+          const prevLen = nextMistakes.length;
+          nextMistakes = nextMistakes.filter((m) => !reviewedIds.has(m.id));
+          const removed = prevLen - nextMistakes.length;
+          nextDueMistakes = Math.max(0, nextDueMistakes - removed);
+        }
+
+        let nextTasks = this.companionSnapshot.tasks;
+        let nextTasksDone = this.companionSnapshot.stats.todayTasksDone;
+        const tasksTotal = this.companionSnapshot.stats.todayTasksTotal;
+
+        if (acceptedTasks > 0) {
+          const taskUpdateById = new Map<string, boolean>();
+          for (const upd of freshTasks) {
+            taskUpdateById.set(upd.taskId, upd.completed);
+          }
+          nextTasks = nextTasks.map((t) => {
+            const desired = taskUpdateById.get(t.id);
+            if (desired === undefined) return t;
+            const wasDone = t.status === 'completed';
+            if (desired && !wasDone) {
+              nextTasksDone = Math.min(tasksTotal, nextTasksDone + 1);
+            } else if (!desired && wasDone) {
+              nextTasksDone = Math.max(0, nextTasksDone - 1);
+            }
+            return {
+              ...t,
+              status: desired ? 'completed' : 'pending',
+            };
+          });
+        }
+
+        this.companionSnapshot = {
+          ...this.companionSnapshot,
+          mistakes: nextMistakes,
+          tasks: nextTasks,
+          stats: {
+            ...this.companionSnapshot.stats,
+            dueMistakes: nextDueMistakes,
+            todayTasksDone: nextTasksDone,
+          },
+          updatedAt: receivedAt,
+        };
+
+        const eventPayload: LanCompanionSyncBatchEvent = {
+          sessionId: runtime.info.sessionId,
+          mistakeReviews: freshMistakes,
+          taskUpdates: freshTasks,
+          receivedAt,
+        };
+        try {
+          this.onCompanionMutation?.(eventPayload);
+        } catch {
+          // Never crash LAN bridge if renderer callback throws
+        }
+      }
+
+      this.sendJson(res, 200, {
+        ok: true,
+        sessionId: runtime.info.sessionId,
+        acceptedMistakes,
+        duplicateMistakes,
+        acceptedTasks,
+        duplicateTasks,
+        stats: this.companionSnapshot.stats,
         syncedAt: receivedAt,
       });
     });

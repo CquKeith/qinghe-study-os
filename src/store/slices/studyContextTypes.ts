@@ -40,6 +40,8 @@ import type {
   HudStatePayload,
   InterviewSessionRecord,
   KnowledgeNode,
+  LanCompanionApplyResult,
+  LanCompanionSyncBatchEvent,
   LanFsrsApplyResult,
   LanFsrsReviewItem,
   LocalVaultFile,
@@ -68,6 +70,8 @@ import type {
   VocabImportPreviewItem,
   WebhookConfig,
   WebhookDeliveryLog,
+  WeeklyCoachReport,
+  WeeklyCoachUndoSnapshot,
   WordLookupResult,
   WorkloadMetrics,
 } from '../../types';
@@ -403,4 +407,22 @@ export interface StudyContextValue {
   browserBridgeStatus: BrowserBridgeStatus;
   refreshBrowserBridgeStatus: () => Promise<BrowserBridgeStatus>;
   regenerateBrowserBridgeToken: () => Promise<BrowserBridgeStatus>;
+
+  // v3.10.0 Guard 2.0 Eye-Care, LAN Companion Bidirectional Sync & AI Weekly Coach
+  eyeCareReminderOpen: boolean;
+  eyeCareCompletedMinutes: number;
+  triggerEyeCareReminder: (minutes?: number, forcePreview?: boolean) => void;
+  dismissEyeCareReminder: () => void;
+  applyLanCompanionSyncBatch: (
+    batch: LanCompanionSyncBatchEvent
+  ) => LanCompanionApplyResult;
+  saveWeeklyCoachReport: (report: WeeklyCoachReport) => void;
+  applyWeeklyCoachPatch: (report: WeeklyCoachReport) => {
+    addedCount: number;
+    rescheduledCount: number;
+  };
+  undoWeeklyCoachPatch: () => {
+    removedCount: number;
+    restoredCount: number;
+  };
 }

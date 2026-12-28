@@ -184,6 +184,9 @@ export function createDefaultSupervisionConfig(): SupervisionConfig {
     breakMinutes: 10,
     idlePauseMinutes: 5,
     multiMonitorLockMask: true,
+    whitelistOnlyDuringFocus: false,
+    minimizeToTray: true,
+    eyeCareReminderEnabled: true,
   };
 }
 

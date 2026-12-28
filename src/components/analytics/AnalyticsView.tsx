@@ -82,6 +82,10 @@ const LazyWeeklyReportModal = React.lazy(() =>
   import('./WeeklyReportModal').then((m) => ({ default: m.WeeklyReportModal }))
 );
 
+const LazyWeeklyCoachCard = React.lazy(() =>
+  import('./WeeklyCoachCard').then((m) => ({ default: m.WeeklyCoachCard }))
+);
+
 export interface AnalyticsViewProps {
   onNavigate?: (route: ActiveRoute) => void;
 }
@@ -286,6 +290,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
     exportMistakePaper,
     exportMarkdownNotes,
     exportStateJson,
+    saveWeeklyCoachReport,
+    applyWeeklyCoachPatch,
+    undoWeeklyCoachPatch,
     pushToast,
   } = useStudyStore();
 
@@ -1266,6 +1273,23 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
           </div>
         </div>
       </section>
+
+      {/* =================================================================== */}
+      {/* 2a. AI Weekly Review Coach + Actionable Next-Week Schedule Patch    */}
+      {/* =================================================================== */}
+      <Suspense
+        fallback={
+          <ViewFallback variant="panel" label="正在加载 AI 每周复盘教练..." />
+        }
+      >
+        <LazyWeeklyCoachCard
+          report={state.lastWeeklyCoachReport}
+          undoSnapshot={state.lastWeeklyCoachUndo}
+          onSaveReport={saveWeeklyCoachReport}
+          onApplyPatch={applyWeeklyCoachPatch}
+          onUndoPatch={undoWeeklyCoachPatch}
+        />
+      </Suspense>
 
       {/* =================================================================== */}
       {/* 2b. 357-Day · 51-Week Preparation Milestone Calendar (v3.4.0)       */}

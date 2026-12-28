@@ -29,6 +29,10 @@ import {
 import { LanSnapBridgeManager } from './lanSnapBridge';
 import { BrowserBridgeManager } from './browserBridge';
 import {
+  buildTrayMenuTemplate,
+  shouldInterceptCloseToTray,
+} from './trayManager';
+import {
   inspectGeminiCli,
   installGeminiCli,
   launchGeminiCliLogin,
@@ -44,6 +48,8 @@ import type {
   ExamLockPayload,
   GeminiCliRunOptions,
   HudStatePayload,
+  LanCompanionSnapshot,
+  LanCompanionSyncBatchEvent,
   LanFsrsDueSnapshot,
   LanFsrsReviewedEvent,
   LanSnapPhotoPayload,
@@ -57,6 +63,7 @@ import type {
   StudyAppState,
   SupervisionConfig,
   SystemPowerEventType,
+  TrayActionType,
 } from '../src/types/index';
 
 const DEV_SERVER_URL = process.env.ELECTRON_START_URL?.trim() || '';
@@ -87,6 +94,8 @@ const activeTaggedNotifications = new Map<string, Notification>();
 
 let isExamLocked = false;
 let isForceQuitting = false;
+let minimizeToTrayEnabled = true;
+let isMinimizedToTray = false;
 let hudWasOpenBeforeLock = false;
 let hostsBlockCurrentlyActive = false;
 let lastKnownMultiMonitorLockMask = true;
@@ -130,6 +139,9 @@ const lanSnapBridge = new LanSnapBridgeManager({
   },
   onFsrsReviewed: (payload: LanFsrsReviewedEvent) => {
     sendToMain('lanSnap:onFsrsReviewed', payload);
+  },
+  onCompanionMutation: (payload: LanCompanionSyncBatchEvent) => {
+    sendToMain('lanSnap:onCompanionMutation', payload);
   },
 });
 
@@ -445,9 +457,22 @@ function createMainWindow(): BrowserWindow {
   });
 
   win.on('close', (event) => {
-    if (isExamLocked && !isForceQuitting) {
+    const decision = shouldInterceptCloseToTray({
+      minimizeToTray: minimizeToTrayEnabled,
+      isExamLocked,
+      isForceQuitting,
+      hasTray: Boolean(tray && !tray.isDestroyed()),
+    });
+    if (decision === 'exam_lock') {
       event.preventDefault();
       reclaimExamLockFocus();
+      return;
+    }
+    if (decision === 'hide_to_tray') {
+      event.preventDefault();
+      isMinimizedToTray = true;
+      win.hide();
+      refreshTrayMenu();
       return;
     }
   });
@@ -487,9 +512,11 @@ function showAndFocusMainWindow(): void {
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
   }
+  isMinimizedToTray = false;
   mainWindow.show();
   mainWindow.focus();
   mainWindow.moveTop();
+  refreshTrayMenu();
 }
 
 function createOrShowHudWindow(): BrowserWindow {
@@ -968,62 +995,51 @@ function refreshTrayMenu(): void {
   const statusText = getTrayStatusLabel();
   tray.setToolTip(`青禾学律 · QingHe StudyOS\n${statusText}`);
 
-  const menu = Menu.buildFromTemplate([
-    { label: statusText, enabled: false },
-    { type: 'separator' },
-    {
-      label: '打开主窗口',
-      click: () => {
+  const menu = Menu.buildFromTemplate(
+    buildTrayMenuTemplate({
+      statusText,
+      hudOpen,
+      isExamLocked,
+      isFocusActive: Boolean(lastHudState?.isActive),
+      isFocusPaused: Boolean(lastHudState?.isPaused),
+      minimizeToTray: minimizeToTrayEnabled,
+      platform: process.platform,
+      onOpenMain: () => {
         showAndFocusMainWindow();
       },
-    },
-    {
-      label: hudOpen ? '隐藏悬浮自律条 (HUD)' : '显示悬浮自律条 (HUD)',
-      enabled: !isExamLocked,
-      click: () => {
+      onToggleFocus: () => {
+        const action: TrayActionType = 'toggle_focus';
+        sendToMain('tray:action', action);
+      },
+      onToggleHud: () => {
         toggleFloatingHudInternal(!hudOpen);
       },
-    },
-    ...(isExamLocked
-      ? [
-          {
-            label:
-              process.platform === 'darwin'
-                ? '紧急逃生解锁 (⌘+Shift+Option+E)'
-                : '紧急逃生解锁 (Ctrl+Shift+Alt+E)',
-            click: () => {
-              triggerEmergencyEscape();
-            },
-          },
-        ]
-      : [
-          {
-            label: '立即进入随堂考锁屏',
-            click: () => {
-              const cfg = monitorEngine.getConfig();
-              const payload: ExamLockPayload = {
-                reason: '通过系统托盘主动开启随堂考专注锁定',
-                appName: 'QingHe Tray',
-                windowTitle: '主动自律锁屏',
-                questionCount: 2,
-                passThreshold: cfg?.passThreshold || 80,
-                triggeredAt: new Date().toISOString(),
-              };
-              enterExamLockInternal(payload);
-              sendToMain('exam-lock:trigger', payload);
-            },
-          },
-        ]),
-    { type: 'separator' },
-    {
-      label: '退出青禾学律',
-      enabled: !isExamLocked,
-      click: () => {
+      onTriggerExamLock: () => {
+        const cfg = monitorEngine.getConfig();
+        const payload: ExamLockPayload = {
+          reason: '通过系统托盘主动开启随堂考专注锁定',
+          appName: 'QingHe Tray',
+          windowTitle: '主动自律锁屏',
+          questionCount: 2,
+          passThreshold: cfg?.passThreshold || 80,
+          triggeredAt: new Date().toISOString(),
+        };
+        enterExamLockInternal(payload);
+        sendToMain('exam-lock:trigger', payload);
+      },
+      onEmergencyEscape: () => {
+        triggerEmergencyEscape();
+      },
+      onToggleMinimizeToTray: (next: boolean) => {
+        minimizeToTrayEnabled = Boolean(next);
+        refreshTrayMenu();
+      },
+      onQuit: () => {
         isForceQuitting = true;
         app.quit();
       },
-    },
-  ]);
+    })
+  );
 
   tray.setContextMenu(menu);
 }
@@ -2784,7 +2800,9 @@ function registerIpcHandlers(): void {
     'lan-snap:start',
     async (_event, targetKind: LanSnapTargetKind) => {
       const safeKind: LanSnapTargetKind =
-        targetKind === 'scratchpad_grade' || targetKind === 'fsrs_flashcards'
+        targetKind === 'scratchpad_grade' ||
+        targetKind === 'fsrs_flashcards' ||
+        targetKind === 'companion_hub'
           ? targetKind
           : 'paper_mistake';
       return lanSnapBridge.startSession(safeKind);
@@ -2805,6 +2823,30 @@ function registerIpcHandlers(): void {
       return lanSnapBridge.syncDueCards(snapshot);
     }
   );
+
+  ipcMain.handle(
+    'lanSnap:syncCompanionSnapshot',
+    async (_event, snapshot: LanCompanionSnapshot) => {
+      return lanSnapBridge.syncCompanionSnapshot(snapshot);
+    }
+  );
+
+  ipcMain.handle(
+    'tray:set-minimize-to-tray',
+    (_event, enabled: boolean) => {
+      minimizeToTrayEnabled = Boolean(enabled);
+      refreshTrayMenu();
+      return { ok: true, enabled: minimizeToTrayEnabled };
+    }
+  );
+
+  ipcMain.handle('tray:get-status', () => {
+    return {
+      supported: Boolean(tray && !tray.isDestroyed()),
+      minimizeToTray: minimizeToTrayEnabled,
+      isMinimizedToTray,
+    };
+  });
 
   ipcMain.handle('browser-bridge:status', async () => {
     const status = browserBridge.getStatus();
