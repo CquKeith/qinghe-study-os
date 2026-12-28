@@ -36,6 +36,8 @@ export type ThemeMode = 'light' | 'dark';
 
 export type DashboardMode = 'full' | 'focus_first';
 
+export type UiDensityMode = 'clean' | 'pro';
+
 export type AmbientSoundType = 'off' | 'rain' | 'library' | 'forest' | 'alpha';
 
 export type FlashcardDeckKind =
@@ -447,6 +449,7 @@ export interface SupervisionConfig {
   whitelistOnlyDuringFocus?: boolean; // Default false (专注期白名单独占模式：非白名单应用一律视为偏离)
   minimizeToTray?: boolean; // Default true (桌面端关闭主窗口时最小化至系统托盘保活督学)
   eyeCareReminderEnabled?: boolean; // Default true (番茄钟结算后温和 20-20-20 护眼补水提醒)
+  snipCaptureShortcut?: string; // Default 'Alt+Shift+Q' (全局随手框选截屏收题快捷键，Lv.3 锁屏期间自动禁用)
 }
 
 export interface BreakageLog {
@@ -648,14 +651,25 @@ export interface DocumentChapterSection {
   text: string;
 }
 
+export interface SlideCitationInfo {
+  slideNumber: number;
+  label: string;
+  title: string;
+  hasNotes: boolean;
+}
+
 export interface ParsedDocumentResult {
   fileName: string;
-  fileType: 'pdf' | 'md' | 'txt';
+  fileType: 'pdf' | 'md' | 'txt' | 'docx' | 'pptx';
   pageCount: number;
   charCount: number;
   detectedChapters: string[];
   extractedText: string;
   chapterSections?: DocumentChapterSection[];
+  isScannedPdf?: boolean;
+  avgCharsPerPage?: number;
+  diagnosticNote?: string;
+  slideCitations?: SlideCitationInfo[];
 }
 
 export interface PaperMistakeIngestInput {
@@ -688,6 +702,8 @@ export interface WordLookupResult {
 
 export type LocalVaultFileExt =
   | 'pdf'
+  | 'docx'
+  | 'pptx'
   | 'md'
   | 'txt'
   | 'markdown'
@@ -1075,6 +1091,7 @@ export interface StudyAppState {
   hostsBlockActive?: boolean;
   theme: ThemeMode;
   dashboardMode?: DashboardMode;
+  uiDensityMode?: UiDensityMode; // Default 'pro' ('clean' = 清爽日常模式，自动收起低频进阶实验室入口)
   botanicalSpecies?: BotanicalSpecies;
   render3dEnabled?: boolean; // Default true (3D WebGL labs & terrarium; false = 2D power-saving fallback)
   greenhouseViewMode?: GreenhouseViewMode; // Default '2d'
@@ -1354,6 +1371,22 @@ export interface TrayStatusInfo {
   isMinimizedToTray: boolean;
 }
 
+export interface ScreenSnipPayload {
+  imageDataUrl: string;
+  width: number;
+  height: number;
+  capturedAt: string;
+  source: 'desktop_snip' | 'clipboard_paste';
+  suggestedTarget?: 'paper_mistake' | 'scratchpad_grade';
+}
+
+export interface ScreenSnipStatus {
+  supported: boolean;
+  shortcut: string;
+  registered: boolean;
+  message?: string;
+}
+
 // ============================================================================
 // v3.10.0 AI Weekly Review Coach & Schedule Patch Contracts
 // ============================================================================
@@ -1614,6 +1647,12 @@ export interface DesktopBridgeAPI {
   ) => Promise<{ ok: boolean; enabled: boolean }>;
   getTrayStatus: () => Promise<TrayStatusInfo>;
   onTrayAction: (cb: (action: TrayActionType) => void) => () => void;
+  triggerScreenSnip: (
+    suggestedTarget?: 'paper_mistake' | 'scratchpad_grade'
+  ) => Promise<{ ok: boolean; canceled?: boolean; message?: string }>;
+  getScreenSnipStatus: () => Promise<ScreenSnipStatus>;
+  setScreenSnipShortcut: (shortcut: string) => Promise<ScreenSnipStatus>;
+  onScreenSnipCaptured: (cb: (payload: ScreenSnipPayload) => void) => () => void;
   getBrowserBridgeStatus: () => Promise<BrowserBridgeStatus>;
   regenerateBrowserBridgeToken: () => Promise<BrowserBridgeStatus>;
   syncBrowserBridgeFocusState: (payload: {

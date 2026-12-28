@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alarm,
   AppWindow,
@@ -23,6 +23,7 @@ import {
   PaperPlaneTilt,
   Plus,
   Power,
+  Scissors,
   ShieldCheck,
   ShieldWarning,
   Sparkle,
@@ -33,15 +34,23 @@ import {
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import { desktopBridge } from '../../../services/desktopBridge';
 import { useStudyStore } from '../../../store/useStudyStore';
 import { EyeCareReminderBanner } from '../../focus/EyeCareReminderBanner';
 import {
   DEFAULT_STUDY_TITLE_WHITELIST,
+  type ScreenSnipStatus,
   type SupervisionLevel,
   type WebhookEventType,
   type WebhookProvider,
 } from '../../../types';
 import { formatSettingsTimestamp } from './settingsHelpers';
+
+const SNIP_SHORTCUT_PRESETS: Array<{ value: string; label: string }> = [
+  { value: 'Alt+Shift+Q', label: 'Alt+Shift+Q' },
+  { value: 'Ctrl+Shift+Q', label: 'Ctrl+Shift+Q' },
+  { value: 'CmdOrCtrl+Shift+Alt+Q', label: 'CmdOrCtrl+Shift+Alt+Q' },
+];
 
 const IDLE_PAUSE_OPTIONS: Array<{ minutes: number; label: string }> = [
   { minutes: 3, label: '3 分钟' },
@@ -272,6 +281,7 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
     sendMemoryRescueNotificationNow,
     setAutoLaunch,
     toggleHostsBlock,
+    triggerScreenSnipCapture,
     pushToast,
   } = store;
 
@@ -288,6 +298,21 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
   const [togglingAutoLaunch, setTogglingAutoLaunch] = useState(false);
   const [togglingHosts, setTogglingHosts] = useState(false);
   const [localEyeCarePreviewOpen, setLocalEyeCarePreviewOpen] = useState(false);
+  const [snipStatus, setSnipStatus] = useState<ScreenSnipStatus | null>(null);
+  const [updatingSnipShortcut, setUpdatingSnipShortcut] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void desktopBridge
+      .getScreenSnipStatus()
+      .then((status) => {
+        if (alive) setSnipStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const idlePauseMinutes =
     typeof supervision.idlePauseMinutes === 'number'
@@ -306,6 +331,36 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
   const isMac = platform === 'darwin';
   const osShortLabel = isMac ? 'macOS' : 'Win11';
   const osFullLabel = isMac ? 'macOS' : 'Windows 11';
+  const activeSnipShortcut =
+    supervision.snipCaptureShortcut ||
+    snipStatus?.shortcut ||
+    (isMac ? 'CommandOrControl+Shift+Alt+Q' : 'Alt+Shift+Q');
+  const displaySnipShortcut =
+    isMac &&
+    (activeSnipShortcut === 'CommandOrControl+Shift+Alt+Q' ||
+      activeSnipShortcut === 'CmdOrCtrl+Shift+Alt+Q')
+      ? '⌘+Shift+Option+Q'
+      : activeSnipShortcut;
+
+  const handleSelectSnipShortcut = async (preset: string) => {
+    setUpdatingSnipShortcut(true);
+    try {
+      updateSettings({ snipCaptureShortcut: preset });
+      const nextStatus = await desktopBridge.setScreenSnipShortcut(preset);
+      setSnipStatus(nextStatus);
+      pushToast({
+        kind: nextStatus.registered || !isElectron ? 'success' : 'warning',
+        title: `截屏收题快捷键已设为 ${preset}`,
+        detail:
+          nextStatus.message ||
+          (isElectron
+            ? '全局快捷键已生效，可在任意窗口按下框选题目。'
+            : '已保存快捷键偏好；在桌面端启动后将自动注册系统级热键。'),
+      });
+    } finally {
+      setUpdatingSnipShortcut(false);
+    }
+  };
 
   const activeWebhookProvider =
     WEBHOOK_PROVIDERS.find((p) => p.id === webhookConfig.provider) ??
@@ -1025,6 +1080,105 @@ export const SupervisionGuardTab: React.FC<SupervisionGuardTabProps> = ({
           completedMinutes={supervision.pomodoroMinutes || 25}
         />
       )}
+
+      {/* Section 2.3: Global Screen-Snip Question Capture */}
+      <section
+        id="snip-capture-settings"
+        data-testid="snip-capture-settings-card"
+        className="qh-card p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <Scissors
+              size={20}
+              weight="duotone"
+              className="text-[#1B7F5C] shrink-0 mt-0.5"
+            />
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                全局随手框选截屏收题
+              </h2>
+              <p className="text-[12.5px] text-[#52665E] mt-0.5 leading-relaxed">
+                在阅读扫描版 PDF 讲义或网课页面时按下全局快捷键，框选题目后自动拉起错题入库窗并预填截图，一键归档或调用多模态 AI 解析
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span className="font-mono-num text-[11.5px] font-semibold px-2.5 py-1 rounded-full bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9] whitespace-nowrap">
+              当前热键：{displaySnipShortcut}
+            </span>
+            <button
+              type="button"
+              data-testid="snip-capture-trigger-btn"
+              disabled={state.focus.examLockActive}
+              title={
+                state.focus.examLockActive
+                  ? '随堂考锁屏期间已禁用截屏收题'
+                  : '立即触发框选截屏收题'
+              }
+              onClick={() => void triggerScreenSnipCapture('paper_mistake')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[9px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12px] font-semibold whitespace-nowrap transition active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed qh-focus-ring"
+            >
+              <Scissors size={14} weight="bold" />
+              <span>立即框选截屏收题</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-[12px] border border-[#DCE5DF] bg-[#FAFDFB] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12.5px] font-semibold text-[#14241E]">
+              快捷键预设（避免与微信/QQ 截图冲突可随时切换）
+            </span>
+            <span className="text-[11px] text-[#7C8F87]">
+              {isElectron
+                ? snipStatus?.registered
+                  ? '桌面全局热键已注册'
+                  : snipStatus?.message || '等待桌面热键注册'
+                : '网页版请用系统截图 + Ctrl+V / ⌘+V 贴图'}
+            </span>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="radiogroup"
+            aria-label="全局随手截屏快捷键预设"
+          >
+            {SNIP_SHORTCUT_PRESETS.map((preset) => {
+              const selected =
+                activeSnipShortcut.toLowerCase() === preset.value.toLowerCase() ||
+                (preset.value === 'CmdOrCtrl+Shift+Alt+Q' &&
+                  activeSnipShortcut.toLowerCase() === 'commandorcontrol+shift+alt+q');
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={updatingSnipShortcut}
+                  onClick={() => void handleSelectSnipShortcut(preset.value)}
+                  className={`px-3 py-1.5 rounded-[9px] font-mono-num text-[12px] font-semibold border transition active:scale-[0.98] disabled:opacity-60 qh-focus-ring ${
+                    selected
+                      ? 'bg-[#1B7F5C] text-white border-[#1B7F5C]'
+                      : 'bg-white text-[#52665E] border-[#DCE5DF] hover:border-[#B9DEC9] hover:text-[#14241E]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-start gap-2 rounded-[9px] border border-[#F2D6A2] bg-[#FEF6E7] px-3 py-2 text-[11.5px] leading-relaxed text-[#8C5514]">
+            <LockKey size={14} weight="duotone" className="mt-0.5 shrink-0 text-[#B4690E]" />
+            <span>
+              <strong>Lv.3 锁屏安全约束：</strong>
+              随堂考全屏锁屏期间自动禁用全局截屏收题（快捷键与触发按钮同步阻断），确保考评锁屏不可被旁路切出。
+            </span>
+          </div>
+        </div>
+      </section>
 
       {/* Section 2.5: Remote Guardian Supervision Webhook (Feishu / WeCom / DingTalk / Custom) */}
       <section

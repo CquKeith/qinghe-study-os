@@ -17,6 +17,7 @@ import {
   Globe,
   GraduationCap,
   Key,
+  Leaf,
   Lightning,
   LockKey,
   MagnifyingGlass,
@@ -24,6 +25,7 @@ import {
   PlugCharging,
   ShieldCheck,
   Sparkle,
+  SquaresFour,
   TerminalWindow,
   WarningCircle,
   X,
@@ -53,6 +55,7 @@ import type {
   ProfileMode,
   StudyStage,
   SupervisionLevel,
+  UiDensityMode,
 } from '../../types';
 import { MathText } from '../common/MathText';
 
@@ -203,7 +206,15 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   open,
   onClose,
 }) => {
-  const { state, platform, todayKey, completeOnboarding, setActiveRoute } = useStudyStore();
+  const {
+    state,
+    platform,
+    todayKey,
+    uiDensityMode,
+    setUiDensityMode,
+    completeOnboarding,
+    setActiveRoute,
+  } = useStudyStore();
   const isMac = platform === 'darwin';
   const osShortLabel = isMac ? 'macOS' : platform === 'win32' ? 'Win11' : '网页版';
 
@@ -213,6 +224,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [profileMode, setProfileMode] = useState<ProfileMode>(
     state.profileMode === 'demo' ? 'demo' : 'formal'
   );
+  const [selectedDensityMode, setSelectedDensityMode] =
+    useState<UiDensityMode>(uiDensityMode);
   const [targetUniversity, setTargetUniversity] = useState(
     state.studentProfile.targetUniversity || '南京大学'
   );
@@ -312,6 +325,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     if (!open) return;
     setStep(1);
     setProfileMode(state.profileMode === 'demo' ? 'demo' : 'formal');
+    setSelectedDensityMode(state.uiDensityMode ?? 'pro');
     setTargetUniversity(state.studentProfile.targetUniversity || '南京大学');
     setTargetMajor(state.studentProfile.targetMajor || '生物学');
     setExamTargetDate(state.studentProfile.examTargetDate || '2027-12-18');
@@ -577,9 +591,20 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     };
   };
 
+  const handleSelectDensityMode = (mode: UiDensityMode) => {
+    setSelectedDensityMode(mode);
+    if (uiDensityMode !== mode) {
+      setUiDensityMode(mode);
+    }
+  };
+
   const handleFinish = (useBuiltinNow = false) => {
     const patch = buildPatch(useBuiltinNow ? 'builtin' : undefined);
+    const profileWillSwitch = patch.profileMode !== state.profileMode;
     completeOnboarding(patch);
+    if (profileWillSwitch || selectedDensityMode !== uiDensityMode) {
+      setUiDensityMode(selectedDensityMode);
+    }
     onClose?.();
   };
 
@@ -590,11 +615,15 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   const startLesson = () => {
     const { targetUniversity, targetMajor, examTargetDate, studyStage, dailyBudgetMinutes } = buildPatch();
+    const profileWillSwitch = state.profileMode !== 'formal';
     // Keep existing AI credentials and supervision preferences when reopening the wizard.
     completeOnboarding({
       profileMode: 'formal', startFirstLesson: true,
       targetUniversity, targetMajor, examTargetDate, studyStage, dailyBudgetMinutes,
     });
+    if (profileWillSwitch || selectedDensityMode !== uiDensityMode) {
+      setUiDensityMode(selectedDensityMode);
+    }
     setActiveRoute('flashcards');
     onClose?.();
   };
@@ -936,6 +965,95 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       </button>
                     ))}
                   </div>
+                </div>
+              </div>
+
+              {/* Interface Density Mode Preference: Clean Daily vs Full Pro */}
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div className="text-[13px] font-semibold text-[#14241E]">
+                    选择界面展示风格
+                  </div>
+                  <span className="text-[11.5px] text-[#52665E]">
+                    进入后可随时在左侧边栏底部一键切换
+                  </span>
+                </div>
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                  role="radiogroup"
+                  aria-label="选择界面展示风格"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={selectedDensityMode === 'clean'}
+                    data-testid="onboarding-density-clean"
+                    onClick={() => handleSelectDensityMode('clean')}
+                    className={`text-left p-3 rounded-[12px] border transition qh-focus-ring ${
+                      selectedDensityMode === 'clean'
+                        ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                        : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E]">
+                        <Leaf
+                          size={15}
+                          weight={selectedDensityMode === 'clean' ? 'fill' : 'duotone'}
+                          className="text-[#1B7F5C] shrink-0"
+                        />
+                        <span>清爽日常模式</span>
+                      </span>
+                      <span
+                        className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${
+                          selectedDensityMode === 'clean'
+                            ? 'bg-[#1B7F5C] text-white'
+                            : 'bg-[#E7F4EE] text-[#15694B] border border-[#B9DEC9]'
+                        }`}
+                      >
+                        轻量聚焦
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11.5px] text-[#52665E] leading-relaxed">
+                      聚焦每日计划、闪卡背词与刷题错题，进阶实验室按需展开
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={selectedDensityMode === 'pro'}
+                    data-testid="onboarding-density-pro"
+                    onClick={() => handleSelectDensityMode('pro')}
+                    className={`text-left p-3 rounded-[12px] border transition qh-focus-ring ${
+                      selectedDensityMode === 'pro'
+                        ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                        : 'border-[#DCE5DF] bg-white hover:border-[#B9DEC9]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#14241E]">
+                        <SquaresFour
+                          size={15}
+                          weight={selectedDensityMode === 'pro' ? 'fill' : 'duotone'}
+                          className="text-[#1B7F5C] shrink-0"
+                        />
+                        <span>全功能专业模式</span>
+                      </span>
+                      <span
+                        className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${
+                          selectedDensityMode === 'pro'
+                            ? 'bg-[#1B7F5C] text-white'
+                            : 'bg-[#EFF4F0] text-[#52665E] border border-[#DCE5DF]'
+                        }`}
+                      >
+                        默认完整
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11.5px] text-[#52665E] leading-relaxed">
+                      默认完整展示 3D 实验室、南大复试舱与全维学情
+                    </p>
+                  </button>
                 </div>
               </div>
             </>

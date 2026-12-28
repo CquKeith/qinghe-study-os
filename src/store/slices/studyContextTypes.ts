@@ -59,6 +59,7 @@ import type {
   QuizSession,
   RagIndexStats,
   RagSearchHit,
+  ScreenSnipPayload,
   StateBackupSnapshotInfo,
   StudentProfile,
   StudyAppState,
@@ -67,6 +68,7 @@ import type {
   SupervisionConfig,
   ThemeMode,
   ToastMessage,
+  UiDensityMode,
   VocabImportPreviewItem,
   WebhookConfig,
   WebhookDeliveryLog,
@@ -425,4 +427,14 @@ export interface StudyContextValue {
     removedCount: number;
     restoredCount: number;
   };
+
+  // v4.1.0 Clean/Pro UI Density Mode & Global Screen-Snip Question Capture
+  uiDensityMode: UiDensityMode;
+  setUiDensityMode: (mode: UiDensityMode) => void;
+  pendingSnipCapture: ScreenSnipPayload | null;
+  receiveSnipCapture: (payload: ScreenSnipPayload) => void;
+  clearPendingSnipCapture: () => void;
+  triggerScreenSnipCapture: (
+    suggestedTarget?: 'paper_mistake' | 'scratchpad_grade'
+  ) => Promise<{ ok: boolean; canceled?: boolean; message?: string }>;
 }

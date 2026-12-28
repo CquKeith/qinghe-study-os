@@ -1,29 +1,31 @@
 #!/usr/bin/env node
 /**
- * Wave 13B (v4.0.0 Flagship Finale) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ * Wave 14B (v4.1.0 Practical Polish & Windows Cloud-Runtime Closure) Full-Site
+ * Button-by-Button Devil Playwright E2E Audit Suite
  *
  * Serves `dist-web/` on a random loopback port via a built-in Node static server
  * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
- * clicks and asserts real DOM/state side-effects across >= 302 real checks
- * (300 real button/control interactions) across every page, tab, modal — including
- * deep verification of all 3 newly modularized flagship views (`DashboardView`
- * panels: `HeroTelemetryCardsPanel` / `TodayTasksQueuePanel` /
- * `SupervisionTakeoverCardPanel`, `FlashcardView` panels: `DeckOverviewHeader` /
- * `VocabBankTablePanel` / `AddFlashcardModal` / `SpellingDictationPanel` /
- * `FlashcardToolsPanel`, `AnalyticsView` panels: `SubjectMasteryPanel` /
- * `MistakeDnaAnalyticsPanel` / `StudyHeatmapPanel` / `DisciplineTimelinePanel` /
- * `FsrsHealthPanel` / `WeeklyCoachCard`), Win11 Anti-Distraction Guard 2.0
- * (including `1280x720` zero-clipping verification), AI Weekly Review Coach +
- * Next-Week Schedule Patch (Light + Dark), Zero-Server LAN 4-in-1 Mobile
- * Companion Modal, English I 30-Point Small-Three Studio, Mistake Book FSRS Due
- * Review + 1-to-3 Isomorphic Variant Modal, Cloze Recitation & Ear-Training
- * Modal, Exam Per-Question Timing Heatmap + 2024/2025/2026 Lazy Simulation Year
- * Papers, Math II 2D Pure-Canvas Interactive Lab, NJU Bio Enzyme Kinetics &
- * 12-Case Assay Lab, 10 Blender Bio 3D Specimens, 5-route lazy code-splitting &
- * A4 pocket handbooks, Essay Studio / Paper Splitter / Weekly Report PNG, strict
- * 6-item primary sidebar guard, 3 viewports (1440x900 Light+Dark, 1280x720
- * Win11 150% DPI short screen across 17 core modals, 390x844 mobile bottom nav),
- * landing.html v4.0.0, and full IndexedDB/localStorage reload persistence.
+ * clicks and asserts real DOM/state side-effects across >= 321 real checks
+ * (315+ real button/control interactions) across every page, tab, modal — including
+ * full verification of all Wave 14A/v4.1.0 upgrades:
+ * - Clean Daily Mode vs Full Pro Mode (`sidebar-density-toggle`, `sidebar-more-tools-toggle`,
+ *   `dashboard-expand-pro-btn`, `curriculum-advanced-labs-toggle`, `curriculum-switch-pro-btn`,
+ *   `ui-density-mode-toggle`) while strictly preserving 6 top-level Sidebar nav items
+ * - Pure Offline Browser `.pptx` Parsing via native `DecompressionStream('deflate-raw')`
+ *   (real Node `zlib.deflateRawSync` DEFLATE-compressed `.pptx` uploaded via Playwright
+ *   into `AddCourseDrawer`, asserting `[南大植物生理课件 · Slide 1]` citations & speaker notes)
+ * - Global Screen-Snip Question Capture Settings (`snip-capture-settings-card`,
+ *   shortcut presets, `snip-capture-trigger-btn`, `paper-mistake-snip-btn`) &
+ *   Pre-Upgrade Insurance Backup (`pre-upgrade-backup-btn` JSON download + toast)
+ * - `LanSnapModal` Win11 Firewall One-Click Troubleshooter (`lan-firewall-troubleshoot-toggle`,
+ *   PowerShell rule copy `lan-copy-firewall-cmd-btn`, `lan-selfcheck-btn`) verified at
+ *   both `1440x900` and `1280x720` with zero modal clipping
+ * - Plus all v4.0.0 modular views, Win11 Guard 2.0, AI Weekly Review Coach, LAN 4-in-1
+ *   companion, English I Small-Three / Essay Studio, Mistake Book FSRS + 1-to-3 Variants,
+ *   Cloze Recitation, 2024/2025/2026 Simulation Papers, Math II 2D/3D Labs, NJU Bio
+ *   Enzyme Kinetics & 12-Case Assay Lab, 10 Blender Bio 3D Specimens, 5 lazy routes,
+ *   17 short-screen modals at 1280x720, 390x844 mobile bottom nav, landing.html v4.1.0,
+ *   and full IndexedDB/localStorage reload persistence.
  *
  * Usage:
  *   node tests/e2e/button-audit.spec.mjs
@@ -36,6 +38,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { chromium } from 'playwright-core';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -685,6 +688,178 @@ async function waitForWeeklyReportPng(page, prevSrc = '') {
 }
 
 // ---------------------------------------------------------------------------
+// Spec-Compliant DEFLATE-Compressed .pptx ZIP Builder (for real Browser DecompressionStream E2E)
+// ---------------------------------------------------------------------------
+function crc32Bytes(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc ^= bytes[i];
+    for (let j = 0; j < 8; j += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildDeflateZipBuffer(entries) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let localOffset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.name);
+    const rawData =
+      typeof entry.content === 'string'
+        ? encoder.encode(entry.content)
+        : entry.content;
+    const method = 8; // DEFLATE raw -> exercises browser DecompressionStream('deflate-raw')
+    const compressedData = new Uint8Array(zlib.deflateRawSync(rawData));
+    const checksum = crc32Bytes(rawData);
+
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0, true);
+    lv.setUint16(8, method, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
+    lv.setUint32(14, checksum, true);
+    lv.setUint32(18, compressedData.length, true);
+    lv.setUint32(22, rawData.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    localHeader.set(nameBytes, 30);
+    localParts.push(localHeader, compressedData);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, method, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, checksum, true);
+    cv.setUint32(20, compressedData.length, true);
+    cv.setUint32(24, rawData.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, localOffset, true);
+    centralHeader.set(nameBytes, 46);
+    centralParts.push(centralHeader);
+
+    localOffset += localHeader.length + compressedData.length;
+  }
+
+  const centralDirSize = centralParts.reduce((s, b) => s + b.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralDirSize, true);
+  ev.setUint32(16, localOffset, true);
+  ev.setUint16(20, 0, true);
+
+  const out = Buffer.allocUnsafe(localOffset + centralDirSize + eocd.length);
+  let cursor = 0;
+  for (const part of [...localParts, ...centralParts, eocd]) {
+    out.set(part, cursor);
+    cursor += part.length;
+  }
+  return out;
+}
+
+function buildSamplePlantPhysiologyPptxBuffer() {
+  const makeSlide = (title, bullets, pageNum) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld>
+    <p:spTree>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${title}</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="3" name="Content"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/>${bullets.map((b) => `<a:p><a:r><a:t>${b}</a:t></a:r></a:p>`).join('')}</p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="4" name="SlideNum"/><p:cNvSpPr/><p:nvPr><p:ph type="sldNum"/></p:nvPr></p:nvSpPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${pageNum}</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:sld>`;
+
+  const notesSlide1 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld>
+    <p:spTree>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>南大植物生理必考讲师备注：区分非环式光合磷酸化与环式光合磷酸化 ATP 与 NADPH 产出比。</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:notes>`;
+
+  const slide1Rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>
+</Relationships>`;
+
+  return buildDeflateZipBuffer([
+    {
+      name: '[Content_Types].xml',
+      content: '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+    },
+    {
+      name: 'ppt/presentation.xml',
+      content: '<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>',
+    },
+    {
+      name: 'ppt/slides/slide1.xml',
+      content: makeSlide(
+        '第一章 光合作用与光系统 II 水裂解机制',
+        [
+          '叶绿体类囊体膜电子传递链与跨膜质子梯度建立',
+          '放氧复合体 Mn4CaO5 催化水裂解并驱动 ATP 合酶旋转合成',
+        ],
+        1
+      ),
+    },
+    {
+      name: 'ppt/slides/_rels/slide1.xml.rels',
+      content: slide1Rels,
+    },
+    {
+      name: 'ppt/notesSlides/notesSlide1.xml',
+      content: notesSlide1,
+    },
+    {
+      name: 'ppt/slides/slide2.xml',
+      content: makeSlide(
+        '第二章 植物激素赤霉素与脱落酸拮抗调控',
+        [
+          '赤霉素结合 GID1 受体介导 DELLA 蛋白泛素化降解',
+          '脱落酸经 PYR/PYL 受体抑制 PP2C 并激活 SnRK2 调控气孔关闭',
+        ],
+        2
+      ),
+    },
+  ]);
+}
+
+// ---------------------------------------------------------------------------
 // Main E2E Audit Execution
 // ---------------------------------------------------------------------------
 async function main() {
@@ -726,7 +901,7 @@ async function main() {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          tag_name: 'v4.0.0',
+          tag_name: 'v4.1.0',
           html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
           body: '',
         }),
@@ -1292,6 +1467,88 @@ async function main() {
       return `whitelist allowed cleanly, ${h}`;
     });
 
+    // --- Wave 14B (v4.1.0): Clean Daily Mode vs Full Pro Mode (Sidebar + Dashboard, +4 real button checks) ---
+    await runStep('Dashboard', 'Sidebar -> toggle sidebar-density-toggle to Clean Daily mode & verify strictly 6 primary nav items', async () => {
+      const densityToggle = page.locator('[data-testid="sidebar-density-toggle"]');
+      await densityToggle.waitFor({ state: 'visible', timeout: 5000 });
+      await densityToggle.click();
+      await page.waitForTimeout(180);
+      assert.equal(await densityToggle.getAttribute('data-density-mode'), 'clean', 'sidebar-density-toggle did not switch to clean');
+      assert.equal(await densityToggle.getAttribute('aria-checked'), 'true', 'sidebar-density-toggle aria-checked did not become true');
+
+      const navCount = await page.locator('aside nav[aria-label="主导航"] button').count();
+      assert.equal(navCount, 6, `Primary sidebar nav count drifted in clean mode: expected 6, got ${navCount}`);
+
+      await page.locator('[data-testid="dashboard-clean-mode-banner"]').waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(
+        await page.locator('[data-testid="botanical-greenhouse-card"]').isVisible().catch(() => false),
+        false,
+        'Greenhouse card should fold cleanly in Dashboard clean compact mode'
+      );
+      assert.equal(
+        await page.locator('[data-testid="dashboard-milestone-strip"]').isVisible().catch(() => false),
+        false,
+        'Milestone strip should fold cleanly in Dashboard clean compact mode'
+      );
+      return `density=clean, primaryNav=${navCount} strictly preserved`;
+    });
+
+    await runStep('Dashboard', 'Sidebar Clean mode -> expand & collapse sidebar-more-tools-toggle (南大复试舱 & 产品展示页)', async () => {
+      const moreToggle = page.locator('[data-testid="sidebar-more-tools-toggle"]');
+      await moreToggle.waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await moreToggle.getAttribute('aria-expanded'), 'false');
+
+      await moreToggle.click();
+      await page.waitForTimeout(150);
+      assert.equal(await moreToggle.getAttribute('aria-expanded'), 'true', 'sidebar-more-tools-toggle did not expand');
+      const panel = page.locator('[data-testid="sidebar-more-tools-panel"]');
+      await panel.waitFor({ state: 'visible', timeout: 5000 });
+      const panelText = await panel.innerText();
+      assert.ok(panelText.includes('南大复试舱'), `More tools panel missing 南大复试舱: ${panelText}`);
+      assert.ok(panelText.includes('产品展示页'), `More tools panel missing 产品展示页: ${panelText}`);
+
+      await moreToggle.click();
+      await page.waitForTimeout(150);
+      assert.equal(await moreToggle.getAttribute('aria-expanded'), 'false', 'sidebar-more-tools-toggle did not collapse');
+      await panel.waitFor({ state: 'hidden', timeout: 4000 });
+      return 'secondary links (南大复试舱 / 产品展示页) expanded & collapsed cleanly';
+    });
+
+    await runStep('Dashboard', 'Dashboard Clean mode -> capture 01-v41-dashboard-clean-1440.png & click dashboard-expand-pro-btn', async () => {
+      await page.evaluate(() => {
+        const mainEl = document.querySelector('main');
+        if (mainEl) mainEl.scrollTop = 0;
+        window.scrollTo(0, 0);
+      });
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(200);
+      const cleanHygiene = await inspectDomHygiene(page, 'Dashboard-v41-CleanCompact');
+      await maybeScreenshot(
+        page,
+        '01-v41-dashboard-clean-1440.png',
+        'v4.1.0 Clean Daily Mode DashboardView (Compact Banner + Hero + Tasks, 1440x900 Light)'
+      );
+
+      const expandBtn = page.locator('[data-testid="dashboard-expand-pro-btn"]');
+      await expandBtn.click();
+      await page.waitForTimeout(180);
+      assert.equal(await expandBtn.getAttribute('aria-expanded'), 'true', 'dashboard-expand-pro-btn did not expand');
+      await page.locator('[data-testid="dashboard-milestone-strip"]').waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('[data-testid="botanical-greenhouse-card"]').waitFor({ state: 'visible', timeout: 5000 });
+      const expandedHygiene = await inspectDomHygiene(page, 'Dashboard-v41-CleanExpanded');
+      return `clean compact shot + full cards expanded (${cleanHygiene} | ${expandedHygiene})`;
+    });
+
+    await runStep('Dashboard', 'Dashboard Clean mode -> fold secondary overview cards cleanly via dashboard-expand-pro-btn', async () => {
+      const expandBtn = page.locator('[data-testid="dashboard-expand-pro-btn"]');
+      await expandBtn.scrollIntoViewIfNeeded();
+      await expandBtn.click();
+      await page.waitForTimeout(160);
+      assert.equal(await expandBtn.getAttribute('aria-expanded'), 'false', 'dashboard-expand-pro-btn did not collapse');
+      await page.locator('[data-testid="botanical-greenhouse-card"]').waitFor({ state: 'hidden', timeout: 4000 });
+      return 'secondary Dashboard cards folded cleanly';
+    });
+
     // =========================================================================
     // MODULE 3: Curriculum & Interactive Labs
     // =========================================================================
@@ -1299,6 +1556,114 @@ async function main() {
     await runStep('Curriculum', 'Navigate Sidebar -> 课程与资料库', async () => {
       await navigateSidebar(page, '课程与资料库');
       return inspectDomHygiene(page, 'Curriculum-Tree');
+    });
+
+    // --- Wave 14B (v4.1.0): Clean Daily Mode on Curriculum (+2 real button checks) ---
+    await runStep('Curriculum', 'Curriculum Clean mode -> verify labs folded, capture 02-v41-curriculum-clean-1440.png & expand advanced labs', async () => {
+      const toggleBtn = page.locator('[data-testid="curriculum-advanced-labs-toggle"]');
+      await toggleBtn.waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await toggleBtn.getAttribute('aria-expanded'), 'false');
+      assert.equal(
+        await page.locator('[data-vault-tab-btn="bio_lab"]').isVisible().catch(() => false),
+        false,
+        'bio_lab tab should be folded in Curriculum clean mode before expanding'
+      );
+      assert.equal(
+        await page.locator('[data-vault-tab-btn="lab_3d"]').isVisible().catch(() => false),
+        false,
+        'lab_3d tab should be folded in Curriculum clean mode before expanding'
+      );
+
+      await page.evaluate(() => {
+        const mainEl = document.querySelector('main');
+        if (mainEl) mainEl.scrollTop = 0;
+        window.scrollTo(0, 0);
+      });
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(200);
+      const cleanHygiene = await inspectDomHygiene(page, 'Curriculum-v41-Clean');
+      await maybeScreenshot(
+        page,
+        '02-v41-curriculum-clean-1440.png',
+        'v4.1.0 Clean Daily Mode CurriculumView (Core 5 Tabs + Expandable Advanced Labs, 1440x900 Light)'
+      );
+
+      await toggleBtn.click();
+      await page.waitForTimeout(160);
+      assert.equal(await toggleBtn.getAttribute('aria-expanded'), 'true', 'curriculum-advanced-labs-toggle did not expand');
+      await page.locator('[data-testid="curriculum-advanced-labs-panel"]').waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('[data-vault-tab-btn="bio_lab"]').waitFor({ state: 'visible', timeout: 4000 });
+      await page.locator('[data-vault-tab-btn="lab_3d"]').waitFor({ state: 'visible', timeout: 4000 });
+      return `advanced 3D/Bio labs expanded cleanly, ${cleanHygiene}`;
+    });
+
+    await runStep('Curriculum', 'Curriculum Clean mode -> restore Full Pro via curriculum-switch-pro-btn & verify 6 nav items', async () => {
+      await page.locator('[data-testid="curriculum-switch-pro-btn"]').click();
+      await page.waitForTimeout(180);
+      assert.equal(
+        await page.locator('[data-testid="sidebar-density-toggle"]').getAttribute('data-density-mode'),
+        'pro',
+        'curriculum-switch-pro-btn did not restore pro mode'
+      );
+      await page.locator('[data-testid="curriculum-advanced-labs-toggle"]').waitFor({ state: 'hidden', timeout: 4000 });
+      await page.locator('[data-vault-tab-btn="bio_lab"]').waitFor({ state: 'visible', timeout: 4000 });
+      await page.locator('[data-vault-tab-btn="lab_3d"]').waitFor({ state: 'visible', timeout: 4000 });
+      const navCount = await page.locator('aside nav[aria-label="主导航"] button').count();
+      assert.equal(navCount, 6, `Primary sidebar nav count drifted after pro restore: expected 6, got ${navCount}`);
+      return `restored density=pro, primaryNav=${navCount} strictly preserved`;
+    });
+
+    // --- Wave 14B (v4.1.0): Browser Offline .pptx Parsing via Native DecompressionStream (+3 checks) ---
+    await runStep('Curriculum', 'AddCourseDrawer -> open 新增自选学习内容 & verify file input accept includes .docx and .pptx', async () => {
+      await page.locator('main button', { hasText: '新增自选学习内容' }).first().click();
+      const drawer = page.locator('[role="dialog"][aria-labelledby="add-course-drawer-title"]');
+      await drawer.waitFor({ state: 'visible', timeout: 5000 });
+      const fileInput = drawer.locator('input[type="file"]').first();
+      const acceptAttr = (await fileInput.getAttribute('accept')) || '';
+      assert.ok(acceptAttr.includes('.docx'), `AddCourseDrawer file input accept missing .docx: ${acceptAttr}`);
+      assert.ok(acceptAttr.includes('.pptx'), `AddCourseDrawer file input accept missing .pptx: ${acceptAttr}`);
+      const h = await inspectDomHygiene(page, 'AddCourseDrawer-Open', { checkModal: true });
+      return `accept includes .docx & .pptx, ${h}`;
+    });
+
+    await runStep('Curriculum', 'AddCourseDrawer -> upload real DEFLATE .pptx & verify browser DecompressionStream renders [南大植物生理课件 · Slide 1]', async () => {
+      const drawer = page.locator('[role="dialog"][aria-labelledby="add-course-drawer-title"]');
+      const pptxBuffer = buildSamplePlantPhysiologyPptxBuffer();
+      await drawer.locator('input[type="file"]').first().setInputFiles({
+        name: '南大植物生理课件.pptx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        buffer: pptxBuffer,
+      });
+
+      await drawer.locator('text=[南大植物生理课件 · Slide 1]').first().waitFor({ state: 'visible', timeout: 10000 });
+      const drawerText = await drawer.innerText();
+      assert.ok(drawerText.includes('[南大植物生理课件 · Slide 1]'), 'Parsed .pptx missing [南大植物生理课件 · Slide 1] citation chip');
+      assert.ok(drawerText.includes('[南大植物生理课件 · Slide 2]'), 'Parsed .pptx missing [南大植物生理课件 · Slide 2] citation chip');
+      assert.ok(drawerText.includes('PPT 幻灯片 + 备注溯源'), 'Parsed .pptx missing PPT badge');
+      assert.ok(drawerText.includes('含备注'), 'Parsed .pptx missing speaker notes indicator');
+
+      const syllabusVal = await drawer.locator('#custom-course-syllabus').inputValue();
+      assert.ok(syllabusVal.includes('[南大植物生理课件 · Slide 1]'), 'Syllabus textarea missing [南大植物生理课件 · Slide 1]');
+      assert.ok(syllabusVal.includes('光系统 II'), 'Syllabus textarea missing Slide 1 extracted body text');
+      assert.ok(syllabusVal.includes('非环式光合磷酸化'), 'Syllabus textarea missing Slide 1 speaker notes text');
+      const h = await inspectDomHygiene(page, 'AddCourseDrawer-PPTX-Parsed', { checkModal: true });
+      return `browser DecompressionStream parsed 2 DEFLATE slides + notes -> [南大植物生理课件 · Slide 1], ${h}`;
+    });
+
+    await runStep('Curriculum', 'AddCourseDrawer -> clear parsed .pptx document & close cleanly via ESC', async () => {
+      const drawer = page.locator('[role="dialog"][aria-labelledby="add-course-drawer-title"]');
+      try {
+        await drawer.locator('button[aria-label="清除已解析文档"]').click();
+        await drawer.locator('text=PPT 幻灯片 + 备注溯源').first().waitFor({ state: 'hidden', timeout: 5000 });
+        await page.keyboard.press('Escape');
+        await drawer.waitFor({ state: 'hidden', timeout: 5000 });
+        return 'cleared .pptx preview & closed drawer cleanly via ESC';
+      } finally {
+        if (await drawer.isVisible().catch(() => false)) {
+          await drawer.locator('button[aria-label="关闭弹窗"]').click().catch(() => {});
+        }
+        await safeDismissDialogs(page);
+      }
     });
 
     for (const subj of ['数学二', '英语一', '生物学', '政治', '数学二']) {
@@ -3004,11 +3369,37 @@ async function main() {
       return `mistake badge ${calcDrillMistakesBefore} -> ${after}`;
     });
 
-    // --- Wave 12 (v3.10.0): LAN Companion 4-in-1 Bidirectional Sync Modal ---
-    await runStep('ExamCenter', 'LanSnapModal -> open via PaperMistakeModal & verify 4-in-1 companion indicators', async () => {
+    // --- Wave 14B (v4.1.0): PaperMistakeModal Snip Button + LAN Companion 4-in-1 + Win11 Firewall Troubleshooter ---
+    await runStep('ExamCenter', 'PaperMistakeModal -> open & click paper-mistake-snip-btn (clean Web guidance response)', async () => {
       await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
       await page.locator('main button', { hasText: '+ 拍纸质错题入库' }).click();
       await page.locator('[aria-label="关闭纸质错题入库窗口"]').waitFor({ state: 'visible', timeout: 5000 });
+      await dismissVisibleToasts(page);
+      const snipBtn = page.locator('[data-testid="paper-mistake-snip-btn"]');
+      await snipBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await snipBtn.click();
+      const toast = page.locator('[role="status"]').last();
+      await toast.waitFor({ state: 'visible', timeout: 5000 });
+      const toastText = (await toast.innerText()).trim().replace(/\s+/g, ' ');
+      assert.ok(
+        toastText.includes('截屏') || toastText.includes('Ctrl+V') || toastText.includes('桌面'),
+        `Unexpected Web guidance toast after paper-mistake-snip-btn: "${toastText}"`
+      );
+      assert.equal(
+        await page.locator('[aria-label="关闭纸质错题入库窗口"]').isVisible(),
+        true,
+        'PaperMistakeModal should remain open after Web snip guidance toast'
+      );
+      return `paper-mistake-snip-btn responded cleanly: "${toastText.slice(0, 48)}"`;
+    });
+
+    await runStep('ExamCenter', 'LanSnapModal -> open via PaperMistakeModal & verify 4-in-1 companion indicators', async () => {
+      const paperClose = page.locator('[aria-label="关闭纸质错题入库窗口"]');
+      if (!(await paperClose.isVisible().catch(() => false))) {
+        await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
+        await page.locator('main button', { hasText: '+ 拍纸质错题入库' }).click();
+        await paperClose.waitFor({ state: 'visible', timeout: 5000 });
+      }
       await page.locator('[role="dialog"] button', { hasText: '手机扫码传题' }).click();
       const lanClose = page.locator('[aria-label="关闭局域网扫码窗口"]');
       await lanClose.waitFor({ state: 'visible', timeout: 5000 });
@@ -3035,6 +3426,44 @@ async function main() {
         'LanSnapModal push feedback missing expected bidirectional metrics'
       );
       return inspectDomHygiene(page, 'LanSnapModal-Pushed', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'LanSnapModal -> expand lan-firewall-troubleshoot-toggle & verify PowerShell allow command', async () => {
+      const lanDialog = page.locator('[role="dialog"][aria-labelledby="lan-snap-modal-title"]');
+      const fwToggle = lanDialog.locator('[data-testid="lan-firewall-troubleshoot-toggle"]');
+      await fwToggle.scrollIntoViewIfNeeded();
+      await fwToggle.click();
+      assert.equal(await fwToggle.getAttribute('aria-expanded'), 'true', 'lan-firewall-troubleshoot-toggle did not expand');
+      const fwPanel = lanDialog.locator('[data-testid="lan-firewall-troubleshoot-panel"]');
+      await fwPanel.waitFor({ state: 'visible', timeout: 5000 });
+      const fwText = await fwPanel.innerText();
+      assert.ok(
+        fwText.includes('New-NetFirewallRule') && fwText.includes('QingHe StudyOS'),
+        `LanSnapModal firewall panel missing PowerShell allow command: ${fwText.slice(0, 140)}`
+      );
+      return inspectDomHygiene(page, 'LanSnapModal-FirewallExpanded', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'LanSnapModal -> click lan-copy-firewall-cmd-btn & lan-selfcheck-btn, then collapse cleanly', async () => {
+      const lanDialog = page.locator('[role="dialog"][aria-labelledby="lan-snap-modal-title"]');
+      const copyBtn = lanDialog.locator('[data-testid="lan-copy-firewall-cmd-btn"]');
+      await copyBtn.scrollIntoViewIfNeeded();
+      await copyBtn.click();
+      await page.waitForTimeout(140);
+
+      const selfCheckBtn = lanDialog.locator('[data-testid="lan-selfcheck-btn"]');
+      await selfCheckBtn.scrollIntoViewIfNeeded();
+      await selfCheckBtn.click();
+      const resultBox = lanDialog.locator('[data-testid="lan-selfcheck-result"]');
+      await resultBox.waitFor({ state: 'visible', timeout: 5000 });
+      const resultText = (await resultBox.innerText()).trim();
+      assert.ok(resultText.length >= 12 && !/\bNaN\b/.test(resultText), `Unexpected LAN selfcheck result: ${resultText}`);
+
+      const fwToggle = lanDialog.locator('[data-testid="lan-firewall-troubleshoot-toggle"]');
+      await fwToggle.click();
+      assert.equal(await fwToggle.getAttribute('aria-expanded'), 'false', 'lan-firewall-troubleshoot-toggle did not collapse');
+      await lanDialog.locator('[data-testid="lan-firewall-troubleshoot-panel"]').waitFor({ state: 'hidden', timeout: 4000 });
+      return `copy cmd + selfcheck="${resultText.slice(0, 40)}" + collapsed cleanly`;
     });
 
     await runStep('ExamCenter', 'LanSnapModal -> close cleanly via ESC & dismiss PaperMistakeModal', async () => {
@@ -3598,6 +4027,56 @@ async function main() {
       return `countdown=${countdownText} dismissed cleanly, ${h}`;
     });
 
+    // --- Wave 14B (v4.1.0): Global Screen-Snip Settings Card (+2 real button checks) ---
+    await runStep('Settings', 'Tab 2 (Global Screen-Snip): verify snip-capture-settings-card & switch shortcut preset cleanly', async () => {
+      const card = page.locator('[data-testid="snip-capture-settings-card"]');
+      await card.scrollIntoViewIfNeeded();
+      await card.waitFor({ state: 'visible', timeout: 5000 });
+
+      const presets = card.locator('[aria-label="全局随手截屏快捷键预设"] button[role="radio"]');
+      const presetCount = await presets.count();
+      assert.ok(presetCount >= 2, `Expected >= 2 snip shortcut presets, got ${presetCount}`);
+
+      const altPreset = presets.nth(1);
+      const altLabel = (await altPreset.innerText()).trim();
+      await altPreset.click();
+      await page.waitForTimeout(160);
+      assert.equal(await altPreset.getAttribute('aria-checked'), 'true', `Snip shortcut preset "${altLabel}" did not activate`);
+
+      const defaultPreset = presets.nth(0);
+      await defaultPreset.click();
+      await page.waitForTimeout(160);
+      assert.equal(await defaultPreset.getAttribute('aria-checked'), 'true', 'Default snip shortcut preset did not restore');
+      return `switched shortcut preset (${altLabel} -> default), ${await inspectDomHygiene(page, 'Settings-SnipPresets')}`;
+    });
+
+    await runStep('Settings', 'Tab 2 (Global Screen-Snip): click snip-capture-trigger-btn -> Web guidance toast & Light screenshot', async () => {
+      const card = page.locator('[data-testid="snip-capture-settings-card"]');
+      await card.scrollIntoViewIfNeeded();
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(120);
+
+      const triggerBtn = card.locator('[data-testid="snip-capture-trigger-btn"]');
+      await triggerBtn.click();
+      const toast = page.locator('[role="status"]').last();
+      await toast.waitFor({ state: 'visible', timeout: 5000 });
+      const toastText = (await toast.innerText()).trim().replace(/\s+/g, ' ');
+      assert.ok(
+        toastText.includes('截屏') || toastText.includes('Ctrl+V') || toastText.includes('桌面'),
+        `Unexpected Web guidance toast after snip-capture-trigger-btn: "${toastText}"`
+      );
+      await card.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await page.waitForTimeout(200);
+      const h = await inspectDomHygiene(page, 'Settings-v41-SnipCard-Light');
+      await maybeScreenshot(
+        page,
+        '03-v41-settings-snip-backup-1440.png',
+        'v4.1.0 Settings Guard Tab: Win11 Guard 2.0 + Global Screen-Snip Card & Web Guidance Toast (1440x900 Light)'
+      );
+      await dismissVisibleToasts(page);
+      return `toast="${toastText.slice(0, 48)}", ${h}`;
+    });
+
     await runStep('Settings', 'Tab 3 (AI 与识图): verify 省钱推荐 & 极速/识图 dual badges', async () => {
       await page.locator('[data-settings-tab="ai"]').click();
       await page.locator('[aria-label="AI 与识图设置"]').waitFor({ state: 'visible', timeout: 5000 });
@@ -3714,6 +4193,68 @@ async function main() {
       await page.waitForTimeout(260);
       assert.ok((await page.locator('#rolling-backups-settings').innerText()).includes('已保留'));
       return 'rolling backup list verified';
+    });
+
+    // --- Wave 14B (v4.1.0): Settings UI Density Mode Toggle + Pre-Upgrade Insurance Backup (+2 real button checks) ---
+    await runStep('Settings', 'Tab 5 (UI Density Mode): toggle ui-density-mode-toggle clean <-> pro & verify 6 nav items', async () => {
+      const toggle = page.locator('[data-testid="ui-density-mode-toggle"]');
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await toggle.getAttribute('data-density-mode'), 'pro');
+
+      await toggle.click();
+      await page.waitForTimeout(160);
+      assert.equal(await toggle.getAttribute('data-density-mode'), 'clean', 'ui-density-mode-toggle did not switch to clean');
+      assert.equal(
+        await page.locator('aside nav[aria-label="主导航"] button').count(),
+        6,
+        'Primary sidebar nav count drifted in Settings clean mode'
+      );
+
+      await toggle.click();
+      await page.waitForTimeout(160);
+      assert.equal(await toggle.getAttribute('data-density-mode'), 'pro', 'ui-density-mode-toggle did not restore to pro');
+      assert.equal(
+        await page.locator('aside nav[aria-label="主导航"] button').count(),
+        6,
+        'Primary sidebar nav count drifted after Settings pro restore'
+      );
+      return inspectDomHygiene(page, 'Settings-UiDensityToggle');
+    });
+
+    await runStep('Settings', 'Tab 5 (Pre-Upgrade Backup): click pre-upgrade-backup-btn -> JSON download, toast & Deep Forest Dark screenshot', async () => {
+      const backupBtn = page.locator('[data-testid="pre-upgrade-backup-btn"]');
+      await backupBtn.scrollIntoViewIfNeeded();
+      await backupBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await dismissVisibleToasts(page);
+
+      const dlPromise = page.waitForEvent('download', { timeout: 6000 });
+      await backupBtn.click();
+      const dl = await dlPromise;
+      const dlName = dl.suggestedFilename();
+      assert.ok(/\.json$/i.test(dlName), `Expected pre-upgrade JSON backup download, got: ${dlName}`);
+
+      const toast = page.locator('[role="status"]', { hasText: /保险备份已导出|备份已导出/ }).last();
+      await toast.waitFor({ state: 'visible', timeout: 5000 });
+      const toastText = (await toast.innerText()).trim().replace(/\s+/g, ' ');
+
+      // Switch to Deep Forest Dark for v4.1.0 Settings + Pre-Upgrade Update Card visual check, then restore Light
+      await page.locator('aside button[aria-label*="深林夜间"]').first().click();
+      await page.waitForTimeout(240);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+      await page.locator('#app-update-settings').evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await page.waitForTimeout(200);
+      const darkHygiene = await inspectDomHygiene(page, 'Settings-v41-Dark');
+      await maybeScreenshot(
+        page,
+        '04-v41-settings-dark-1440.png',
+        'v4.1.0 Settings Profile/Backup/Update Tab (Pre-Upgrade Insurance Backup + v4.1.0 Card, Deep Forest Dark 1440x900)'
+      );
+      await page.locator('aside button[aria-label*="浅色学术"]').first().click();
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
+      await dismissVisibleToasts(page);
+      return `download=${dlName}, toast="${toastText.slice(0, 36)}", ${darkHygiene}`;
     });
 
     // =========================================================================
@@ -4139,6 +4680,60 @@ async function main() {
       return `1280x720 Guard 2.0 + banner zero-clipping verified, ${res}`;
     });
 
+    // --- Wave 14B (v4.1.0): LanSnapModal Win11 Firewall Troubleshooter Zero-Clipping at 1280x720 (+1 real button check) ---
+    await runStep('Viewport1280x720', 'LanSnapModal Win11 Firewall Troubleshooter -> expand, copy, selfcheck, 0 clipping & ESC close', async () => {
+      try {
+        await navigateSidebar(page, '测评与错题');
+        await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
+        await page.locator('main button', { hasText: '+ 拍纸质错题入库' }).click();
+        await page.locator('[aria-label="关闭纸质错题入库窗口"]').waitFor({ state: 'visible', timeout: 5000 });
+        await page.locator('[role="dialog"] button', { hasText: '手机扫码传题' }).click();
+
+        const lanDialog = page.locator('[role="dialog"][aria-labelledby="lan-snap-modal-title"]');
+        await lanDialog.waitFor({ state: 'visible', timeout: 5000 });
+
+        const fwToggle = lanDialog.locator('[data-testid="lan-firewall-troubleshoot-toggle"]');
+        await fwToggle.scrollIntoViewIfNeeded();
+        await fwToggle.click();
+        assert.equal(await fwToggle.getAttribute('aria-expanded'), 'true', '1280x720 firewall drawer did not expand');
+
+        const fwPanel = lanDialog.locator('[data-testid="lan-firewall-troubleshoot-panel"]');
+        await fwPanel.waitFor({ state: 'visible', timeout: 5000 });
+        assert.ok((await fwPanel.innerText()).includes('New-NetFirewallRule'), '1280x720 firewall panel missing PowerShell command');
+
+        await lanDialog.locator('[data-testid="lan-selfcheck-btn"]').click();
+        await lanDialog.locator('[data-testid="lan-selfcheck-result"]').waitFor({ state: 'visible', timeout: 5000 });
+        await lanDialog.locator('[data-testid="lan-copy-firewall-cmd-btn"]').click();
+        await fwPanel.scrollIntoViewIfNeeded();
+        await dismissVisibleToasts(page);
+        await page.waitForTimeout(180);
+
+        const h = await inspectDomHygiene(page, '1280x720-LanSnapModal-Firewall', { checkModal: true });
+        await maybeScreenshot(
+          page,
+          '05-v41-lan-firewall-1280x720.png',
+          'v4.1.0 LanSnapModal Win11 Firewall One-Click Troubleshooter at 1280x720 Zero-Clipping'
+        );
+
+        await fwToggle.click();
+        assert.equal(await fwToggle.getAttribute('aria-expanded'), 'false', '1280x720 firewall drawer did not collapse');
+        await page.keyboard.press('Escape');
+        await page.locator('[aria-label="关闭局域网扫码窗口"]').waitFor({ state: 'hidden', timeout: 5000 });
+        assert.equal(
+          await page.locator('[aria-label="关闭纸质错题入库窗口"]').isVisible(),
+          true,
+          'ESC should close only top-layer LanSnapModal, leaving PaperMistakeModal intact'
+        );
+        return `1280x720 firewall drawer zero-clipping + ESC verified, ${h}`;
+      } finally {
+        const paperClose = page.locator('[aria-label="关闭纸质错题入库窗口"]');
+        if (await paperClose.isVisible().catch(() => false)) {
+          await paperClose.click().catch(() => {});
+        }
+        await safeDismissDialogs(page);
+      }
+    });
+
     await runStep('Viewport1280x720', 'Settings AI Tab -> 本机 Gemini CLI (expanded) 0 overflow', async () => {
       await navigateSidebar(page, '督学与设置');
       await page.locator('[data-settings-tab="ai"]').click();
@@ -4237,10 +4832,20 @@ async function main() {
     await page.goto(`${baseUrl}/landing.html`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(300);
 
-    await runStep('Landing', '1440x900 Light render (v4.0.0) & 0 horizontal overflow', async () => {
+    await runStep('Landing', '1440x900 Light render (v4.1.0) & 0 horizontal overflow', async () => {
       const bodyText = await page.locator('body').innerText();
-      assert.ok(bodyText.includes('v4.0.0'), 'landing.html missing v4.0.0 version label');
-      await maybeScreenshot(page, '06-v40-landing-v40-1440.png', 'landing.html v4.0.0 Flagship Showcase (1440x900 Light)');
+      assert.ok(bodyText.includes('v4.1.0'), 'landing.html missing v4.1.0 version label');
+      await page
+        .waitForFunction(
+          () => {
+            const v = document.querySelector('video');
+            return !v || (v.readyState >= 2 && v.currentTime > 0.05);
+          },
+          undefined,
+          { timeout: 1800 }
+        )
+        .catch(() => {});
+      await maybeScreenshot(page, '06-v41-landing-v41-1440.png', 'landing.html v4.1.0 Showcase (1440x900 Light)');
       await maybeScreenshot(page, '06-v35-landing-v35-1440.png', 'landing.html Showcase Compat (1440x900 Light)');
       return inspectDomHygiene(page, 'landing-1440-light');
     }, { isButton: false });
@@ -4338,7 +4943,7 @@ async function main() {
     auditState.defects.length === 0;
 
   const finalReport = {
-    version: '4.0.0',
+    version: '4.1.0',
     startedAt: auditState.startedAt,
     finishedAt: new Date().toISOString(),
     durationMs,

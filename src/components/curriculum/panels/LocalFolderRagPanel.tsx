@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowSquareOut,
@@ -9,8 +9,10 @@ import {
   CloudArrowUp,
   Cpu,
   Database,
+  FileDoc,
   FileMagnifyingGlass,
   FilePdf,
+  FilePpt,
   FileText,
   FolderOpen,
   FolderPlus,
@@ -19,11 +21,14 @@ import {
   LinkBreak,
   ListChecks,
   MagnifyingGlass,
+  Scan,
   Sparkle,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import { desktopBridge } from '../../../services/desktopBridge';
 import { buildParsedDocFromSelectedChapters } from '../../../services/documentParser';
+import { decodeBase64ToBytes } from '../../../store/slices/storeHelpers';
 import { type ExamSubTab, useStudyStore } from '../../../store/useStudyStore';
 import type {
   ActiveRoute,
@@ -42,6 +47,10 @@ import {
   formatFileSize,
   isImageExt,
 } from './curriculumShared';
+
+const LazyScannedPdfPageModal = lazy(
+  () => import('../ScannedPdfPageModal')
+);
 
 export const CourseAttributionBadge: React.FC<{
   attribution?: AiRuntimeAttribution;
@@ -276,10 +285,12 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
     isIndexingRag,
     rebuildLocalRagIndex,
     searchLocalRag,
+    receiveSnipCapture,
     pushToast,
   } = useStudyStore();
 
   const webFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const localWebFilesMapRef = useRef<Map<string, File>>(new Map());
   const [vaultSearch, setVaultSearch] = useState('');
   const [vaultExtFilter, setVaultExtFilter] =
     useState<LocalVaultExtFilter>('all');
@@ -293,6 +304,11 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
   const [vaultPreviewError, setVaultPreviewError] = useState<string | null>(
     null
   );
+  const [scannedPdfModalOpen, setScannedPdfModalOpen] = useState(false);
+  const [scannedPdfSource, setScannedPdfSource] = useState<
+    File | Uint8Array | null
+  >(null);
+  const [loadingScannedPdfSource, setLoadingScannedPdfSource] = useState(false);
   const [selectedVaultChapterIds, setSelectedVaultChapterIds] = useState<
     string[]
   >([]);
@@ -335,6 +351,8 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
         return false;
       }
       if (vaultExtFilter === 'pdf' && file.ext !== 'pdf') return false;
+      if (vaultExtFilter === 'docx' && file.ext !== 'docx') return false;
+      if (vaultExtFilter === 'pptx' && file.ext !== 'pptx') return false;
       if (
         vaultExtFilter === 'md' &&
         file.ext !== 'md' &&
@@ -393,6 +411,8 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
     setVaultPreviewError(null);
     setSelectedVaultChapterIds([]);
     setVaultImportResult(null);
+    setScannedPdfModalOpen(false);
+    setScannedPdfSource(null);
     try {
       const content = await readLocalVaultFileContent(file);
       if (content) {
@@ -442,6 +462,24 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
     const rootName = firstRel.includes('/')
       ? firstRel.split('/')[0]
       : '本地学习资料文件夹';
+    const nextWebMap = new Map<string, File>();
+    for (const f of filesArr) {
+      const rawRel = (
+        (f as File & { webkitRelativePath?: string }).webkitRelativePath ||
+        f.name ||
+        ''
+      )
+        .replace(/\\/g, '/')
+        .replace(/^\/+/, '');
+      const parts = rawRel.split('/').filter(Boolean);
+      const rel =
+        parts.length >= 2 && parts[0] === rootName
+          ? parts.slice(1).join('/')
+          : rawRel;
+      if (rel) nextWebMap.set(rel, f);
+      if (f.name) nextWebMap.set(f.name, f);
+    }
+    localWebFilesMapRef.current = nextWebMap;
     const res = mountWebDirectoryFiles(rootName, filesArr);
     e.target.value = '';
     setVaultGroupFilter('all');
@@ -449,6 +487,40 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
     if (res.files.length > 0) {
       void handleSelectVaultFile(res.files[0]);
     }
+  };
+
+  const handleOpenScannedPdfModal = async (file: LocalVaultFile) => {
+    const cachedWebFile =
+      localWebFilesMapRef.current.get(file.relativePath) ||
+      localWebFilesMapRef.current.get(file.name);
+    if (cachedWebFile) {
+      setScannedPdfSource(cachedWebFile);
+      setScannedPdfModalOpen(true);
+      return;
+    }
+
+    if (isElectron) {
+      setLoadingScannedPdfSource(true);
+      try {
+        const readRes = await desktopBridge.readLocalFile(file.absolutePath);
+        if (readRes.ok && readRes.base64) {
+          setScannedPdfSource(decodeBase64ToBytes(readRes.base64));
+          setScannedPdfModalOpen(true);
+          return;
+        }
+        pushToast({
+          kind: 'warning',
+          title: '读取扫描版 PDF 源文件失败',
+          detail: readRes.message || '请刷新扫描目录后重试。',
+        });
+      } finally {
+        setLoadingScannedPdfSource(false);
+      }
+      return;
+    }
+
+    setScannedPdfSource(null);
+    setScannedPdfModalOpen(true);
   };
 
   const handleImportVaultFileAsCourse = async (file: LocalVaultFile) => {
@@ -599,7 +671,7 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
                 )}
               </div>
               <p className="mt-0.5 text-xs text-[#52665E]">
-                自动切分已挂载的本地 PDF/MD/TXT 讲义与课程知识点笔记，无需上传云端；支持全局 ⌘K 秒搜带页码引用片段并联动费曼 AI 溯源。
+                自动切分已挂载的本地 PDF / Word (.docx) / PPT (.pptx) / MD / TXT 讲义与课程知识点笔记，无需上传云端；支持全局 ⌘K 秒搜带页码与 [课件名 · Slide X] 引用片段并联动费曼 AI 溯源。
               </p>
             </div>
           </div>
@@ -706,7 +778,7 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
                 </code>
                 ），自动扫描全部{' '}
                 <strong className="text-[#14241E]">
-                  PDF / Markdown / TXT 讲义与演草纸图片
+                  PDF / Word (.docx) / PPT (.pptx) / Markdown / TXT 讲义与演草纸图片
                 </strong>
                 。所有原始文件保留在你自己硬盘，无需迁移，与 Obsidian / Antigravity 双向无缝共用。
               </p>
@@ -925,6 +997,8 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
                   [
                     { id: 'all', label: '全部' },
                     { id: 'pdf', label: 'PDF' },
+                    { id: 'docx', label: 'Word' },
+                    { id: 'pptx', label: 'PPT' },
                     { id: 'md', label: 'Markdown' },
                     { id: 'txt', label: 'TXT' },
                     { id: 'image', label: '图片' },
@@ -1023,6 +1097,18 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
                                     size={17}
                                     weight="duotone"
                                     className="shrink-0 text-[#C43131]"
+                                  />
+                                ) : file.ext === 'docx' ? (
+                                  <FileDoc
+                                    size={17}
+                                    weight="duotone"
+                                    className="shrink-0 text-[#1D5F9E]"
+                                  />
+                                ) : file.ext === 'pptx' ? (
+                                  <FilePpt
+                                    size={17}
+                                    weight="duotone"
+                                    className="shrink-0 text-[#B4690E]"
                                   />
                                 ) : isImg ? (
                                   <Image
@@ -1254,13 +1340,77 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
                   ) : vaultPreviewContent &&
                     'extractedText' in vaultPreviewContent ? (
                     <div className="space-y-3">
+                      {vaultPreviewContent.isScannedPdf && (
+                        <div
+                          data-testid="scanned-pdf-callout"
+                          className="rounded-[12px] border border-[#F2D6A2] bg-[#FEF6E7] p-3.5 space-y-2.5"
+                        >
+                          <div className="flex items-start gap-2">
+                            <WarningCircle
+                              size={17}
+                              weight="fill"
+                              className="mt-0.5 shrink-0 text-[#B4690E]"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-semibold text-[#9A5507]">
+                                  检测到扫描版 / 图片型 PDF
+                                </span>
+                                <span className="font-mono-num rounded-full border border-[#F2D6A2] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#B4690E]">
+                                  {vaultPreviewContent.pageCount} 页 · 均{' '}
+                                  {vaultPreviewContent.avgCharsPerPage ?? 0} 字/页
+                                </span>
+                              </div>
+                              <p className="text-[11.5px] leading-relaxed text-[#9A5507]">
+                                {vaultPreviewContent.diagnosticNote}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              data-testid="open-scanned-pdf-modal-btn"
+                              disabled={loadingScannedPdfSource}
+                              onClick={() =>
+                                void handleOpenScannedPdfModal(selectedVaultFile)
+                              }
+                              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[#1B7F5C] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#15694B] active:scale-[0.98] disabled:opacity-60"
+                            >
+                              {loadingScannedPdfSource ? (
+                                <ArrowsClockwise
+                                  size={14}
+                                  className="animate-spin"
+                                />
+                              ) : (
+                                <Scan size={14} weight="duotone" />
+                              )}
+                              <span>逐页转高清图并送入 AI 识题</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[#52665E]">
                         <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5">
-                          共 {vaultPreviewContent.pageCount} 页
+                          共 {vaultPreviewContent.pageCount}{' '}
+                          {vaultPreviewContent.fileType === 'pptx'
+                            ? '页 Slide'
+                            : '页'}
                         </span>
                         <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-0.5">
                           {vaultPreviewContent.charCount.toLocaleString()} 字
                         </span>
+                        {vaultPreviewContent.fileType === 'docx' && (
+                          <span className="rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 font-medium text-[#15694B]">
+                            Word (.docx) 离线解析
+                          </span>
+                        )}
+                        {vaultPreviewContent.fileType === 'pptx' && (
+                          <span className="rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2.5 py-0.5 font-medium text-[#B4690E]">
+                            PPT (.pptx) 含 [课件名 · Slide X] 溯源
+                          </span>
+                        )}
                         {vaultPreviewContent.detectedChapters.length > 0 && (
                           <span className="font-mono-num rounded-full border border-[#B9DEC9] bg-[#E7F4EE] px-2.5 py-0.5 font-medium text-[#15694B]">
                             识别 {vaultPreviewContent.detectedChapters.length}{' '}
@@ -1268,6 +1418,31 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
                           </span>
                         )}
                       </div>
+
+                      {vaultPreviewContent.fileType === 'pptx' &&
+                        vaultPreviewContent.slideCitations &&
+                        vaultPreviewContent.slideCitations.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {vaultPreviewContent.slideCitations
+                              .slice(0, 6)
+                              .map((sc) => (
+                                <span
+                                  key={sc.slideNumber}
+                                  className="max-w-[240px] truncate rounded-full border border-[#B9DEC9] bg-[#FAFDFB] px-2.5 py-0.5 text-[10.5px] font-medium text-[#15694B]"
+                                  title={`${sc.label} ${sc.title}`}
+                                >
+                                  {sc.label}
+                                  {sc.hasNotes ? ' · 含备注' : ''}
+                                </span>
+                              ))}
+                            {vaultPreviewContent.slideCitations.length > 6 && (
+                              <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2 py-0.5 text-[10.5px] text-[#52665E]">
+                                +{vaultPreviewContent.slideCitations.length - 6}{' '}
+                                页
+                              </span>
+                            )}
+                          </div>
+                        )}
 
                       {vaultPreviewContent.chapterSections &&
                       vaultPreviewContent.chapterSections.length > 1 ? (
@@ -1295,13 +1470,19 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
                       )}
 
                       <div className="max-h-[420px] overflow-y-auto whitespace-pre-wrap rounded-[12px] border border-[#DCE5DF] bg-[#F7F9F7] p-4 text-[13px] leading-[1.8] text-[#14241E]">
-                        <MathText
-                          text={
-                            vaultPreviewContent.extractedText.length > 6000
-                              ? `${vaultPreviewContent.extractedText.slice(0, 6000)}\n\n……（预览已截取前 6,000 字，点击上方 AI 拆解或出题将读取完整讲义）`
-                              : vaultPreviewContent.extractedText
-                          }
-                        />
+                        {vaultPreviewContent.extractedText.trim() ? (
+                          <MathText
+                            text={
+                              vaultPreviewContent.extractedText.length > 6000
+                                ? `${vaultPreviewContent.extractedText.slice(0, 6000)}\n\n……（预览已截取前 6,000 字，点击上方 AI 拆解或出题将读取完整讲义）`
+                                : vaultPreviewContent.extractedText
+                            }
+                          />
+                        ) : (
+                          <span className="text-xs text-[#7C8F87]">
+                            当前文档未提取到可选中文本层；请点击上方「逐页转高清图并送入 AI 识题」以高清白底 PNG 方式拆解题目。
+                          </span>
+                        )}
                       </div>
                     </div>
                   ) : null}
@@ -1311,6 +1492,35 @@ export const LocalFolderRagPanel: React.FC<LocalFolderRagPanelProps> = ({
           </div>
         </>
       )}
+
+      {scannedPdfModalOpen &&
+        selectedVaultFile &&
+        vaultPreviewContent &&
+        'extractedText' in vaultPreviewContent &&
+        vaultPreviewContent.isScannedPdf && (
+          <Suspense fallback={null}>
+            <LazyScannedPdfPageModal
+              open={scannedPdfModalOpen}
+              fileName={vaultPreviewContent.fileName}
+              pageCount={vaultPreviewContent.pageCount}
+              pdfSource={scannedPdfSource}
+              avgCharsPerPage={vaultPreviewContent.avgCharsPerPage}
+              diagnosticNote={vaultPreviewContent.diagnosticNote}
+              onClose={() => setScannedPdfModalOpen(false)}
+              onSendToAiIngest={(pngDataUrl, _pageNum, meta) => {
+                setScannedPdfModalOpen(false);
+                receiveSnipCapture({
+                  imageDataUrl: pngDataUrl,
+                  width: meta?.width || 1200,
+                  height: meta?.height || 1600,
+                  capturedAt: new Date().toISOString(),
+                  source: 'clipboard_paste',
+                  suggestedTarget: 'paper_mistake',
+                });
+              }}
+            />
+          </Suspense>
+        )}
     </div>
   );
 };

@@ -28,6 +28,8 @@ const VAULT_SYNC_NOTES_DIR = '青禾同步笔记';
 const VAULT_TEXT_EXTS = new Set<LocalVaultFileExt>(['md', 'markdown', 'txt']);
 const VAULT_BINARY_EXTS = new Set<LocalVaultFileExt>([
   'pdf',
+  'docx',
+  'pptx',
   'png',
   'jpg',
   'jpeg',
@@ -493,7 +495,7 @@ export async function handleReadLocalFile(
         fileName,
         ext,
         sizeBytes: stat.size,
-        message: 'PDF 或图片文件超过 25 MB 安全读取上限。',
+        message: 'PDF、Office 文档（.docx / .pptx）或图片文件超过 25 MB 安全读取上限。',
       };
     }
     try {

@@ -1,8 +1,8 @@
-# 青禾学律 · QingHe StudyOS `v4.0.0` 旗舰封顶版
+# 青禾学律 · QingHe StudyOS `v4.1.0` 实用度与 Windows 云端真跑闭环版
 
-> 青禾学律是面向 2028 考研的本地学习工作台，涵盖数学二、英语一、南大生物专业课与政治。`v4.0.0` 完成全栈 6 大核心模块零环路重构（48 子模块，瘦身 -86.4%，0 循环依赖）、Electron 桌面集成与隔离实机 E2E（11/11 PASS）及全量 7 套 Web E2E 合流 CI；内置 511 精编题库、8,248 条零报错 KaTeX、英语一全 100 分题型闭环、高数 2D/3D 双实验室、10 套 Blender 生物 3D 标本、4 合 1 零服务器局域网手机伴侣、Win11 防分心守卫 2.0 与 AI 每周复盘教练（可撤回计划补丁），第一次练习无需配置 AI。
+> 青禾学律是面向 2028 考研的本地学习工作台，涵盖数学二、英语一、南大生物专业课与政治。`v4.1.0` 落地 **GitHub Actions `windows-latest` 云端 Windows 11 实机运行时自动化自测**（`test:win-runtime` + `test:unit` + 隔离 `userData` `test:e2e:electron`）、**纯离线 `.docx`/`.pptx` 解析与 `[课件名 · Slide X]` BM25 RAG 引用**、**扫描版 PDF 自动识别（`< 25` 字/页）与逐页高清转图识题**、**桌面全局框选截屏收题（`Alt+Shift+Q` / `⌘+Shift+Option+Q`，Lv.3 锁屏期强制禁用）**、**清爽日常 vs 全功能专业双模式（6 项主导航零膨胀）**、**局域网 Win11 防火墙一键排障**与**升级前一键保险备份**；内置 511 精编题库、8,248 条零报错 KaTeX、30 套件 242 单测与 8 大红线门禁，第一次练习无需配置 AI。
 
-[![Version](https://img.shields.io/badge/version-4.0.0-1B7F5C?style=flat-square)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-4.1.0-1B7F5C?style=flat-square)](./CHANGELOG.md)
 [![Showcase](https://img.shields.io/badge/Product-Showcase-1B7F5C?style=flat-square)](https://cqukeith.github.io/qinghe-study-os/landing.html)
 [![Live Web](https://img.shields.io/badge/Web%20PWA-Offline%20Ready-15694B?style=flat-square)](https://cqukeith.github.io/qinghe-study-os/)
 [![Releases](https://img.shields.io/badge/GitHub-Releases-1F4E5F?style=flat-square)](https://github.com/CquKeith/qinghe-study-os/releases)
@@ -38,11 +38,14 @@
 
 升级沿用原有本地档案。网页版请用原浏览器的同一用户配置和网址，保留站点数据。桌面端请用原系统账户，保留原应用数据目录。升级后先核对历史成绩、错题和闪卡进度。读取失败时先重试，避免重置档案。仅在确需恢复时使用「导入 JSON 恢复」，确认导入会替换当前档案。
 
-## v4.0.0 旗舰封顶版核心功能矩阵
+## v4.1.0 实用度与 Windows 云端真跑闭环版核心功能矩阵
 
 | 模块 | 核心能力 | 网页版 (Web/PWA) | macOS (arm64) | Windows 11 (x64) |
 | :--- | :--- | :---: | :---: | :---: |
-| **全栈零环路架构 & 全量 E2E 质量护城河（`v4.0.0` 封顶）** | 6 大 2,800–5,100 行巨型文件拆解为 **48 个零循环子模块**（总协调层 21,260→2,888 行，**-86.4%**，主包 `~1.55 MiB <= 1.80 MiB`）；新增 **Electron 桌面 E2E（11/11 PASS，隔离临时目录零触碰真实档案）**，与 **6 套专项 Web E2E + 300+ 按钮回归 + 28 套件 222 单测 + 8 大红线门禁** 统一合流 CI | 支持 | 支持 | 支持（真机待实测） |
+| **云端真实 Windows 11 运行时自动化自测（`v4.1.0` 新增）** | 新增 `scripts/test-win-runtime.mjs`（`npm run test:win-runtime`）并接入 `.github/workflows/build-windows.yml`（`windows-latest`）：打包前自动实跑 **30 套件 242 单测**、**PowerShell+C# Win32 前景守护与 0 僵尸进程**、**Windows PATH/`where.exe`**、**真实 TCP 局域网/扩展桥接**、**Win32 托盘策略**与**隔离 `userData` Electron 集成冒烟**；清晰区分云端自动化实跑与实体笔记本人工复核（SmartScreen / 150% DPI / 真实 Wi-Fi 扫码） | 跨平台契约与 TCP 实测 | 支持 | 云端自动化实跑 + 实体机复核 |
+| **纯离线 `.docx` / `.pptx` 解析 & 扫描 PDF 转图识题（`v4.1.0` 新增）** | 零重依赖自研加固 ZIP/OpenXML 解析器（`src/services/officeZipParser.ts`）：Word `.docx` 提取标题层级与表格切片、PPT `.pptx` 按页自然排序提取正文与讲稿备注并支持 **`[课件名 · Slide X]`** BM25 RAG 引用；平均 `< 25` 字/页的扫描版 PDF 自动触发 `ScannedPdfPageModal` 逐页渲染白底高清 PNG 一键送入拍纸质错题（诚实说明需配置多模态 AI 或本机 Gemini CLI） | 支持 | 支持 | 支持 |
+| **全局框选截屏收题、清爽/专业双模式与排障备份（`v4.1.0` 新增）** | 桌面全局快捷键（`Alt+Shift+Q` / `⌘+Shift+Option+Q`，Lv.3 锁屏期强制禁用）唤起沙盒冻结框选直达「拍纸质错题」，Web 端保留 `Ctrl+V` 剪贴板粘贴；新增 **清爽日常 / 全功能专业双模式**（`uiDensityMode`，严守 6 项一级主导航零膨胀）；局域网伴侣内置 **Win11 防火墙一键排障**，版本更新卡片内嵌 **下载前先导出保险备份** | 剪贴板收题 + 清爽双模式 + 保险备份 | 支持 | 支持 |
+| **全栈零环路架构 & 全量 E2E 质量护城河（`v4.0.0` 基石）** | 6 大 2,800–5,100 行巨型文件拆解为 **48 个零循环子模块**（总协调层 21,260→2,888 行，**-86.4%**，主包 `<= 1.80 MiB`）；**Win/macOS 隔离 Electron 桌面 E2E**、**6 套专项 Web E2E**、**`320+` 按钮回归**、**30 套件 242 单测**与 **8 大红线门禁** 统一合流 CI | 支持 | 支持 | 支持 |
 | **零服务器局域网 4 合 1 手机伴侣** | 同 Wi-Fi 扫码免服务器直连电脑：拍照传题 + 双向 FSRS 闪卡 + **错题 1/3/7/21 天快刷（40 题）** + **夜间磨耳朵听背（40 条）与今日任务勾选（25 条）**，基于 `mutationId` 严格幂等防重合并 | 引导下载桌面端 | 支持 | 支持 |
 | **Win11 防分心守卫 2.0** | **关闭主窗口最小化托盘保活**（托盘右键启停专注 / HUD / 逃生解锁）、**专注白名单独占模式**（拦住未知聊天娱乐应用并仍按标题放行 B 站考研网课）、**番茄钟结束后温和 20-20-20 护眼补水提醒**（考试与锁屏期严格静默绝不打断） | 护眼轻提醒支持 | 支持 | 支持 |
 | **AI 每周复盘教练 & 可撤回计划补丁** | 学情档案一键聚合近 7 天真实学时、考场耗时黑洞、5 维错因 DNA 与 **FSRS 遗忘风险 Top 5**，离线生成下周补弱计划补丁（可选外部 AI 润色文案），支持预览、幂等一键应用与一键无损撤回 | 支持 | 支持 | 支持 |
@@ -96,22 +99,22 @@
 
 ### 2. Windows 11（64 位 · 推荐主力备考机）
 第一次用建议选便携版。先读 [Windows 安装、升级与数据迁移指南](./WINDOWS_GUIDE.md)。两端独立发布，以[最新版本](https://github.com/CquKeith/qinghe-study-os/releases/latest)页面实际列出的文件为准。
-- 在 [GitHub Releases](https://github.com/CquKeith/qinghe-study-os/releases) 核对版本和 `SHA256SUMS.txt`。`v4.0.0` 的预期文件名如下。
-  - `QingHe-StudyOS-4.0.0-win-x64-portable.exe`（绿色便携单文件，拷入 U 盘双击即用）
-  - `QingHe-StudyOS-4.0.0-win-x64-nsis.exe`（标准安装器，自动创建桌面与开始菜单快捷方式）
-  - `QingHe-StudyOS-4.0.0-win-x64.zip`（免安装解压运行 `QingHe-StudyOS.exe`）
-  - `QingHe-StudyOS-browser-extension-v4.0.0.zip`（Chrome / Edge 网课伴侣插件包）
+- 在 [GitHub Releases](https://github.com/CquKeith/qinghe-study-os/releases) 核对版本和 `SHA256SUMS.txt`。`v4.1.0` 的预期文件名如下。
+  - `QingHe-StudyOS-4.1.0-win-x64-portable.exe`（绿色便携单文件，拷入 U 盘双击即用）
+  - `QingHe-StudyOS-4.1.0-win-x64-nsis.exe`（标准安装器，自动创建桌面与开始菜单快捷方式）
+  - `QingHe-StudyOS-4.1.0-win-x64.zip`（免安装解压运行 `QingHe-StudyOS.exe`）
+  - `QingHe-StudyOS-browser-extension-v4.1.0.zip`（Chrome / Edge 网课伴侣插件包）
 - 背词和随堂练习可直接使用。如需外部 AI，请在 **督学与设置 → AI 引擎** 配置。安装步骤见 [WINDOWS_GUIDE.md](./WINDOWS_GUIDE.md)。
 
 ### 3. macOS（Apple Silicon M1/M2/M3/M4）
-- 在 [GitHub Releases](https://github.com/CquKeith/qinghe-study-os/releases) 核对版本和 `SHA256SUMS.txt`。`v4.0.0` 的预期文件名如下。
-  - `QingHe-StudyOS-4.0.0-mac-arm64.dmg`（推荐：双击拖入「应用程序」）
-  - `QingHe-StudyOS-4.0.0-mac-arm64.zip`（免挂载解压即用）
-  - `QingHe-StudyOS-browser-extension-v4.0.0.zip`（Chrome / Edge 网课伴侣插件包）
+- 在 [GitHub Releases](https://github.com/CquKeith/qinghe-study-os/releases) 核对版本和 `SHA256SUMS.txt`。`v4.1.0` 的预期文件名如下。
+  - `QingHe-StudyOS-4.1.0-mac-arm64.dmg`（推荐：双击拖入「应用程序」）
+  - `QingHe-StudyOS-4.1.0-mac-arm64.zip`（免挂载解压即用）
+  - `QingHe-StudyOS-browser-extension-v4.1.0.zip`（Chrome / Edge 网课伴侣插件包）
 - 首次未签名放行（右键打开 / `xattr -cr`）与权限配置详见 **[MAC_GUIDE.md](./MAC_GUIDE.md)**。
 
 ### 4. 30 秒安装 Chrome / Edge 网课伴侣插件（免商店、零 Hosts 修改）
-1. 下载并解压 `QingHe-StudyOS-browser-extension-v4.0.0.zip`（或直接使用仓库内的 `browser-extension/` 目录）。
+1. 下载并解压 `QingHe-StudyOS-browser-extension-v4.1.0.zip`（或直接使用仓库内的 `browser-extension/` 目录）。
 2. 在 Chrome 打开 `chrome://extensions/`（或 Edge 打开 `edge://extensions/`），开启 **「开发者模式」**，点击 **「加载已解压的扩展程序」** 并选中 `browser-extension/` 文件夹。
 3. 启动青禾学律桌面端 → 进入 **「督学与设置 → 资料与云同步 → Chrome / Edge 网课伴侣插件」**，复制本机地址（默认 `http://127.0.0.1:47821`）与 32 位随机 Token 粘贴进浏览器工具栏的 **「青禾伴侣」** 弹窗即可配对。
 
@@ -135,10 +138,10 @@ ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npm install
 npm run dev
 npm run electron:dev
 
-# 3. 全量 TypeScript、Vitest 单测（28 套件 222 用例）、511 题/200 英一小三门/12 生物图谱/8,248 KaTeX 审计、三端构建、v2.7–v3.5 回归、8 大红线门禁、Electron 桌面 E2E（11/11）与全量 7 套 Web E2E
+# 3. 全量 TypeScript、Vitest 单测（30 套件 242 用例）、511 题/200 英一小三门/12 生物图谱/8,248 KaTeX 审计、三端构建、v2.7–v3.5 回归、Windows 运行时自测、8 大红线门禁、Electron 桌面 E2E 与全量 7 套 Web E2E
 npm run typecheck && npm run test:unit && npm run test:p0 && npm run audit:bank
 npm run build && npm run build:electron && npm run build:web
-npm run test:v27 && npm run test:v28 && npm run test:v29 && npm run test:v30 && npm run test:v31 && npm run test:v33 && npm run test:v34 && npm run test:v35
+npm run test:v27 && npm run test:v28 && npm run test:v29 && npm run test:v30 && npm run test:v31 && npm run test:v33 && npm run test:v34 && npm run test:v35 && npm run test:win-runtime
 npm run test:guards && npm run test:e2e:electron && npm run test:e2e:all
 
 # 4. 打包 macOS Apple Silicon (.dmg / .zip) 或 Windows 11 x64 (.exe / .zip)（默认 --publish never）
@@ -147,9 +150,9 @@ npm run dist:win
 ```
 
 ### 自动发版与质量门禁流水线（GitHub Actions）
-- `.github/workflows/ci-quality.yml`：推送或 PR 自动在 `ubuntu-latest`（Node 24）运行 `typecheck`、`test:unit`（28 套件 222 用例）、`test:p0`、`audit:bank`、`build:web`、`test:v27`–`test:v35`、`test:guards`（8 大红线含 Guard 8 主包体积预算）、`build:electron && test:e2e:electron`（Electron 桌面编译与安全契约）、`test:e2e:specialized`（全 6 套专项 Playwright 旅程）以及 `test:e2e:buttons`（300+ 项全站逐按钮魔鬼 E2E）。
+- `.github/workflows/ci-quality.yml`：推送或 PR 自动在 `ubuntu-latest`（Node 24）运行 `typecheck`、`test:unit`（30 套件 242 用例）、`test:p0`、`audit:bank`、`build:web`、`test:v27`–`test:v35`、`test:guards`（8 大红线含 Guard 8 主包体积预算）、`build:electron && test:e2e:electron`（Electron 桌面编译与安全契约）、`test:e2e:specialized`（全 6 套专项 Playwright 旅程）以及 `test:e2e:buttons`（`320+` 项全站逐按钮魔鬼 E2E）。
 - `.github/workflows/deploy-web.yml`：推送主分支自动部署最新 Web / PWA 工作台（含 `sw.js`）与 `landing.html` 展示页至 GitHub Pages。
-- `.github/workflows/build-windows.yml`：推送或 PR 时在 `windows-latest` 执行 Windows 11 打包校验（`--publish never`、`GH_TOKEN: ""`）。
+- `.github/workflows/build-windows.yml`：推送或 PR 时在 `windows-latest` 实跑 `typecheck`、`build`、`test:unit`（30 套件 242 用例）、`test:win-runtime`（Win32 PowerShell+C# 守护 / `where.exe` / TCP 桥接 / 托盘策略）、`test:e2e:electron`（Windows 11 隔离 `userData` 集成冒烟）并执行 Windows 11 打包校验（`--publish never`、`GH_TOKEN: ""`）。
 - `.github/workflows/release-all.yml`：推送 `v*.*.*` 标签并行构建 Windows 11 + macOS 桌面包，由 `scripts/extract-release-notes.mjs` 自动提取中文更新日志与安装包选型表，打包 `QingHe-StudyOS-browser-extension-${TAG}.zip` 与 `SHA256SUMS.txt` 并发布至 GitHub Releases。
 
 ---
@@ -159,7 +162,7 @@ npm run dist:win
 - **100% 本地优先（Local-First）**：所有学习进度、FSRS 曲线、闪卡、错题本、作文练习归档、四科模考报告、已装军火库记录、离线 RAG 切片索引与破戒档案默认仅存于本机：
   - **macOS**：`~/Library/Application Support/qinghe-study-os/qinghe-study-state.json`（含最近 7 天自动滚动备份 `backups/`）
   - **Windows 11**：`%APPDATA%\qinghe-study-os\qinghe-study-state.json`（含最近 7 天自动滚动备份 `backups\`）
-  - **Web / PWA** 使用 IndexedDB（`qinghe_study_os_idb_v1`）保存主档和 7 天滚动快照。Service Worker 将页面资源另存于 `qinghe-study-os-cache-v4.0.0-<revision>`。
+  - **Web / PWA** 使用 IndexedDB（`qinghe_study_os_idb_v1`）保存主档和 7 天滚动快照。Service Worker 将页面资源另存于 `qinghe-study-os-cache-v4.1.0-<revision>`。
 - **哥哥远程督学 Webhook 默认关闭**：`webhookConfig.enabled` 默认严格为 `false`，未主动开启前绝不发送任何外部通知。
 - **三种跨设备同步方案**：坚果云 WebDAV（桌面端免费直连）、GitHub 私有 Gist（桌面 + Web 互通，上传自动脱敏密钥）、离线 JSON 备份一键导入导出。
 
@@ -184,3 +187,4 @@ npm run dist:win
 - **`v3.9.0`（2026-12-28）**：严格守住 6 项一级主导航与 Guard 8 主包预算，上线 **英语一 30 分小三门实战舱**（完形 10 篇 / 新题型 10 篇 / Part C 翻译 10 套 50 句，补齐英语一全 100 分闭环）、**错题 FSRS 遗忘复刷 + 一题三变通关**（数二 12 讲离线精确参数变式 + 英/生/政同考点变式）、**4 源沉浸挖空带背 & 磨耳朵**、**考场单题耗时热力图 + 3 套 2024/2025/2026 仿真套卷**（全库扩至 **511 精编题**）、**高数 2D 纯 Canvas 动态画板**（泰勒 / ODE 斜率场 RK4 / 黎曼和）、**南大生物米氏/双倒数酶动力学与 12 组矢量实验图谱判读**，以及 **10 套 Blender 生物 3D 标本（45 热点，新增 CRISPR-Cas9 / 叶绿体光合链 / RNA 聚合酶 II）+ 7 条循环机理微动画**；全库经 `audit:bank` 验证 **8,248 条 KaTeX 表达式 0 错**，Vitest 单测扩至 **25 套件 / 198 用例**。
 - **`v3.10.0`（2026-12-28）**：上线 **零服务器局域网 4 合 1 手机伴侣双向同步**（新增错题 1/3/7/21 天快刷、夜间磨耳朵听背与今日任务勾选一键幂等合并）、**Win11 防分心守卫 2.0**（关闭主窗口最小化托盘保活 + 专注白名单独占模式兼顾网课标题放行 + 番茄钟结束后温和 20-20-20 护眼补水提醒且绝不打断考试）及 **AI 每周复盘教练 + 下周计划补丁**（聚合近 7 日耗时黑洞、5 维错因 DNA 与 FSRS 遗忘风险 Top 5，支持补丁预览、幂等一键应用与一键无损撤回）；Vitest 单测扩至 **28 套件 / 222 用例**，8 大永久防回归门禁全绿。
 - **`v4.0.0` 旗舰封顶版（2026-12-28）**：将全仓剩余 6 个 2,800–5,100 行巨型文件彻底拆解为 **48 个零循环依赖子模块**（`FlashcardView` 4,151→455 / `AnalyticsView` 3,022→362 / `DashboardView` 2,862→621 / `electron/lanSnapBridge` 5,129→713 / `electron/main` 3,008→706 / `src/services/exportService` 3,088→31，总协调层 21,260→2,888 行，瘦身 **-86.4%**，主包稳控 **`1.55 MiB <= 1.80 MiB`**）；新增 **Electron 桌面自动化集成测试**（`tests/e2e/electron-desktop.spec.mjs`，**11/11 PASS**，隔离临时目录零触碰本机档案），通过 `scripts/run-all-e2e.mjs` 将 **6 套专项 Playwright 旅程与 300+ 项全站逐按钮魔鬼回归** 统一合流 `.github/workflows/ci-quality.yml`，完成 28 考研全闭环旗舰封顶。
+- **`v4.1.0` 实用度与 Windows 云端真跑闭环版（2026-12-28）**：将 `.github/workflows/build-windows.yml`（`windows-latest`）升级为真机自动化验证流水线，新增 `scripts/test-win-runtime.mjs` 实跑 **30 套件 242 单测**、**PowerShell+C# Win32 前景守护与 0 僵尸进程**、**Windows PATH/`where.exe`**、**真实 TCP 局域网/扩展桥接**、**Win32 托盘策略**与**隔离 `userData` Electron 集成冒烟**；打通纯离线零依赖 **`.docx`（章节/表格）& `.pptx`（按页正文/备注与 `[课件名 · Slide X]` BM25 RAG 引用）** 与 **扫描版 PDF 自动检测（`< 25` 字/页）+ `ScannedPdfPageModal` 逐页高清转图识题**；升级桌面 **全局框选截屏收题快捷键（`Alt+Shift+Q` / `⌘+Shift+Option+Q`，Lv.3 锁屏禁用，Web 端保留 `Ctrl+V`）**、**清爽日常 vs 全功能专业双模式（`uiDensityMode`，6 项一级主导航零膨胀）**、**局域网伴侣 Win11 防火墙一键排障**与**升级前保险备份快捷按钮**。

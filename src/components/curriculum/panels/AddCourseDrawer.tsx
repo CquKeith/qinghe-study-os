@@ -1,11 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowsClockwise,
   CheckCircle,
+  FileDoc,
   FilePdf,
+  FilePpt,
   FileText,
   Lightning,
+  Scan,
   Sparkle,
   UploadSimple,
   WarningCircle,
@@ -13,7 +16,7 @@ import {
 } from '@phosphor-icons/react';
 import {
   buildParsedDocFromSelectedChapters,
-  parseUploadedDocument,
+  parseDocumentFile,
 } from '../../../services/documentParser';
 import { addDays } from '../../../services/planner';
 import { type ExamSubTab, useStudyStore } from '../../../store/useStudyStore';
@@ -29,6 +32,10 @@ import {
   ChapterSectionSelectorPanel,
   CourseAttributionBadge,
 } from './LocalFolderRagPanel';
+
+const LazyScannedPdfPageModal = lazy(
+  () => import('../ScannedPdfPageModal')
+);
 
 export interface AddCourseDrawerProps {
   open: boolean;
@@ -58,6 +65,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
     isGeneratingCourse,
     addCustomCourse,
     startAfterClassQuiz,
+    receiveSnipCapture,
     pushToast,
   } = useStudyStore();
 
@@ -70,6 +78,8 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
   const [dailyMinutes, setDailyMinutes] = useState(60);
   const [syllabusText, setSyllabusText] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [uploadedRawFile, setUploadedRawFile] = useState<File | null>(null);
+  const [scannedModalOpen, setScannedModalOpen] = useState(false);
   const [parsedDoc, setParsedDoc] = useState<ParsedDocumentResult | null>(null);
   const [selectedDrawerChapterIds, setSelectedDrawerChapterIds] = useState<
     string[]
@@ -125,6 +135,8 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
     setDailyMinutes(60);
     setSyllabusText('');
     setUploadedFileName(null);
+    setUploadedRawFile(null);
+    setScannedModalOpen(false);
     setParsedDoc(null);
     setSelectedDrawerChapterIds([]);
     setIsParsingFile(false);
@@ -138,11 +150,38 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
     setIsParsingFile(true);
     setFormError(null);
     setShowAllParsedChapters(false);
+    setScannedModalOpen(false);
     try {
-      const parsed = await parseUploadedDocument(file);
+      const parsed = await parseDocumentFile(file);
+      setUploadedRawFile(file);
+
+      if (parsed.isScannedPdf) {
+        setParsedDoc(parsed);
+        setSelectedDrawerChapterIds([]);
+        setUploadedFileName(parsed.fileName);
+        if (parsed.extractedText.trim()) {
+          setSyllabusText(parsed.extractedText);
+        }
+        if (!courseName.trim()) {
+          const baseName = file.name.replace(
+            /\.(pdf|docx|pptx|md|markdown|txt)$/i,
+            ''
+          );
+          setCourseName(baseName);
+        }
+        pushToast({
+          kind: 'warning',
+          title: '检测到扫描版 / 图片型 PDF',
+          detail:
+            parsed.diagnosticNote ||
+            '可直接点击「逐页转高清图并送入 AI 识题」渲染清晰白底 PNG 后交由多模态模型拆题。',
+        });
+        return;
+      }
+
       if (!parsed.extractedText.trim()) {
         setFormError(
-          `文件「${file.name}」未提取到可用文本内容（若是纯图片扫描版 PDF，建议先 OCR 或粘贴目录文本）。`
+          `文件「${file.name}」未提取到可用文本内容，请确认文档非空白后再重试。`
         );
         setParsedDoc(null);
         return;
@@ -156,21 +195,26 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
       setUploadedFileName(parsed.fileName);
       setSyllabusText(parsed.extractedText);
       if (!courseName.trim()) {
-        const baseName = file.name.replace(/\.(pdf|md|markdown|txt)$/i, '');
+        const baseName = file.name.replace(
+          /\.(pdf|docx|pptx|md|markdown|txt)$/i,
+          ''
+        );
         setCourseName(baseName);
       }
+      const unitLabel = parsed.fileType === 'pptx' ? '页幻灯片' : '页';
       pushToast({
         kind: 'success',
         title: `已解析 ${parsed.fileType.toUpperCase()} 文档`,
-        detail: `${parsed.fileName} · ${parsed.pageCount} 页 · ${parsed.charCount.toLocaleString()} 字符 · 识别 ${parsed.detectedChapters.length} 个章节`,
+        detail: `${parsed.fileName} · ${parsed.pageCount} ${unitLabel} · ${parsed.charCount.toLocaleString()} 字符 · 识别 ${parsed.detectedChapters.length} 个章节`,
       });
     } catch (err) {
       setParsedDoc(null);
       setUploadedFileName(null);
+      setUploadedRawFile(null);
       setFormError(
         err instanceof Error
           ? err.message
-          : '文档解析失败，请检查文件是否为有效的 .pdf / .md / .txt 文件'
+          : '文档解析失败，请检查文件是否为有效的 .pdf / .docx / .pptx / .md / .txt 文件'
       );
     } finally {
       setIsParsingFile(false);
@@ -229,7 +273,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
     ).trim();
 
     if (effectiveSyllabus.length < 6) {
-      setFormError('请输入章节要点、粘贴考纲，或上传 .pdf / .md / .txt 文档');
+      setFormError('请输入章节要点、粘贴考纲，或上传 .pdf / .docx / .pptx / .md / .txt 文档');
       return;
     }
     setFormError(null);
@@ -292,7 +336,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
               <span className="min-w-0">新增自选学习内容 / 导入考研大纲</span>
             </h2>
             <p className="mt-0.5 text-xs text-[#52665E]">
-              支持拖拽或上传真实 .pdf / .md / .txt 讲义与考纲，AI 自动提取章节并排入每日计划
+              支持拖拽或上传真实 .pdf / .docx / .pptx / .md / .txt 讲义与课件，AI 自动提取章节并排入每日计划
             </p>
           </div>
           <button
@@ -433,14 +477,14 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
                 </div>
               </div>
 
-              {/* Real .pdf / .md / .txt Local Document Parser Dropzone + Syllabus Input */}
+              {/* Real .pdf / .docx / .pptx / .md / .txt Local Document Parser Dropzone + Syllabus Input */}
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
                     htmlFor="custom-course-syllabus"
                     className="text-xs font-semibold text-[#14241E]"
                   >
-                    上传本地 .pdf / .md / .txt 讲义，或手动粘贴大纲{' '}
+                    上传本地 .pdf / .docx / .pptx / .md / .txt 讲义，或手动粘贴大纲{' '}
                     <span className="text-[#C43131]">*</span>
                   </label>
 
@@ -448,7 +492,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".pdf,.md,.markdown,.txt,application/pdf,text/plain,text/markdown"
+                      accept=".pdf,.docx,.pptx,.md,.markdown,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain,text/markdown"
                       onChange={handleFileUpload}
                       className="hidden"
                     />
@@ -459,7 +503,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
                       className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[#DCE5DF] bg-[#F7F9F7] px-2.5 py-1 text-xs font-medium text-[#14241E] transition hover:border-[#1B7F5C] hover:bg-[#E7F4EE] hover:text-[#1B7F5C] disabled:opacity-60"
                     >
                       <UploadSimple size={14} />
-                      <span>选择 .pdf / .md / .txt</span>
+                      <span>选择 .pdf / .docx / .pptx / .md</span>
                     </button>
                   </div>
                 </div>
@@ -495,23 +539,69 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
                   {isParsingFile ? (
                     <div className="flex items-center gap-2 text-xs font-medium text-[#1B7F5C]">
                       <ArrowsClockwise size={18} className="animate-spin" />
-                      <span>正在本地解析 PDF / 文档正文与章节结构...</span>
+                      <span>正在本地离线解析 PDF / Word / PPT 讲义正文与章节结构...</span>
                     </div>
                   ) : (
                     <>
                       <div className="inline-flex items-center gap-2 text-[#1B7F5C]">
                         <FilePdf size={20} weight="duotone" />
+                        <FileDoc size={20} weight="duotone" />
+                        <FilePpt size={20} weight="duotone" />
                         <FileText size={20} weight="duotone" />
                       </div>
                       <p className="mt-1.5 text-xs font-semibold text-[#14241E]">
-                        拖拽或点击上传本地考研讲义 / 大纲文档
+                        拖拽或点击上传本地考研讲义 / 课件 / 大纲文档
                       </p>
                       <p className="mt-0.5 text-[11px] text-[#7C8F87]">
-                        支持真实 .pdf（最多 120 页本地离线解析）、.md、.markdown、.txt，隐私数据不离开本机
+                        纯离线解析 .pdf（含扫描版转图识题）、Word .docx（标题与表格）、PPT .pptx（幻灯片与讲师备注）、.md / .txt
                       </p>
                     </>
                   )}
                 </div>
+
+                {/* Scanned / Image-Only PDF Diagnostic Callout + Page-to-PNG Handoff */}
+                {parsedDoc?.isScannedPdf && (
+                  <div
+                    data-testid="scanned-pdf-callout"
+                    className="rounded-[12px] border border-[#F2D6A2] bg-[#FEF6E7] p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-start gap-2">
+                      <WarningCircle
+                        size={17}
+                        weight="fill"
+                        className="mt-0.5 shrink-0 text-[#B4690E]"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-[#9A5507]">
+                            检测到扫描版 / 图片型 PDF
+                          </span>
+                          <span className="font-mono-num rounded-full border border-[#F2D6A2] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#B4690E]">
+                            {parsedDoc.pageCount} 页 · 均 {parsedDoc.avgCharsPerPage ?? 0} 字/页
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] leading-relaxed text-[#9A5507]">
+                          {parsedDoc.diagnosticNote}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] text-[#B4690E]">
+                        也可直接在下方手动粘贴目录文本以创建大纲课程
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="open-scanned-pdf-modal-btn"
+                        onClick={() => setScannedModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[#1B7F5C] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#15694B] active:scale-[0.98]"
+                      >
+                        <Scan size={14} weight="duotone" />
+                        <span>逐页转高清图并送入 AI 识题</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Parsed Document Metrics & Detected Chapters Preview */}
                 {parsedDoc && (
@@ -522,15 +612,28 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
                           <span className="rounded-full bg-[#1B7F5C] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
                             {parsedDoc.fileType}
                           </span>
+                          {parsedDoc.fileType === 'docx' && (
+                            <span className="rounded-full border border-[#B9DEC9] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#15694B]">
+                              Word 离线解析
+                            </span>
+                          )}
+                          {parsedDoc.fileType === 'pptx' && (
+                            <span className="rounded-full border border-[#F2D6A2] bg-[#FEF6E7] px-2 py-0.5 text-[10px] font-semibold text-[#B4690E]">
+                              PPT 幻灯片 + 备注溯源
+                            </span>
+                          )}
                           <span className="truncate text-xs font-semibold text-[#14241E]">
                             {parsedDoc.fileName}
                           </span>
                         </div>
                         <div className="font-mono-num flex flex-wrap items-center gap-3 text-[11px] text-[#52665E]">
                           <span>
-                            提取页数：
+                            {parsedDoc.fileType === 'pptx'
+                              ? '幻灯片数：'
+                              : '提取页数：'}
                             <strong className="text-[#14241E]">
-                              {parsedDoc.pageCount} 页
+                              {parsedDoc.pageCount}{' '}
+                              {parsedDoc.fileType === 'pptx' ? '页 Slide' : '页'}
                             </strong>
                           </span>
                           <span>
@@ -553,6 +656,8 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
                           setParsedDoc(null);
                           setSelectedDrawerChapterIds([]);
                           setUploadedFileName(null);
+                          setUploadedRawFile(null);
+                          setScannedModalOpen(false);
                         }}
                         aria-label="清除已解析文档"
                         className="rounded p-1 text-[#52665E] hover:bg-[#EFF4F0] hover:text-[#14241E]"
@@ -560,6 +665,40 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
                         <X size={14} />
                       </button>
                     </div>
+
+                    {parsedDoc.fileType === 'pptx' &&
+                      parsedDoc.slideCitations &&
+                      parsedDoc.slideCitations.length > 0 && (
+                        <div className="space-y-1.5 border-t border-[#B9DEC9] pt-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#15694B]">
+                            <span className="font-semibold">
+                              已生成 [课件名 · Slide X] 溯源标记（
+                              {parsedDoc.slideCitations.length} 页
+                              {parsedDoc.slideCitations.some((s) => s.hasNotes)
+                                ? ` · 含 ${parsedDoc.slideCitations.filter((s) => s.hasNotes).length} 页讲师备注`
+                                : ''}
+                              ）
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {parsedDoc.slideCitations.slice(0, 6).map((sc) => (
+                              <span
+                                key={sc.slideNumber}
+                                className="max-w-[240px] truncate rounded-full border border-[#B9DEC9] bg-white px-2.5 py-0.5 text-[10.5px] font-medium text-[#14241E]"
+                                title={`${sc.label} ${sc.title}`}
+                              >
+                                {sc.label}
+                                {sc.hasNotes ? ' · 含备注' : ''}
+                              </span>
+                            ))}
+                            {parsedDoc.slideCitations.length > 6 && (
+                              <span className="font-mono-num rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2 py-0.5 text-[10.5px] text-[#52665E]">
+                                +{parsedDoc.slideCitations.length - 6} 页
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                     {parsedDoc.chapterSections &&
                     parsedDoc.chapterSections.length > 1 ? (
@@ -631,7 +770,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
                   rows={6}
                   value={syllabusText}
                   onChange={(e) => setSyllabusText(e.target.value)}
-                  placeholder={`每行输入一个章节或专题（支持 LaTeX 公式），或直接上传 .pdf / .md / .txt 文档自动提取：\n第1章 蛋白质结构与酶动力学：米氏方程推导、竞争性抑制双倒数图\n第2章 糖酵解与三羧酸循环：限速酶调控与 ATP 净生成核算\n第3章 基因表达调控：原核操纵子与真核染色质重塑`}
+                  placeholder={`每行输入一个章节或专题（支持 LaTeX 公式），或直接上传 .pdf / .docx / .pptx / .md / .txt 文档自动提取：\n第1章 蛋白质结构与酶动力学：米氏方程推导、竞争性抑制双倒数图\n第2章 糖酵解与三羧酸循环：限速酶调控与 ATP 净生成核算\n第3章 基因表达调控：原核操纵子与真核染色质重塑`}
                   className="qh-focus-ring w-full resize-y rounded-[10px] border border-[#DCE5DF] bg-white p-3.5 text-sm leading-relaxed text-[#14241E] placeholder:text-[#7C8F87]"
                 />
               </div>
@@ -815,6 +954,32 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
           )}
         </div>
       </div>
+
+      {scannedModalOpen && parsedDoc?.isScannedPdf && (
+        <Suspense fallback={null}>
+          <LazyScannedPdfPageModal
+            open={scannedModalOpen}
+            fileName={parsedDoc.fileName}
+            pageCount={parsedDoc.pageCount}
+            pdfSource={uploadedRawFile}
+            avgCharsPerPage={parsedDoc.avgCharsPerPage}
+            diagnosticNote={parsedDoc.diagnosticNote}
+            onClose={() => setScannedModalOpen(false)}
+            onSendToAiIngest={(pngDataUrl, _pageNum, meta) => {
+              setScannedModalOpen(false);
+              onClose();
+              receiveSnipCapture({
+                imageDataUrl: pngDataUrl,
+                width: meta?.width || 1200,
+                height: meta?.height || 1600,
+                capturedAt: new Date().toISOString(),
+                source: 'clipboard_paste',
+                suggestedTarget: 'paper_mistake',
+              });
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

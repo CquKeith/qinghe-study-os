@@ -8,8 +8,9 @@ import {
 import { desktopBridge } from '../../services/desktopBridge';
 import {
   buildParsedDocFromSelectedChapters,
+  parseDocumentFile,
+  parseDocumentFromBase64,
   parsePlainTextSyllabus,
-  parseUploadedDocument,
 } from '../../services/documentParser';
 import { exportNotesMarkdown } from '../../services/exportService';
 import {
@@ -41,7 +42,6 @@ import {
   SUPPORTED_VAULT_EXTS,
   applyAiAttributionToConfig,
   buildCurriculumRagSources,
-  decodeBase64ToBytes,
   deduplicateArsenalQuestions,
   getMimeTypeForExt,
   hydrateArsenalFlashcards,
@@ -314,8 +314,8 @@ export function useVaultRagArsenalSlice({
         title: `已挂载文件夹「${rootPath}」`,
         detail:
           capped.length > 0
-            ? `共扫描到 ${capped.length} 份学习资料（PDF / Markdown / TXT / 图片）。`
-            : '目录中未发现 .pdf / .md / .txt / 图片文件。',
+            ? `共扫描到 ${capped.length} 份学习资料（PDF / Word .docx / PPT .pptx / Markdown / TXT / 图片）。`
+            : '目录中未发现 .pdf / .docx / .pptx / .md / .txt / 图片文件。',
       });
 
       return result;
@@ -404,7 +404,7 @@ export function useVaultRagArsenalSlice({
             const imageDataUrl = await readBrowserFileAsDataUrl(memFile);
             return { imageDataUrl, fileName: file.name };
           }
-          return await parseUploadedDocument(memFile);
+          return await parseDocumentFile(memFile);
         }
 
         // 2) Electron native disk read via authorized vault IPC
@@ -437,28 +437,32 @@ export function useVaultRagArsenalSlice({
             return { imageDataUrl, fileName: resolvedName };
           }
 
-          if (resolvedExt === 'pdf') {
+          if (
+            resolvedExt === 'pdf' ||
+            resolvedExt === 'docx' ||
+            resolvedExt === 'pptx'
+          ) {
             if (readRes.base64) {
               try {
-                const bytes = decodeBase64ToBytes(readRes.base64);
-                const pdfFile = new File([bytes], resolvedName, {
-                  type: 'application/pdf',
-                });
-                return await parseUploadedDocument(pdfFile);
-              } catch (pdfErr) {
-                if (typeof readRes.text === 'string' && readRes.text.trim().length > 0) {
+                return await parseDocumentFromBase64(readRes.base64, resolvedName);
+              } catch (docErr) {
+                if (
+                  resolvedExt === 'pdf' &&
+                  typeof readRes.text === 'string' &&
+                  readRes.text.trim().length > 0
+                ) {
                   return {
                     ...parsePlainTextSyllabus(readRes.text, resolvedName),
                     fileType: 'pdf',
                   };
                 }
-                throw pdfErr;
+                throw docErr;
               }
             }
             if (typeof readRes.text === 'string') {
               return {
                 ...parsePlainTextSyllabus(readRes.text, resolvedName),
-                fileType: 'pdf',
+                fileType: resolvedExt,
               };
             }
             return null;
@@ -469,9 +473,7 @@ export function useVaultRagArsenalSlice({
             return parsePlainTextSyllabus(readRes.text, resolvedName);
           }
           if (readRes.base64) {
-            const bytes = decodeBase64ToBytes(readRes.base64);
-            const decodedText = new TextDecoder('utf-8').decode(bytes);
-            return parsePlainTextSyllabus(decodedText, resolvedName);
+            return await parseDocumentFromBase64(readRes.base64, resolvedName);
           }
           return null;
         }
@@ -513,6 +515,17 @@ export function useVaultRagArsenalSlice({
           kind: 'info',
           title: '图片暂不支持拆解为大纲课程',
           detail: '手写演草或题图请在「测评中心」作答区或「拍纸质错题入库」上传，由多模态 AI 逐行识图批改。',
+        });
+        return null;
+      }
+
+      if (rawContent.isScannedPdf && rawContent.extractedText.trim().length < 20) {
+        pushToast({
+          kind: 'warning',
+          title: '检测到扫描版 / 图片型 PDF',
+          detail:
+            rawContent.diagnosticNote ||
+            '请点击「逐页转高清图并送入 AI 识题」渲染清晰白底 PNG 后交由多模态模型拆题。',
         });
         return null;
       }
@@ -616,7 +629,18 @@ export function useVaultRagArsenalSlice({
         pushToast({
           kind: 'info',
           title: '图片文件暂不支持直接自动出卷',
-          detail: '请选择 .pdf / .md / .txt 讲义或笔记文件生成随堂测评。',
+          detail: '请选择 .pdf / .docx / .pptx / .md / .txt 讲义或笔记文件生成随堂测评。',
+        });
+        return null;
+      }
+
+      if (rawContent.isScannedPdf && rawContent.extractedText.trim().length < 20) {
+        pushToast({
+          kind: 'warning',
+          title: '扫描版 PDF 请先逐页转高清图识题',
+          detail:
+            rawContent.diagnosticNote ||
+            '请点击「逐页转高清图并送入 AI 识题」渲染白底 PNG 后交由多模态模型或本机 Gemini CLI 拆题。',
         });
         return null;
       }

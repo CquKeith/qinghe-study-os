@@ -17,7 +17,14 @@ export type VaultTab =
 
 export type BioLabSubTab = 'pathway' | 'experimental' | 'assay_kinetics';
 export type Lab3dSubTab = 'math3d' | 'math2d' | 'bio3d';
-export type LocalVaultExtFilter = 'all' | 'pdf' | 'md' | 'txt' | 'image';
+export type LocalVaultExtFilter =
+  | 'all'
+  | 'pdf'
+  | 'docx'
+  | 'pptx'
+  | 'md'
+  | 'txt'
+  | 'image';
 
 export const COURSE_CATEGORY_LABELS: Record<CourseCategory, string> = {
   kaoyan_math: '考研数学二',

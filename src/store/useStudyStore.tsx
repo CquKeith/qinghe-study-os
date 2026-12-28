@@ -48,10 +48,12 @@ import type {
   LanCompanionApplyResult,
   LanCompanionSyncBatchEvent,
   MemoryRescueSummary,
+  ScreenSnipPayload,
   StudyAppState,
   StudyTask,
   ThemeMode,
   ToastMessage,
+  UiDensityMode,
   WeeklyCoachReport,
 } from '../types';
 import { useAssessmentQuizSlice } from './slices/assessmentQuizSlice';
@@ -105,6 +107,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   const [focusStudioOpen, setFocusStudioOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [pendingSnipCapture, setPendingSnipCapture] =
+    useState<ScreenSnipPayload | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const clearToasts = useCallback(() => {
@@ -435,6 +439,69 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       prev.dashboardMode === mode ? prev : { ...prev, dashboardMode: mode }
     );
   }, []);
+
+  const setUiDensityMode = useCallback(
+    (mode: UiDensityMode) => {
+      setState((prev) =>
+        (prev.uiDensityMode ?? 'pro') === mode
+          ? prev
+          : { ...prev, uiDensityMode: mode }
+      );
+      pushToast({
+        kind: 'info',
+        title:
+          mode === 'clean'
+            ? '已切换至清爽日常模式'
+            : '已切换至全功能专业模式',
+        detail:
+          mode === 'clean'
+            ? '低频进阶实验室与展示入口已温和收起，聚焦核心计划、背词与刷题；随时可一键展开。'
+            : '已完整展开全部 3D/实验图谱实验室、南大复试舱与全维学情入口。',
+      });
+    },
+    [pushToast]
+  );
+
+  const receiveSnipCapture = useCallback(
+    (payload: ScreenSnipPayload) => {
+      setPendingSnipCapture(payload);
+      setActiveRoute('exam');
+      setExamSubTab('mistakes');
+      pushToast({
+        kind: 'success',
+        title: '已捕获截屏题目图片',
+        detail: '已自动切至「测评与错题」，可直接一键收进错题本或启动多模态 AI 解析。',
+      });
+    },
+    [pushToast, setActiveRoute, setExamSubTab]
+  );
+
+  const clearPendingSnipCapture = useCallback(() => {
+    setPendingSnipCapture(null);
+  }, []);
+
+  const triggerScreenSnipCapture = useCallback(
+    async (suggestedTarget?: 'paper_mistake' | 'scratchpad_grade') => {
+      if (stateRef.current.focus.examLockActive) {
+        pushToast({
+          kind: 'warning',
+          title: '随堂考锁屏期间已禁用截屏收题',
+          detail: '请先完成当前随堂考解锁后再使用全局截屏收题。',
+        });
+        return { ok: false, message: '随堂考锁屏期间已禁用截屏收题。' };
+      }
+      const res = await desktopBridge.triggerScreenSnip(suggestedTarget);
+      if (!res.ok && !res.canceled && res.message) {
+        pushToast({
+          kind: 'info',
+          title: '随手截屏收题提示',
+          detail: res.message,
+        });
+      }
+      return res;
+    },
+    [pushToast]
+  );
 
   const setBotanicalSpecies = useCallback((species: BotanicalSpecies) => {
     setState((prev) =>
@@ -1028,6 +1095,13 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, [isHydrated, supervisionSlice.startQuickFocus, supervisionSlice.pauseFocus, supervisionSlice.resumeFocus, setActiveRoute]);
 
+  useEffect(() => {
+    if (!isHydrated || !desktopBridge.isElectron()) return;
+    return desktopBridge.onScreenSnipCaptured((payload) => {
+      receiveSnipCapture(payload);
+    });
+  }, [isHydrated, receiveSnipCapture]);
+
   const saveWeeklyCoachReport = useCallback((report: WeeklyCoachReport) => {
     setState((prev) => ({
       ...prev,
@@ -1287,6 +1361,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       saveWeeklyCoachReport,
       applyWeeklyCoachPatch,
       undoWeeklyCoachPatch,
+      uiDensityMode: state.uiDensityMode ?? 'pro',
+      setUiDensityMode,
+      pendingSnipCapture,
+      receiveSnipCapture,
+      clearPendingSnipCapture,
+      triggerScreenSnipCapture,
     }),
     [
       state,
@@ -1299,6 +1379,11 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       activeRoute,
       setActiveRoute,
       setDashboardMode,
+      setUiDensityMode,
+      pendingSnipCapture,
+      receiveSnipCapture,
+      clearPendingSnipCapture,
+      triggerScreenSnipCapture,
       setBotanicalSpecies,
       setRender3dEnabled,
       setGreenhouseViewMode,

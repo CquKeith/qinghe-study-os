@@ -20,6 +20,7 @@ import {
   Cube,
   DeviceMobileCamera,
   Eye,
+  FilePdf,
   FirstAidKit,
   Flask,
   FolderSimple,
@@ -39,6 +40,7 @@ import {
   Scissors,
   ShieldCheck,
   Shuffle,
+  SlidersHorizontal,
   Sparkle,
   TerminalWindow,
   Timer,
@@ -169,6 +171,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
     platform === 'darwin' ||
     (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform));
   const escapeHotkey = isMac ? 'Cmd+Shift+Alt+E' : 'Ctrl+Shift+Alt+E';
+  const snipHotkey = isMac ? '⌘+Shift+Option+Q' : 'Alt+Shift+Q';
   const searchHotkey = isMac ? '⌘K' : 'Ctrl+K';
   const pasteHotkey = isMac ? '⌘V' : 'Ctrl+V';
 
@@ -318,6 +321,19 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
 
   const playbookCards = useMemo<PlaybookCardItem[]>(
     () => [
+      {
+        id: 'v41-ui-density-mode',
+        category: 'daily',
+        categoryLabel: '每日必用',
+        title: '清爽日常模式 vs 全功能专业模式（v4.1）',
+        description:
+          '严守 6 项一级主导航零膨胀，在侧边栏底部或「督学与设置 → 档案与版本」一键切换界面密度：日常背词刷题可开「清爽日常模式」自动收起低频进阶实验室入口、专注今日计划/闪卡/刷题；需要深度复盘或 3D/实验分析时一键切回「全功能专业模式」。',
+        icon: SlidersHorizontal,
+        shortcuts: [{ label: '清爽日常 / 全功能专业 · 6 项主导航零膨胀' }],
+        route: 'settings',
+        settingsAnchor: '#profile-backup-settings',
+        ctaLabel: '切换界面模式',
+      },
       {
         id: 'daily-focus-contract',
         category: 'daily',
@@ -509,6 +525,18 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         settingsAnchor: '#browser-extension-settings',
       },
       {
+        id: 'v41-office-scan-pdf',
+        category: 'ai_vault',
+        categoryLabel: 'AI 与本地资料',
+        title: '.docx / .pptx 离线解析 & 扫描版 PDF 逐页转图识题（v4.1）',
+        description:
+          '课程导入与本地文件夹新增纯离线零依赖解析：Word (.docx) 自动提取标题层级与表格章节，PPT (.pptx) 按页提取标题、要点与讲稿备注并在 BM25 RAG 中精准标注「[课件名 · Slide X]」引用；遇到平均每页少于 25 字的扫描版 PDF 时自动弹窗逐页渲染白底高清 PNG 一键送入 AI 识题（图文拆题需配置多模态模型或本机 Gemini CLI）。',
+        icon: FilePdf,
+        shortcuts: [{ label: '.docx/.pptx 离线解析 · Slide 页码引用 · 扫描 PDF 转图识题' }],
+        route: 'curriculum',
+        ctaLabel: '去导入讲义',
+      },
+      {
         id: 'v34-gemini-cli-wizard',
         category: 'ai_vault',
         categoryLabel: 'AI 与本地资料',
@@ -652,6 +680,22 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         route: 'curriculum',
       },
       {
+        id: 'v41-global-screen-snip',
+        category: 'exam_mistake',
+        categoryLabel: '刷题与错题',
+        title: '全局框选截屏收题快捷键（v4.1）',
+        description:
+          '桌面端看网课或电子题库遇到好题，随时按全局快捷键唤出全屏冻结框选遮罩，拖选题目自动裁剪高清 PNG 并直达「拍纸质错题」识题入库（Lv.3 锁屏期强制禁用防绕过，可在「设置 → 专注守护」自定义热键）；Web 端完整保留剪贴板直接粘贴图片收题。',
+        icon: Scissors,
+        shortcuts: [
+          { keyText: snipHotkey, label: '桌面全局框选收题' },
+          { keyText: pasteHotkey, label: 'Web 端粘贴截屏' },
+        ],
+        route: 'settings',
+        settingsAnchor: '#supervision-settings',
+        ctaLabel: '配置截屏热键',
+      },
+      {
         id: 'v39-eng1-small3',
         category: 'exam_mistake',
         categoryLabel: '刷题与错题',
@@ -774,6 +818,19 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         ctaLabel: '进入复试舱',
       },
       {
+        id: 'v41-lan-firewall-upgrade-backup',
+        category: 'backup_sync',
+        categoryLabel: '备份与云同步',
+        title: '局域网 Win11 防火墙一键排障 & 升级前保险备份（v4.1）',
+        description:
+          '同 Wi-Fi 手机扫码连不上电脑时，展开「局域网手机伴侣」底部的「Win11 防火墙一键排障」，一键复制当前端口专用网络 PowerShell 放行命令并自检本机监听可达性；发现新版本时，可直接在更新卡片点「下载前先导出保险备份」先留底 JSON 再放心安装升级。',
+        icon: ShieldCheck,
+        shortcuts: [{ label: 'Win11 防火墙一键排障 · 下载前先导出保险备份' }],
+        route: 'settings',
+        settingsAnchor: '#profile-backup-settings',
+        ctaLabel: '备份与排障',
+      },
+      {
         id: 'v33-idb-pwa-offline',
         category: 'backup_sync',
         categoryLabel: '备份与云同步',
@@ -811,7 +868,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         settingsAnchor: '#cloud-sync-settings',
       },
     ],
-    [searchHotkey, pasteHotkey]
+    [searchHotkey, pasteHotkey, snipHotkey]
   );
 
   const categoryCounts = useMemo(() => {
@@ -887,11 +944,11 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
                 </h2>
                 <span className="font-mono-num inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] whitespace-nowrap">
                   <Sparkle size={10} weight="fill" className="text-[var(--qh-accent)]" />
-                  <span>v{CURRENT_APP_VERSION} 旗舰版 · 考研人真实一天</span>
+                  <span>v{CURRENT_APP_VERSION} 实用闭环版 · 考研人真实一天</span>
                 </span>
               </div>
               <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
-                v{CURRENT_APP_VERSION} 旗舰封顶版：先背一张卡，做三道题；再按需导入自己的讲义，按每天空闲时间安排第一周。
+                v{CURRENT_APP_VERSION} 实用度与 Windows 云端真跑闭环版：先背一张卡，做三道题；再导入 Word / PPT / PDF 讲义，或用截屏与清爽模式高效推进每日复习。
               </p>
             </div>
           </div>

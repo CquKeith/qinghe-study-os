@@ -727,6 +727,8 @@ export function migrateAndHydrateState(
     raw.dashboardMode === 'focus_first' || raw.dashboardMode === 'full'
       ? raw.dashboardMode
       : 'full';
+  const validUiDensityMode: 'clean' | 'pro' =
+    raw.uiDensityMode === 'clean' ? 'clean' : 'pro';
   const validBotanicalSpecies: BotanicalSpecies =
     raw.botanicalSpecies === 'rice' ? 'rice' : 'arabidopsis';
   const validRender3dEnabled =
@@ -791,6 +793,7 @@ export function migrateAndHydrateState(
     catalogRevision: OFFICIAL_CATALOG_REVISION,
     theme: validTheme,
     dashboardMode: validDashboardMode,
+    uiDensityMode: validUiDensityMode,
     botanicalSpecies: validBotanicalSpecies,
     render3dEnabled: validRender3dEnabled,
     greenhouseViewMode: validGreenhouseViewMode,
@@ -829,6 +832,11 @@ export function migrateAndHydrateState(
         typeof raw.supervision?.eyeCareReminderEnabled === 'boolean'
           ? raw.supervision.eyeCareReminderEnabled
           : true,
+      snipCaptureShortcut:
+        typeof raw.supervision?.snipCaptureShortcut === 'string' &&
+        raw.supervision.snipCaptureShortcut.trim().length > 0
+          ? raw.supervision.snipCaptureShortcut.trim()
+          : 'Alt+Shift+Q',
       studyTitleWhitelist: Array.isArray(raw.supervision?.studyTitleWhitelist)
         ? raw.supervision.studyTitleWhitelist
             .filter(

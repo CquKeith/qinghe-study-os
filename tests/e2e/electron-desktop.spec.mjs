@@ -70,6 +70,12 @@ const REQUIRED_IPC_CHANNELS = [
   'browser-bridge:status',
 ];
 
+const SCREEN_SNIP_IPC_CHANNELS = [
+  'capture:trigger-snip',
+  'capture:get-status',
+  'capture:set-shortcut',
+];
+
 const REQUIRED_PRELOAD_METHODS = [
   'isElectron',
   'loadState',
@@ -82,6 +88,10 @@ const REQUIRED_PRELOAD_METHODS = [
   'getTrayStatus',
   'inspectGeminiCli',
   'getBrowserBridgeStatus',
+  'triggerScreenSnip',
+  'getScreenSnipStatus',
+  'setScreenSnipShortcut',
+  'onScreenSnipCaptured',
 ];
 
 // ---------------------------------------------------------------------------
@@ -271,46 +281,90 @@ async function runPartA(tempRoot) {
       assert.match(preloadCode, literalRe, `dist-electron/preload.cjs missing IPC channel "${channel}"`);
     }
 
+    // v4.1.0 screen-snip IPC channels: strictly required in preload.cjs (pre-wired),
+    // and whenever main.cjs registers any capture:* channel, strictly require all 3 in main.cjs too.
+    const mainScreenSnipPresent = SCREEN_SNIP_IPC_CHANNELS.filter((channel) =>
+      new RegExp(`["']${channel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']`).test(mainCode)
+    );
+    for (const channel of SCREEN_SNIP_IPC_CHANNELS) {
+      const literalRe = new RegExp(`["']${channel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']`);
+      assert.match(
+        preloadCode,
+        literalRe,
+        `dist-electron/preload.cjs missing v4.1.0 screen-snip IPC channel "${channel}"`
+      );
+      if (mainScreenSnipPresent.length > 0) {
+        assert.match(
+          mainCode,
+          literalRe,
+          `dist-electron/main.cjs partially wired screen-snip IPC; missing "${channel}"`
+        );
+      }
+    }
+    assert.match(
+      preloadCode,
+      /["']capture:snip-completed["']/,
+      'dist-electron/preload.cjs missing screen-snip event channel "capture:snip-completed"'
+    );
+
     for (const method of REQUIRED_PRELOAD_METHODS) {
       const methodRe = new RegExp(`\\b${method}\\s*:`);
       assert.match(preloadCode, methodRe, `dist-electron/preload.cjs missing bridge method "${method}"`);
     }
 
-    return `${REQUIRED_IPC_CHANNELS.length} IPC channels + ${ctxIsoMatches.length} hardened BrowserWindow configs verified`;
+    const snipSummary =
+      mainScreenSnipPresent.length === SCREEN_SNIP_IPC_CHANNELS.length
+        ? `${SCREEN_SNIP_IPC_CHANNELS.length} screen-snip IPC channels verified in preload+main`
+        : `${SCREEN_SNIP_IPC_CHANNELS.length} screen-snip IPC channels verified in preload (main pending)`;
+
+    return `${REQUIRED_IPC_CHANNELS.length} core IPC + ${snipSummary} + ${ctxIsoMatches.length} hardened BrowserWindow configs`;
   });
 
-  await runCheck('A3', 'electron/geminiCliSetup.ts inspectGeminiCli under minimal macOS Finder PATH', async () => {
+  await runCheck('A3', 'electron/geminiCliSetup.ts inspectGeminiCli under minimal macOS/Win32 PATH', async () => {
     const geminiMod = await bundleTsModuleInto(tempRoot, 'geminiCliSetup', 'electron/geminiCliSetup.ts');
-    const minimalFinderPath = '/usr/bin:/bin:/usr/sbin:/sbin';
+    const minimalPosixPath = '/usr/bin:/bin:/usr/sbin:/sbin';
     const fakeHomeEmpty = path.join(tempRoot, 'fake-home-empty');
     fs.mkdirSync(fakeHomeEmpty, { recursive: true });
 
-    // 1. Live non-throwing inspection under minimal macOS Finder PATH with empty isolated homeDir
+    // 1. Live non-throwing inspection on current host OS with empty isolated homeDir
     geminiMod.resetGeminiCliSetupCacheForTests();
     const liveResult = await geminiMod.inspectGeminiCli(undefined, {
-      platform: 'darwin',
-      env: { PATH: minimalFinderPath, HOME: fakeHomeEmpty },
+      platform: process.platform,
+      env:
+        process.platform === 'win32'
+          ? {
+              PATH: 'C:\\Windows\\System32;C:\\Windows',
+              USERPROFILE: fakeHomeEmpty,
+              APPDATA: path.join(fakeHomeEmpty, 'AppData', 'Roaming'),
+              LOCALAPPDATA: path.join(fakeHomeEmpty, 'AppData', 'Local'),
+            }
+          : { PATH: minimalPosixPath, HOME: fakeHomeEmpty },
       homeDir: fakeHomeEmpty,
       readLoginShellPath: () => null,
     });
 
-    assert.equal(liveResult.platform, 'darwin');
+    assert.equal(liveResult.platform, process.platform);
     assert.equal(typeof liveResult.nodeFound, 'boolean');
     assert.equal(typeof liveResult.npmFound, 'boolean');
     assert.equal(typeof liveResult.cliFound, 'boolean');
     assert.equal(liveResult.authDetected, false);
     assert.equal(liveResult.authSource, 'none');
 
-    // 2. Verify augmented PATH includes Homebrew + /usr/local/bin + ~/.nvm/versions/node/*/bin
-    const fakeHomeNvm = path.join(tempRoot, 'fake-home-nvm');
-    const nvmBin = path.join(fakeHomeNvm, '.nvm', 'versions', 'node', 'v22.14.0', 'bin');
-    fs.mkdirSync(nvmBin, { recursive: true });
+    // 2. Verify macOS Finder augmented PATH includes Homebrew + /usr/local/bin + ~/.nvm/versions/node/*/bin
+    // Use pure POSIX synthetic home + injected readdirNames so this contract works identically on Windows CI!
+    const syntheticDarwinHome = '/Users/qinghe-e2e-nvm';
+    const nvmBin = '/Users/qinghe-e2e-nvm/.nvm/versions/node/v22.14.0/bin';
+    const darwinReaddir = (dir) =>
+      dir === '/Users/qinghe-e2e-nvm/.nvm/versions/node' ? ['v22.14.0'] : [];
 
     const augmented = geminiMod.buildAugmentedPath(
       'darwin',
-      { PATH: minimalFinderPath, HOME: fakeHomeNvm },
-      fakeHomeNvm,
-      { readLoginShellPath: () => null }
+      { PATH: minimalPosixPath, HOME: syntheticDarwinHome },
+      syntheticDarwinHome,
+      {
+        readLoginShellPath: () => null,
+        readdirNames: darwinReaddir,
+      }
     );
     const segments = augmented.split(':');
     assert.ok(segments.includes('/opt/homebrew/bin'), 'macOS augmented PATH missing /opt/homebrew/bin');
@@ -325,9 +379,10 @@ async function runPartA(tempRoot) {
     ]);
     const syntheticResult = await geminiMod.inspectGeminiCli('gemini', {
       platform: 'darwin',
-      env: { PATH: minimalFinderPath, HOME: fakeHomeNvm },
-      homeDir: fakeHomeNvm,
+      env: { PATH: minimalPosixPath, HOME: syntheticDarwinHome },
+      homeDir: syntheticDarwinHome,
       readLoginShellPath: () => null,
+      readdirNames: darwinReaddir,
       pathExistsAsFile: (candidate) => fakeFiles.has(candidate),
       statFileSize: async () => null,
       execCapture: async (cmd) => ({
@@ -345,7 +400,23 @@ async function runPartA(tempRoot) {
     assert.equal(syntheticResult.cliFound, true);
     assert.equal(syntheticResult.cliVersion, '0.4.2');
 
-    return `minimal PATH safe (live nodeFound=${liveResult.nodeFound}, synthetic nvm resolved v22.14.0 + gemini 0.4.2)`;
+    // 4. Verify Windows augmented PATH uses ";" delimiter & includes %APPDATA%\npm
+    const winAugmented = geminiMod.buildAugmentedPath(
+      'win32',
+      {
+        USERPROFILE: 'C:\\Users\\Student',
+        APPDATA: 'C:\\Users\\Student\\AppData\\Roaming',
+        LOCALAPPDATA: 'C:\\Users\\Student\\AppData\\Local',
+        PATH: 'C:\\Windows\\System32',
+      },
+      'C:\\Users\\Student',
+      { readdirNames: () => [] }
+    );
+    const winSegments = winAugmented.split(';');
+    assert.ok(winSegments.includes('C:\\Users\\Student\\AppData\\Roaming\\npm'));
+    assert.ok(winSegments.includes('C:\\Program Files\\nodejs'));
+
+    return `minimal PATH safe (live ${process.platform} nodeFound=${liveResult.nodeFound}, synthetic nvm + win32 ";" verified)`;
   });
 
   await runCheck('A4', 'electron/trayManager.ts close-to-tray policy & context menu template', async () => {
@@ -887,6 +958,72 @@ function buildProbeStudyState() {
   };
 }
 
+function setEnvCaseInsensitive(envObj, key, value) {
+  const lower = key.toLowerCase();
+  for (const existingKey of Object.keys(envObj)) {
+    if (existingKey.toLowerCase() === lower) {
+      delete envObj[existingKey];
+    }
+  }
+  envObj[key] = value;
+}
+
+function deleteEnvCaseInsensitive(envObj, key) {
+  const lower = key.toLowerCase();
+  for (const existingKey of Object.keys(envObj)) {
+    if (existingKey.toLowerCase() === lower) {
+      delete envObj[existingKey];
+    }
+  }
+}
+
+function canonicalPathForCompare(targetPath) {
+  const resolved =
+    typeof fs.realpathSync.native === 'function'
+      ? fs.realpathSync.native(targetPath)
+      : fs.realpathSync(targetPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function removeDirBestEffort(dirPath) {
+  try {
+    fs.rmSync(dirPath, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 150,
+    });
+  } catch (err) {
+    if (process.platform !== 'win32') {
+      throw err;
+    }
+    console.warn(`  [WARN] Non-fatal temp dir cleanup warning on win32: ${err?.message || err}`);
+  }
+}
+
+async function closeElectronAppWithTimeout(appHandle, timeoutMs = 12_000, { throwOnTimeout = false } = {}) {
+  let timer = null;
+  try {
+    await Promise.race([
+      appHandle.close(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`electronApp.close() timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } catch (err) {
+    try {
+      appHandle.process()?.kill();
+    } catch {
+      // Ignore force-kill failure on already exited process
+    }
+    if (throwOnTimeout) {
+      throw err;
+    }
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function runPartB(tempRoot, realUserDataBefore) {
   console.log('\n=== Part B: Real Electron App Launch Smoke (Isolated Temp userData) ===');
 
@@ -902,6 +1039,10 @@ async function runPartB(tempRoot, realUserDataBefore) {
     `Missing compiled renderer entry: ${DIST_INDEX_PATH} (run "npm run build" before Part B)`
   );
 
+  const isCi = Boolean(process.env.CI && process.env.CI !== 'false' && process.env.CI !== '0');
+  const isWin32 = process.platform === 'win32';
+  const bootTimeoutMs = isWin32 || isCi ? 45_000 : 25_000;
+
   const userDataDir = path.join(tempRoot, 'user-data');
   const fakeHomeDir = path.join(tempRoot, 'fake-home');
   const cacheDir = path.join(tempRoot, 'cache');
@@ -914,21 +1055,27 @@ async function runPartB(tempRoot, realUserDataBefore) {
   fs.mkdirSync(cacheDir, { recursive: true });
   fs.mkdirSync(localAppDataDir, { recursive: true });
 
-  const launchEnv = {
-    ...process.env,
-    ELECTRON_ENABLE_LOGGING: '1',
-    XDG_CONFIG_HOME: userDataDir,
-    XDG_CACHE_HOME: cacheDir,
-    HOME: fakeHomeDir,
-    APPDATA: userDataDir,
-    LOCALAPPDATA: localAppDataDir,
-  };
-  delete launchEnv.ELECTRON_RUN_AS_NODE;
-  delete launchEnv.ELECTRON_START_URL;
+  const launchEnv = { ...process.env };
+  setEnvCaseInsensitive(launchEnv, 'ELECTRON_ENABLE_LOGGING', '1');
+  if (isWin32) {
+    // Isolate all Windows user profile / AppData env vars inside tempRoot
+    setEnvCaseInsensitive(launchEnv, 'APPDATA', userDataDir);
+    setEnvCaseInsensitive(launchEnv, 'LOCALAPPDATA', localAppDataDir);
+    setEnvCaseInsensitive(launchEnv, 'USERPROFILE', fakeHomeDir);
+  } else {
+    setEnvCaseInsensitive(launchEnv, 'XDG_CONFIG_HOME', userDataDir);
+    setEnvCaseInsensitive(launchEnv, 'XDG_CACHE_HOME', cacheDir);
+    setEnvCaseInsensitive(launchEnv, 'HOME', fakeHomeDir);
+    setEnvCaseInsensitive(launchEnv, 'APPDATA', userDataDir);
+    setEnvCaseInsensitive(launchEnv, 'LOCALAPPDATA', localAppDataDir);
+  }
+  deleteEnvCaseInsensitive(launchEnv, 'ELECTRON_RUN_AS_NODE');
+  deleteEnvCaseInsensitive(launchEnv, 'ELECTRON_START_URL');
 
   const launchArgs = [
     `--user-data-dir=${userDataDir}`,
-    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+    ...(process.platform === 'linux' || isCi ? ['--no-sandbox'] : []),
+    ...(isCi ? ['--disable-gpu'] : []),
     PROJECT_ROOT,
   ];
 
@@ -942,20 +1089,20 @@ async function runPartB(tempRoot, realUserDataBefore) {
         executablePath: binaryInfo.executablePath,
         args: launchArgs,
         env: launchEnv,
-        timeout: 25_000,
+        timeout: bootTimeoutMs,
       });
 
       // Immediately assert userData path isolation inside the running Electron main process
       const activeUserData = await electronApp.evaluate(({ app }) => app.getPath('userData'));
-      const canonicalActive = fs.realpathSync(activeUserData);
-      const canonicalTemp = fs.realpathSync(userDataDir);
+      const canonicalActive = canonicalPathForCompare(activeUserData);
+      const canonicalTemp = canonicalPathForCompare(userDataDir);
       assert.equal(
         canonicalActive,
         canonicalTemp,
         `CRITICAL: Electron userData (${canonicalActive}) is not isolated to tempDir (${canonicalTemp})`
       );
       if (fs.existsSync(realUserDataBefore.dir)) {
-        const canonicalReal = fs.realpathSync(realUserDataBefore.dir);
+        const canonicalReal = canonicalPathForCompare(realUserDataBefore.dir);
         assert.notEqual(
           canonicalActive,
           canonicalReal,
@@ -963,7 +1110,7 @@ async function runPartB(tempRoot, realUserDataBefore) {
         );
       }
 
-      const win = await electronApp.firstWindow({ timeout: 25_000 });
+      const win = await electronApp.firstWindow({ timeout: bootTimeoutMs });
       win.on('pageerror', (err) => pageErrors.push(err.message));
       win.on('console', (msg) => {
         if (msg.type() === 'error') {
@@ -991,11 +1138,11 @@ async function runPartB(tempRoot, realUserDataBefore) {
         return route.abort();
       });
 
-      await win.waitForLoadState('domcontentloaded', { timeout: 20_000 });
+      await win.waitForLoadState('domcontentloaded', { timeout: bootTimeoutMs });
       await win.waitForFunction(
         () => (document.getElementById('root')?.childElementCount ?? 0) > 0,
         undefined,
-        { timeout: 20_000 }
+        { timeout: bootTimeoutMs }
       );
 
       const title = await win.title();
@@ -1098,7 +1245,7 @@ async function runPartB(tempRoot, realUserDataBefore) {
 
     await runCheck('B5', 'Disable minimizeToTray & cleanly close real Electron app', async () => {
       await win.evaluate(() => window.qingheDesktop.setMinimizeToTray(false));
-      await electronApp.close();
+      await closeElectronAppWithTimeout(electronApp, 15_000, { throwOnTimeout: true });
       electronApp = null;
       return 'electronApp.close() exited cleanly';
     });
@@ -1112,7 +1259,7 @@ async function runPartB(tempRoot, realUserDataBefore) {
       } catch {
         // Ignore cleanup probe failure
       }
-      await electronApp.close().catch(() => undefined);
+      await closeElectronAppWithTimeout(electronApp, 10_000);
     }
   }
 }
@@ -1143,7 +1290,10 @@ async function main() {
   } catch (err) {
     exitError = err;
   } finally {
-    fs.rmSync(tempRoot, { recursive: true, force: true });
+    if (process.platform === 'win32') {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    removeDirBestEffort(tempRoot);
     // Final unconditional real-user-data integrity check
     try {
       assertRealUserDataUnchanged(realUserDataBefore, 'final cleanup');

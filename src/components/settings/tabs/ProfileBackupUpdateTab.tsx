@@ -14,9 +14,11 @@ import {
   GithubLogo,
   Globe,
   Info,
+  Layout,
   Package,
   Printer,
   RocketLaunch,
+  ShieldCheck,
   Sparkle,
   UploadSimple,
   WarningCircle,
@@ -66,6 +68,8 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
     resetToFormalProfile,
     loadDemoProfile,
     restorePreSwitchBackup,
+    uiDensityMode,
+    setUiDensityMode,
     pushToast,
   } = useStudyStore();
 
@@ -181,6 +185,30 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
     });
   };
 
+  const handlePreUpgradeBackup = () => {
+    const json = exportStateJson();
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+      now.getDate()
+    )}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const fileName = `qinghe-pre-upgrade-backup-${stamp}.json`;
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    pushToast({
+      kind: 'success',
+      title: '升级前保险备份已导出，可放心下载安装新版',
+      detail: `已保存 ${fileName}（保留全部打卡、错题与复习记录，不含敏感密钥）`,
+    });
+  };
+
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     setPendingImport(e.target.files?.[0] ?? null);
     e.target.value = '';
@@ -198,6 +226,116 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
 
   return (
     <div className="space-y-6" role="tabpanel" aria-label="档案与版本设置">
+      {/* Section 4.8: UI Density Mode Switcher (Clean Daily vs Full Pro) */}
+      <section
+        id="ui-density-mode-settings"
+        className="qh-card p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <Layout
+              size={20}
+              weight="duotone"
+              className="text-[#1B7F5C] shrink-0 mt-0.5"
+            />
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold text-[#14241E]">
+                界面模式：清爽日常 vs 全功能专业
+              </h2>
+              <p className="text-[12.5px] text-[#52665E] mt-0.5 leading-relaxed">
+                按当前复习节奏自由切换界面信息密度：清爽模式收起低频进阶实验室入口，专注每日计划、背词与刷题；专业模式完整展开全部实验室与分析工具
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="ui-density-mode-toggle"
+            data-density-mode={uiDensityMode}
+            aria-pressed={uiDensityMode === 'clean'}
+            onClick={() =>
+              setUiDensityMode(uiDensityMode === 'clean' ? 'pro' : 'clean')
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[9px] bg-[#E7F4EE] hover:bg-[#D9EFE4] border border-[#B9DEC9] text-[12px] font-semibold text-[#15694B] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring shrink-0"
+          >
+            <Layout size={14} weight="duotone" />
+            <span>
+              {uiDensityMode === 'clean'
+                ? '当前：清爽日常 · 切至全功能专业'
+                : '当前：全功能专业 · 切至清爽日常'}
+            </span>
+          </button>
+        </div>
+
+        <div
+          className="grid grid-cols-1 md:grid-cols-2 gap-3.5"
+          role="radiogroup"
+          aria-label="界面密度模式选择"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={uiDensityMode === 'clean'}
+            data-testid="ui-density-mode-clean"
+            onClick={() => setUiDensityMode('clean')}
+            className={`text-left rounded-[12px] border p-4 transition qh-focus-ring ${
+              uiDensityMode === 'clean'
+                ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-[#FAFDFB] hover:border-[#B9DEC9]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13.5px] font-semibold text-[#14241E]">
+                清爽日常模式（推荐日常刷题）
+              </span>
+              <span
+                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                  uiDensityMode === 'clean'
+                    ? 'bg-[#1B7F5C] text-white border-[#1B7F5C]'
+                    : 'bg-white text-[#52665E] border-[#DCE5DF]'
+                }`}
+              >
+                {uiDensityMode === 'clean' ? '已启用' : '切换'}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[12px] text-[#52665E] leading-relaxed">
+              优先突出今日任务、番茄专注、FSRS 闪卡与错题本，将低频 3D/实验可视化实验室自动温和收起，减少视觉干扰；需要时可随时一键展开。
+            </p>
+          </button>
+
+          <button
+            type="button"
+            role="radio"
+            aria-checked={uiDensityMode === 'pro'}
+            data-testid="ui-density-mode-pro"
+            onClick={() => setUiDensityMode('pro')}
+            className={`text-left rounded-[12px] border p-4 transition qh-focus-ring ${
+              uiDensityMode === 'pro'
+                ? 'border-2 border-[#1B7F5C] bg-[#F3FBF7]'
+                : 'border-[#DCE5DF] bg-[#FAFDFB] hover:border-[#B9DEC9]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13.5px] font-semibold text-[#14241E]">
+                全功能专业模式（默认完整展开）
+              </span>
+              <span
+                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                  uiDensityMode === 'pro'
+                    ? 'bg-[#1B7F5C] text-white border-[#1B7F5C]'
+                    : 'bg-white text-[#52665E] border-[#DCE5DF]'
+                }`}
+              >
+                {uiDensityMode === 'pro' ? '已启用' : '切换'}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[12px] text-[#52665E] leading-relaxed">
+              完整展示全部数学二 2D/3D 空间实验室、南大生物学酶动力学与 3D 标本、AI 复试舱与全维学情卡片，适合深度探索与大屏自习。
+            </p>
+          </button>
+        </div>
+      </section>
+
       {/* Section 4.9: 7-Day Local Time Machine (Daily Auto-Rolling Snapshots) */}
       <section
         id="rolling-backups-settings"
@@ -841,6 +979,16 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
                 <RocketLaunch size={15} weight="duotone" />
               )}
               <span>{isCheckingUpdate ? '检查中...' : '检查新版本'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="pre-upgrade-backup-btn"
+              onClick={handlePreUpgradeBackup}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#E7F4EE] hover:bg-[#D9EFE4] border border-[#B9DEC9] text-[12.5px] font-semibold text-[#15694B] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            >
+              <ShieldCheck size={15} weight="duotone" className="text-[#1B7F5C]" />
+              <span>下载前先导出保险备份</span>
             </button>
 
             <a

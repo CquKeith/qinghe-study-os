@@ -78,6 +78,7 @@ import {
   handleToggleHostsBlock,
   resetHostsBlockActiveState,
 } from './ipc/systemHandlers';
+import { ScreenSnipController } from './ipc/screenCapture';
 import type {
   BrowserBridgeFocusState,
   BrowserNoteCapturePayload,
@@ -94,6 +95,7 @@ import type {
   LanSnapPhotoPayload,
   LanSnapTargetKind,
   MonitorEventPayload,
+  ScreenSnipPayload,
   StudyAppState,
   SupervisionConfig,
   SystemPowerEventType,
@@ -189,6 +191,14 @@ const lanSnapBridge = new LanSnapBridgeManager({
 const browserBridge = new BrowserBridgeManager({
   onNoteCaptured: (payload: BrowserNoteCapturePayload) => {
     sendToMain('browser-bridge:note-captured', payload);
+  },
+});
+
+const screenSnipController = new ScreenSnipController({
+  isExamLocked: () => isExamLocked,
+  showAndFocusMainWindow: () => showAndFocusMainWindow(),
+  onCaptured: (payload: ScreenSnipPayload) => {
+    sendToMain('capture:snip-completed', payload);
   },
 });
 
@@ -290,6 +300,10 @@ function enterExamLockInternal(payload: ExamLockPayload): { ok: boolean } {
   const alreadyLocked = isExamLocked;
   isExamLocked = true;
   activeExamLockPayload = payload;
+  screenSnipController.closeOverlayIfOpen({
+    ok: false,
+    message: '随堂考锁屏期间已禁用截屏收题',
+  });
   monitorEngine.setExamLockActive(true);
   hudController.hideForExamLock(alreadyLocked);
 
@@ -563,6 +577,16 @@ function registerIpcHandlers(): void {
     isMinimizedToTray,
   }));
 
+  ipcMain.handle(
+    'capture:trigger-snip',
+    async (_event, suggestedTarget?: 'paper_mistake' | 'scratchpad_grade') =>
+      screenSnipController.triggerSnip(suggestedTarget)
+  );
+  ipcMain.handle('capture:get-status', () => screenSnipController.getStatus());
+  ipcMain.handle('capture:set-shortcut', (_event, shortcut: string) =>
+    screenSnipController.registerShortcut(shortcut)
+  );
+
   ipcMain.handle('browser-bridge:status', async () => {
     const status = browserBridge.getStatus();
     if (!status.running) {
@@ -618,6 +642,7 @@ function registerEmergencyShortcuts(): void {
 function teardownBackgroundServices(): void {
   examLockWatchdog.stop();
   destroyExamLockCurtains();
+  screenSnipController.dispose();
   monitorEngine.stop();
   lanSnapBridge.stopSync();
   browserBridge.stopSync();
@@ -661,6 +686,10 @@ if (!gotSingleInstanceLock) {
       .catch(() => undefined);
     setupTray();
     registerEmergencyShortcuts();
+    const persistedForShortcut = await loadStateFromDisk().catch(() => null);
+    screenSnipController.registerShortcut(
+      persistedForShortcut?.supervision?.snipCaptureShortcut
+    );
     mainWindow = createMainWindow();
 
     app.on('activate', () => {

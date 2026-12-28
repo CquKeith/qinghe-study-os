@@ -86,6 +86,8 @@ export function ExamCenterView({
     startMistakeDrill,
     startCustomPaperQuiz,
     applyExamRebalance,
+    pendingSnipCapture,
+    clearPendingSnipCapture,
   } = useStudyStore();
 
   const isMac = platform === 'darwin';
@@ -104,6 +106,15 @@ export function ExamCenterView({
       window.removeEventListener('qh:open-essay-studio', onOpenEssayStudio);
     };
   }, []);
+
+  // Automatically switch to mistakes tab and open PaperMistakeModal on global screen-snip capture
+  useEffect(() => {
+    if (!pendingSnipCapture) return;
+    if (examSubTab !== 'mistakes') {
+      setExamSubTab('mistakes');
+    }
+    setPaperModalOpen(true);
+  }, [pendingSnipCapture, examSubTab, setExamSubTab]);
 
   // Shared cross-panel filter & rebalance state
   const [courseFilter, setCourseFilter] = useState<string>('all');
@@ -508,7 +519,10 @@ export function ExamCenterView({
         needsMultimodalSetup={needsMultimodalSetup}
         lanSnapOpen={Boolean(lanSnapTarget)}
         incomingLanSnap={incomingLanSnap}
-        onClose={() => setPaperModalOpen(false)}
+        onClose={() => {
+          setPaperModalOpen(false);
+          clearPendingSnipCapture();
+        }}
         onOpenLanSnap={() => setLanSnapTarget({ kind: 'paper_mistake' })}
         onNavigateToAiSettings={onNavigate ? navigateToAiSettings : undefined}
       />

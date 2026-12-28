@@ -142,6 +142,8 @@ const CJK_UNIGRAM_STOPWORDS = new Set([
 
 const PAGE_MARKER_RE = /^---\s*第\s*(\d+)\s*页\s*---$/;
 const ALT_PAGE_MARKER_RE = /^(?:Page|P\.?)\s*(\d+)\s*$/i;
+const SLIDE_CITATION_MARKER_RE = /^\[([^\]]+?)\s*·\s*Slide\s*(\d+)\](?:\s*(.*))?$/i;
+const ALT_SLIDE_MARKER_RE = /^(?:---\s*)?Slide\s*(\d+)(?:\s*---)?(?:\s*[:：·\-—]\s*(.*))?$/i;
 const MD_HEADING_RE = /^#{1,4}\s+(.+)$/;
 const CN_CHAPTER_RE =
   /^(第[一二三四五六七八九十百零\d]+[章讲节篇单元部分模块][\s:：、.\-—]*.*)$/;
@@ -287,8 +289,13 @@ function formatSectionTag(label: string): string {
   const trimmed = label.trim();
   if (!trimmed) return '§1';
   if (/^P\.\d+/i.test(trimmed)) return trimmed;
+  if (/^Slide\s+\d+$/i.test(trimmed)) return trimmed;
   if (trimmed.startsWith('§')) return trimmed;
   return `§${trimmed}`;
+}
+
+function isSlideSectionLabel(label: string): boolean {
+  return /^Slide\s+\d+$/i.test(label.trim());
 }
 
 function isInsideUnclosedInlineMath(text: string): boolean {
@@ -413,10 +420,14 @@ function extractLabeledBlocks(normalizedText: string): ParsedBlock[] {
   const hasFormFeed = rawPages.length > 1;
 
   let currentPage: number | null = hasFormFeed ? 1 : null;
+  let currentSlide: number | null = null;
   let currentSection: string | null = null;
   let paragraphLines: string[] = [];
 
   const getCurrentLabel = (): { label: string; explicit: boolean } => {
+    if (currentSlide !== null) {
+      return { label: `Slide ${currentSlide}`, explicit: true };
+    }
     if (currentPage !== null) {
       return { label: `P.${currentPage}`, explicit: true };
     }
@@ -442,6 +453,7 @@ function extractLabeledBlocks(normalizedText: string): ParsedBlock[] {
     if (hasFormFeed) {
       flushParagraph();
       currentPage = pIdx + 1;
+      currentSlide = null;
     }
 
     const lines = rawPages[pIdx].split('\n');
@@ -453,12 +465,42 @@ function extractLabeledBlocks(normalizedText: string): ParsedBlock[] {
         continue;
       }
 
+      const slideCitMatch = trimmed.match(SLIDE_CITATION_MARKER_RE);
+      if (slideCitMatch) {
+        flushParagraph();
+        const slideNum = Number(slideCitMatch[2]);
+        if (Number.isInteger(slideNum) && slideNum > 0) {
+          currentSlide = slideNum;
+          currentPage = null;
+          currentSection = null;
+        }
+        // Preserve the explicit `[课件名 · Slide X] 标题` line inside the chunk text
+        paragraphLines.push(trimmed);
+        continue;
+      }
+
+      const altSlideMatch = trimmed.match(ALT_SLIDE_MARKER_RE);
+      if (altSlideMatch) {
+        flushParagraph();
+        const slideNum = Number(altSlideMatch[1]);
+        if (Number.isInteger(slideNum) && slideNum > 0) {
+          currentSlide = slideNum;
+          currentPage = null;
+          currentSection = null;
+        }
+        if (altSlideMatch[2]?.trim()) {
+          paragraphLines.push(altSlideMatch[2].trim());
+        }
+        continue;
+      }
+
       const pageMatch = trimmed.match(PAGE_MARKER_RE) || trimmed.match(ALT_PAGE_MARKER_RE);
       if (pageMatch) {
         flushParagraph();
         const parsedNum = Number(pageMatch[1]);
         if (Number.isInteger(parsedNum) && parsedNum > 0) {
           currentPage = parsedNum;
+          currentSlide = null;
         }
         continue;
       }
@@ -586,10 +628,16 @@ export function chunkDocumentText(
         block.hasExplicitLabel &&
         bufferExplicit &&
         block.pageOrSection !== bufferLabel;
+      const isSlideBoundary =
+        labelChanged &&
+        (isSlideSectionLabel(bufferLabel) ||
+          isSlideSectionLabel(block.pageOrSection));
       const combinedLen = buffer.length + 2 + part.length;
 
-      // Flush when section/page changes (if buffer is reasonably full) or when exceeding maxChunkChars
+      // Flush strictly on slide boundaries so each slide keeps its exact `[课件名 · Slide X]` citation,
+      // or when section/page changes (if buffer is reasonably full) or exceeds maxChunkChars
       if (
+        isSlideBoundary ||
         (labelChanged && buffer.length >= Math.floor(minChunkChars * 0.55)) ||
         combinedLen > maxChunkChars
       ) {
@@ -793,6 +841,10 @@ export function buildLocalRagIndex(
 export function formatRagCitation(chunk: Pick<RagDocumentChunk, 'fileName' | 'pageOrSection'>): string {
   const file = String(chunk.fileName || '本地资料').trim();
   const loc = String(chunk.pageOrSection || '§1').trim();
+  if (isSlideSectionLabel(loc)) {
+    const baseName = file.replace(/\.pptx$/i, '').trim() || file;
+    return `[${baseName} · ${loc}]`;
+  }
   return `[${file} · ${loc}]`;
 }
 
@@ -1063,7 +1115,7 @@ export function formatRagContextForPrompt(
   if (!Array.isArray(hits) || hits.length === 0) return '';
 
   const header =
-    '以下是来自学习者本地资料库的离线检索参考片段。回答时请优先依据这些片段，并在对应结论后准确标注引用来源（如 [文件名 · P.X] 或 [文件名 · §章节]）；若片段未覆盖请如实说明：\n';
+    '以下是来自学习者本地资料库的离线检索参考片段。回答时请优先依据这些片段，并在对应结论后准确标注引用来源（如 [文件名 · P.X]、[课件名 · Slide X] 或 [文件名 · §章节]）；若片段未覆盖请如实说明：\n';
   const lines: string[] = [header];
   let usedChars = header.length;
 

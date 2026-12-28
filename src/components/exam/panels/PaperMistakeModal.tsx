@@ -10,6 +10,7 @@ import {
   Lightning,
   Notebook,
   Plus,
+  Scissors,
   Sparkle,
   Trash,
   UploadSimple,
@@ -55,10 +56,18 @@ export function PaperMistakeModal({
 }: PaperMistakeModalProps) {
   const {
     state,
+    platform,
     isIngestingPaperMistake,
     ingestPaperMistake,
     startVariantQuestionsQuiz,
+    pendingSnipCapture,
+    clearPendingSnipCapture,
+    triggerScreenSnipCapture,
   } = useStudyStore();
+
+  const snipShortcutLabel =
+    state.supervision.snipCaptureShortcut ||
+    (platform === 'darwin' ? '⌘+Shift+Option+Q' : 'Alt+Shift+Q');
 
   const [paperCourseId, setPaperCourseId] = useState<string>(
     () => initialCourseId || state.courses[0]?.id || 'course-math2'
@@ -67,6 +76,7 @@ export function PaperMistakeModal({
     null
   );
   const [paperImageLabel, setPaperImageLabel] = useState<string | null>(null);
+  const [receivedFromSnip, setReceivedFromSnip] = useState(false);
   const [paperHintText, setPaperHintText] = useState('');
   const [paperUserNote, setPaperUserNote] = useState('');
   const [paperError, setPaperError] = useState<string | null>(null);
@@ -108,6 +118,7 @@ export function PaperMistakeModal({
       }
       setPaperImageDataUrl(null);
       setPaperImageLabel(null);
+      setReceivedFromSnip(false);
       setPaperHintText('');
       setPaperUserNote('');
       setPaperError(null);
@@ -124,6 +135,23 @@ export function PaperMistakeModal({
     }
     prevOpenRef.current = open;
   }, [open, initialCourseId, resetPaperMistakeForm]);
+
+  // Consume global screen-snip / scanned-PDF capture payload once modal is open
+  useEffect(() => {
+    if (!open || !pendingSnipCapture) return;
+    setPaperImageDataUrl(pendingSnipCapture.imageDataUrl);
+    setPaperImageLabel(
+      pendingSnipCapture.source === 'desktop_snip' &&
+        pendingSnipCapture.width > 0 &&
+        pendingSnipCapture.height > 0
+        ? `随手框选截屏 (${pendingSnipCapture.width}×${pendingSnipCapture.height})`
+        : '随手截屏 / 扫描 PDF 题目图片'
+    );
+    setReceivedFromSnip(true);
+    setPaperResult(null);
+    setPaperError(null);
+    clearPendingSnipCapture();
+  }, [open, pendingSnipCapture, clearPendingSnipCapture]);
 
   // Receive photo from LAN Phone Snap Bridge
   useEffect(() => {
@@ -169,17 +197,31 @@ export function PaperMistakeModal({
 
   // Listen to Ctrl+V / Cmd+V clipboard image paste while paper mistake modal is open
   useEffect(() => {
-    if (!open || paperResult) return;
+    if (!open || paperResult || lanSnapOpen) return;
     const handleWindowPaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
-      if (!items) return;
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (item.type.startsWith('image/')) {
-          const blob = item.getAsFile();
-          if (blob) {
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (item.type.startsWith('image/')) {
+            const blob = item.getAsFile();
+            if (blob) {
+              e.preventDefault();
+              setReceivedFromSnip(false);
+              readPaperImageFile(blob, `剪贴板粘贴图 (${pasteShortcut})`);
+              return;
+            }
+          }
+        }
+      }
+      const files = e.clipboardData?.files;
+      if (files) {
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          if (file.type.startsWith('image/')) {
             e.preventDefault();
-            readPaperImageFile(blob, `剪贴板粘贴图 (${pasteShortcut})`);
+            setReceivedFromSnip(false);
+            readPaperImageFile(file, `剪贴板粘贴图 (${pasteShortcut})`);
             return;
           }
         }
@@ -187,7 +229,14 @@ export function PaperMistakeModal({
     };
     window.addEventListener('paste', handleWindowPaste);
     return () => window.removeEventListener('paste', handleWindowPaste);
-  }, [open, paperResult, pasteShortcut, readPaperImageFile]);
+  }, [open, paperResult, lanSnapOpen, pasteShortcut, readPaperImageFile]);
+
+  const handleCloseModal = useCallback(() => {
+    if (pendingSnipCapture) {
+      clearPendingSnipCapture();
+    }
+    onClose();
+  }, [pendingSnipCapture, clearPendingSnipCapture, onClose]);
 
   const handleIngestPaperMistake = async () => {
     if (!paperImageDataUrl && paperHintText.trim().length < 2) {
@@ -222,7 +271,7 @@ export function PaperMistakeModal({
       aria-label="拍纸质错题入库"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isIngestingPaperMistake) {
-          onClose();
+          handleCloseModal();
         }
       }}
     >
@@ -251,7 +300,7 @@ export function PaperMistakeModal({
           <button
             type="button"
             disabled={isIngestingPaperMistake}
-            onClick={onClose}
+            onClick={handleCloseModal}
             aria-label="关闭纸质错题入库窗口"
             className="rounded-[8px] p-1.5 text-[#52665E] transition hover:bg-[#EFF4F0] hover:text-[#14241E] disabled:opacity-40"
           >
@@ -263,6 +312,22 @@ export function PaperMistakeModal({
         <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
           {!paperResult ? (
             <>
+              {receivedFromSnip && (
+                <div
+                  data-testid="paper-mistake-snip-banner"
+                  className="flex items-start gap-2.5 rounded-[12px] border border-[#B9DEC9] bg-[#E7F4EE] px-3.5 py-2.5 text-xs font-medium text-[#15694B]"
+                >
+                  <Scissors
+                    size={16}
+                    weight="duotone"
+                    className="mt-0.5 shrink-0 text-[#1B7F5C]"
+                  />
+                  <span className="leading-relaxed">
+                    已接收随手截屏 / 扫描 PDF 题目图片 — 可一键收进错题本或启动多模态 AI 解析
+                  </span>
+                </div>
+              )}
+
               {needsMultimodalSetup && (
                 <MultimodalDisclosureBanner
                   onNavigateToAiSettings={onNavigateToAiSettings}
@@ -302,6 +367,15 @@ export function PaperMistakeModal({
                     2. 拍照上传、手机扫码传题或 {pasteShortcut} 直接粘贴错题图
                   </label>
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="paper-mistake-snip-btn"
+                      onClick={() => void triggerScreenSnipCapture('paper_mistake')}
+                      className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[#DCE5DF] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#14241E] transition hover:border-[#B9DEC9] hover:bg-[#EFF4F0] active:scale-[0.98]"
+                    >
+                      <Scissors size={14} weight="duotone" className="text-[#1B7F5C]" />
+                      <span>随手截屏收题 ({snipShortcutLabel})</span>
+                    </button>
                     <button
                       type="button"
                       onClick={onOpenLanSnap}
@@ -352,6 +426,7 @@ export function PaperMistakeModal({
                           onClick={() => {
                             setPaperImageDataUrl(null);
                             setPaperImageLabel(null);
+                            setReceivedFromSnip(false);
                           }}
                           className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-[#F3BEBE] bg-[#FCECEC] px-2.5 py-1 text-[11.5px] font-medium text-[#B32626] transition hover:bg-[#F9DADA]"
                         >

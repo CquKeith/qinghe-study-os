@@ -1,11 +1,14 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import {
   CalendarBlank,
+  CaretDown,
+  CaretUp,
   Crosshair,
   Fire,
   GraduationCap,
   Headphones,
   ImageSquare,
+  Leaf,
   MagnifyingGlass,
   Pause,
   PictureInPicture,
@@ -80,6 +83,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     theme,
     dashboardMode,
     setDashboardMode,
+    uiDensityMode,
+    setUiDensityMode,
     systemIdleSeconds,
     isIdlePaused,
     resumeFromIdlePause,
@@ -108,6 +113,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [recovering, setRecovering] = useState(false);
   const [actionCycleIndex, setActionCycleIndex] = useState(0);
   const [weeklyReportOpen, setWeeklyReportOpen] = useState(false);
+  const [cleanExpanded, setCleanExpanded] = useState(false);
+
+  useEffect(() => {
+    if (uiDensityMode !== 'clean') {
+      setCleanExpanded(false);
+    }
+  }, [uiDensityMode]);
+
+  const isCleanCompact = uiDensityMode === 'clean' && !cleanExpanded;
 
   const activeDashboardMode: DashboardMode =
     dashboardMode ?? state.dashboardMode ?? 'full';
@@ -277,7 +291,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const examCohort = state.studentProfile.examCohort || '28 考研';
 
   return (
-    <div className="space-y-6" data-dashboard-mode={activeDashboardMode}>
+    <div
+      className="space-y-6"
+      data-dashboard-mode={activeDashboardMode}
+      data-ui-density-mode={uiDensityMode}
+    >
       {/* Top Header Row */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
@@ -486,6 +504,60 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         />
       ) : (
         <>
+          {uiDensityMode === 'clean' && (
+            <div
+              data-testid="dashboard-clean-mode-banner"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-[12px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)]/65 px-3.5 py-2.5"
+            >
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--qh-accent-ink)]">
+                  <Leaf
+                    size={13}
+                    weight="duotone"
+                    className="text-[var(--qh-accent)] shrink-0"
+                  />
+                  <span>清爽日常模式 · 聚焦今日计划/闪卡/刷题</span>
+                </span>
+                <span className="text-[12px] text-[var(--qh-ink-secondary)]">
+                  {cleanExpanded
+                    ? '已临时展开全部作战台卡片，可随时一键收起'
+                    : '已温和收起里程碑条、植物温室与周节奏概览，每日开工更专注'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="dashboard-expand-pro-btn"
+                  aria-expanded={cleanExpanded}
+                  onClick={() => setCleanExpanded((v) => !v)}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent)] hover:text-white px-3 py-1.5 text-[12px] font-semibold text-[var(--qh-accent-ink)] transition active:scale-[0.98] qh-focus-ring"
+                >
+                  {cleanExpanded ? (
+                    <>
+                      <CaretUp size={13} weight="bold" />
+                      <span>收起次要概览卡片</span>
+                    </>
+                  ) : (
+                    <>
+                      <CaretDown size={13} weight="bold" />
+                      <span>展开全部作战台卡片</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="dashboard-switch-pro-btn"
+                  onClick={() => setUiDensityMode('pro')}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-accent-ink)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--qh-ink-secondary)] transition active:scale-[0.98] qh-focus-ring"
+                >
+                  <SquaresFour size={13} weight="duotone" />
+                  <span>切回全功能</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <HeroTelemetryCardsPanel
             examTargetDate={examTargetDate}
             examCountdownDays={examCountdownDays}
@@ -505,14 +577,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           />
 
           {/* Compact 51-Week Preparation Milestone Progress Strip (v3.4.0) */}
-          <MilestoneDashboardStrip
-            onOpenCalendar={() => onNavigate('analytics')}
-          />
+          {!isCleanCompact && (
+            <MilestoneDashboardStrip
+              onOpenCalendar={() => onNavigate('analytics')}
+            />
+          )}
 
           {/* Botanical Precision Plant Growth Greenhouse (Arabidopsis / Oryza sativa) */}
-          <BotanicalGreenhouseCard
-            onActionMemoryRescue={() => startMemoryRescueDrill()}
-          />
+          {!isCleanCompact && (
+            <BotanicalGreenhouseCard
+              onActionMemoryRescue={() => startMemoryRescueDrill()}
+            />
+          )}
 
           <FlashcardsAndHeatmapPanel
             vocabReviewedToday={vocabReviewedToday}
@@ -587,18 +663,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onTriggerExamLock={triggerExamLock}
               />
 
-              <WeeklyRhythmAndAssessmentsPanel
-                dailyStats={state.dailyStats}
-                courses={state.courses}
-                nodes={state.nodes}
-                supervision={state.supervision}
-                unresolvedMistakesCount={unresolvedMistakes.length}
-                dueNodesCount={dueNodes.length}
-                now={now}
-                theme={theme}
-                onPrimaryFocusCta={handlePrimaryFocusCta}
-                onNavigate={onNavigate}
-              />
+              {!isCleanCompact && (
+                <WeeklyRhythmAndAssessmentsPanel
+                  dailyStats={state.dailyStats}
+                  courses={state.courses}
+                  nodes={state.nodes}
+                  supervision={state.supervision}
+                  unresolvedMistakesCount={unresolvedMistakes.length}
+                  dueNodesCount={dueNodes.length}
+                  now={now}
+                  theme={theme}
+                  onPrimaryFocusCta={handlePrimaryFocusCta}
+                  onNavigate={onNavigate}
+                />
+              )}
             </div>
           </div>
         </>

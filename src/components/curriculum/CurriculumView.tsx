@@ -4,6 +4,8 @@ import {
   Article,
   BookOpen,
   CalendarBlank,
+  CaretDown,
+  CaretUp,
   ChartLine,
   ChartLineUp,
   Cube,
@@ -11,12 +13,14 @@ import {
   Flask,
   FolderOpen,
   GraduationCap,
+  Leaf,
   MathOperations,
   Microscope,
   Package,
   Path,
   PenNib,
   Plus,
+  SquaresFour,
   Translate,
 } from '@phosphor-icons/react';
 import { ARSENAL_PACK_CATALOG } from '../../data/arsenal';
@@ -95,9 +99,12 @@ export function CurriculumView({
     setSelectedCourseId,
     generateSchedule,
     installedArsenalPacks,
+    uiDensityMode,
+    setUiDensityMode,
   } = useStudyStore();
 
   const [vaultTab, setVaultTab] = useState<VaultTab>('tree');
+  const [advancedLabsExpanded, setAdvancedLabsExpanded] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [bioLabSubTab, setBioLabSubTab] = useState<BioLabSubTab>('pathway');
   const [lab3dSubTab, setLab3dSubTab] = useState<Lab3dSubTab>('math3d');
@@ -212,8 +219,111 @@ export function CurriculumView({
     setVaultTab('tree');
   };
 
+  useEffect(() => {
+    if (uiDensityMode === 'clean') {
+      setAdvancedLabsExpanded(false);
+      setVaultTab((prev) =>
+        prev === 'bio_lab' || prev === 'lab_3d' ? 'tree' : prev
+      );
+    }
+  }, [uiDensityMode]);
+
+  const handleToggleAdvancedLabs = () => {
+    setAdvancedLabsExpanded((prev) => {
+      const next = !prev;
+      if (!next && (vaultTab === 'bio_lab' || vaultTab === 'lab_3d')) {
+        setVaultTab('tree');
+      }
+      return next;
+    });
+  };
+
+  const coreVaultTabs = [
+    {
+      id: 'tree' as VaultTab,
+      label: '课程知识树与排期',
+      count: state.nodes.length,
+      icon: <BookOpen size={16} weight="duotone" />,
+    },
+    {
+      id: 'formulas' as VaultTab,
+      label: `数学二公式宝典 (${state.formulas.length})`,
+      count: null,
+      icon: <MathOperations size={16} weight="duotone" />,
+    },
+    {
+      id: 'sentences' as VaultTab,
+      label: `英语一长难句精析 (${state.longSentences.length})`,
+      count: null,
+      icon: <Translate size={16} weight="duotone" />,
+    },
+    {
+      id: 'essays' as VaultTab,
+      label: `英语一大小作文模板 (${state.essayTemplates.length})`,
+      count: null,
+      icon: <Article size={16} weight="duotone" />,
+    },
+    {
+      id: 'local_folder' as VaultTab,
+      label: '本地文件夹',
+      count: state.localVaultPath ? localVaultFiles.length : null,
+      icon: <FolderOpen size={16} weight="duotone" />,
+    },
+  ];
+
+  const advancedLabTabs = [
+    {
+      id: 'bio_lab' as VaultTab,
+      label: '南大生物实验室',
+      count: null,
+      icon: <Flask size={16} weight="duotone" />,
+    },
+    {
+      id: 'lab_3d' as VaultTab,
+      label: '3D 空间与分子实验室',
+      count: null,
+      icon: <Cube size={16} weight="duotone" />,
+    },
+  ];
+
+  const renderVaultTabButton = (tab: {
+    id: VaultTab;
+    label: string;
+    count: number | null;
+    icon: React.ReactNode;
+  }) => {
+    const active = vaultTab === tab.id;
+    return (
+      <button
+        key={tab.id}
+        type="button"
+        data-vault-tab-btn={tab.id}
+        onClick={() => setVaultTab(tab.id)}
+        className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border px-3.5 py-2 text-sm font-medium transition active:scale-[0.98] ${
+          active
+            ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white shadow-xs'
+            : 'border-[#DCE5DF] bg-white text-[#52665E] hover:border-[#B9DEC9] hover:text-[#14241E]'
+        }`}
+      >
+        {tab.icon}
+        <span>{tab.label}</span>
+        {tab.count !== null && (
+          <span
+            className={`font-mono-num rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
+              active
+                ? 'bg-white/20 text-white'
+                : 'bg-[#EFF4F0] text-[#52665E]'
+            }`}
+          >
+            {tab.count}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-6 pb-8" data-ui-density-mode={uiDensityMode}>
       {recovering && <RecoveryDialog onClose={() => setRecovering(false)} />}
       {/* Top Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -309,81 +419,69 @@ export function CurriculumView({
         </div>
       </div>
 
-      {/* Top 7-Tab Resource Vault Bar */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#DCE5DF] pb-3">
-        {[
-          {
-            id: 'tree' as VaultTab,
-            label: '课程知识树与排期',
-            count: state.nodes.length,
-            icon: <BookOpen size={16} weight="duotone" />,
-          },
-          {
-            id: 'formulas' as VaultTab,
-            label: `数学二公式宝典 (${state.formulas.length})`,
-            count: null,
-            icon: <MathOperations size={16} weight="duotone" />,
-          },
-          {
-            id: 'sentences' as VaultTab,
-            label: `英语一长难句精析 (${state.longSentences.length})`,
-            count: null,
-            icon: <Translate size={16} weight="duotone" />,
-          },
-          {
-            id: 'essays' as VaultTab,
-            label: `英语一大小作文模板 (${state.essayTemplates.length})`,
-            count: null,
-            icon: <Article size={16} weight="duotone" />,
-          },
-          {
-            id: 'local_folder' as VaultTab,
-            label: '本地文件夹',
-            count: state.localVaultPath ? localVaultFiles.length : null,
-            icon: <FolderOpen size={16} weight="duotone" />,
-          },
-          {
-            id: 'bio_lab' as VaultTab,
-            label: '南大生物实验室',
-            count: null,
-            icon: <Flask size={16} weight="duotone" />,
-          },
-          {
-            id: 'lab_3d' as VaultTab,
-            label: '3D 空间与分子实验室',
-            count: null,
-            icon: <Cube size={16} weight="duotone" />,
-          },
-        ].map((tab) => {
-          const active = vaultTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              data-vault-tab-btn={tab.id}
-              onClick={() => setVaultTab(tab.id)}
-              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[10px] border px-3.5 py-2 text-sm font-medium transition active:scale-[0.98] ${
-                active
-                  ? 'border-[#1B7F5C] bg-[#1B7F5C] text-white shadow-xs'
-                  : 'border-[#DCE5DF] bg-white text-[#52665E] hover:border-[#B9DEC9] hover:text-[#14241E]'
-              }`}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-              {tab.count !== null && (
-                <span
-                  className={`font-mono-num rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
-                    active
-                      ? 'bg-white/20 text-white'
-                      : 'bg-[#EFF4F0] text-[#52665E]'
-                  }`}
-                >
-                  {tab.count}
+      {/* Top Resource Vault Bar (All 7 tabs in Pro; Core 5 + 1-Click Expandable Advanced Labs in Clean) */}
+      <div className="space-y-2.5 border-b border-[#DCE5DF] pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {coreVaultTabs.map(renderVaultTabButton)}
+
+          {uiDensityMode === 'pro' ? (
+            advancedLabTabs.map(renderVaultTabButton)
+          ) : (
+            <>
+              <button
+                type="button"
+                aria-expanded={advancedLabsExpanded}
+                data-testid="curriculum-advanced-labs-toggle"
+                onClick={handleToggleAdvancedLabs}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3.5 py-2 text-sm font-semibold transition active:scale-[0.98] qh-focus-ring ${
+                  advancedLabsExpanded
+                    ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                    : 'border-[var(--qh-accent-border)] bg-[var(--qh-surface-elevated)] text-[var(--qh-accent-ink)] hover:bg-[var(--qh-accent-tint)]'
+                }`}
+              >
+                <Flask size={15} weight="duotone" className="shrink-0" />
+                <span>
+                  {advancedLabsExpanded
+                    ? '收起进阶实验室'
+                    : '展开进阶 3D 与生物实验室'}
                 </span>
-              )}
-            </button>
-          );
-        })}
+                {advancedLabsExpanded ? (
+                  <CaretUp size={13} weight="bold" className="shrink-0" />
+                ) : (
+                  <CaretDown size={13} weight="bold" className="shrink-0" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="curriculum-switch-pro-btn"
+                onClick={() => setUiDensityMode('pro')}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-accent-ink)] px-3 py-2 text-xs font-medium text-[var(--qh-ink-secondary)] transition active:scale-[0.98] qh-focus-ring"
+              >
+                <SquaresFour size={14} weight="duotone" className="shrink-0" />
+                <span>切回全功能</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {uiDensityMode === 'clean' && advancedLabsExpanded && (
+          <div
+            data-testid="curriculum-advanced-labs-panel"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-[12px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)]/55 px-3.5 py-2.5"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                <Leaf size={13} weight="duotone" className="shrink-0" />
+                <span>进阶交互实验室</span>
+              </span>
+              {advancedLabTabs.map(renderVaultTabButton)}
+            </div>
+            <span className="text-xs text-[var(--qh-ink-secondary)]">
+              含：3D 实验室 · 生物代谢通路 · 实验图谱与酶动力学 · 高数 2D 动态画板
+            </span>
+          </div>
+        )}
       </div>
 
       {/* VAULT TAB 1: 课程知识树与排期 */}

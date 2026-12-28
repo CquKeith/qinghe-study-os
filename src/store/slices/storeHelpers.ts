@@ -228,6 +228,8 @@ export function errorReasonToTag(
 
 export const SUPPORTED_VAULT_EXTS = new Set<LocalVaultFileExt>([
   'pdf',
+  'docx',
+  'pptx',
   'md',
   'txt',
   'markdown',
@@ -247,6 +249,10 @@ export function getMimeTypeForExt(ext: string): string {
   switch (ext.toLowerCase()) {
     case 'pdf':
       return 'application/pdf';
+    case 'docx':
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case 'pptx':
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     case 'md':
     case 'markdown':
       return 'text/markdown';

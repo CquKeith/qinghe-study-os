@@ -4,6 +4,7 @@ import {
   ArrowsLeftRight,
   Camera,
   Cards,
+  CaretDown,
   Check,
   CheckCircle,
   ClipboardText,
@@ -16,9 +17,11 @@ import {
   ListChecks,
   QrCode,
   ShieldCheck,
+  TerminalWindow,
   UploadSimple,
   WarningCircle,
   WifiHigh,
+  Wrench,
   X,
 } from '@phosphor-icons/react';
 import { desktopBridge } from '../../services/desktopBridge';
@@ -122,6 +125,26 @@ const MISTAKE_INTERVAL_BADGE_META: Record<
 
 const MAX_LOCAL_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_RESIZE_DIMENSION = 1600;
+
+export const WIN11_FIREWALL_RULE_DISPLAY_NAME = 'QingHe StudyOS LAN Companion';
+export const WIN11_FIREWALL_CLEANUP_COMMAND = `Remove-NetFirewallRule -DisplayName "${WIN11_FIREWALL_RULE_DISPLAY_NAME}"`;
+
+/**
+ * Pure helper generating a safe temporary Windows 11 PowerShell inbound TCP
+ * allow rule scoped strictly to Private network profiles for the active LAN
+ * Companion port. Invalid ports safely fall back to 47821.
+ */
+export function buildWin11FirewallRuleCommand(port: number): string {
+  const safePort =
+    typeof port === 'number' &&
+    Number.isFinite(port) &&
+    Number.isInteger(port) &&
+    port >= 1 &&
+    port <= 65535
+      ? port
+      : 47821;
+  return `New-NetFirewallRule -DisplayName "${WIN11_FIREWALL_RULE_DISPLAY_NAME}" -Direction Inbound -Protocol TCP -LocalPort ${safePort} -Profile Private -Action Allow`;
+}
 
 function formatCountdown(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
@@ -258,6 +281,13 @@ export function LanSnapModal({
   const [pushFeedback, setPushFeedback] = useState<string | null>(null);
   const [phoneSyncedCount, setPhoneSyncedCount] = useState<number>(0);
   const [syncLogs, setSyncLogs] = useState<BidirectionalSyncLogItem[]>([]);
+  const [firewallDrawerOpen, setFirewallDrawerOpen] = useState(false);
+  const [copiedFirewallCmd, setCopiedFirewallCmd] = useState(false);
+  const [isSelfChecking, setIsSelfChecking] = useState(false);
+  const [selfCheckResult, setSelfCheckResult] = useState<{
+    status: 'pass' | 'warn' | 'info';
+    message: string;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
@@ -435,6 +465,10 @@ export function LanSnapModal({
       setPushFeedback(null);
       setPhoneSyncedCount(0);
       setSyncLogs([]);
+      setFirewallDrawerOpen(false);
+      setCopiedFirewallCmd(false);
+      setIsSelfChecking(false);
+      setSelfCheckResult(null);
       seenLogIdsRef.current.clear();
       seenCompanionApplyIdsRef.current.clear();
       void stopActiveSession();
@@ -704,6 +738,85 @@ export function LanSnapModal({
       setErrorMessage('复制链接失败，请手动选中上方局域网地址复制。');
     }
   }, [session?.url]);
+
+  const activeFirewallPort = session?.isDesktopLive && session.port ? session.port : 47821;
+  const win11FirewallCmd = useMemo(
+    () => buildWin11FirewallRuleCommand(activeFirewallPort),
+    [activeFirewallPort]
+  );
+
+  const handleCopyFirewallCommand = useCallback(async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(win11FirewallCmd);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = win11FirewallCmd;
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setCopiedFirewallCmd(true);
+      setTimeout(() => setCopiedFirewallCmd(false), 2000);
+    } catch {
+      setErrorMessage('复制 PowerShell 防火墙命令失败，请手动选中上方命令复制。');
+    }
+  }, [win11FirewallCmd]);
+
+  const handleRunLanSelfCheck = useCallback(async () => {
+    if (isSelfChecking) return;
+    setIsSelfChecking(true);
+    try {
+      if (!session?.isDesktopLive) {
+        const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+        setSelfCheckResult({
+          status: online ? 'info' : 'warn',
+          message: online
+            ? '浏览器网络连接正常，但网页版受沙盒限制无法监听本地 LAN 端口。安装 Win11 / macOS 桌面端即可开启同 Wi-Fi 扫码直连；网页版可直接选图或 Ctrl+V 粘贴。'
+            : '当前浏览器处于离线状态且网页版不支持监听局域网端口，请恢复网络或使用桌面端纯离线局域网直连。',
+        });
+        return;
+      }
+
+      if (session.lanIp === '127.0.0.1') {
+        setSelfCheckResult({
+          status: 'warn',
+          message: `当前仅检测到本机回环地址 127.0.0.1:${session.port}，尚未发现私网 Wi-Fi IPv4。请确认电脑已连接路由器 Wi-Fi 或手机热点，然后点击二维码下方「刷新」。`,
+        });
+        return;
+      }
+
+      const probeUrl = `http://${session.lanIp}:${session.port}/api/companion/snapshot?t=${encodeURIComponent(
+        session.token
+      )}`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2500);
+      const startedAt = Date.now();
+      try {
+        await fetch(probeUrl, {
+          method: 'GET',
+          mode: 'no-cors',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const elapsedMs = Math.max(1, Date.now() - startedAt);
+        setSelfCheckResult({
+          status: 'pass',
+          message: `本机监听自检通过（${session.lanIp}:${session.port} 可达，耗时 ${elapsedMs}ms）。若手机扫码仍超时，多为 Win11 专用防火墙拦截或校园网/路由器开启了 AP 隔离，请用管理员 PowerShell 执行上方放行规则，或改连手机热点。`,
+        });
+      } catch {
+        setSelfCheckResult({
+          status: 'warn',
+          message: `本机访问 ${session.lanIp}:${session.port} 超时或被拦截。请先以管理员身份在 PowerShell 中运行上方临时放行命令，或将电脑网络配置切换为「专用网络」后点击「刷新」重试。`,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    } finally {
+      setIsSelfChecking(false);
+    }
+  }, [isSelfChecking, session]);
 
   const handleRetake = useCallback(() => {
     clearAutoHandoffTimer();
@@ -1280,6 +1393,138 @@ export function LanSnapModal({
               </div>
             </div>
           )}
+
+          {/* Collapsible Win11 Firewall Troubleshooter Drawer (collapsed by default for 1280x720 zero-clipping) */}
+          <div className="rounded-xl border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)]">
+            <button
+              type="button"
+              data-testid="lan-firewall-troubleshoot-toggle"
+              aria-expanded={firewallDrawerOpen}
+              onClick={() => setFirewallDrawerOpen((prev) => !prev)}
+              className="qh-focus-ring flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-semibold text-[var(--qh-ink)] transition-colors hover:bg-[var(--qh-subtle-hover)] rounded-xl"
+            >
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <Wrench
+                  size={14}
+                  weight="duotone"
+                  className="shrink-0 text-[var(--qh-accent)]"
+                />
+                <span className="truncate">连不上手机？Win11 防火墙一键排障</span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-2">
+                <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--qh-ink-secondary)]">
+                  {session?.isDesktopLive
+                    ? `${session.lanIp}:${session.port}`
+                    : '网页预览说明'}
+                </span>
+                <CaretDown
+                  size={13}
+                  weight="bold"
+                  className={`text-[var(--qh-ink-secondary)] transition-transform ${
+                    firewallDrawerOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </span>
+            </button>
+
+            {firewallDrawerOpen && (
+              <div
+                data-testid="lan-firewall-troubleshoot-panel"
+                className="space-y-2.5 border-t border-[var(--qh-border)] px-3 py-2.5 text-[11.5px]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[var(--qh-ink-secondary)] leading-relaxed">
+                    {session?.isDesktopLive ? (
+                      <>
+                        当前桌面监听地址：
+                        <code className="font-mono-num mx-1 rounded border border-[var(--qh-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 font-semibold text-[var(--qh-ink)]">
+                          {session.lanIp}:{session.port}
+                        </code>
+                        （若 Win11 将当前 Wi-Fi 识别为公用网络或拦截入站端口，手机会提示连接超时）
+                      </>
+                    ) : (
+                      <>
+                        当前处于网页预览模式，未开启本地 LAN 监听端口；在 Windows 11 桌面端启动后，下方命令会自动填入当次动态端口（示例占位端口{' '}
+                        <code className="font-mono-num font-semibold text-[var(--qh-ink)]">
+                          {activeFirewallPort}
+                        </code>
+                        ）。
+                      </>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="lan-selfcheck-btn"
+                    disabled={isSelfChecking}
+                    onClick={() => void handleRunLanSelfCheck()}
+                    className="qh-focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--qh-accent-ink)] transition-colors hover:bg-[var(--qh-accent)] hover:text-white disabled:opacity-60"
+                  >
+                    <WifiHigh size={13} weight="bold" />
+                    <span>{isSelfChecking ? '正在自检...' : '自检本机连通性'}</span>
+                  </button>
+                </div>
+
+                {selfCheckResult && (
+                  <div
+                    role="status"
+                    data-testid="lan-selfcheck-result"
+                    className={`rounded-lg border px-2.5 py-2 text-[11px] leading-relaxed ${
+                      selfCheckResult.status === 'pass'
+                        ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                        : selfCheckResult.status === 'warn'
+                          ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                          : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink-secondary)]'
+                    }`}
+                  >
+                    {selfCheckResult.message}
+                  </div>
+                )}
+
+                <div className="space-y-1.5 rounded-lg border border-[var(--qh-border)] bg-[var(--qh-surface)] p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--qh-ink)]">
+                      <TerminalWindow
+                        size={13}
+                        weight="duotone"
+                        className="text-[var(--qh-accent)]"
+                      />
+                      <span>PowerShell 临时专用网络放行规则（管理员运行）</span>
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="lan-copy-firewall-cmd-btn"
+                      onClick={() => void handleCopyFirewallCommand()}
+                      className="qh-focus-ring inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--qh-ink)] transition-colors hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-accent-ink)]"
+                    >
+                      {copiedFirewallCmd ? (
+                        <>
+                          <Check size={11} weight="bold" className="text-[var(--qh-accent)]" />
+                          <span className="text-[var(--qh-accent-ink)]">已复制命令</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={11} weight="bold" />
+                          <span>一键复制放行命令</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <pre className="font-mono-num overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-1.5 text-[10.5px] leading-relaxed text-[var(--qh-ink)]">
+                    {win11FirewallCmd}
+                  </pre>
+
+                  <p className="text-[10.5px] leading-relaxed text-[var(--qh-ink-muted)]">
+                    用完如需清理规则，可执行：
+                    <code className="font-mono-num ml-1 text-[var(--qh-ink-secondary)]">
+                      {WIN11_FIREWALL_CLEANUP_COMMAND}
+                    </code>
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Footer with Mandatory Privacy Assurance Badge */}

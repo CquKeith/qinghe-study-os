@@ -5,6 +5,8 @@ import {
   BookOpenText,
   Books,
   Cards,
+  CaretDown,
+  CaretUp,
   ChartLineUp,
   Compass,
   Cpu,
@@ -12,6 +14,7 @@ import {
   Fire,
   GitBranch,
   GlobeHemisphereWest,
+  Leaf,
   LockKey,
   MagnifyingGlass,
   MicrophoneStage,
@@ -21,6 +24,7 @@ import {
   SlidersHorizontal,
   Sparkle,
   SpeakerSlash,
+  SquaresFour,
   Sun,
   WarningOctagon,
   Waveform,
@@ -329,12 +333,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
     todayKey,
     theme,
     toggleTheme,
+    uiDensityMode,
+    setUiDensityMode,
     ambientSound,
     setCommandPaletteOpen,
     setFocusStudioOpen,
     isSimulatingDistraction,
     isSettingsLocked,
   } = useStudyStore();
+
+  const [moreToolsOpen, setMoreToolsOpen] = useState(false);
+
+  useEffect(() => {
+    setMoreToolsOpen(false);
+  }, [uiDensityMode]);
 
   const isMac =
     platform === 'darwin' ||
@@ -439,7 +451,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   return (
-    <aside className="hidden md:flex w-[244px] shrink-0 h-full bg-[var(--qh-surface)] border-r border-[var(--qh-border)] flex-col select-none">
+    <aside
+      data-ui-density-mode={uiDensityMode}
+      className="hidden md:flex w-[244px] shrink-0 h-full bg-[var(--qh-surface)] border-r border-[var(--qh-border)] flex-col select-none"
+    >
       {/* Brand Mark + Theme Toggle */}
       <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -602,7 +617,59 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       {/* Bottom Quick-Status Widget */}
-      <div className="p-3 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] space-y-2">
+      <div className="p-2.5 border-t border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] space-y-1.5">
+        {/* Compact Clean Daily vs Full Pro Density Toggle (Outside Primary Nav) */}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={uiDensityMode === 'clean'}
+          aria-label={
+            uiDensityMode === 'clean'
+              ? '当前清爽日常模式，点击切回全功能模式'
+              : '当前全功能模式，点击切换至清爽日常模式'
+          }
+          data-testid="sidebar-density-toggle"
+          data-density-mode={uiDensityMode}
+          onClick={() =>
+            setUiDensityMode(uiDensityMode === 'clean' ? 'pro' : 'clean')
+          }
+          title={
+            uiDensityMode === 'clean'
+              ? '清爽日常模式：聚焦核心计划、闪卡与刷题，点击切回全功能'
+              : '全功能模式：默认展示全部进阶实验室与工具，点击切换清爽日常'
+          }
+          className="w-full grid grid-cols-2 gap-1 p-0.5 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[11px] font-semibold transition active:scale-[0.99] qh-focus-ring"
+        >
+          <span
+            className={`inline-flex items-center justify-center gap-1 py-1 px-1.5 rounded-[7px] whitespace-nowrap transition ${
+              uiDensityMode === 'clean'
+                ? 'bg-[var(--qh-accent)] text-white shadow-xs'
+                : 'text-[var(--qh-ink-secondary)]'
+            }`}
+          >
+            <Leaf
+              size={12}
+              weight={uiDensityMode === 'clean' ? 'fill' : 'duotone'}
+              className="shrink-0"
+            />
+            <span>清爽日常</span>
+          </span>
+          <span
+            className={`inline-flex items-center justify-center gap-1 py-1 px-1.5 rounded-[7px] whitespace-nowrap transition ${
+              uiDensityMode === 'pro'
+                ? 'bg-[var(--qh-surface)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] shadow-xs'
+                : 'text-[var(--qh-ink-secondary)]'
+            }`}
+          >
+            <SquaresFour
+              size={12}
+              weight={uiDensityMode === 'pro' ? 'fill' : 'duotone'}
+              className="shrink-0"
+            />
+            <span>全功能</span>
+          </span>
+        </button>
+
         {/* Ambient Sound Status Indicator -> Opens Focus Studio */}
         <button
           type="button"
@@ -715,64 +782,161 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>{floatingHudOpen ? '收起悬浮督学条' : '呼出悬浮督学条'}</span>
         </button>
 
-        {/* Utility Row: NJU Interview Simulator Cabin + 3-Minute Quickstart Guide */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={handleOpenInterviewSim}
-            title="打开南大生物学 AI 语音复试模拟考官舱"
-            data-testid="sidebar-interview-sim-btn"
-            className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-[9px] bg-[var(--qh-accent-tint)] hover:bg-[#1B7F5C] border border-[var(--qh-accent-border)] hover:border-[#1B7F5C] text-[11.5px] font-semibold text-[var(--qh-accent-ink)] hover:text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring group"
-          >
-            <MicrophoneStage
-              size={14}
-              weight="duotone"
-              className="text-[var(--qh-accent)] group-hover:text-white shrink-0 transition"
-            />
-            <span>南大复试舱</span>
-          </button>
+        {/* Utility Links: Full Pro preserves all buttons; Clean Daily gently folds low-frequency tools */}
+        {uiDensityMode === 'pro' ? (
+          <>
+            {/* Utility Row: NJU Interview Simulator Cabin + 3-Minute Quickstart Guide */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleOpenInterviewSim}
+                title="打开南大生物学 AI 语音复试模拟考官舱"
+                data-testid="sidebar-interview-sim-btn"
+                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-[9px] bg-[var(--qh-accent-tint)] hover:bg-[#1B7F5C] border border-[var(--qh-accent-border)] hover:border-[#1B7F5C] text-[11.5px] font-semibold text-[var(--qh-accent-ink)] hover:text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring group"
+              >
+                <MicrophoneStage
+                  size={14}
+                  weight="duotone"
+                  className="text-[var(--qh-accent)] group-hover:text-white shrink-0 transition"
+                />
+                <span>南大复试舱</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={handleOpenQuickstartGuide}
-            title="新手引导与上手手册（快捷键 ?）"
-            data-testid="sidebar-quickstart-guide-btn"
-            className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-[9px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[11.5px] font-medium text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
-          >
-            <span className="flex items-center gap-1 min-w-0">
-              <BookOpenText
-                size={14}
-                weight="duotone"
-                className="text-[var(--qh-accent)] shrink-0"
-              />
-              <span>新手引导</span>
-            </span>
-            <kbd className="font-mono-num text-[10px] font-semibold px-1 py-0.5 rounded-[5px] bg-[var(--qh-canvas)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)] leading-none shrink-0">
-              ?
-            </kbd>
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={handleOpenQuickstartGuide}
+                title="新手引导与上手手册（快捷键 ?）"
+                data-testid="sidebar-quickstart-guide-btn"
+                className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-[9px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[11.5px] font-medium text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+              >
+                <span className="flex items-center gap-1 min-w-0">
+                  <BookOpenText
+                    size={14}
+                    weight="duotone"
+                    className="text-[var(--qh-accent)] shrink-0"
+                  />
+                  <span>新手引导</span>
+                </span>
+                <kbd className="font-mono-num text-[10px] font-semibold px-1 py-0.5 rounded-[5px] bg-[var(--qh-canvas)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)] leading-none shrink-0">
+                  ?
+                </kbd>
+              </button>
+            </div>
 
-        {/* Subtle Standalone Product Showcase Link (Web Edition Only) */}
-        {!isElectron && (
-          <a
-            href="./landing.html"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="sidebar-landing-link"
-            title="在新标签页打开青禾学律独立开源产品展示页 (landing.html)"
-            className="w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-[8px] border border-transparent hover:border-[var(--qh-border)] hover:bg-[var(--qh-surface)] text-[11px] font-medium text-[var(--qh-ink-muted)] hover:text-[var(--qh-accent-ink)] transition qh-focus-ring"
-          >
-            <span className="inline-flex items-center gap-1.5 min-w-0">
-              <GlobeHemisphereWest
-                size={13}
-                weight="duotone"
-                className="text-[var(--qh-accent)] shrink-0"
-              />
-              <span className="truncate">产品展示页</span>
-            </span>
-            <ArrowSquareOut size={12} weight="regular" className="shrink-0 opacity-75" />
-          </a>
+            {/* Subtle Standalone Product Showcase Link (Web Edition Only) */}
+            {!isElectron && (
+              <a
+                href="./landing.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="sidebar-landing-link"
+                title="在新标签页打开青禾学律独立开源产品展示页 (landing.html)"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-[8px] border border-transparent hover:border-[var(--qh-border)] hover:bg-[var(--qh-surface)] text-[11px] font-medium text-[var(--qh-ink-muted)] hover:text-[var(--qh-accent-ink)] transition qh-focus-ring"
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <GlobeHemisphereWest
+                    size={13}
+                    weight="duotone"
+                    className="text-[var(--qh-accent)] shrink-0"
+                  />
+                  <span className="truncate">产品展示页</span>
+                </span>
+                <ArrowSquareOut size={12} weight="regular" className="shrink-0 opacity-75" />
+              </a>
+            )}
+          </>
+        ) : (
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={handleOpenQuickstartGuide}
+              title="新手引导与上手手册（快捷键 ?）"
+              data-testid="sidebar-quickstart-guide-btn"
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] bg-[var(--qh-surface)] hover:bg-[var(--qh-accent-tint)] border border-[var(--qh-border)] hover:border-[var(--qh-accent-border)] text-[11.5px] font-medium text-[var(--qh-ink)] hover:text-[var(--qh-accent-ink)] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <BookOpenText
+                  size={14}
+                  weight="duotone"
+                  className="text-[var(--qh-accent)] shrink-0"
+                />
+                <span>新手引导</span>
+              </span>
+              <kbd className="font-mono-num text-[10px] font-semibold px-1.5 py-0.5 rounded-[5px] bg-[var(--qh-canvas)] border border-[var(--qh-border)] text-[var(--qh-ink-secondary)] leading-none shrink-0">
+                ?
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMoreToolsOpen((v) => !v)}
+              aria-expanded={moreToolsOpen}
+              data-testid="sidebar-more-tools-toggle"
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] hover:bg-[var(--qh-surface)] hover:border-[var(--qh-accent-border)] text-[11.5px] font-medium text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <SlidersHorizontal
+                  size={13}
+                  weight="duotone"
+                  className="text-[var(--qh-accent)] shrink-0"
+                />
+                <span className="truncate">
+                  {moreToolsOpen ? '收起进阶入口' : '更多进阶入口'}
+                </span>
+              </span>
+              {moreToolsOpen ? (
+                <CaretUp size={13} weight="bold" className="shrink-0" />
+              ) : (
+                <CaretDown size={13} weight="bold" className="shrink-0" />
+              )}
+            </button>
+
+            {moreToolsOpen && (
+              <div
+                data-testid="sidebar-more-tools-panel"
+                className="rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-canvas)] p-1.5 space-y-1"
+              >
+                <button
+                  type="button"
+                  onClick={handleOpenInterviewSim}
+                  title="打开南大生物学 AI 语音复试模拟考官舱"
+                  data-testid="sidebar-interview-sim-btn"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] bg-[var(--qh-accent-tint)] hover:bg-[#1B7F5C] border border-[var(--qh-accent-border)] hover:border-[#1B7F5C] text-[11.5px] font-semibold text-[var(--qh-accent-ink)] hover:text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring group"
+                >
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <MicrophoneStage
+                      size={14}
+                      weight="duotone"
+                      className="text-[var(--qh-accent)] group-hover:text-white shrink-0 transition"
+                    />
+                    <span className="truncate">南大复试舱</span>
+                  </span>
+                  <span className="text-[10px] opacity-80 shrink-0">进阶</span>
+                </button>
+
+                {!isElectron && (
+                  <a
+                    href="./landing.html"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="sidebar-landing-link"
+                    title="在新标签页打开青禾学律独立开源产品展示页 (landing.html)"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] border border-transparent hover:border-[var(--qh-border)] hover:bg-[var(--qh-surface)] text-[11px] font-medium text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] transition qh-focus-ring"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <GlobeHemisphereWest
+                        size={13}
+                        weight="duotone"
+                        className="text-[var(--qh-accent)] shrink-0"
+                      />
+                      <span className="truncate">产品展示页</span>
+                    </span>
+                    <ArrowSquareOut size={12} weight="regular" className="shrink-0 opacity-75" />
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
         )}
 
         {/* Version Label & Silent GitHub Release Update Pill */}
@@ -816,7 +980,14 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
   activeRoute,
   onOpenQuickstartGuide,
 }) => {
-  const { profileMode, theme, toggleTheme, setCommandPaletteOpen } = useStudyStore();
+  const {
+    profileMode,
+    theme,
+    toggleTheme,
+    uiDensityMode,
+    setUiDensityMode,
+    setCommandPaletteOpen,
+  } = useStudyStore();
 
   const handleOpenGuide = () => {
     if (onOpenQuickstartGuide) {
@@ -848,16 +1019,45 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={() =>
+            setUiDensityMode(uiDensityMode === 'clean' ? 'pro' : 'clean')
+          }
+          title={
+            uiDensityMode === 'clean'
+              ? '当前清爽日常模式，点击切回全功能'
+              : '当前全功能模式，点击切换清爽日常'
+          }
+          aria-label={
+            uiDensityMode === 'clean'
+              ? '切回全功能模式'
+              : '切换清爽日常模式'
+          }
+          data-testid="mobile-density-btn"
+          className={`w-8 h-8 rounded-[9px] flex items-center justify-center border transition active:scale-[0.95] qh-focus-ring ${
+            uiDensityMode === 'clean'
+              ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+              : 'border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)]'
+          }`}
+        >
+          {uiDensityMode === 'clean' ? (
+            <Leaf size={15} weight="duotone" />
+          ) : (
+            <SquaresFour size={15} weight="duotone" />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
           title="全局速查公式 / 词汇 / 指令"
           aria-label="全局速查"
           data-testid="mobile-search-btn"
-          className="w-9 h-9 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
+          className="w-8 h-8 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
         >
-          <MagnifyingGlass size={16} weight="bold" />
+          <MagnifyingGlass size={15} weight="bold" />
         </button>
 
         <button
@@ -866,9 +1066,9 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
           title="打开新手引导"
           aria-label="打开新手引导"
           data-testid="mobile-guide-btn"
-          className="w-9 h-9 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
+          className="w-8 h-8 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
         >
-          <BookOpenText size={16} weight="duotone" />
+          <BookOpenText size={15} weight="duotone" />
         </button>
 
         <button
@@ -877,12 +1077,12 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
           title={theme === 'dark' ? '切换浅色学术模式' : '切换护眼深林夜间模式'}
           aria-label={theme === 'dark' ? '切换浅色学术模式' : '切换护眼深林夜间模式'}
           data-testid="mobile-theme-btn"
-          className="w-9 h-9 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
+          className="w-8 h-8 rounded-[9px] flex items-center justify-center border border-[var(--qh-border)] bg-[var(--qh-canvas)] text-[var(--qh-ink-secondary)] hover:text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] transition active:scale-[0.95] qh-focus-ring"
         >
           {theme === 'dark' ? (
-            <Sun size={16} weight="duotone" />
+            <Sun size={15} weight="duotone" />
           ) : (
-            <MoonStars size={16} weight="duotone" />
+            <MoonStars size={15} weight="duotone" />
           )}
         </button>
       </div>

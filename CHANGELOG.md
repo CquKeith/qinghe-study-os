@@ -4,6 +4,45 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [4.1.0] - 2026-12-28
+
+实用度与 Windows 云端真跑闭环版 · 办公文档解析、截屏收题与清爽双模式：聚焦 **实用度与 Windows 云端真跑闭环版 · .docx/.pptx 离线解析、扫描 PDF 识题、全局截屏收题、清爽/专业模式与 Windows 自动化真跑**，在严格守住「6 项一级主导航零臃肿」与「Guard 8 首屏主入口 `<= 1.80 MiB`」双红线的前提下，将 GitHub Actions `windows-latest` 升级为真正的 Windows 11 运行时自动化自测流水线（实跑单元测试、Win32 PowerShell+C# 前景守护、Windows PATH/`where.exe`、TCP 局域网/扩展桥接与隔离 `userData` Electron 集成冒烟），补齐高频考研讲义格式（纯离线 `.docx`/`.pptx` 解析与扫描版 PDF 逐页转图识题），并打磨桌面端最后一公里顺手度（全局框选截屏收题、清爽/专业双模式、局域网 Win11 防火墙一键排障与升级前保险备份）；Vitest 单元测试扩充至 **30 套件 / 242 用例**，8 大永久防回归门禁全绿。
+
+### Added
+- **一、云端真实 Windows 11 运行时自动化自测闭环 (`scripts/test-win-runtime.mjs`, `.github/workflows/build-windows.yml`, `tests/e2e/electron-desktop.spec.mjs`, `package.json`)**：
+  - 新增跨平台与 Windows 11 实机运行时自测套件 `scripts/test-win-runtime.mjs`（`npm run test:win-runtime`），并在 `.github/workflows/build-windows.yml`（`windows-latest`）中于打包前按序自动执行 **`npm run test:unit`（30 套件 / 242 用例）**、**`npm run test:win-runtime`（5/5 项）** 与 **`npm run test:e2e:electron`（隔离临时 `userData` 桌面集成冒烟）**：
+    - `W1`：在 `win32` 上真机执行 PowerShell + C# Win32 P/Invoke 前景窗口探测与 `StudyMonitorEngine` 常驻守护启停校验，断言退出后 **0 僵尸 PowerShell 进程残留**，并覆盖 JSON 边界与 `whitelistOnlyDuringFocus` 判定。
+    - `W2`：校验 Windows `;` 分隔增强 PATH 组装、`where.exe` 可执行定位与 `inspectGeminiCli()` 无密文读取安全探测。
+    - `W3A / W3B`：实跑真实本机 TCP 回环上的 `LanSnapBridgeManager`（4 合 1 手机伴侣鉴权、幂等同步与端口干净回收）与 `BrowserBridgeManager`（临时令牌文件、`/api/health`、CORS/Token 校验与关闭回收）。
+    - `W4`：校验 Win32 系统托盘关闭拦截策略、`Ctrl+Shift+Alt+E` 逃生热键文案与 Lv.3 考场锁屏期间禁止托盘退出绕过。
+  - 升级 `tests/e2e/electron-desktop.spec.mjs` 支持 Windows / macOS 双平台隔离 `userData` 实机启动与全过程宿主机真实档案零触碰校验（运行前后比对 SHA-256 严格一致）。
+  - **诚实核验边界区分**：清晰划分「**GitHub Actions `windows-latest` 云端 Windows 实机自动化验证项**（单测、Win32 守护/PATH/TCP/托盘运行时自测、隔离 Electron 桌面集成与 Windows 产物打包）」与「**仍需 Windows 11 实体笔记本人工核验项**（Windows Defender SmartScreen 放行弹窗、150% DPI 物理屏幕观感、真实 Wi-Fi 环境下手机扫码连入电脑与本地打印）」，详见 `docs/VERIFICATION_MATRIX.md`。
+- **二、高频考研文档格式打通：纯离线 `.docx` / `.pptx` 解析与扫描版 PDF 逐页转图识题 (`src/services/officeZipParser.ts`, `src/services/documentParser.ts`, `src/services/localRag.ts`, `src/components/curriculum/ScannedPdfPageModal.tsx`, `src/components/curriculum/CurriculumView.tsx`, `src/components/curriculum/panels/AddCourseDrawer.tsx`, `src/components/curriculum/panels/LocalFolderRagPanel.tsx`, `electron/ipc/localVault.ts`, `src/store/slices/vaultRagArsenalSlice.ts`, `src/__tests__/officeDocAndScanPdf.test.ts`)**：
+  - **纯离线零重依赖 `.docx` & `.pptx` 解析器（`officeZipParser.ts`）**：零新增第三方 npm 依赖，基于自研加固 ZIP 读取器（支持 STORE/DEFLATE + 浏览器 `DecompressionStream` 与 Node `zlib` 自动回退，强制 30 MB 归档/2,000 条目/20 MB 解压上限、防路径穿越，并对旧版二进制 `.doc`/`.ppt` 与加密文档给出明确中文指引）：
+    - **`.docx`（Word 讲义/真题）**：精准提取标题层级（自动切分章节结构）、正文段落与表格内容，直连课程导入、本地文件夹挂载与离线 BM25 RAG 检索。
+    - **`.pptx`（考研课件 PPT）**：按页自然排序（Slide 1..10+ 不乱序）提取每页标题、要点正文与讲稿备注（Notes），并全面接入 `localRag.ts` 生成精准的 **`[课件名 · Slide X]`** BM25 检索引用溯源。
+  - **扫描版 / 图片型 PDF 自动检测与逐页高清转图识题（`ScannedPdfPageModal.tsx`）**：解析 PDF 时自动统计有效字数密度，平均 **`< 25` 字/页** 自动识别为扫描版/图片型 PDF 并展示醒目提示，点击即可在 `ScannedPdfPageModal` 中自由翻页/跳页，纯本地离线渲染白底高清 PNG（原卷不离开本机）并一键送入「拍纸质错题 / AI 识题」工作流；界面与文档均诚实披露 **图文拆题需配置多模态 AI 模型（如 Gemini API / OpenAI 视觉模型）或本机 Gemini CLI**。
+- **三、桌面端最后一公里顺手度升级 (`electron/ipc/screenCapture.ts`, `electron/main.ts`, `electron/preload.ts`, `src/services/desktopBridge.ts`, `src/components/exam/panels/PaperMistakeModal.tsx`, `src/components/layout/Sidebar.tsx`, `src/components/dashboard/DashboardView.tsx`, `src/components/exam/LanSnapModal.tsx`, `src/components/settings/tabs/ProfileBackupUpdateTab.tsx`, `src/components/settings/tabs/SupervisionGuardTab.tsx`, `src/components/onboarding/OnboardingWizard.tsx`, `src/__tests__/screenSnipAndUx.test.ts`)**：
+  - **全局框选截屏收题快捷键（`electron/ipc/screenCapture.ts`）**：桌面端支持随时按下全局快捷键（Windows 默认 **`Alt+Shift+Q`**，macOS 默认 **`⌘+Shift+Option+Q`**，即 `CommandOrControl+Shift+Alt+Q`，可在「督学与设置 → 专注守护」自定义并校验合法性）唤醒全屏沙盒冻结框选遮罩，框选网课/题库画面自动裁剪为 PNG 并直达「拍纸质错题」识题入库；**Lv.3 考场锁屏期间强制禁用截屏入口防止绕过遮罩**，Web 端完整保留 **`Ctrl+V` / `⌘V`** 剪贴板粘贴截屏兼容。
+  - **清爽日常模式 vs 全功能专业模式（`uiDensityMode: 'clean' | 'pro'`）**：严守「6 项一级主导航零膨胀」红线，在侧边栏与「督学与设置 → 档案与版本」支持一键切换 **清爽日常模式**（自动收起低频进阶实验室与次级工具入口，让日常首页与导航更专注今日计划、闪卡与刷题）与 **全功能专业模式**（完整展开全部实验室与分析工具），持久化落盘且兼容旧档案默认回落 `'pro'`。
+  - **局域网伴侣「Win11 防火墙一键排障」与升级前「下载前先导出保险备份」**：
+    - `LanSnapModal` 新增「连不上手机？Win11 防火墙一键排障」折叠面板：一键复制当前端口对应的 Windows 11 专用网络 PowerShell 入站放行命令，并内置本机端口监听可达性与耗时自检，明确提示 AP 隔离/校园网排查路径。
+    - `ProfileBackupUpdateTab` 在线更新发现新版本卡片内嵌 **「下载前先导出保险备份」** 快捷按钮，升级前一键留底 JSON 档案防误操作。
+
+### Changed
+- **全仓版本同步、单测扩容与工程文档全面对齐 (`package.json`, `package-lock.json`, `browser-extension/manifest.json`, `src/services/updateChecker.ts`, `public/sw.js`, `landing.html`, `src/components/guide/QuickstartGuideModal.tsx`, `AGENTS.md`, `README.md`, `docs/VERIFICATION_MATRIX.md`)**：
+  - 统一升级全仓版本号至 **`4.1.0`**，同步更新 `SESSION_CACHE_KEY` 为 `qh_github_latest_release_cache_v41`、PWA Service Worker 缓存桶升级为 `qinghe-study-os-cache-v4.1.0`（0 内网源、0 隐私路径、0 Emoji）。
+  - 新增 2 套 Vitest 单元测试（`officeDocAndScanPdf.test.ts` 6 用例 + `screenSnipAndUx.test.ts` 14 用例），全仓单测扩至 **30 套件 / 242 用例**，8 大永久防回归门禁全绿，主包 `index-*.js` 持续稳守 `<= 1.80 MiB` 红线。
+  - 同步升级 `landing.html`（`v4.1.0`）、《新手引导与上手手册》（新增 `.docx`/`.pptx` 与扫描 PDF、全局截屏收题、清爽/专业模式及防火墙排障/保险备份 4 张导览卡）、`AGENTS.md`、`README.md` 与 `docs/VERIFICATION_MATRIX.md`。
+
+### 升级、双平台下载清单与诚实核验提示
+- **升级前必做备份**：可直接点击设置页更新卡片内的 **「下载前先导出保险备份」**（或在「督学与设置 → 档案与版本」导出 JSON 备份）；网页版（IndexedDB）与桌面版（本地 JSON）各自独立保存进度，桌面安装包未签名，请结合下方下载选型表与 `SHA256SUMS.txt` 核验后使用。
+- **双平台发行资产预期清单（`v4.1.0`）**：
+  - Windows 11：`QingHe-StudyOS-4.1.0-win-x64-portable.exe`（便携单文件推荐）、`QingHe-StudyOS-4.1.0-win-x64-nsis.exe`（标准安装版）、`QingHe-StudyOS-4.1.0-win-x64.zip`
+  - macOS Apple Silicon：`QingHe-StudyOS-4.1.0-mac-arm64.dmg`、`QingHe-StudyOS-4.1.0-mac-arm64.zip`
+  - 浏览器伴侣扩展与校验：`QingHe-StudyOS-browser-extension-v4.1.0.zip`、`SHA256SUMS.txt`
+- **Windows 11 云端自动化 vs 实体机核验状态**：推送后 GitHub Actions `windows-latest`（`build-windows.yml`）将自动在真实 Windows 11 云端环境中实跑 `test:unit`（30 套件 242 用例）、`test:win-runtime`（Win32 PowerShell+C# 前景守护与 0 僵尸进程 / Windows PATH 与 `where.exe` / TCP 局域网与扩展桥接 / 托盘策略）及隔离 `userData` 的 `test:e2e:electron`；**Windows Defender SmartScreen 放行弹窗、150% DPI 实体屏幕视觉观感与真实 Wi-Fi 手机扫码** 仍需在 Windows 11 实体笔记本上人工复核，详见 `docs/VERIFICATION_MATRIX.md`。
+
 ## [4.0.0] - 2026-12-28
 
 旗舰封顶版 · 6 大核心模块零环路重构、全量 7 套 E2E 与桌面验收：在严格守住「6 项一级主导航零臃肿」与「Guard 8 首屏主入口 `<= 1.80 MiB`」双红线的前提下，将全仓剩余 6 个 2,800–5,100 行巨型文件彻底拆解为 **48 个高内聚、零循环依赖子模块**（总协调层由 21,260 行压降至 2,888 行，瘦身 **-86.4%**，主包稳控 **`1.55 MiB <= 1.80 MiB`**）；新增 **Electron 桌面集成与隔离实机启动 E2E**（`tests/e2e/electron-desktop.spec.mjs`，**11/11 PASS**，严格零触碰本机真实学习档案），并通过 `scripts/run-all-e2e.mjs` 将 **6 套专项 Playwright 旅程 + 300+ 项全站逐按钮魔鬼回归** 统一合流 GitHub Actions CI 质量门禁，构筑面向 28 考研与南大生物学的全栈开源旗舰终版。

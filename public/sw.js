@@ -1,8 +1,8 @@
 /* ============================================================================
- * 青禾学律 · QingHe StudyOS — Offline-First PWA Service Worker (v4.0.0)
+ * 青禾学律 · QingHe StudyOS — Offline-First PWA Service Worker (v4.1.0)
  *
  * Caching policy:
- *  - Cache bucket: `qinghe-study-os-cache-v4.0.0` plus the Web build revision
+ *  - Cache bucket: `qinghe-study-os-cache-v4.1.0` plus the Web build revision
  *  - Cleans up all stale `qinghe-study-os-cache-*` buckets on `activate`
  *  - Installs HTML, JS (including lazy chunks), styles and WOFF2 fonts together
  *  - Serves the matching app shell until an update activates. Other same-origin
@@ -15,7 +15,7 @@
  * ============================================================================ */
 
 const CACHE_PREFIX = 'qinghe-study-os-cache-';
-const CACHE_NAME = 'qinghe-study-os-cache-v4.0.0';
+const CACHE_NAME = 'qinghe-study-os-cache-v4.1.0';
 
 const build = self.__QH_PRECACHE;
 const buildCache = build ? `${CACHE_NAME}-${build.revision}` : CACHE_NAME;

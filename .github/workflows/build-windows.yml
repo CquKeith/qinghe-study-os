@@ -37,6 +37,20 @@ jobs:
           npm run build
           npm run build:electron
 
+      - name: Run Vitest unit suite on Windows 11 runner
+        timeout-minutes: 5
+        run: npm run test:unit
+
+      - name: Run real Windows 11 runtime self-test (Win32 daemon, PATH/CLI, TCP bridges)
+        timeout-minutes: 5
+        run: npm run test:win-runtime
+
+      - name: Run Electron desktop integration E2E on Windows 11 (isolated userData)
+        timeout-minutes: 5
+        env:
+          CI: "true"
+        run: npm run test:e2e:electron
+
       - name: Build Windows 11 portable, NSIS, and ZIP deliverables
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"

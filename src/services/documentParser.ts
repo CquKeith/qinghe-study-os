@@ -2,12 +2,60 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { TextItem, TextMarkedContent } from 'pdfjs-dist/types/src/display/api';
 import type { DocumentChapterSection, ParsedDocumentResult } from '../types';
+import { parseDocxArrayBuffer, parsePptxArrayBuffer } from './officeZipParser';
 
 export const MAX_PDF_PAGES = 120;
 export const MAX_EXTRACTED_CHARS = 160_000;
+export const SCANNED_PDF_MIN_AVG_CHARS_PER_PAGE = 25;
 const MAX_DETECTED_CHAPTERS = 48;
 const FALLBACK_PAGE_CHUNK_SIZE = 8;
 const CHARS_PER_ESTIMATED_PAGE = 1800;
+
+export interface ScannedPdfMetrics {
+  isScannedPdf: boolean;
+  avgCharsPerPage: number;
+  diagnosticNote?: string;
+}
+
+export interface RenderPdfPageOptions {
+  scale?: number;
+  maxWidth?: number;
+}
+
+export interface RenderedPdfPagePng {
+  dataUrl: string;
+  width: number;
+  height: number;
+  pageCount: number;
+}
+
+/**
+ * Determine whether a PDF is a scanned / image-only document based on average
+ * non-whitespace characters extracted per page (< 25 chars/page -> scanned).
+ */
+export function detectScannedPdfMetrics(
+  pageCount: number,
+  charCount: number
+): ScannedPdfMetrics {
+  const safePages =
+    Number.isFinite(pageCount) && pageCount > 0 ? Math.floor(pageCount) : 0;
+  const safeChars =
+    Number.isFinite(charCount) && charCount > 0 ? charCount : 0;
+  const avgCharsPerPage =
+    safePages > 0 ? Math.round(safeChars / safePages) : 0;
+  const isScannedPdf =
+    safePages >= 1 && avgCharsPerPage < SCANNED_PDF_MIN_AVG_CHARS_PER_PAGE;
+
+  return {
+    isScannedPdf,
+    avgCharsPerPage,
+    ...(isScannedPdf
+      ? {
+          diagnosticNote: `检测到该 PDF 平均每页仅 ${avgCharsPerPage} 个有效字符，判定为扫描版 / 图片型 PDF；可直接点击「逐页转高清图并送入 AI 识题」渲染清晰白底 PNG 后交由多模态模型或本机 Gemini CLI 拆题。`,
+        }
+      : {}),
+  };
+}
 
 let workerInitialized = false;
 
@@ -576,6 +624,12 @@ export function buildParsedDocFromSelectedChapters(
     detectedChapters: selected.map((sec) => sec.title),
     extractedText,
     chapterSections: selected,
+    ...(doc.isScannedPdf !== undefined ? { isScannedPdf: doc.isScannedPdf } : {}),
+    ...(doc.avgCharsPerPage !== undefined
+      ? { avgCharsPerPage: doc.avgCharsPerPage }
+      : {}),
+    ...(doc.diagnosticNote ? { diagnosticNote: doc.diagnosticNote } : {}),
+    ...(doc.slideCitations ? { slideCitations: doc.slideCitations } : {}),
   };
 }
 
@@ -625,12 +679,62 @@ export function detectChapters(text: string): string[] {
   return detected;
 }
 
-function inferFileType(file: File): 'pdf' | 'md' | 'txt' {
-  const lowerName = (file.name || '').toLowerCase();
-  const mime = (file.type || '').toLowerCase();
+function decodeBase64ToUint8Array(base64: string): Uint8Array {
+  const cleaned = String(base64 || '')
+    .replace(/^data:[^;]+;base64,/, '')
+    .replace(/\s+/g, '');
+  if (!cleaned) return new Uint8Array(0);
+  if (typeof atob === 'function') {
+    const binary = atob(cleaned);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+  const nodeBuf = (
+    globalThis as { Buffer?: { from: (s: string, enc: string) => Uint8Array } }
+  ).Buffer;
+  if (nodeBuf) {
+    const buf = nodeBuf.from(cleaned, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  throw new Error('当前运行环境缺少 Base64 解码能力，无法读取二进制文档。');
+}
 
+function inferFileTypeFromMeta(
+  fileName: string,
+  mimeType = ''
+): 'pdf' | 'docx' | 'pptx' | 'md' | 'txt' {
+  const lowerName = (fileName || '').toLowerCase();
+  const mime = (mimeType || '').toLowerCase();
+
+  if (lowerName.endsWith('.doc') || mime === 'application/msword') {
+    throw new Error(
+      `「${fileName}」为旧版二进制 Word (.doc) 格式，请先在 Word / WPS 中「另存为」标准 .docx 格式后再导入。`
+    );
+  }
+  if (lowerName.endsWith('.ppt') || mime === 'application/vnd.ms-powerpoint') {
+    throw new Error(
+      `「${fileName}」为旧版二进制 PowerPoint (.ppt) 格式，请先在 PowerPoint / WPS 中「另存为」标准 .pptx 格式后再导入。`
+    );
+  }
   if (lowerName.endsWith('.pdf') || mime === 'application/pdf') {
     return 'pdf';
+  }
+  if (
+    lowerName.endsWith('.docx') ||
+    mime ===
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ) {
+    return 'docx';
+  }
+  if (
+    lowerName.endsWith('.pptx') ||
+    mime ===
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  ) {
+    return 'pptx';
   }
   if (
     lowerName.endsWith('.md') ||
@@ -645,19 +749,22 @@ function inferFileType(file: File): 'pdf' | 'md' | 'txt' {
   }
 
   throw new Error(
-    `暂不支持解析文件「${file.name}」，请上传 .pdf、.md、.markdown 或 .txt 格式的考纲/讲义文档。`
+    `暂不支持解析文件「${fileName}」，请上传 .pdf、.docx、.pptx、.md、.markdown 或 .txt 格式的考纲/讲义文档。`
   );
 }
 
-async function parsePdfFile(file: File): Promise<ParsedDocumentResult> {
+async function parsePdfBytes(
+  rawBytes: Uint8Array,
+  fileName: string
+): Promise<ParsedDocumentResult> {
   ensurePdfWorkerConfigured();
 
-  const arrayBuffer = await file.arrayBuffer();
-  if (arrayBuffer.byteLength === 0) {
-    throw new Error(`PDF 文件「${file.name}」为空，无法提取正文。`);
+  if (rawBytes.byteLength === 0) {
+    throw new Error(`PDF 文件「${fileName}」为空，无法提取正文。`);
   }
 
-  const data = new Uint8Array(arrayBuffer);
+  // Clone buffer so pdfjs worker transfer never detaches the caller's Uint8Array
+  const data = rawBytes.slice();
   const loadingTask = pdfjsLib.getDocument({
     data,
     useWorkerFetch: false,
@@ -675,13 +782,17 @@ async function parsePdfFile(file: File): Promise<ParsedDocumentResult> {
     const pageChunks: string[] = [];
     const pageEntries: PageEntry[] = [];
     let accumulatedChars = 0;
+    let nonWhitespaceChars = 0;
+    let scannedPagesCount = 0;
 
     for (let pageNumber = 1; pageNumber <= pagesToRead; pageNumber += 1) {
       const page = await pdfDoc.getPage(pageNumber);
+      scannedPagesCount += 1;
       try {
         const textContent = await page.getTextContent();
         const pageText = normalizeText(reconstructPageText(textContent.items));
         if (pageText.length > 0) {
+          nonWhitespaceChars += pageText.replace(/\s+/g, '').length;
           const formattedChunk = `--- 第 ${pageNumber} 页 ---\n${pageText}`;
           pageChunks.push(formattedChunk);
           pageEntries.push({ pageNumber, text: pageText });
@@ -701,32 +812,166 @@ async function parsePdfFile(file: File): Promise<ParsedDocumentResult> {
       combinedText += `\n\n[提示：原 PDF 共 ${totalPages} 页，已安全提取前 ${MAX_PDF_PAGES} 页核心内容]`;
     }
 
-    const extractedText = truncateText(normalizeText(combinedText), MAX_EXTRACTED_CHARS);
+    const extractedText = truncateText(
+      normalizeText(combinedText),
+      MAX_EXTRACTED_CHARS
+    );
     const chapterSections = buildChapterSectionsFromPages(
       pageEntries,
-      file.name,
+      fileName,
       totalPages
     );
     const detectedChapters =
       chapterSections.length > 0
         ? chapterSections.map((sec) => sec.title)
         : detectChapters(extractedText);
+    const scannedMetrics = detectScannedPdfMetrics(
+      Math.max(scannedPagesCount, totalPages > 0 ? 1 : 0),
+      nonWhitespaceChars
+    );
 
     return {
-      fileName: file.name,
+      fileName,
       fileType: 'pdf',
       pageCount: totalPages,
       charCount: extractedText.length,
       detectedChapters,
       extractedText,
       chapterSections,
+      isScannedPdf: scannedMetrics.isScannedPdf,
+      avgCharsPerPage: scannedMetrics.avgCharsPerPage,
+      ...(scannedMetrics.diagnosticNote
+        ? { diagnosticNote: scannedMetrics.diagnosticNote }
+        : {}),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (/password/i.test(message)) {
-      throw new Error(`PDF 文件「${file.name}」受密码保护，请先解除加密后再上传。`);
+      throw new Error(
+        `PDF 文件「${fileName}」受密码保护，请先解除加密后再上传。`
+      );
     }
-    throw new Error(`本地解析 PDF「${file.name}」失败：${message}`);
+    throw new Error(`本地解析 PDF「${fileName}」失败：${message}`);
+  } finally {
+    if (pdfDoc) {
+      await pdfDoc.cleanup(false).catch(() => {});
+    }
+    await loadingTask.destroy().catch(() => {});
+  }
+}
+
+async function parsePdfFile(file: File): Promise<ParsedDocumentResult> {
+  const arrayBuffer = await file.arrayBuffer();
+  return parsePdfBytes(new Uint8Array(arrayBuffer), file.name);
+}
+
+/**
+ * Render a 1-indexed PDF page onto an offscreen canvas with crisp solid `#FFFFFF`
+ * background and return a PNG Data URL ready for multimodal AI / Gemini CLI ingest.
+ */
+export async function renderPdfPageToPngDataUrl(
+  pdfSource: File | ArrayBuffer | Uint8Array | string,
+  pageNumber: number,
+  opts?: RenderPdfPageOptions
+): Promise<RenderedPdfPagePng> {
+  if (typeof document === 'undefined') {
+    throw new Error('当前非浏览器渲染环境，无法将 PDF 页面渲染为 PNG 图片。');
+  }
+
+  ensurePdfWorkerConfigured();
+
+  let bytes: Uint8Array;
+  if (typeof pdfSource === 'string') {
+    bytes = decodeBase64ToUint8Array(pdfSource);
+  } else if (pdfSource instanceof Uint8Array) {
+    bytes = pdfSource.slice();
+  } else if (pdfSource instanceof ArrayBuffer) {
+    bytes = new Uint8Array(pdfSource.slice(0));
+  } else {
+    bytes = new Uint8Array(await pdfSource.arrayBuffer());
+  }
+
+  if (bytes.byteLength === 0) {
+    throw new Error('PDF 源文件为空，无法渲染高清页面图片。');
+  }
+
+  const requestedScale =
+    typeof opts?.scale === 'number' &&
+    Number.isFinite(opts.scale) &&
+    opts.scale > 0
+      ? opts.scale
+      : 1.8;
+  const maxWidth =
+    typeof opts?.maxWidth === 'number' &&
+    Number.isFinite(opts.maxWidth) &&
+    opts.maxWidth > 0
+      ? Math.min(2400, Math.max(320, Math.round(opts.maxWidth)))
+      : 1800;
+
+  const loadingTask = pdfjsLib.getDocument({
+    data: bytes,
+    useWorkerFetch: false,
+    disableFontFace: false,
+    useSystemFonts: true,
+    stopAtErrors: false,
+    verbosity: pdfjsLib.VerbosityLevel.ERRORS,
+  });
+
+  let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
+  try {
+    pdfDoc = await loadingTask.promise;
+    const totalPages = Math.max(1, pdfDoc.numPages);
+    const safePage = Math.max(
+      1,
+      Math.min(totalPages, Math.floor(Number.isFinite(pageNumber) ? pageNumber : 1))
+    );
+
+    const page = await pdfDoc.getPage(safePage);
+    try {
+      const baseViewport = page.getViewport({ scale: 1 });
+      let effectiveScale = requestedScale;
+      if (baseViewport.width * effectiveScale > maxWidth) {
+        effectiveScale = maxWidth / Math.max(1, baseViewport.width);
+      }
+
+      const viewport = page.getViewport({ scale: effectiveScale });
+      const width = Math.max(1, Math.round(viewport.width));
+      const height = Math.max(1, Math.round(viewport.height));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) {
+        throw new Error('无法初始化 2D 画布上下文，渲染 PNG 失败。');
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
+
+      const renderTask = page.render({
+        canvas,
+        viewport,
+        background: '#FFFFFF',
+      });
+      await renderTask.promise;
+
+      const dataUrl = canvas.toDataURL('image/png');
+      return {
+        dataUrl,
+        width,
+        height,
+        pageCount: totalPages,
+      };
+    } finally {
+      page.cleanup();
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/password/i.test(message)) {
+      throw new Error('该 PDF 受密码保护，请先解除加密后再逐页转图。');
+    }
+    throw new Error(`渲染 PDF 第 ${pageNumber} 页为高清 PNG 失败：${message}`);
   } finally {
     if (pdfDoc) {
       await pdfDoc.cleanup(false).catch(() => {});
@@ -773,14 +1018,46 @@ export function parsePlainTextSyllabus(
 }
 
 /**
- * Local-first document parser supporting `.pdf`, `.md`, `.markdown`, and `.txt`
+ * Parse a local vault or uploaded document encoded as Base64 (`.pdf`, `.docx`, `.pptx`, `.md`, `.txt`).
+ */
+export async function parseDocumentFromBase64(
+  base64: string,
+  fileName: string
+): Promise<ParsedDocumentResult> {
+  const fileType = inferFileTypeFromMeta(fileName);
+  const bytes = decodeBase64ToUint8Array(base64);
+
+  if (fileType === 'pdf') {
+    return parsePdfBytes(bytes, fileName);
+  }
+  if (fileType === 'docx') {
+    return parseDocxArrayBuffer(bytes, fileName);
+  }
+  if (fileType === 'pptx') {
+    return parsePptxArrayBuffer(bytes, fileName);
+  }
+
+  const decodedText = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  return parsePlainTextSyllabus(decodedText, fileName);
+}
+
+/**
+ * Local-first document parser supporting `.pdf`, `.docx`, `.pptx`, `.md`, `.markdown`, and `.txt`
  * for both Vite browser dev/web builds and Electron `file://` desktop builds.
  */
-export async function parseUploadedDocument(file: File): Promise<ParsedDocumentResult> {
-  const fileType = inferFileType(file);
+export async function parseDocumentFile(file: File): Promise<ParsedDocumentResult> {
+  const fileType = inferFileTypeFromMeta(file.name, file.type);
 
   if (fileType === 'pdf') {
     return parsePdfFile(file);
+  }
+  if (fileType === 'docx') {
+    const buffer = await file.arrayBuffer();
+    return parseDocxArrayBuffer(buffer, file.name);
+  }
+  if (fileType === 'pptx') {
+    const buffer = await file.arrayBuffer();
+    return parsePptxArrayBuffer(buffer, file.name);
   }
 
   const rawText = await file.text();
@@ -806,4 +1083,11 @@ export async function parseUploadedDocument(file: File): Promise<ParsedDocumentR
     extractedText,
     chapterSections,
   };
+}
+
+/**
+ * Backwards-compatible alias for `parseDocumentFile`.
+ */
+export async function parseUploadedDocument(file: File): Promise<ParsedDocumentResult> {
+  return parseDocumentFile(file);
 }

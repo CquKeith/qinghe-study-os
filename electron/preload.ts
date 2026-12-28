@@ -17,6 +17,7 @@ import type {
   LanSnapPhotoPayload,
   LanSnapTargetKind,
   MonitorEventPayload,
+  ScreenSnipPayload,
   StudyAppState,
   SupervisionConfig,
   SystemPowerEventType,
@@ -177,6 +178,18 @@ const desktopBridgeApi: DesktopBridgeAPI = {
 
   onTrayAction: (cb: (action: TrayActionType) => void) =>
     subscribe<TrayActionType>('tray:action', cb),
+
+  triggerScreenSnip: (
+    suggestedTarget?: 'paper_mistake' | 'scratchpad_grade'
+  ) => ipcRenderer.invoke('capture:trigger-snip', suggestedTarget),
+
+  getScreenSnipStatus: () => ipcRenderer.invoke('capture:get-status'),
+
+  setScreenSnipShortcut: (shortcut: string) =>
+    ipcRenderer.invoke('capture:set-shortcut', shortcut),
+
+  onScreenSnipCaptured: (cb: (payload: ScreenSnipPayload) => void) =>
+    subscribe<ScreenSnipPayload>('capture:snip-completed', cb),
 
   getBrowserBridgeStatus: () => ipcRenderer.invoke('browser-bridge:status'),
 

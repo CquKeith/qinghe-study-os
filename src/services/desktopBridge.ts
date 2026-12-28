@@ -25,6 +25,8 @@ import type {
   LocalVaultReadResult,
   LocalVaultScanResult,
   MonitorEventPayload,
+  ScreenSnipPayload,
+  ScreenSnipStatus,
   StateBackupSnapshotInfo,
   StudyAppState,
   SupervisionConfig,
@@ -1416,6 +1418,38 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
       };
     },
 
+    triggerScreenSnip: async (): Promise<{
+      ok: boolean;
+      canceled?: boolean;
+      message?: string;
+    }> => ({
+      ok: false,
+      message:
+        '网页版不支持系统级跨窗口框选截屏；你可以直接用系统截图后按 Ctrl+V / ⌘+V 粘贴到收题弹窗，或在 Win11 / macOS 桌面端使用全局快捷键 Alt+Shift+Q。',
+    }),
+
+    getScreenSnipStatus: async (): Promise<ScreenSnipStatus> => ({
+      supported: false,
+      shortcut: 'Alt+Shift+Q',
+      registered: false,
+      message: '网页版请使用系统截屏 + Ctrl+V 粘贴图片收题。',
+    }),
+
+    setScreenSnipShortcut: async (shortcut: string): Promise<ScreenSnipStatus> => ({
+      supported: false,
+      shortcut: shortcut || 'Alt+Shift+Q',
+      registered: false,
+      message: '全局快捷键设置仅在 Win11 / macOS 桌面端生效。',
+    }),
+
+    onScreenSnipCaptured: (
+      _cb: (payload: ScreenSnipPayload) => void
+    ): (() => void) => {
+      return () => {
+        // No-op in Web fallback mode
+      };
+    },
+
     getBrowserBridgeStatus: async (): Promise<BrowserBridgeStatus> => ({
       running: false,
       port: 47821,
@@ -1704,6 +1738,30 @@ export const desktopBridge: DesktopBridgeAPI = {
     typeof window.qingheDesktop!.onTrayAction === 'function'
       ? window.qingheDesktop!.onTrayAction(cb)
       : fallbackBridge.onTrayAction(cb),
+
+  triggerScreenSnip: (suggestedTarget) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.triggerScreenSnip === 'function'
+      ? window.qingheDesktop!.triggerScreenSnip(suggestedTarget)
+      : fallbackBridge.triggerScreenSnip(suggestedTarget),
+
+  getScreenSnipStatus: () =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.getScreenSnipStatus === 'function'
+      ? window.qingheDesktop!.getScreenSnipStatus()
+      : fallbackBridge.getScreenSnipStatus(),
+
+  setScreenSnipShortcut: (shortcut) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.setScreenSnipShortcut === 'function'
+      ? window.qingheDesktop!.setScreenSnipShortcut(shortcut)
+      : fallbackBridge.setScreenSnipShortcut(shortcut),
+
+  onScreenSnipCaptured: (cb) =>
+    hasElectronBridge() &&
+    typeof window.qingheDesktop!.onScreenSnipCaptured === 'function'
+      ? window.qingheDesktop!.onScreenSnipCaptured(cb)
+      : fallbackBridge.onScreenSnipCaptured(cb),
 
   getBrowserBridgeStatus: () =>
     hasElectronBridge() &&
