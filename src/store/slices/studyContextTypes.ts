@@ -30,6 +30,7 @@ import type {
   FlashcardItem,
   FSRSRating,
   FSRSState,
+  FullMockDraft,
   FullMockExamPaper,
   FullMockExamReport,
   FullMockSubject,
@@ -201,6 +202,7 @@ export interface StudyContextValue {
   completeOnboarding: (patch?: OnboardingPatch) => void;
   reopenOnboarding: () => void;
   setFirstLessonActive: (active: boolean) => void;
+  setFirstWeekGuide: (guide: StudyAppState['firstWeekGuide']) => void;
   resetToFormalProfile: (options?: { preserveConfig?: boolean }) => void;
   loadDemoProfile: () => void;
   restorePreSwitchBackup: () => Promise<boolean>;
@@ -212,8 +214,8 @@ export interface StudyContextValue {
   deleteCourse: (courseId: string) => void;
 
   // Planner & Task actions
-  generateSchedule: (horizonDays?: number) => { addedCount: number; summary: string };
-  rescheduleOverdue: () => { movedCount: number; summary: string };
+  generateSchedule: (horizonDays?: number, dailyBudgetMinutes?: number) => { addedCount: number; summary: string };
+  rescheduleOverdue: (budgetMinutes: number, earliestMinute: number) => { movedCount: number; summary: string };
   addManualTask: (task: Omit<StudyTask, 'id' | 'status' | 'actualMinutes'>) => void;
   toggleTaskComplete: (taskId: string) => void;
   skipTask: (taskId: string) => void;
@@ -245,6 +247,7 @@ export interface StudyContextValue {
 
   // Exam, Mistake & v3.2.0 Interview Simulator actions
   startAfterClassQuiz: (nodeId: string, taskId?: string) => void;
+  startReviewQuiz: (questionIds: string[], title?: string, taskId?: string) => boolean;
   startExam: (
     mode: QuizMode,
     options?: { courseId?: string; nodeId?: string; taskId?: string }
@@ -263,8 +266,10 @@ export interface StudyContextValue {
     answersInput?: QuizSubmissionInput,
     isExamLock?: boolean
   ) => Promise<{ session: QuizSession; report: ExamReport | null }>;
-  closeActiveQuiz: () => void;
-  startFullMockExam: (subject: FullMockSubject) => FullMockExamPaper;
+  closeActiveQuiz: (id: string) => void;
+  startFullMockExam: (subject: FullMockSubject) => FullMockExamPaper | null;
+  updateFullMockDraft: (id: string, update: (draft: FullMockDraft) => FullMockDraft) => void;
+  discardFullMockDraft: () => void;
   closeFullMockExam: () => void;
   submitFullMockExam: (
     answersInput: QuizSubmissionInput,

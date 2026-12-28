@@ -1,15 +1,20 @@
 import { ArrowRight, CheckCircle, GraduationCap, X } from '@phosphor-icons/react';
 import { useStudyStore } from '../../store/useStudyStore';
+import { FirstWeekGuide } from './FirstWeekGuide';
 
 /** Follow actual reviews and submitted work, including after closing and reopening the app. */
 export function FirstLesson() {
   const {
     state, activeRoute, activeFullMock, setActiveRoute, startAfterClassQuiz, setFirstLessonActive,
-    todayTasks, generateSchedule, examLock,
+    todayTasks, generateSchedule, examLock, setFirstWeekGuide,
   } = useStudyStore();
   if (!state.onboardingCompleted || state.profileMode !== 'formal' || examLock.active) return null;
   const started = state.firstLessonStartedAt;
   const home = activeRoute === 'dashboard';
+  const week = state.firstWeekGuide;
+  if (home && !started && week && !week.paused) {
+    return <FirstWeekGuide step={week.step} />;
+  }
   if (started === null || (!started && !home)) return null;
   if (!home && !['flashcards', 'exam', 'analytics'].includes(activeRoute)) return null;
 
@@ -56,7 +61,7 @@ export function FirstLesson() {
     }
   } else if (reviewed && !report) {
     step = 2;
-    const existing = state.activeQuiz || activeFullMock;
+    const existing = (state.activeQuiz?.status === 'in_progress' && state.activeQuiz) || activeFullMock;
     title = existing ? '继续当前练习' : '闪卡已记录，试试随堂练习';
     detail = existing
       ? '保留了你原来的答卷。完成练习并交卷，就能看成绩和解析。'
@@ -71,10 +76,6 @@ export function FirstLesson() {
       label = '';
       title = '按顺序作答，最后交卷';
       detail = '选好答案后点「下一题」。交卷后可以看解析，重练答错的题。';
-      if (state.activeQuiz?.status === 'completed') {
-        title = '已有答卷已保留';
-        detail = '查看解析，返回测评中心后再开始一组练习。';
-      }
     }
   } else if (reviewed && report) {
     step = 3;
@@ -105,7 +106,13 @@ export function FirstLesson() {
         </div>
         <p className="mt-1 text-[13px] leading-relaxed text-[var(--qh-ink-secondary)]">{detail}</p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {report && inRecord && <button type="button" onClick={() => {
+          setFirstWeekGuide({ ...week, step: week?.step ?? 'materials', paused: false });
+          setActiveRoute('dashboard');
+        }} className="qh-focus-ring min-h-11 rounded-[10px] border border-[var(--qh-accent-border)] px-3 text-[13px] font-semibold text-[var(--qh-accent-ink)]">
+          导入资料，安排第一周
+        </button>}
         {label && <button type="button" onClick={action}
           className="qh-focus-ring inline-flex min-h-10 items-center gap-1.5 rounded-[10px] bg-[#1B7F5C] px-3.5 text-[13px] font-semibold text-white hover:bg-[#15694B]">
           {label} <ArrowRight size={14} weight="bold" />

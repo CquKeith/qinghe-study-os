@@ -23,6 +23,7 @@ import {
   inferMistakeReasonTag,
 } from '../../services/mistakeDna';
 import { formatDateKey } from '../../services/planner';
+import { createMockDraft, remainingMockMs, toggleMockClock } from '../../services/fullMockDraft';
 import { savePersistedState } from '../../services/storage';
 import type {
   ActiveRoute,
@@ -31,6 +32,7 @@ import type {
   CourseBreakdownItem,
   ExamReport,
   FlashcardItem,
+  FullMockDraft,
   FullMockExamPaper,
   FullMockExamReport,
   FullMockSubject,
@@ -95,6 +97,62 @@ export function useAssessmentQuizSlice({
     setLastFullMockGradedAnswers({});
   }, []);
 
+  // Check the latest session at launch, including after async paper generation.
+  const prepareQuizLaunch = useCallback((title: string) => {
+    const { activeQuiz, fullMockDraft } = stateRef.current;
+    const mock = activeFullMockRef.current;
+    if (isGrading || activeQuiz?.status === 'grading') {
+      setActiveRoute('exam');
+      pushToast({ kind: 'info', title: '正在批改，请稍后再开新卷' });
+      return false;
+    }
+    if (mock && fullMockDraft && !window.confirm(
+      `《${mock.title}》还没交卷。确定暂存模考并打开《${title}》吗？取消可继续模考。`
+    )) {
+      setActiveRoute('exam');
+      return false;
+    }
+    if (activeQuiz && activeQuiz.status !== 'completed' && !window.confirm(
+      `《${activeQuiz.title}》还没交卷。确定放弃原卷并打开《${title}》吗？\n原卷答案将被清除，不计成绩。取消可继续原卷。`
+    )) {
+      setActiveRoute('exam');
+      return false;
+    }
+    if (mock) clearMockState();
+    return true;
+  }, [clearMockState, isGrading, pushToast, setActiveRoute, stateRef]);
+
+  const startReviewQuiz = useCallback((questionIds: string[], title?: string, taskId?: string) => {
+    const current = stateRef.current;
+    const byId = new Map(current.questions.map((q) => [q.id, q]));
+    const questions = [...new Set(questionIds)].map((id) => byId.get(id))
+      .filter((q): q is Question => Boolean(q));
+    if (!questions.length) {
+      pushToast({ kind: 'info', title: '本次复习的题目已不在题库中' });
+      return false;
+    }
+    const name = title?.trim() || '针对性复习';
+    if (!prepareQuizLaunch(name)) return false;
+    const session: QuizSession = {
+      id: makeId('quiz-review'),
+      mode: 'mistake_drill',
+      title: name,
+      taskId,
+      courseId: questions.every((q) => q.courseId === questions[0].courseId)
+        ? questions[0].courseId : undefined,
+      nodeIds: [...new Set(questions.map((q) => q.nodeId))],
+      questions,
+      answers: {},
+      passThreshold: current.supervision.passThreshold,
+      startedAt: new Date().toISOString(),
+      status: 'in_progress',
+    };
+    setState((prev) => ({ ...prev, activeQuiz: session }));
+    setExamSubTab('mistakes');
+    setActiveRoute('exam');
+    return true;
+  }, [prepareQuizLaunch, pushToast, setActiveRoute, setExamSubTab, setState, stateRef]);
+
   const startAfterClassQuiz = useCallback(
     (nodeId: string, taskId?: string) => {
       const current = stateRef.current;
@@ -106,11 +164,12 @@ export function useAssessmentQuizSlice({
         current.supervision.passThreshold,
         taskId
       );
+      if (!prepareQuizLaunch(session.title)) return;
       setState((prev) => ({ ...prev, activeQuiz: session }));
       setExamSubTab('after_class');
       setActiveRoute('exam');
     },
-    [setActiveRoute]
+    [prepareQuizLaunch, setActiveRoute, setExamSubTab, setState, stateRef]
   );
 
   const completeTaskAndStartQuiz = useCallback(
@@ -118,7 +177,9 @@ export function useAssessmentQuizSlice({
       const current = stateRef.current;
       const targetId = taskId || current.focus.taskId;
       const task = current.tasks.find((t) => t.id === targetId);
-      if (task) {
+      if (task?.reviewQuestionIds?.length) {
+        startReviewQuiz(task.reviewQuestionIds, task.title, task.id);
+      } else if (task) {
         startAfterClassQuiz(task.nodeId, task.id);
       } else if (current.focus.nodeId) {
         startAfterClassQuiz(current.focus.nodeId);
@@ -126,7 +187,7 @@ export function useAssessmentQuizSlice({
         startAfterClassQuiz(current.nodes[0].id);
       }
     },
-    [startAfterClassQuiz]
+    [startAfterClassQuiz, startReviewQuiz, stateRef]
   );
 
   const startExam = useCallback(
@@ -146,14 +207,8 @@ export function useAssessmentQuizSlice({
           current.nodes.find((n) => n.id === options?.nodeId) ||
           current.nodes.find((n) => n.courseId === options?.courseId) ||
           current.nodes[0];
-        if (!node) return;
-        session = assembleAfterClassQuiz(
-          node,
-          current.questions,
-          current.supervision.passThreshold,
-          options?.taskId
-        );
-        setExamSubTab('after_class');
+        if (node) startAfterClassQuiz(node.id, options?.taskId);
+        return;
       } else if (mode === 'weekly') {
         session = assembleWeeklyExam(
           current.nodes,
@@ -162,7 +217,6 @@ export function useAssessmentQuizSlice({
           current.supervision.passThreshold,
           10
         );
-        setExamSubTab('weekly');
       } else if (mode === 'monthly') {
         session = assembleMonthlyExam(
           current.courses,
@@ -172,7 +226,6 @@ export function useAssessmentQuizSlice({
           current.supervision.passThreshold,
           12
         );
-        setExamSubTab('monthly');
       } else {
         // An empty drill must not fall back to unrelated questions from the bank.
         const pendingIds = new Set(
@@ -192,13 +245,14 @@ export function useAssessmentQuizSlice({
           options?.courseId,
           6
         );
-        setExamSubTab('mistakes');
       }
 
+      if (!prepareQuizLaunch(session.title)) return;
+      setExamSubTab(mode === 'mistake_drill' ? 'mistakes' : mode);
       setState((prev) => ({ ...prev, activeQuiz: session }));
       setActiveRoute('exam');
     },
-    [pushToast, setActiveRoute, setExamSubTab, setState, stateRef, triggerExamLockRef]
+    [prepareQuizLaunch, pushToast, setActiveRoute, setExamSubTab, setState, startAfterClassQuiz, stateRef, triggerExamLockRef]
   );
 
   const startMistakeDrill = useCallback(
@@ -251,6 +305,7 @@ export function useAssessmentQuizSlice({
             : `错题基因外科手术 · 「${MISTAKE_REASON_META[assembled.targetTag].label}」靶向清零`,
       };
 
+      if (!prepareQuizLaunch(session.title)) return { launched: false, count: 0 };
       setState((prev) => ({
         ...prev,
         activeQuiz: session,
@@ -270,7 +325,7 @@ export function useAssessmentQuizSlice({
         title: assembled.title,
       };
     },
-    [pushToast, setActiveRoute]
+    [prepareQuizLaunch, pushToast, setActiveRoute, setExamSubTab]
   );
 
   const ingestPaperMistake = useCallback(
@@ -362,6 +417,7 @@ export function useAssessmentQuizSlice({
         triggerReason: '纸质错题 OCR 入库后的同源变式题即时巩固',
       };
 
+      if (!prepareQuizLaunch(session.title)) return;
       setState((prev) => {
         const existingQIds = new Set(prev.questions.map((q) => q.id));
         const missing = questions.filter((q) => !existingQIds.has(q.id));
@@ -380,7 +436,7 @@ export function useAssessmentQuizSlice({
         detail: '攻克变式题后系统将同步更新错题复习进度与 FSRS 稳定度。',
       });
     },
-    [pushToast, setActiveRoute]
+    [prepareQuizLaunch, pushToast, setActiveRoute, setExamSubTab]
   );
 
   const importQuestionsBatch = useCallback(
@@ -490,6 +546,7 @@ export function useAssessmentQuizSlice({
         triggerReason: `按来源标签「${normalizedTag}」开启专项套卷练习（共 ${selected.length} 题）`,
       };
 
+      if (!prepareQuizLaunch(session.title)) return;
       setState((prev) => ({
         ...prev,
         activeQuiz: session,
@@ -503,7 +560,7 @@ export function useAssessmentQuizSlice({
         detail: `共抽取 ${selected.length} 道题目，交卷后自动计入错题本与 FSRS 复习曲线。`,
       });
     },
-    [pushToast, setActiveRoute, setExamSubTab]
+    [prepareQuizLaunch, pushToast, setActiveRoute, setExamSubTab]
   );
 
   const startCustomPaperQuiz = useCallback(
@@ -624,7 +681,9 @@ export function useAssessmentQuizSlice({
         triggerReason: `整套真题智能拆卷 · ${cleanTitle}（共 ${sessionQuestions.length} 题）`,
       };
 
-      clearMockState();
+      if (!prepareQuizLaunch(session.title)) {
+        return { launched: false, added: 0, skipped, count: 0, session: null };
+      }
       const nextState: StudyAppState = {
         ...current,
         questions:
@@ -657,7 +716,7 @@ export function useAssessmentQuizSlice({
         session,
       };
     },
-    [clearMockState, pushToast, setActiveRoute, setExamSubTab, setState, stateRef]
+    [prepareQuizLaunch, pushToast, setActiveRoute, setExamSubTab, setState, stateRef]
   );
 
   const lookupReadingWord = useCallback(
@@ -1093,18 +1152,41 @@ export function useAssessmentQuizSlice({
     [pushToast]
   );
 
-  const closeActiveQuiz = useCallback(() => {
-    setState((prev) => ({ ...prev, activeQuiz: null }));
-  }, []);
+  const closeActiveQuiz = useCallback((id: string) => {
+    setState((prev) => prev.activeQuiz?.id === id ? { ...prev, activeQuiz: null } : prev);
+  }, [setState]);
 
   // ============================================================================
   // v2.4.0 Full 3-Hour Kaoyan Mock Exam Actions
   // ============================================================================
 
+  const updateFullMockDraft = useCallback((
+    id: string, update: (draft: FullMockDraft) => FullMockDraft
+  ) => {
+    const now = Date.now();
+    setState((prev) => {
+      const draft = prev.fullMockDraft;
+      if (!draft || draft.paper.id !== id || !remainingMockMs(draft, now)) return prev;
+      return { ...prev, fullMockDraft: update(draft) };
+    });
+  }, [setState]);
+
   const startFullMockExam = useCallback(
-    (subject: FullMockSubject): FullMockExamPaper => {
+    (subject: FullMockSubject): FullMockExamPaper | null => {
       const current = stateRef.current;
+      const draft = current.fullMockDraft;
+      if (isGrading) return null;
+      if (draft?.paper.subject === subject) {
+        setActiveFullMock(draft.paper);
+        setExamSubTab('full_mock');
+        return draft.paper;
+      }
+      if (draft && !window.confirm(
+        `《${draft.paper.title}》还没交卷。确定放弃该模考及全部答案，重新开考吗？取消可保留原卷。`
+      )) return null;
       const paper = assembleFullMockExam(subject, current.questions, current.nodes);
+      const fullMockDraft = createMockDraft(paper, current.profileMode);
+      setState((prev) => ({ ...prev, fullMockDraft }));
       setActiveFullMock(paper);
       setLastFullMockGradedAnswers({});
       pushToast({
@@ -1114,13 +1196,27 @@ export function useAssessmentQuizSlice({
       });
       return paper;
     },
-    [pushToast]
+    [isGrading, pushToast, setExamSubTab, setState, stateRef]
   );
 
   const closeFullMockExam = useCallback(() => {
-    setActiveFullMock(null);
-    setLastFullMockGradedAnswers({});
-  }, []);
+    const draft = stateRef.current.fullMockDraft;
+    if (draft && 'deadline' in draft.clock) {
+      const now = Date.now();
+      updateFullMockDraft(draft.paper.id, (d) => toggleMockClock(d, now));
+    }
+    clearMockState();
+  }, [clearMockState, stateRef, updateFullMockDraft]);
+
+  const discardFullMockDraft = useCallback(() => {
+    const draft = stateRef.current.fullMockDraft;
+    if (!draft || isGrading || !window.confirm(
+      `确定放弃《${draft.paper.title}》吗？全部答案、图片和标记将被清除，不计成绩。`
+    )) return;
+    setState((prev) => prev.fullMockDraft?.paper.id === draft.paper.id
+      ? { ...prev, fullMockDraft: undefined } : prev);
+    clearMockState();
+  }, [clearMockState, isGrading, setState, stateRef]);
 
   const submitFullMockExam = useCallback(
     async (
@@ -1128,7 +1224,7 @@ export function useAssessmentQuizSlice({
       durationUsedMinutes: number
     ): Promise<FullMockExamReport> => {
       const paper = activeFullMockRef.current;
-      if (!paper) {
+      if (!paper || stateRef.current.fullMockDraft?.paper.id !== paper.id) {
         throw new Error('当前没有进行中的 3 小时全真模拟考试');
       }
 
@@ -1167,6 +1263,9 @@ export function useAssessmentQuizSlice({
         const finalAttribution = gradingSummary.attribution;
         const submittedAt = new Date().toISOString();
 
+        if (stateRef.current.fullMockDraft?.paper.id !== paper.id) {
+          throw new Error('考卷已切换，本次批改未写入当前档案');
+        }
         setLastFullMockGradedAnswers(gradedAnswers);
 
         const nodeScores = new Map<string, number[]>();
@@ -1267,6 +1366,7 @@ export function useAssessmentQuizSlice({
         const passedNju = report.scaledScore >= report.passLine;
 
         setState((prev) => {
+          if (prev.fullMockDraft?.paper.id !== paper.id) return prev;
           const nextHeatmap = patchHeatmapDay(prev.heatmapHistory, tKey, {
             quizzesDone: 1,
             focusMinutes: safeDurationMinutes,
@@ -1303,6 +1403,7 @@ export function useAssessmentQuizSlice({
             dailyStats: nextStats,
             heatmapHistory: nextHeatmap,
             fullMockReports: [report, ...prev.fullMockReports].slice(0, 30),
+            fullMockDraft: undefined,
             dailyContract:
               prev.dailyContract.lastEveningCompletedDate === tKey
                 ? prev.dailyContract
@@ -1425,6 +1526,8 @@ export function useAssessmentQuizSlice({
       activeFullMock,
       lastFullMockGradedAnswers,
       clearMockState,
+      prepareQuizLaunch,
+      startReviewQuiz,
       startAfterClassQuiz,
       completeTaskAndStartQuiz,
       startExam,
@@ -1441,6 +1544,8 @@ export function useAssessmentQuizSlice({
       submitQuiz,
       closeActiveQuiz,
       startFullMockExam,
+      updateFullMockDraft,
+      discardFullMockDraft,
       closeFullMockExam,
       submitFullMockExam,
       markMistakeResolved,
@@ -1454,6 +1559,8 @@ export function useAssessmentQuizSlice({
       activeFullMock,
       lastFullMockGradedAnswers,
       clearMockState,
+      prepareQuizLaunch,
+      startReviewQuiz,
       startAfterClassQuiz,
       completeTaskAndStartQuiz,
       startExam,
@@ -1470,6 +1577,8 @@ export function useAssessmentQuizSlice({
       submitQuiz,
       closeActiveQuiz,
       startFullMockExam,
+      updateFullMockDraft,
+      discardFullMockDraft,
       closeFullMockExam,
       submitFullMockExam,
       markMistakeResolved,

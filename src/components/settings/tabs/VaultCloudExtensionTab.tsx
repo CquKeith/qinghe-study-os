@@ -610,7 +610,7 @@ export const VaultCloudExtensionTab: React.FC<VaultCloudExtensionTabProps> = ({
                 跨设备免费云同步（WebDAV 坚果云 / GitHub 私有 Gist）
               </h2>
               <p className="text-[12.5px] text-[#52665E] mt-0.5 leading-relaxed">
-                零服务器成本，在 Win11 桌面端、Mac 桌面端与 Web 在线版间自由同步 28 考研大纲、FSRS 复习曲线、错题本与 3 小时全真模考成绩；上传快照时自动剥离本地密码与 Token
+                云端快照包含个人资料、学习进度和答题附件。不会上传 AI 密钥、云同步配置、Webhook 或本机资料目录。请只使用你信任的存储空间。
               </p>
             </div>
           </div>
@@ -971,7 +971,7 @@ export const VaultCloudExtensionTab: React.FC<VaultCloudExtensionTabProps> = ({
             ) : (
               <div className="inline-flex flex-wrap items-center gap-2 rounded-[10px] border border-[#F2D6A2] bg-[#FEF6E7] px-3 py-1.5">
                 <span className="text-[12px] font-medium text-[#9A5507]">
-                  将用云端快照覆盖本机进度（保留本机同步密钥）？
+                  将用云端快照覆盖学习进度，保留本机服务配置并关闭 Webhook 推送。继续恢复吗？
                 </span>
                 <button
                   type="button"

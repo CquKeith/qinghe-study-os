@@ -20,6 +20,7 @@ import {
   FirstAidKit,
   GraduationCap,
   ImageSquare,
+  NotePencil,
   Lightbulb,
   LockKey,
   Printer,
@@ -307,7 +308,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
   const [selectedDnaTag, setSelectedDnaTag] = useState<MistakeReasonTag | null>(
     null
   );
-  const [weeklyReportOpen, setWeeklyReportOpen] = useState(false);
+  const [weeklyReport, setWeeklyReport] = useState<'personal' | 'brother' | null>(null);
 
   // Theme-reactive visual tokens for SVG charts & 5-level Botanical Emerald heatmap
   const palette = useMemo(
@@ -535,8 +536,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
       Math.round((state.vocabReviewedToday / vocabGoal) * 100)
     );
 
-    const recent7dFocusMinutes = state.dailyStats.reduce(
-      (sum, d) => sum + d.focusMinutes,
+    const recent7dFocusMinutes = heatmapData.days.slice(-7).reduce(
+      (sum, day) => sum + Math.max(day.entry.focusMinutes,
+        state.dailyStats.find((stat) => stat.date === day.dateKey)?.focusMinutes ?? 0),
       0
     );
 
@@ -564,6 +566,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
     state.dailyVocabGoal,
     state.vocabReviewedToday,
     state.dailyStats,
+    heatmapData,
     dueFlashcardsByDeck,
   ]);
 
@@ -962,11 +965,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
           </div>
 
           {/* Responsive zero-overflow export action strip */}
-          <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap xl:justify-end">
+          <div className="flex flex-wrap items-center gap-2 lg:max-w-[55%] lg:justify-end">
+            <button
+              type="button"
+              onClick={() => setWeeklyReport('brother')}
+              className="qh-focus-ring inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3.5 py-2 text-xs font-semibold text-[var(--qh-accent-ink)] hover:border-[var(--qh-accent)]"
+            >
+              <NotePencil size={15} weight="duotone" />
+              给哥哥的周报
+            </button>
             <button
               type="button"
               data-testid="analytics-weekly-report-btn"
-              onClick={() => setWeeklyReportOpen(true)}
+              onClick={() => setWeeklyReport('personal')}
               className="qh-focus-ring inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)]"
             >
               <ImageSquare size={15} weight="duotone" />
@@ -2969,7 +2980,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
         </div>
       </section>
 
-      {weeklyReportOpen && (
+      {weeklyReport && (
         <Suspense
           fallback={
             <ViewFallback variant="modal" label="正在生成每周备考战报..." />
@@ -2977,7 +2988,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate }) => {
         >
           <LazyWeeklyReportModal
             open
-            onClose={() => setWeeklyReportOpen(false)}
+            audience={weeklyReport}
+            onClose={() => setWeeklyReport(null)}
           />
         </Suspense>
       )}

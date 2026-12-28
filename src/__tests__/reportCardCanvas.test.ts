@@ -7,6 +7,7 @@ import {
   REPORT_CANVAS_LOGICAL_HEIGHT,
   REPORT_CANVAS_LOGICAL_WIDTH,
   REPORT_CANVAS_SCALE,
+  buildBrotherWeeklyNote,
   buildWeeklyReportFileName,
   computeWeeklyReportMetrics,
   copyWeeklyReportToClipboard,
@@ -267,6 +268,27 @@ function buildHealthyActiveState(now: Date): StudyAppState {
 
 describe('Weekly Report Metrics Engine (computeWeeklyReportMetrics)', () => {
   const fixedNow = new Date('2026-12-27T10:00:00');
+
+  it('previews only the last seven local dates and the learner’s own note', () => {
+    const state = createFreshFormalStudyState(fixedNow);
+    state.studentProfile.name = 'private-name';
+    state.webhookConfig.guardianName = 'private-guardian';
+    state.heatmapHistory['2026-12-21'] = {
+      focusMinutes: 35, tasksDone: 2, quizzesDone: 1, vocabDone: 4, breakages: 81,
+    };
+    state.heatmapHistory['2026-12-20'] = {
+      focusMinutes: 300, tasksDone: 6, quizzesDone: 4, vocabDone: 33, breakages: 0,
+    };
+    const metrics = computeWeeklyReportMetrics(state, fixedNow);
+    const preview = buildBrotherWeeklyNote(metrics, '  想一起复习积分。 ');
+    expect(preview).toContain('2026-12-21 至 2026-12-27');
+    expect(preview).toContain('35 分钟');
+    expect(preview).toContain('2 项任务和 1 次测验');
+    expect(preview).toContain('4 张闪卡');
+    expect(preview.endsWith('想一起复习积分。')).toBe(true);
+    expect(preview).not.toMatch(/private|81|破戒|南京大学/);
+    expect(buildBrotherWeeklyNote(metrics, '  ')).toBe(preview.split('\n').slice(0, 2).join('\n'));
+  });
 
   it('computes fresh formal zero-record state with strictly 0 NaN and warm zero_start copy', () => {
     const formal = createFreshFormalStudyState(fixedNow);

@@ -165,7 +165,7 @@ function getDayShortLabel(dateKey: string, todayKey: string): string {
   return `${m}/${d} ${WEEKDAY_LABELS[dt.getDay()]}`;
 }
 
-function createSlotAllocator(tasks: StudyTask[]) {
+export function createSlotAllocator(tasks: StudyTask[], today?: string, earliestMinute = 0) {
   // Budget totals cannot locate a free interval when a day already has fixed appointments.
   type Interval = [start: number, end: number];
   const breaks: Interval[] = [[12 * 60, 14 * 60], [17 * 60 + 30, 19 * 60]];
@@ -187,7 +187,7 @@ function createSlotAllocator(tasks: StudyTask[]) {
     `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
   return (date: string, duration: number): string | undefined => {
     const day = occupied.get(date) ?? [...breaks];
-    let start = 8 * 60 + 30;
+    let start = Math.max(8 * 60 + 30, date === today ? earliestMinute : 0);
     for (const [from, to] of day.sort((a, b) => a[0] - b[0])) {
       if (start + duration <= from) break;
       start = Math.max(start, to);
@@ -314,14 +314,14 @@ export function generateDailySchedule(
   const courseMap = new Map(courses.map((c) => [c.id, c]));
   const tasks = [...existingTasks];
   const reserveSlot = createSlotAllocator(existingTasks);
-  const budget = Math.max(60, config.dailyBudgetMinutes || 240);
+  const budget = Math.max(0, config.dailyBudgetMinutes ?? 240);
 
   const dayMinutesMap = new Map<string, number>();
   const existingKeys = new Set<string>();
 
   for (const t of tasks) {
-    if (t.status === 'skipped') continue;
     existingKeys.add(`${t.date}|${t.nodeId}|${t.category}`);
+    if (t.status === 'skipped') continue;
     dayMinutesMap.set(t.date, (dayMinutesMap.get(t.date) ?? 0) + t.plannedMinutes);
   }
 
@@ -568,7 +568,7 @@ export function scheduleCourseNodes(
   budgetMinutes: number,
   startDate: string = formatDateKey()
 ): StudyTask[] {
-  const budget = Math.max(60, budgetMinutes || 240);
+  const budget = Math.max(0, budgetMinutes ?? 240);
   const reserveSlot = createSlotAllocator(existingTasks);
   const dayMinutesMap = new Map<string, number>();
 
@@ -579,26 +579,30 @@ export function scheduleCourseNodes(
 
   const created: StudyTask[] = [];
   let cursorDay = 0;
+  function nextSlot(firstDay: number, minutes: number) {
+    if (minutes > budget || !(minutes > 0)) return;
+    // At most one occupied day per task. The following unbooked day always fits.
+    for (let offset = firstDay; offset <= firstDay + dayMinutesMap.size; offset++) {
+      const date = addDays(startDate, offset);
+      const used = dayMinutesMap.get(date) ?? 0;
+      if (used + minutes > budget) continue;
+      const slot = reserveSlot(date, minutes);
+      if (!slot) continue;
+      dayMinutesMap.set(date, used + minutes);
+      return { date, slot, offset };
+    }
+  }
 
   for (let i = 0; i < newNodes.length; i += 1) {
     const node = newNodes[i];
     const learnMinutes = Math.max(20, Math.min(45, node.estimatedMinutes));
 
-    let chosenDate = addDays(startDate, cursorDay);
-    for (let offset = cursorDay; offset < cursorDay + 10; offset += 1) {
-      const candidate = addDays(startDate, offset);
-      const used = dayMinutesMap.get(candidate) ?? 0;
-      if (used + learnMinutes <= budget || offset === cursorDay + 9) {
-        chosenDate = candidate;
-        cursorDay = offset;
-        break;
-      }
-    }
-
-    const usedOnLearnDay = dayMinutesMap.get(chosenDate) ?? 0;
+    const learn = nextSlot(cursorDay, learnMinutes);
+    if (!learn) continue;
+    cursorDay = learn.offset;
     created.push({
       id: makeTaskId('custom-learn'),
-      date: chosenDate,
+      date: learn.date,
       category: 'new_learn',
       status: 'pending',
       plannedMinutes: learnMinutes,
@@ -608,16 +612,15 @@ export function scheduleCourseNodes(
       title: `新知精学：${node.title}`,
       description: `《${course.shortName}》自选考研大纲拆解节点 · ${node.chapter}`,
       priority: i === 0 ? 1 : 2,
-      scheduledSlot: reserveSlot(chosenDate, learnMinutes),
+      scheduledSlot: learn.slot,
     });
-    dayMinutesMap.set(chosenDate, usedOnLearnDay + learnMinutes);
 
     if (i < 3) {
-      const practiceDate = addDays(chosenDate, 1);
-      const usedPractice = dayMinutesMap.get(practiceDate) ?? 0;
+      const practice = nextSlot(cursorDay + 1, 25);
+      if (!practice) continue;
       created.push({
         id: makeTaskId('custom-prac'),
-        date: practiceDate,
+        date: practice.date,
         category: 'practice',
         status: 'pending',
         plannedMinutes: 25,
@@ -627,116 +630,64 @@ export function scheduleCourseNodes(
         title: `随堂刷题：${node.title}`,
         description: `巩固《${course.shortName}》核心考点，完成后自动更新 FSRS 记忆曲线。`,
         priority: 2,
-        scheduledSlot: reserveSlot(practiceDate, 25),
+        scheduledSlot: practice.slot,
       });
-      dayMinutesMap.set(practiceDate, usedPractice + 25);
     }
   }
 
   return created;
 }
 
-/**
- * Roll over incomplete tasks from past dates / overdue state into today and upcoming days
- * without exceeding dailyBudgetMinutes whenever capacity allows.
- */
+/** Preview a week of make-up work. Never force an item into a full day. */
 export function rescheduleOverdueTasks(
   tasks: StudyTask[],
   budgetMinutes: number,
-  todayKey: string = formatDateKey()
-): { tasks: StudyTask[]; movedCount: number; summary: string } {
-  const budget = Math.max(60, budgetMinutes || 240);
-  const overdueIds = new Set<string>();
-
-  for (const t of tasks) {
-    if (
-      t.status === 'overdue' ||
-      (t.date < todayKey && t.status !== 'completed' && t.status !== 'skipped')
-    ) {
-      overdueIds.add(t.id);
+  todayKey: string = formatDateKey(),
+  earliestMinute = 0,
+  quizTaskId?: string
+) {
+  const missed = tasks.filter(t =>
+    (t.status === 'pending' || t.status === 'overdue') &&
+    (t.date < todayKey || (t.date === todayKey && t.status === 'overdue')) &&
+    t.id !== quizTaskId
+  ).sort((a, b) => a.priority - b.priority || a.date.localeCompare(b.date));
+  const days = getSevenDayWorkload(tasks, budgetMinutes, todayKey).map(day => ({
+    ...day, addedMinutes: 0, moved: [] as StudyTask[],
+  }));
+  const reserveSlot = createSlotAllocator(tasks, todayKey, earliestMinute);
+  const assigned = new Map<StudyTask, StudyTask>();
+  for (const task of missed) {
+    if (!(task.plannedMinutes > 0)) continue;
+    // Give each day one turn before adding a second block to any day.
+    const byLoad = [...days].sort((a, b) =>
+      a.moved.length - b.moved.length || a.addedMinutes - b.addedMinutes
+    );
+    for (const day of byLoad) {
+      if (day.plannedMinutes + day.addedMinutes + task.plannedMinutes > budgetMinutes) continue;
+      const scheduledSlot = reserveSlot(day.date, task.plannedMinutes);
+      if (!scheduledSlot) continue;
+      const moved: StudyTask = {
+        ...task, date: day.date, status: 'pending', scheduledSlot,
+        rolledOverFrom: task.rolledOverFrom ?? task.date,
+      };
+      assigned.set(task, moved);
+      day.moved.push(moved);
+      day.addedMinutes += task.plannedMinutes;
+      break;
     }
   }
 
-  if (overdueIds.size === 0) {
-    return {
-      tasks,
-      movedCount: 0,
-      summary: '当前没有逾期任务，28 考研节奏保持良好！',
-    };
-  }
-
-  const dayLoad = new Map<string, number>();
-  for (const t of tasks) {
-    if (overdueIds.has(t.id) || t.status === 'skipped') continue;
-    if (t.date >= todayKey) {
-      dayLoad.set(t.date, (dayLoad.get(t.date) ?? 0) + t.plannedMinutes);
-    }
-  }
-
-  const overdueList = tasks
-    .filter((t) => overdueIds.has(t.id))
-    .sort((a, b) => a.priority - b.priority || a.date.localeCompare(b.date));
-
-  const reserveSlot = createSlotAllocator(tasks.filter((t) => !overdueIds.has(t.id)));
-  const reassigned = new Map<string, { date: string; slot?: string; from: string }>();
-
-  for (const item of overdueList) {
-    let targetDate = todayKey;
-    let placed = false;
-    for (let offset = 0; offset < 7; offset += 1) {
-      const candidate = addDays(todayKey, offset);
-      const used = dayLoad.get(candidate) ?? 0;
-      if (used + item.plannedMinutes <= budget) {
-        targetDate = candidate;
-        placed = true;
-        break;
-      }
-    }
-    if (!placed) {
-      let bestDate = todayKey;
-      let minLoad = Infinity;
-      for (let offset = 0; offset < 3; offset += 1) {
-        const candidate = addDays(todayKey, offset);
-        const used = dayLoad.get(candidate) ?? 0;
-        if (used < minLoad) {
-          minLoad = used;
-          bestDate = candidate;
-        }
-      }
-      targetDate = bestDate;
-    }
-
-    const used = dayLoad.get(targetDate) ?? 0;
-    reassigned.set(item.id, {
-      date: targetDate,
-      slot: reserveSlot(targetDate, item.plannedMinutes),
-      from: item.rolledOverFrom || item.date,
-    });
-    dayLoad.set(targetDate, used + item.plannedMinutes);
-  }
-
-  const updatedTasks = tasks.map((t) => {
-    const move = reassigned.get(t.id);
-    if (!move) return t;
-    return {
-      ...t,
-      date: move.date,
-      status: 'pending' as const,
-      scheduledSlot: move.slot,
-      rolledOverFrom: move.from,
-      title: t.title.replace(/^逾期(复习|刷题|错题|任务)：/, '顺延补学：'),
-    };
-  });
-
-  const movedCount = overdueList.length;
-  const targetDatesSummary = Array.from(
-    new Set(Array.from(reassigned.values()).map((r) => getDayShortLabel(r.date, todayKey)))
-  ).join('、');
-
+  const movedCount = assigned.size;
+  const unplaced = missed.filter(t => !assigned.has(t));
+  const usedDays = days.filter(day => day.moved.length > 0);
   return {
-    tasks: updatedTasks,
+    tasks: movedCount ? tasks.map(t => assigned.get(t) ?? t) : tasks,
     movedCount,
-    summary: `已将 ${movedCount} 项逾期任务平滑重排至 ${targetDatesSummary}，避开单日过载。`,
+    days: usedDays,
+    unplaced,
+    summary: movedCount
+      ? `已把 ${movedCount} 项补学分到 ${usedDays.length} 天。${unplaced.length ? `另有 ${unplaced.length} 项保留原日期。` : ''}`
+      : missed.length ? '未来 7 天没有足够的空档，原计划已保留。' : '没有需要补排的任务。',
   };
 }
 

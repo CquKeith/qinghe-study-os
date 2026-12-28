@@ -220,7 +220,7 @@ export function FullMockHubPanel({ pasteShortcut }: FullMockHubPanelProps) {
                 className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[var(--qh-accent)] px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
               >
                 <FlagCheckered size={14} weight="fill" />
-                <span>立即开考 (180m)</span>
+                <span>{state.fullMockDraft?.paper.subject === slot.subject ? '继续上次作答' : '立即开考 (180m)'}</span>
               </button>
             </div>
           );

@@ -1188,7 +1188,7 @@ export function ActiveQuizRunnerPanel({
       (answeredCount > 0 || scratchpadOpen) &&
       !window.confirm('还没有交卷。返回会清除本次作答和草稿，确定退出吗？')
     ) return;
-    closeActiveQuiz();
+    closeActiveQuiz(activeQuiz.id);
   };
   const displayReport =
     justSubmittedReport ||
@@ -2138,7 +2138,7 @@ export function ActiveQuizRunnerPanel({
             )}
             <button
               type="button"
-              onClick={closeActiveQuiz}
+              onClick={() => closeActiveQuiz(activeQuiz.id)}
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-5 py-2 text-sm font-medium text-white transition hover:bg-[#15694B]"
             >
               <span>完成复盘，返回测评中心</span>

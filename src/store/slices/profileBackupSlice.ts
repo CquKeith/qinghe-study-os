@@ -14,7 +14,7 @@ import {
   hasMeaningfulUserProgress,
   hasPreSwitchBackup as hasPreSwitchBackupStorage,
   listWebRollingBackups,
-  hydrateStoredState,
+  restoreStudyProgress,
   readPreSwitchSnapshot,
   parseImportedStateJson,
   restoreWebRollingBackup,
@@ -138,7 +138,7 @@ export function useProfileBackupSlice({
           localVaultFiles: current.localVaultFiles,
           localVaultSyncedAt: current.localVaultSyncedAt,
           webhookConfig: {
-            ...createDefaultWebhookConfig(),
+            ...current.webhookConfig,
             enabled: false,
           },
         };
@@ -153,7 +153,7 @@ export function useProfileBackupSlice({
           localVaultFiles: current.localVaultFiles,
           localVaultSyncedAt: current.localVaultSyncedAt,
           webhookConfig: {
-            ...createDefaultWebhookConfig(),
+            ...current.webhookConfig,
             enabled: false,
           },
         };
@@ -340,7 +340,7 @@ export function useProfileBackupSlice({
       localVaultFiles: current.localVaultFiles,
       localVaultSyncedAt: current.localVaultSyncedAt,
       webhookConfig: {
-        ...createDefaultWebhookConfig(),
+        ...current.webhookConfig,
         enabled: false,
       },
     };
@@ -375,7 +375,7 @@ export function useProfileBackupSlice({
     onResetTransientState({ clearExtraScenarios: false, clearWebVault: false });
 
     const restored: StudyAppState = {
-      ...backup.state,
+      ...restoreStudyProgress(backup.state, current),
       profileMode: 'formal',
       onboardingCompleted: true,
       theme: current.theme,
@@ -408,7 +408,7 @@ export function useProfileBackupSlice({
 
   const importStateJson = useCallback(
     (rawJson: string): { ok: boolean; error?: string } => {
-      const parsed = parseImportedStateJson(rawJson);
+      const parsed = parseImportedStateJson(rawJson, stateRef.current);
       if (!parsed.ok || !parsed.state) {
         pushToast({
           kind: 'danger',
@@ -429,7 +429,7 @@ export function useProfileBackupSlice({
       });
       return { ok: true };
     },
-    [onResetTransientState, pushToast, setSelectedCourseId, setState]
+    [onResetTransientState, pushToast, setSelectedCourseId, setState, stateRef]
   );
 
   const listRollingBackups = useCallback(async (): Promise<StateBackupSnapshotInfo[]> => {
@@ -475,7 +475,7 @@ export function useProfileBackupSlice({
           return { ok: false, message: errMsg };
         }
 
-        const hydrated = hydrateStoredState(res.state);
+        const hydrated = restoreStudyProgress(res.state, stateRef.current);
 
         ambientAudioEngine.stop();
         onResetTransientState({ clearExtraScenarios: false, clearWebVault: false });
@@ -504,7 +504,7 @@ export function useProfileBackupSlice({
         return { ok: false, message: msg };
       }
     },
-    [onResetTransientState, pushToast, setSelectedCourseId, setState]
+    [onResetTransientState, pushToast, setSelectedCourseId, setState, stateRef]
   );
 
   const resetDemoData = useCallback(() => {

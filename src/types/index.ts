@@ -107,6 +107,7 @@ export interface StudyTask {
   quizPassed?: boolean;
   quizScore?: number;
   rolledOverFrom?: string;
+  reviewQuestionIds?: string[];
 }
 
 export type QuestionType = 'single' | 'multi' | 'short_answer' | 'feynman';
@@ -988,6 +989,20 @@ export interface FullMockExamPaper {
   questions: Question[];
 }
 
+export interface FullMockDraft {
+  profileMode: ProfileMode;
+  paper: FullMockExamPaper;
+  currentIdx: number;
+  answers: Record<string, string | string[]>;
+  images: Record<string, {
+    dataUrl: string;
+    fileName: string;
+    source: 'upload' | 'paste' | 'scratchpad';
+  }>;
+  flaggedIds: string[];
+  clock: { deadline: number } | { pausedMs: number };
+}
+
 export interface FullMockSectionScore {
   label: string;
   earned: number;
@@ -1045,6 +1060,7 @@ export interface StudyAppState {
   profileMode: ProfileMode;
   /** Absent until offered, ISO time while learning, null once dismissed or finished. */
   firstLessonStartedAt?: string | null;
+  firstWeekGuide?: { step: 'materials' | 'plan'; paused: boolean; minutes?: number };
   catalogRevision?: number;
   onboardingCompleted: boolean;
   hostsBlockActive?: boolean;
@@ -1061,6 +1077,7 @@ export interface StudyAppState {
   mistakes: MistakeItem[];
   examReports: ExamReport[];
   fullMockReports: FullMockExamReport[];
+  fullMockDraft?: FullMockDraft;
   distractionLogs: DistractionLog[];
   breakageLogs: BreakageLog[];
   dailyStats: DailyStat[];

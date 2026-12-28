@@ -26,11 +26,13 @@ import {
   type WeeklyReportPngArtifact,
 } from '../../services/reportCardCanvas';
 import { useStudyStore } from '../../store/useStudyStore';
+import { BrotherWeeklyReport } from './BrotherWeeklyReport';
 
 export interface WeeklyReportModalProps {
   open: boolean;
   onClose: () => void;
   initialTheme?: ReportCardTheme;
+  audience?: 'personal' | 'brother';
 }
 
 interface ActionFeedback {
@@ -42,6 +44,7 @@ export const WeeklyReportModal: React.FC<WeeklyReportModalProps> = ({
   open,
   onClose,
   initialTheme,
+  audience = 'personal',
 }) => {
   const { state, theme: appTheme, pushToast } = useStudyStore();
   const [cardTheme, setCardTheme] = useState<ReportCardTheme>(
@@ -84,7 +87,7 @@ export const WeeklyReportModal: React.FC<WeeklyReportModalProps> = ({
 
   // Live HiDPI Canvas -> PNG preview rendering whenever modal opens, state changes, or theme toggles
   useEffect(() => {
-    if (!open || !metrics) return;
+    if (!open || !metrics || audience === 'brother') return;
     let cancelled = false;
     setIsRendering(true);
     setRenderError(null);
@@ -105,9 +108,12 @@ export const WeeklyReportModal: React.FC<WeeklyReportModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, metrics, cardTheme]);
+  }, [open, metrics, cardTheme, audience]);
 
   if (!open || !metrics) return null;
+  if (audience === 'brother') {
+    return <BrotherWeeklyReport metrics={metrics} onClose={onClose} />;
+  }
 
   const outputWidth = REPORT_CANVAS_LOGICAL_WIDTH * REPORT_CANVAS_SCALE;
   const outputHeight = REPORT_CANVAS_LOGICAL_HEIGHT * REPORT_CANVAS_SCALE;
@@ -159,7 +165,7 @@ export const WeeklyReportModal: React.FC<WeeklyReportModalProps> = ({
       pushToast({
         kind: result.ok ? 'success' : 'warning',
         title: result.ok
-          ? '已复制战报长图，可直接粘贴到微信'
+          ? '已复制个人战报长图'
           : '请改用「下载高颜值长图 PNG」',
         detail: result.message,
       });
@@ -196,8 +202,7 @@ export const WeeklyReportModal: React.FC<WeeklyReportModalProps> = ({
                 </span>
               </div>
               <p className="mt-0.5 text-[11.5px] sm:text-[12px] text-[var(--qh-ink-secondary)]">
-                纯前端本地绘制 {outputWidth}×{outputHeight} 超清 PNG · 零水印 · 一键发给
-                {metrics.guardianName}复盘
+                个人复盘用图 · 含个人资料和自律记录 · 仅在本机生成
               </p>
             </div>
           </div>
@@ -432,7 +437,7 @@ export const WeeklyReportModal: React.FC<WeeklyReportModalProps> = ({
               ) : (
                 <>
                   <Copy size={15} weight="duotone" className="text-[var(--qh-accent)]" />
-                  <span>{copying ? '正在复制...' : '复制图片到剪贴板（发微信）'}</span>
+                  <span>{copying ? '正在复制...' : '复制个人长图'}</span>
                 </>
               )}
             </button>

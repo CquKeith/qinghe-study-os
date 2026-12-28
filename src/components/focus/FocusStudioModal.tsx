@@ -89,8 +89,6 @@ export const FocusStudioModal: React.FC = () => {
     stopFocus,
     completeTaskAndStartQuiz,
     startMemoryRescueDrill,
-    setActiveRoute,
-    setExamSubTab,
     theme,
     toggleTheme,
     isSettingsLocked,
@@ -201,8 +199,6 @@ export const FocusStudioModal: React.FC = () => {
   const handleFinishAndQuiz = () => {
     completeTaskAndStartQuiz(state.focus.taskId ?? undefined);
     setFocusStudioOpen(false);
-    setExamSubTab('after_class');
-    setActiveRoute('exam');
   };
 
   const volumePct = Math.round(ambientVolume * 100);

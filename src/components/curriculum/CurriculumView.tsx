@@ -18,6 +18,7 @@ import {
   Translate,
 } from '@phosphor-icons/react';
 import { ARSENAL_PACK_CATALOG } from '../../data/arsenal';
+import { RecoveryDialog } from '../common/RecoveryDialog';
 import { type ExamSubTab, useStudyStore } from '../../store/useStudyStore';
 import type {
   ActiveRoute,
@@ -83,11 +84,11 @@ export function CurriculumView({
     selectedCourseId,
     setSelectedCourseId,
     generateSchedule,
-    rescheduleOverdue,
     installedArsenalPacks,
   } = useStudyStore();
 
   const [vaultTab, setVaultTab] = useState<VaultTab>('tree');
+  const [recovering, setRecovering] = useState(false);
   const [bioLabSubTab, setBioLabSubTab] = useState<BioLabSubTab>('pathway');
   const [lab3dSubTab, setLab3dSubTab] = useState<Lab3dSubTab>('math3d');
   const [feynmanNode, setFeynmanNode] = useState<KnowledgeNode | null>(null);
@@ -189,10 +190,7 @@ export function CurriculumView({
     setDrawerOpen(true);
   };
 
-  const handleRescheduleOverdue = () => {
-    const res = rescheduleOverdue();
-    setScheduleBanner(res.summary);
-  };
+  const handleRescheduleOverdue = () => setRecovering(true);
 
   const handleGenerateSchedule = () => {
     const res = generateSchedule(7);
@@ -206,6 +204,7 @@ export function CurriculumView({
 
   return (
     <div className="space-y-6 pb-8">
+      {recovering && <RecoveryDialog onClose={() => setRecovering(false)} />}
       {/* Top Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">

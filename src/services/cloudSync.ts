@@ -477,12 +477,20 @@ export async function pullStateFromCloud(
 
   let rawJson = targetFile.content || '';
   // Handle GitHub Gist truncation for larger snapshots (>1MB)
-  if (targetFile.truncated && targetFile.raw_url) {
+  if (targetFile.truncated) {
+    let rawUrl: URL;
+    try {
+      rawUrl = new URL(targetFile.raw_url || '');
+    } catch {
+      return { ok: false, message: 'GitHub 返回的完整备份地址无效。' };
+    }
+    if (rawUrl.origin !== 'https://gist.githubusercontent.com' || rawUrl.username || rawUrl.password) {
+      return { ok: false, message: '完整备份地址不属于 GitHub Gist，已停止拉取。' };
+    }
     const rawRes = await desktopBridge.cloudSyncRequest({
-      url: targetFile.raw_url,
+      url: rawUrl.href,
       method: 'GET',
       headers: {
-        Authorization: `Bearer ${token}`,
         'User-Agent': 'QingHe-StudyOS',
       },
     });

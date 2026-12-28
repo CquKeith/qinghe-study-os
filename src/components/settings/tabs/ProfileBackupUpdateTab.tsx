@@ -409,7 +409,7 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
               </span>
             </div>
             <p className="mt-1 text-[12.5px] text-[#52665E]">
-              全部 28 考研大纲、FSRS 复习曲线、错题本与破戒记录均存储在本地设备，可随时导出迁移或在正式档与演示档之间无损切换。
+              JSON 备份包含个人资料、学习记录和答题附件，请妥善保管。不会导出 AI 密钥、云同步账号与密码、Token、Webhook 或本机资料目录。
             </p>
             <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="rounded-[10px] bg-[#F7F9F7] border border-[#DCE5DF] p-2.5 text-center">
@@ -488,7 +488,7 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
 
             {pendingImport && (
               <div role="alert" className="rounded-lg border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] p-3 text-sm text-[var(--qh-ink)]">
-                <p className="break-all">导入「{pendingImport.name}」会替换当前档案。建议先导出 JSON 备份。</p>
+                <p className="break-all">导入「{pendingImport.name}」会替换学习进度，保留本机服务配置并关闭 Webhook 推送。建议先导出 JSON 备份。</p>
                 <div className="mt-2 flex gap-3">
                   <button type="button" className="qh-focus-ring rounded-lg bg-[#1B7F5C] px-3 py-2 text-white" onClick={confirmImport}>
                     确认导入
@@ -927,12 +927,8 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={
-                  releaseInfo.winPortableAsset?.browserDownloadUrl ||
-                  releaseInfo.winInstallerAsset?.browserDownloadUrl ||
-                  releaseInfo.htmlUrl
-                }
+              {releaseInfo.winPortableAsset && <a
+                href={releaseInfo.winPortableAsset.browserDownloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[12.5px] font-semibold whitespace-nowrap transition active:scale-[0.98]"
@@ -944,7 +940,7 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
                     ? ` · ${formatReleaseAssetSize(releaseInfo.winPortableAsset.size)}`
                     : ''}
                 </span>
-              </a>
+              </a>}
 
               {releaseInfo.winInstallerAsset && (
                 <a
@@ -963,8 +959,8 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
                 </a>
               )}
 
-              <a
-                href={releaseInfo.macDmgAsset?.browserDownloadUrl || releaseInfo.htmlUrl}
+              {releaseInfo.macDmgAsset && <a
+                href={releaseInfo.macDmgAsset.browserDownloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-white hover:bg-[#EFF4F0] border border-[#B9DEC9] text-[12.5px] font-semibold text-[#15694B] whitespace-nowrap transition active:scale-[0.98]"
@@ -976,7 +972,7 @@ export const ProfileBackupUpdateTab: React.FC<ProfileBackupUpdateTabProps> = ({
                     ? ` · ${formatReleaseAssetSize(releaseInfo.macDmgAsset.size)}`
                     : ''}
                 </span>
-              </a>
+              </a>}
 
               <a
                 href={releaseInfo.htmlUrl}

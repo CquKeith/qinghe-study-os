@@ -89,17 +89,21 @@ const tag = `v${version}`;
 // ---------------------------------------------------------------------------
 {
   const wf = readText('.github/workflows/release-all.yml') || '';
+  const publisher = readText('scripts/publish-platform.mjs') || '';
   const extractor = readText('scripts/extract-release-notes.mjs');
   if (!extractor) {
     fail('Guard 1 (Release Notes)', 'scripts/extract-release-notes.mjs is missing');
   } else if (
     !wf.includes('scripts/extract-release-notes.mjs') ||
-    !wf.includes('body_path: release-notes.md') ||
-    /generate_release_notes:\s*true/.test(wf)
+    !wf.includes('--out release-notes.md') ||
+    !wf.includes('node scripts/publish-platform.mjs') ||
+    !publisher.includes("read('release-notes.md')") ||
+    !publisher.includes('body: notes') ||
+    /generate_release_notes:\s*true/.test(wf + publisher)
   ) {
     fail(
       'Guard 1 (Release Notes)',
-      '.github/workflows/release-all.yml must use extract-release-notes.mjs + body_path and forbid generate_release_notes: true'
+      'release-all.yml must publish the localized release-notes.md and forbid generated notes'
     );
   } else {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qh-guard-rn-'));
@@ -129,6 +133,7 @@ const tag = `v${version}`;
           ],
           { cwd: ROOT, stdio: 'pipe' }
         );
+        execFileSync(process.execPath, ['scripts/test-platform-release.mjs'], { cwd: ROOT, stdio: 'pipe' });
         const notes = fs.readFileSync(notesOut, 'utf8');
         const title = fs.readFileSync(titleOut, 'utf8').trim();
         const hasChinese = /[\u4e00-\u9fff]{12,}/.test(notes);

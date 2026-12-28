@@ -73,6 +73,7 @@ export interface SupervisionSyncSliceDeps {
   setActiveRoute: (route: ActiveRoute) => void;
   setExamSubTab: (tab: ExamSubTab) => void;
   clearMockState: () => void;
+  prepareQuizLaunch: (title: string) => boolean;
 }
 
 export function useSupervisionSyncSlice({
@@ -85,6 +86,7 @@ export function useSupervisionSyncSlice({
   setActiveRoute,
   setExamSubTab,
   clearMockState,
+  prepareQuizLaunch,
 }: SupervisionSyncSliceDeps) {
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [isSimulatingDistraction, setIsSimulatingDistraction] = useState(false);
@@ -1852,16 +1854,7 @@ export function useSupervisionSyncSlice({
     const current = stateRef.current;
     setIsCloudSyncing(true);
     try {
-      // Never embed local cloud credentials inside the remote backup JSON snapshot
-      const sanitizedForCloud: StudyAppState = {
-        ...current,
-        cloudSyncConfig: {
-          ...current.cloudSyncConfig,
-          webdavPassword: '',
-          githubToken: '',
-        },
-      };
-      const serialized = exportStateToJson(sanitizedForCloud);
+      const serialized = exportStateToJson(current);
       const res = await pushStateToCloud(current.cloudSyncConfig, serialized);
       const nowIso = new Date().toISOString();
 
@@ -1936,7 +1929,7 @@ export function useSupervisionSyncSlice({
         return { ok: false, message: res.message };
       }
 
-      const parsed = parseImportedStateJson(res.rawJson);
+      const parsed = parseImportedStateJson(res.rawJson, stateRef.current);
       if (!parsed.ok || !parsed.state) {
         const errMsg = parsed.error || '云端备份 JSON 结构校验未通过，已保留本机数据。';
         setState((prev) => ({
@@ -1960,9 +1953,8 @@ export function useSupervisionSyncSlice({
       const successMsg = `${res.message} 已恢复 ${parsed.state.courses.length} 门课程、${parsed.state.nodes.length} 个知识点与 ${parsed.state.fullMockReports.length} 份全真模考记录。`;
       const restored: StudyAppState = {
         ...parsed.state,
-        // Preserve local device's working cloud sync config & credentials
         cloudSyncConfig: {
-          ...current.cloudSyncConfig,
+          ...parsed.state.cloudSyncConfig,
           lastSyncAt: nowIso,
           lastSyncDirection: 'pull',
           lastSyncStatus: 'ok',
@@ -2089,6 +2081,7 @@ export function useSupervisionSyncSlice({
           status: 'in_progress',
           triggerReason: `抢救 ${rescue.nodes.length} 个保持率低于 ${thresholdPct}% 的临界遗忘知识点（最低 ${rescue.lowestRetention}%）`,
         };
+        if (!prepareQuizLaunch(session.title)) return { launched: 'none', count: 0 };
         setState((prev) => ({
           ...prev,
           activeQuiz: session,
@@ -2123,7 +2116,7 @@ export function useSupervisionSyncSlice({
       detail: `当前所有已学知识点与闪卡保持率均 ≥ ${thresholdPct}%，无需紧急抢救。`,
     });
     return { launched: 'none', count: 0 };
-  }, [pushToast, setActiveRoute]);
+  }, [prepareQuizLaunch, pushToast, setActiveRoute, setExamSubTab]);
 
   const sendMemoryRescueNotificationNow = useCallback(async (): Promise<{
     ok: boolean;

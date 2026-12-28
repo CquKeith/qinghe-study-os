@@ -1290,16 +1290,8 @@ async function handleRestoreStateBackup(
       };
     }
 
-    await writeFileAtomically(getStateFilePath(), content);
-    if (typeof parsed.supervision?.multiMonitorLockMask === 'boolean') {
-      lastKnownMultiMonitorLockMask = parsed.supervision.multiMonitorLockMask;
-    }
-    if (
-      typeof parsed.localVaultPath === 'string' &&
-      parsed.localVaultPath.trim()
-    ) {
-      await registerAuthorizedVaultRoot(parsed.localVaultPath);
-    }
+    // The renderer first combines the snapshot with current device settings.
+    // Only its validated save may replace the primary, never the raw snapshot.
     return { ok: true, state: parsed };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

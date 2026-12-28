@@ -260,22 +260,25 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const generateSchedule = useCallback(
-    (horizonDays = 7) => {
+    (horizonDays = 7, dailyBudgetMinutes?: number) => {
       const current = stateRef.current;
+      const supervision = dailyBudgetMinutes === undefined
+        ? current.supervision
+        : { ...current.supervision, dailyBudgetMinutes };
       const res = generateDailySchedule(
         current.courses,
         current.nodes,
         current.mistakes,
         current.tasks,
-        current.supervision,
+        supervision,
         formatDateKey(),
         horizonDays,
         current.studentProfile.studyStage
       );
-      setState((prev) => ({ ...prev, tasks: res.tasks }));
+      setState((prev) => ({ ...prev, supervision, tasks: res.tasks }));
       pushToast({
         kind: res.addedCount > 0 ? 'success' : 'info',
-        title: 'AI 自动排期已完成',
+        title: '学习计划已更新',
         detail: res.summary,
       });
       return { addedCount: res.addedCount, summary: res.summary };
@@ -283,17 +286,19 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     [pushToast]
   );
 
-  const rescheduleOverdue = useCallback(() => {
+  const rescheduleOverdue = useCallback((budgetMinutes: number, earliestMinute: number) => {
     const current = stateRef.current;
     const res = rescheduleOverdueTasks(
       current.tasks,
-      current.supervision.dailyBudgetMinutes,
-      formatDateKey()
+      Math.min(budgetMinutes, current.supervision.dailyBudgetMinutes),
+      formatDateKey(),
+      earliestMinute,
+      current.activeQuiz?.status === 'completed' ? undefined : current.activeQuiz?.taskId
     );
-    setState((prev) => ({ ...prev, tasks: res.tasks }));
+    if (res.movedCount) setState((prev) => prev.tasks === current.tasks ? { ...prev, tasks: res.tasks } : prev);
     pushToast({
       kind: res.movedCount > 0 ? 'success' : 'info',
-      title: '逾期任务智能重排',
+      title: '补学计划',
       detail: res.summary,
     });
     return { movedCount: res.movedCount, summary: res.summary };
@@ -307,7 +312,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
         status: 'pending',
         actualMinutes: 0,
       };
-      setState((prev) => ({ ...prev, tasks: [...prev.tasks, created] }));
+      setState((prev) => {
+        if (task.reviewQuestionIds?.length && prev.tasks.some(t =>
+          t.date === task.date && t.status !== 'skipped' && t.reviewQuestionIds?.length
+        )) return prev;
+        return { ...prev, tasks: [...prev.tasks, created] };
+      });
       pushToast({
         kind: 'success',
         title: '已添加学习任务',
@@ -495,7 +505,18 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     (reason?: string, appName?: string, windowTitle?: string) => void
   >(() => {});
 
+  const assessmentSlice = useAssessmentQuizSlice({
+    stateRef,
+    setState,
+    pushToast,
+    clearToasts,
+    setActiveRoute,
+    setExamSubTab,
+    triggerExamLockRef,
+  });
+
   const vaultSlice = useVaultRagArsenalSlice({
+    prepareQuizLaunch: assessmentSlice.prepareQuizLaunch,
     state,
     stateRef,
     setState,
@@ -509,17 +530,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
     addCustomCourse,
   });
 
-  const assessmentSlice = useAssessmentQuizSlice({
-    stateRef,
-    setState,
-    pushToast,
-    clearToasts,
-    setActiveRoute,
-    setExamSubTab,
-    triggerExamLockRef,
-  });
-
   const supervisionSlice = useSupervisionSyncSlice({
+    prepareQuizLaunch: assessmentSlice.prepareQuizLaunch,
     state,
     stateRef,
     platformRef,
@@ -992,6 +1004,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       completeOnboarding: profileSlice.completeOnboarding,
       reopenOnboarding: profileSlice.reopenOnboarding,
       setFirstLessonActive: profileSlice.setFirstLessonActive,
+      setFirstWeekGuide: (firstWeekGuide) => {
+        setState((prev) => ({ ...prev, firstLessonStartedAt: null, firstWeekGuide }));
+      },
       resetToFormalProfile: profileSlice.resetToFormalProfile,
       loadDemoProfile: profileSlice.loadDemoProfile,
       restorePreSwitchBackup: profileSlice.restorePreSwitchBackup,
@@ -1023,12 +1038,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       setAutoLaunch: supervisionSlice.setAutoLaunch,
       toggleHostsBlock: supervisionSlice.toggleHostsBlock,
       startAfterClassQuiz: assessmentSlice.startAfterClassQuiz,
+      startReviewQuiz: assessmentSlice.startReviewQuiz,
       startExam: assessmentSlice.startExam,
       saveDraftAnswer: assessmentSlice.saveDraftAnswer,
       submitQuiz: assessmentSlice.submitQuiz,
       submitExam: assessmentSlice.submitQuiz,
       closeActiveQuiz: assessmentSlice.closeActiveQuiz,
       startFullMockExam: assessmentSlice.startFullMockExam,
+      updateFullMockDraft: assessmentSlice.updateFullMockDraft,
+      discardFullMockDraft: assessmentSlice.discardFullMockDraft,
       closeFullMockExam: assessmentSlice.closeFullMockExam,
       submitFullMockExam: assessmentSlice.submitFullMockExam,
       markMistakeResolved: assessmentSlice.markMistakeResolved,

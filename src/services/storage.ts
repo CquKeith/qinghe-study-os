@@ -18,6 +18,7 @@ import {
   type CloudSyncProvider,
   type DailyContractConfig,
   type DashboardMode,
+  type FullMockDraft,
   type FullMockExamReport,
   type FullMockSubject,
   type GreenhouseViewMode,
@@ -366,6 +367,30 @@ const VALID_FULL_MOCK_SUBJECTS = new Set<FullMockSubject>([
   'nju_bio_150',
 ]);
 
+function hydrateMockDraft(draft: FullMockDraft | undefined, profileMode: ProfileMode) {
+  if (!draft || draft.profileMode !== profileMode) return;
+  const { paper, answers, images, flaggedIds, clock, currentIdx } = draft;
+  if (
+    !paper?.id || !VALID_FULL_MOCK_SUBJECTS.has(paper.subject) ||
+    typeof paper.title !== 'string' || !Number.isFinite(paper.durationMinutes) || paper.durationMinutes <= 0 ||
+    !Array.isArray(paper.questions) || !Number.isInteger(currentIdx) ||
+    currentIdx < 0 || currentIdx >= paper.questions.length ||
+    !paper.questions.every((q) => q?.id && typeof q.prompt === 'string') ||
+    !Array.isArray(paper.sections) || !paper.sections.every((s) => Array.isArray(s?.questionIds)) ||
+    !clock || typeof clock !== 'object' || !Number.isFinite('pausedMs' in clock ? clock.pausedMs : clock.deadline) ||
+    !Array.isArray(flaggedIds) || !answers || typeof answers !== 'object' || !images || typeof images !== 'object'
+  ) return;
+  const ids = new Set(paper.questions.map((q) => q.id));
+  if (
+    !flaggedIds.every((id) => ids.has(id)) ||
+    !Object.entries(answers).every(([id, value]) => ids.has(id) && (typeof value === 'string' ||
+      (Array.isArray(value) && value.every((v) => typeof v === 'string')))) ||
+    !Object.entries(images).every(([id, image]) => ids.has(id) && typeof image?.fileName === 'string' &&
+      typeof image.dataUrl === 'string' && image.dataUrl.startsWith('data:image/'))
+  ) return;
+  return draft;
+}
+
 function normalizeHydratedFullMockReports(
   raw: unknown,
   fallback: FullMockExamReport[]
@@ -476,7 +501,7 @@ function getOfficialCatalogFingerprints() {
 export function hasMeaningfulUserProgress(state: StudyAppState): boolean {
   if (!state) return false;
 
-  if (state.activeQuiz || state.examLockQuiz || state.installedArsenalPacks?.length) return true;
+  if (state.activeQuiz || state.fullMockDraft || state.examLockQuiz || state.installedArsenalPacks?.length) return true;
   if ((state.studentProfile?.streakDays ?? 0) > 0) return true;
   if ((state.vocabReviewedToday ?? 0) > 0) return true;
   if (Array.isArray(state.mistakes) && state.mistakes.length > 0) return true;
@@ -840,7 +865,10 @@ export function migrateAndHydrateState(
       isDistracted: false,
       distractionStreakSeconds: 0,
     },
-    activeQuiz: raw.activeQuiz ?? null,
+    activeQuiz: raw.activeQuiz?.status === 'grading'
+      ? { ...raw.activeQuiz, status: 'in_progress' }
+      : raw.activeQuiz ?? null,
+    fullMockDraft: hydrateMockDraft(raw.fullMockDraft, profileMode),
     examLockQuiz: null,
     courses: raw.courses,
     nodes: mergedNodes,
@@ -1280,32 +1308,73 @@ export async function restoreWebRollingBackup(
   return desktopBridge.restoreStateBackup(parsed.fileName);
 }
 
+// Endpoints, commands and credentials belong to one device. Never mix an
+// imported endpoint with a local key, even for legacy, previously full exports.
+function portableProgress(state: Partial<StudyAppState>): Partial<StudyAppState> {
+  const copy = { ...state };
+  delete copy.aiConfig;
+  delete copy.lastAiAttribution;
+  delete copy.cloudSyncConfig;
+  delete copy.webhookConfig;
+  delete copy.webhookLogs;
+  delete copy.localVaultPath;
+  delete copy.localVaultFiles;
+  delete copy.localVaultSyncedAt;
+  return copy;
+}
+
+// Old snapshots also embedded provider errors in individual answers and
+// interview scorecards. Those errors may echo a key or a credential-bearing URL.
+const privateBackupFields = new Set([
+  'geminiApiKey', 'openaiApiKey', 'apiKey', 'githubToken', 'webdavPassword',
+  'webhookUrl', 'geminiCliCommand', 'geminiBaseUrl', 'openaiBaseUrl', 'webdavUrl',
+  'fallbackReason', 'rawErrorSnippet', 'lastErrorMessage', 'errorMessage', 'lastTestMessage',
+]);
+
+function omitPrivateBackupField(key: string, value: unknown) {
+  return typeof value === 'string' && privateBackupFields.has(key) ? undefined : value;
+}
+
+export function restoreStudyProgress(raw: Partial<StudyAppState>, local?: StudyAppState): StudyAppState {
+  const progress = hydrateStoredState(portableProgress(raw));
+  if (!local) return progress;
+  return {
+    ...progress,
+    aiConfig: local.aiConfig,
+    cloudSyncConfig: local.cloudSyncConfig,
+    webhookConfig: { ...local.webhookConfig, enabled: false },
+    localVaultPath: local.localVaultPath,
+    localVaultFiles: local.localVaultFiles,
+    localVaultSyncedAt: local.localVaultSyncedAt,
+  };
+}
+
 export function exportStateToJson(state: StudyAppState): string {
   return JSON.stringify(
     {
-      ...state,
+      ...portableProgress(state),
       version: CURRENT_SCHEMA_VERSION,
       catalogRevision: state.catalogRevision ?? OFFICIAL_CATALOG_REVISION,
       exportedAt: new Date().toISOString(),
       app: 'QingHe StudyOS v4 (28 Kaoyan NJU Biology)',
     },
-    null,
+    omitPrivateBackupField,
     2
   );
 }
 
-export function parseImportedStateJson(raw: string): {
+export function parseImportedStateJson(raw: string, local?: StudyAppState): {
   ok: boolean;
   state?: StudyAppState;
   error?: string;
 } {
   try {
-    const parsed = JSON.parse(raw) as Partial<StudyAppState>;
+    const parsed = JSON.parse(raw, omitPrivateBackupField) as Partial<StudyAppState>;
     // Manual import also supports complete v1/v2 exports. Never downgrade a newer archive.
     if (parsed?.version === 1 || parsed?.version === 2) {
       parsed.version = CURRENT_SCHEMA_VERSION;
     }
-    return { ok: true, state: hydrateStoredState(parsed) };
+    return { ok: true, state: restoreStudyProgress(parsed, local) };
   } catch (err) {
     return {
       ok: false,

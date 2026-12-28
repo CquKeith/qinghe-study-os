@@ -42,13 +42,14 @@ import {
   useStudyStore,
 } from '../../store/useStudyStore';
 import type {
-  FullMockExamReport,
+  FullMockDraft,
   FullMockSubject,
   Question,
   QuestionPassage,
   QuestionType,
   WordLookupResult,
 } from '../../types';
+import { remainingMockMs, toggleMockClock } from '../../services/fullMockDraft';
 import { MathText } from '../common/MathText';
 import { ScratchpadCanvas } from './ScratchpadCanvas';
 
@@ -480,6 +481,11 @@ export const FullMockExamModal: React.FC = () => {
     lastFullMockGradedAnswers,
     isGrading,
     startFullMockExam,
+    updateFullMockDraft,
+    discardFullMockDraft,
+    commandPaletteOpen,
+    examLock,
+    pushToast,
     closeFullMockExam,
     submitFullMockExam,
     lookupReadingWord,
@@ -492,30 +498,40 @@ export const FullMockExamModal: React.FC = () => {
     state.aiConfig.provider === 'builtin' ||
     !state.aiConfig.enableMultimodalGrading;
 
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const [remainingSeconds, setRemainingSeconds] = useState(180 * 60);
-  const [isPaused, setIsPaused] = useState(false);
+  const draft = state.fullMockDraft;
+  const [now, setNow] = useState(Date.now);
+  const currentIdx = draft?.currentIdx ?? 0;
+  const draftAnswers = draft?.answers ?? {};
+  const draftImages = draft?.images ?? {};
+  const flaggedIds = useMemo(() => new Set(draft?.flaggedIds), [draft?.flaggedIds]);
+  const isPaused = Boolean(draft && 'pausedMs' in draft.clock);
+  const remainingSeconds = draft ? Math.ceil(remainingMockMs(draft, now) / 1000) : 0;
+  const expired = Boolean(draft && !remainingSeconds);
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
-  const [draftAnswers, setDraftAnswers] = useState<
-    Record<string, string | string[]>
-  >({});
-  const [draftImages, setDraftImages] = useState<
-    Record<
-      string,
-      {
-        dataUrl: string;
-        fileName: string;
-        source: 'upload' | 'paste' | 'scratchpad';
-      }
-    >
-  >({});
-  const [flaggedIds, setFlaggedIds] = useState<Set<string>>(() => new Set());
+  const updateDraft = useCallback((update: (prev: FullMockDraft) => FullMockDraft) => {
+    if (activeFullMock) updateFullMockDraft(activeFullMock.id, update);
+  }, [activeFullMock, updateFullMockDraft]);
+  const setCurrentIdx = (index: number) => updateDraft((prev) => ({ ...prev, currentIdx: index }));
+  const setDraftImages = useCallback((update: (images: FullMockDraft['images']) => FullMockDraft['images']) => {
+    updateDraft((prev) => ({ ...prev, images: update(prev.images) }));
+  }, [updateDraft]);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
-  const [submittedReport, setSubmittedReport] =
-    useState<FullMockExamReport | null>(null);
+  const submittedReport = draft ? null : state.fullMockReports[0];
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong'>('all');
+
+  useEffect(() => {
+    if (commandPaletteOpen || examLock.active || isGrading) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (submittedReport) closeFullMockExam();
+      else if (confirmSubmitOpen) setConfirmSubmitOpen(false);
+      else setConfirmExitOpen((open) => !open);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [closeFullMockExam, commandPaletteOpen, confirmSubmitOpen, examLock.active, isGrading, submittedReport]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pasteTimerRef = useRef<number | null>(null);
@@ -525,32 +541,6 @@ export const FullMockExamModal: React.FC = () => {
     [state.fullMockReports]
   );
 
-  // Reset modal session cleanly whenever a new paper starts
-  useEffect(() => {
-    if (!activeFullMock) {
-      setSubmittedReport(null);
-      setConfirmSubmitOpen(false);
-      setConfirmExitOpen(false);
-      setScratchpadOpen(false);
-      return;
-    }
-    const initAnswers: Record<string, string | string[]> = {};
-    for (const q of activeFullMock.questions) {
-      initAnswers[q.id] = q.type === 'multi' ? [] : '';
-    }
-    setCurrentIdx(0);
-    setRemainingSeconds(activeFullMock.durationMinutes * 60);
-    setIsPaused(false);
-    setScratchpadOpen(false);
-    setDraftAnswers(initAnswers);
-    setDraftImages({});
-    setFlaggedIds(new Set());
-    setPasteNotice(null);
-    setConfirmSubmitOpen(false);
-    setConfirmExitOpen(false);
-    setSubmittedReport(null);
-    setReviewFilter('all');
-  }, [activeFullMock]);
 
   // Clear paste notice timer on unmount
   useEffect(() => {
@@ -561,14 +551,11 @@ export const FullMockExamModal: React.FC = () => {
     };
   }, []);
 
-  // Live 180:00 countdown timer
   useEffect(() => {
-    if (!activeFullMock || submittedReport || isPaused || isGrading) return;
-    const timer = window.setInterval(() => {
-      setRemainingSeconds((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
+    if (!activeFullMock || submittedReport || isPaused || expired || isGrading) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [activeFullMock, submittedReport, isPaused, isGrading]);
+  }, [activeFullMock, submittedReport, isPaused, expired, isGrading]);
 
   const currentQuestion: Question | undefined = activeFullMock
     ? activeFullMock.questions[currentIdx] ?? activeFullMock.questions[0]
@@ -576,7 +563,7 @@ export const FullMockExamModal: React.FC = () => {
 
   const isSubjectiveCurrent = Boolean(
     activeFullMock &&
-      !submittedReport &&
+      !submittedReport && !expired && !isGrading && !isPaused &&
       currentQuestion &&
       (currentQuestion.type === 'short_answer' ||
         currentQuestion.type === 'feynman')
@@ -617,6 +604,7 @@ export const FullMockExamModal: React.FC = () => {
 
   const attachScratchImage = useCallback(
     (questionId: string, file: File, source: 'upload' | 'paste') => {
+      if (!file.type.startsWith('image/')) return;
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = typeof reader.result === 'string' ? reader.result : '';
@@ -649,7 +637,7 @@ export const FullMockExamModal: React.FC = () => {
       };
       reader.readAsDataURL(file);
     },
-    [pasteShortcut]
+    [pasteShortcut, setDraftImages]
   );
 
   const attachScratchpadCanvasPng = useCallback(
@@ -675,7 +663,7 @@ export const FullMockExamModal: React.FC = () => {
         setPasteNotice(null);
       }, 4200);
     },
-    []
+    [setDraftImages]
   );
 
   // Global Ctrl+V / Cmd+V scratch-paper image paste listener for subjective questions
@@ -719,42 +707,31 @@ export const FullMockExamModal: React.FC = () => {
     [attachScratchImage]
   );
 
-  const handleSelectSingle = (qId: string, letter: string) => {
-    setDraftAnswers((prev) => ({ ...prev, [qId]: letter }));
-  };
+  const setAnswer = (qId: string, answer: string | string[]) =>
+    updateDraft((prev) => ({ ...prev, answers: { ...prev.answers, [qId]: answer } }));
 
   const handleToggleMulti = (qId: string, letter: string) => {
-    setDraftAnswers((prev) => {
-      const current = Array.isArray(prev[qId]) ? (prev[qId] as string[]) : [];
-      const exists = current.includes(letter);
-      const next = exists
-        ? current.filter((item) => item !== letter)
-        : [...current, letter].sort();
-      return { ...prev, [qId]: next };
-    });
-  };
-
-  const handleTextChange = (qId: string, value: string) => {
-    setDraftAnswers((prev) => ({ ...prev, [qId]: value }));
+    const selected = draftAnswers[qId];
+    const current = Array.isArray(selected) ? selected : [];
+    setAnswer(qId, current.includes(letter)
+      ? current.filter((item) => item !== letter)
+      : [...current, letter].sort());
   };
 
   const handleToggleFlag = (qId: string) => {
-    setFlaggedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(qId)) {
-        next.delete(qId);
-      } else {
-        next.add(qId);
-      }
-      return next;
-    });
+    updateDraft((prev) => ({
+      ...prev,
+      flaggedIds: prev.flaggedIds.includes(qId)
+        ? prev.flaggedIds.filter((id) => id !== qId)
+        : [...prev.flaggedIds, qId],
+    }));
   };
 
   const handleSubmitExam = async () => {
-    if (!activeFullMock || isGrading) return;
+    if (!activeFullMock || !draft || isGrading) return;
     setConfirmSubmitOpen(false);
     const totalSeconds = activeFullMock.durationMinutes * 60;
-    const usedSeconds = Math.max(60, totalSeconds - remainingSeconds);
+    const usedSeconds = Math.max(60, totalSeconds - remainingMockMs(draft) / 1000);
     const durationUsedMinutes = Math.max(1, Math.round(usedSeconds / 60));
 
     const payload: QuizSubmissionInput = {};
@@ -765,8 +742,11 @@ export const FullMockExamModal: React.FC = () => {
       };
     }
 
-    const report = await submitFullMockExam(payload, durationUsedMinutes);
-    setSubmittedReport(report);
+    try {
+      await submitFullMockExam(payload, durationUsedMinutes);
+    } catch {
+      pushToast({ kind: 'warning', title: '本次交卷未完成', detail: '请确认当前考卷后重试。' });
+    }
   };
 
   if (!activeFullMock) return null;
@@ -856,7 +836,12 @@ export const FullMockExamModal: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setIsPaused((p) => !p)}
+                    disabled={expired || isGrading}
+                    onClick={() => {
+                      const time = Date.now();
+                      setNow(time);
+                      updateDraft((prev) => toggleMockClock(prev, time));
+                    }}
                     title={isPaused ? '继续计时' : '暂停计时'}
                     aria-label={isPaused ? '继续计时' : '暂停计时'}
                     className="ml-0.5 rounded-[6px] border border-white/15 bg-white/10 p-1 text-white/85 transition hover:bg-white/20"
@@ -880,6 +865,7 @@ export const FullMockExamModal: React.FC = () => {
                   type="button"
                   disabled={isGrading}
                   onClick={() => {
+                    setConfirmExitOpen(false);
                     if (unansweredCount > 0) {
                       setConfirmSubmitOpen(true);
                     } else {
@@ -910,6 +896,7 @@ export const FullMockExamModal: React.FC = () => {
                 if (submittedReport) {
                   closeFullMockExam();
                 } else {
+                  setConfirmSubmitOpen(false);
                   setConfirmExitOpen(true);
                 }
               }}
@@ -938,6 +925,7 @@ export const FullMockExamModal: React.FC = () => {
                 return (
                   <button
                     key={sec.id}
+                    disabled={isPaused || expired || isGrading}
                     type="button"
                     onClick={() => setCurrentIdx(firstQIdx)}
                     className={`inline-flex items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition active:scale-[0.98] ${
@@ -965,11 +953,15 @@ export const FullMockExamModal: React.FC = () => {
               })}
             </div>
 
-            {isPaused && (
+            {expired ? (
+              <span className="text-xs font-semibold text-[var(--qh-danger)]">时间到，答案已锁定，请交卷。</span>
+            ) : isPaused ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-warn)]">
                 <Pause size={12} weight="fill" />
-                <span>计时已暂停</span>
+                <span>计时已暂停，点击继续计时后作答</span>
               </span>
+            ) : (
+              <span className="text-xs text-[var(--qh-ink-secondary)]">自动保存作答 · 刷新后仍计时</span>
             )}
           </div>
         </div>
@@ -1013,7 +1005,7 @@ export const FullMockExamModal: React.FC = () => {
             <div className="flex items-center gap-2 text-xs font-medium text-[var(--qh-danger)]">
               <WarningCircle size={16} weight="fill" className="shrink-0" />
               <span>
-                退出全真模拟考场后，本次未交卷的草稿将不会计入成绩档案。确认提前离场吗？
+                退出会保存答卷并暂停计时，可在测评中心继续。放弃本卷会清除答案，不计成绩。
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -1026,10 +1018,17 @@ export const FullMockExamModal: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={closeFullMockExam}
-                className="rounded-[8px] bg-[var(--qh-danger)] px-3.5 py-1 text-xs font-semibold text-white hover:opacity-90"
+                onClick={discardFullMockDraft}
+                className="rounded-[8px] px-2 py-1 text-xs font-semibold text-[var(--qh-danger)] hover:underline"
               >
-                确认退出考场
+                放弃本卷
+              </button>
+              <button
+                type="button"
+                onClick={closeFullMockExam}
+                className="rounded-[8px] bg-[var(--qh-accent)] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
+              >
+                保存并确认退出考场
               </button>
             </div>
           </div>
@@ -1039,7 +1038,7 @@ export const FullMockExamModal: React.FC = () => {
       {/* ==================================================================== */}
       {/* Main Scrollable Content Area                                         */}
       {/* ==================================================================== */}
-      <main className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
+      <main inert={isGrading || expired || isPaused} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
         <div className="mx-auto max-w-[1440px]">
           {submittedReport ? (
             /* ============================================================== */
@@ -1408,9 +1407,9 @@ export const FullMockExamModal: React.FC = () => {
                                 text={formatAnswerDisplay(rec?.userAnswer)}
                               />
                             </div>
-                            {draftImages[q.id]?.dataUrl && (
+                            {rec?.imageDataUrl && (
                               <img
-                                src={draftImages[q.id].dataUrl}
+                                src={rec.imageDataUrl}
                                 alt="演草纸作答照片"
                                 className="mt-2 max-h-32 rounded-[8px] border border-[var(--qh-border)] object-contain"
                               />
@@ -1560,9 +1559,10 @@ export const FullMockExamModal: React.FC = () => {
                             <button
                               key={letter}
                               type="button"
+                              aria-pressed={isSelected}
                               onClick={() =>
                                 currentQuestion.type === 'single'
-                                  ? handleSelectSingle(currentQuestion.id, letter)
+                                  ? setAnswer(currentQuestion.id, letter)
                                   : handleToggleMulti(currentQuestion.id, letter)
                               }
                               className={`flex w-full items-start gap-3 rounded-[12px] border p-3.5 text-left transition active:scale-[0.995] ${
@@ -1619,6 +1619,7 @@ export const FullMockExamModal: React.FC = () => {
                           </div>
                           <textarea
                             id={`fullmock-ans-${currentQuestion.id}`}
+                            onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}
                             rows={7}
                             value={
                               typeof draftAnswers[currentQuestion.id] === 'string'
@@ -1626,7 +1627,7 @@ export const FullMockExamModal: React.FC = () => {
                                 : ''
                             }
                             onChange={(e) =>
-                              handleTextChange(currentQuestion.id, e.target.value)
+                              setAnswer(currentQuestion.id, e.target.value)
                             }
                             placeholder={subjectMeta.getPlaceholder(pasteShortcut)}
                             className="qh-focus-ring w-full resize-y rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-3.5 text-sm leading-relaxed text-[var(--qh-ink)] placeholder:text-[var(--qh-ink-muted)] focus:border-[var(--qh-accent)] focus:bg-[var(--qh-surface)]"
@@ -1681,13 +1682,13 @@ export const FullMockExamModal: React.FC = () => {
                                   <kbd className="font-mono-num rounded border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
                                     {pasteShortcut}
                                   </kbd>{' '}
-                                  粘贴识图批改
+                                  粘贴照片
                                 </p>
                                 <p className="text-[11px] text-[var(--qh-ink-secondary)]">
                                   {!needsMultimodalSetup &&
                                   state.aiConfig.connectionStatus === 'connected'
                                     ? `已连通 ${state.aiConfig.lastVerifiedModel || state.aiConfig.geminiModel || state.aiConfig.openaiModel} 视觉批改，交卷后自动按考研步骤分逐行评分。`
-                                    : '未配置外部视觉 API 时也会完整保存演草纸图像并结合文字作答与内置采分规则评分。'}
+                                    : '图片会随本卷保存。未启用识图时只按文字评分，请同时填写文字答案。'}
                                   {currentQuestion.gradingRubric &&
                                   currentQuestion.gradingRubric.length > 0
                                     ? `（本题含 ${currentQuestion.gradingRubric.length} 项采分点）`
@@ -1797,7 +1798,7 @@ export const FullMockExamModal: React.FC = () => {
                     <button
                       type="button"
                       disabled={currentIdx === 0}
-                      onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+                      onClick={() => setCurrentIdx(Math.max(0, currentIdx - 1))}
                       className="inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--qh-ink)] transition hover:bg-[var(--qh-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <ArrowLeft size={14} weight="bold" />
@@ -1809,9 +1810,7 @@ export const FullMockExamModal: React.FC = () => {
                         <button
                           type="button"
                           onClick={() =>
-                            setCurrentIdx((i) =>
-                              Math.min(totalQuestions - 1, i + 1)
-                            )
+                            setCurrentIdx(Math.min(totalQuestions - 1, currentIdx + 1))
                           }
                           className="inline-flex items-center gap-1.5 rounded-[10px] bg-[var(--qh-accent)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
                         >

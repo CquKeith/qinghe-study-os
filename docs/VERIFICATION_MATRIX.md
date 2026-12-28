@@ -1,4 +1,19 @@
-# 青禾学律 · QingHe StudyOS `v3.7.0` 验证矩阵
+# 青禾学律 · QingHe StudyOS `v3.8.0` 验证矩阵
+
+新版的页面检查使用独立浏览器档案。移动端以浏览器视口模拟。未作 Windows 11 实机安装或运行验证。云端和复制周报采用假数据，未向真实接收方发送消息。
+
+## v3.8.0 本地验收
+
+2026-12-28 双端类型检查、21 组共 157 项单测、4 项迁移测试、题库审计、桌面和 Web 构建、历史版本套件、8 项回归检查均通过。全站按钮检查通过 241/241 项。安装旧 Web 缓存、记录一张闪卡后，点击「立即更新」切换到 v3.8.0，进度仍为 1/30，断网重开能继续第二步。
+
+| 复测入口 | 结果 |
+| --- | --- |
+| `tests/e2e/first-week.spec.mjs` | 第一课、跳过和暂停、离线续接、导入 TXT、确认七天计划后重开可看到课程。 |
+| `tests/e2e/daily-study.spec.mjs` | 首页能继续答卷，补学预览可取消，确认后跨日分配，次日可直接练原题。 |
+| `tests/e2e/exam-recovery.spec.mjs` | 换卷保护，恢复模考题号、作答、标记及图片。暂停保留剩余时间，计时结束后锁定，提交只记一次，放弃不计分。 |
+| `tests/e2e/backup-weekly.spec.mjs` | 用假凭据检查手动导出、模拟 Gist、导入旧档和单次周报授权。 |
+| `tests/e2e/quiz-journey.spec.mjs`、`tests/e2e/pwa-offline.spec.mjs` | 重练只出现错题，进度可重开，首次安装后断网仍能打开闪卡和测验。 |
+| `scripts/test-platform-release.mjs` | 模拟两种发布顺序、中途失败、补发与重复执行，检查下载表和各附件摘要。实际发布结果以对应 GitHub Release 为准。 |
 
 ## v3.7.0 本地 Web 记录
 
@@ -99,14 +114,14 @@ SHA-256 为 `a36b96140d5f7119182b38511d39708513581395444b917be0fec6aa75069366`�
 
 > **诚实阻塞条件说明**：
 > 1. **无 Windows 11 实体机硬件环境**：当前开发与验证环境为 macOS Apple Silicon，无法在本地真实运行 Win32 原生 API（`GetForegroundWindow` 常驻 PowerShell 守护进程、多屏深林锁屏遮罩与 800ms 焦点抢回）、Windows Defender SmartScreen / 防火墙弹窗、`winget` / `%APPDATA%\npm` / PowerShell 交互终端下的 Gemini CLI 安装与 OAuth 登录、Edge/Chrome 实机 `127.0.0.1` 插件联调、Win11 剪贴板写入 `1080×1840` PNG 直接粘贴至微信客户端、Win11 纸质打印预览 A4 双栏口袋打印册、Win11 集显 WebGL 功耗表现或 `%APPDATA%` 真实落盘。
-> 2. **远端 GitHub Actions 云端流水线**：推送 `main` 与 `v3.7.0` Tag 后触发云端实跑，详见下方 B9。
+> 2. **远端 GitHub Actions 云端流水线**：推送 `main` 与 `v3.8.0` Tag 后触发云端实跑，详见下方 B9。
 
-在将 `v3.7.0` 交付给 Windows 11 主力机长期备考前，请在 **Windows 11 x64 实体机** 上逐项核验：
+在将 `v3.8.0` 交付给 Windows 11 主力机长期备考前，请在 **Windows 11 x64 实体机** 上逐项核验：
 
-### B1. `v3.7.0` 安装包运行与 Windows SmartScreen 放行
+### B1. `v3.8.0` 安装包运行与 Windows SmartScreen 放行
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
-- [ ] 分别测试绿色单文件版 `QingHe-StudyOS-3.7.0-win-x64-portable.exe`（放入含中文路径如 `D:\28考研\`）与标准安装器 `QingHe-StudyOS-3.7.0-win-x64-nsis.exe`。
-- [ ] 确认首次运行弹出 Windows Defender SmartScreen 蓝框时，点击 **「更多信息 → 仍要运行」** 可顺利进入主窗口，后续启动不再拦截。
+- [ ] 分别测试绿色单文件版 `QingHe-StudyOS-3.8.0-win-x64-portable.exe`（放入含中文路径如 `D:\28考研\`）与标准安装器 `QingHe-StudyOS-3.8.0-win-x64-nsis.exe`。
+- [ ] 安装前验证 GitHub 下载来源和 SHA-256，记录 Windows Defender SmartScreen 是否提示。来源或校验不符时停止。
 - [ ] 确认 NSIS 安装器支持自定义目录并创建快捷方式；系统托盘图标与右键菜单（显示主窗口、悬浮 HUD、紧急逃生解锁、退出）响应正常。
 
 ### B2. 首次启动向导（零记录正式档 & 诚实说明核对）
@@ -129,9 +144,9 @@ SHA-256 为 `a36b96140d5f7119182b38511d39708513581395444b917be0fec6aa75069366`�
 - [ ] 在「设置 → AI 引擎」切入 **「本机 Gemini CLI（省钱推荐）」**，验证自动体检能否准确识别 `%APPDATA%\npm`、`C:\Program Files\nodejs`、NVM/Volta/Scoop 等 Win11 路径（含带空格路径）。
 - [ ] 验证一键安装 `@google/gemini-cli`、唤起 PowerShell 完成 Google OAuth 登录、开启混合识图路由，以及纯 CLI 传演草纸图片后 `%TEMP%` 目录下无 `qinghe-cli-snap-*.png` 残留文件。
 
-### B5. `v3.5.0`–`v3.7.0` 核心工作台与 A4 口袋册打印 Win11 150% DPI 矮屏实测
+### B5. `v3.5.0`–`v3.8.0` 核心工作台与 A4 口袋册打印 Win11 150% DPI 矮屏实测
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
-- [ ] **A4 双栏数二/英一口袋打印册打印预览（`v3.7.0`）**：分别在「课程与资料库 → 数学二公式宝典 / 英语一长难句 / 作文模板」导出 `.html` 并用 Win11 Edge 打开按 `Ctrl+P` 检查 A4 纵向双栏分页与离线 KaTeX MathML 公式清晰度。
+- [ ] **A4 双栏数二/英一口袋打印册打印预览（`v3.8.0`）**：分别在「课程与资料库 → 数学二公式宝典 / 英语一长难句 / 作文模板」导出 `.html` 并用 Win11 Edge 打开按 `Ctrl+P` 检查 A4 纵向双栏分页与离线 KaTeX MathML 公式清晰度。
 - [ ] **英语一 30 分作文限时精批工作台**：在 Win11 150% 缩放轻薄本（等效 `1280×720`）打开弹窗，确认输入 `Space`/`?`/`1`/`s` 不误触外层快捷键，验证实时词数标尺、提交精批 4 维评分与逐句升格、历史归档刷新保留及 `ESC` 关闭零裁切。
 - [ ] **整套真题 PDF/文本智能拆卷一键开考**：上传本地中文路径考研真题 `.pdf` 文件或粘贴整卷文本，确认拆题、KaTeX 渲染、逐题微调及点击 **「一键导入套卷并立刻开考」** 直达考场答题流畅无报错。
 - [ ] **本周备考战报长图 PNG 导出与微信粘贴**：验证浅/深双主题 `1080×1840` 长图预览高清、点击「复制图片到剪贴板」后在 Windows 微信桌面端直接 `Ctrl+V` 清晰发送无水印，并验证「下载 PNG」落盘正常。
@@ -142,19 +157,19 @@ SHA-256 为 `a36b96140d5f7119182b38511d39708513581395444b917be0fec6aa75069366`�
 
 ### B7. Chrome / Edge MV3 伴侣插件与集显 3D/2D 省电实机体验
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
-- [ ] 解压 `QingHe-StudyOS-browser-extension-v3.7.0.zip` 加载至 Win11 Edge / Chrome，复制 `127.0.0.1:47821` 与 32 位 Token 配对，验证 B 站 `?t=N` 视频截帧入笔记与专注期免管理员标签页护航。
+- [ ] 解压 `QingHe-StudyOS-browser-extension-v3.8.0.zip` 加载至 Win11 Edge / Chrome，复制 `127.0.0.1:47821` 与 32 位 Token 配对，验证 B 站 `?t=N` 视频截帧入笔记与专注期免管理员标签页护航。
 - [ ] 在 Win11 轻薄本验证 5 套数二 3D 场景、7 套生物 3D 标本与「2D 极速省电降级」开关瞬时停用 WebGL 渲染。
 
 ### B8. 主题切换即时落盘（`2e8a830`）、完全退出重启持久化 & 旧版本覆盖升级核验
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
 - [ ] 切换「草本浅色 ↔ 深林夜间」后**1 秒内**直接点击窗口关闭按钮或系统托盘「退出」，重新启动应用确认新主题 100% 保留（验证 `2e8a830` 瞬时落盘热修生效）。
 - [ ] 核对任务管理器无残留进程，`%APPDATA%\qinghe-study-os\qinghe-study-state.json` 和 `backups\` 7 天滚动快照正常写入。
-- [ ] 在隔离的 Win11 测试账户分别准备 `v3.3.0`、`v3.4.0`、`v3.5.0` 和 `v3.6.0` 测试档。升级前从「督学与设置 → 档案与版本」导出 JSON 备份。在同一账户保留应用数据目录升级到 `v3.7.0`，重启后逐项核对学习记录、错题、闪卡进度与配置均保留。
+- [ ] 在隔离的 Win11 测试账户分别准备 `v3.3.0`、`v3.4.0`、`v3.5.0`、`v3.6.0` 和 `v3.7.0` 测试档。升级前从「督学与设置 → 档案与版本」导出 JSON 备份。在同一账户保留应用数据目录升级到 `v3.8.0`，重启后逐项核对学习记录、错题、闪卡进度与配置均保留。
 
 ### B9. 远端 GitHub Actions 云端流水线跑绿核验
-- [ ] `v3.7.0` 远端工作流待核验。
-- [ ] 推送 `main` 与 `v3.7.0` Tag 后在 GitHub Actions 核查：
+- [ ] `v3.8.0` 远端工作流待核验。
+- [ ] 推送 `main` 与 `v3.8.0` Tag 后在 GitHub Actions 核查：
   1. `.github/workflows/ci-quality.yml`（`ubuntu-latest`, Node 24）：`typecheck`、`test:unit`、`test:p0`、`audit:bank`（475 题 / 116 公式 / 82 长难句 / 16 范文 / 7,714 KaTeX）、`build:web`、`test:v27`–`test:v35`、`test:guards`（8/8 红线含 Guard 8 主包 `<= 1.80 MiB`）与 `test:e2e:buttons`全部跑绿。
-  2. `.github/workflows/deploy-web.yml`（GitHub Pages）部署后，核对 `https://cqukeith.github.io/qinghe-study-os/` 与 `landing.html` 的版本。确认新版 Service Worker 激活后缓存前缀为 `qinghe-study-os-cache-v3.7.0-`，原有学习记录仍在。
+  2. `.github/workflows/deploy-web.yml`（GitHub Pages）部署后，核对 `https://cqukeith.github.io/qinghe-study-os/` 与 `landing.html` 的版本。确认新版 Service Worker 激活后缓存前缀为 `qinghe-study-os-cache-v3.8.0-`，原有学习记录仍在。
   3. `.github/workflows/build-windows.yml`（`windows-latest`）：无 `GH_TOKEN` 报错并产出 Windows 11 构件。
-  4. `.github/workflows/release-all.yml`（`v3.7.0` Tag）：并行产出 Win11 / macOS 安装包 + `QingHe-StudyOS-browser-extension-v3.7.0.zip` + `SHA256SUMS.txt`，且 GitHub Release 页面自动渲染完整中文 `v3.7.0` 更新日志与下载选型表。
+  4. `.github/workflows/release-all.yml`（`v3.8.0` Tag）：Win11 和 macOS 各自构建并独立发布，补发后核对两个平台的安装包 + `QingHe-StudyOS-browser-extension-v3.8.0.zip` + `SHA256SUMS.txt`，且 GitHub Release 页面自动渲染完整中文 `v3.8.0` 更新日志与下载选型表。

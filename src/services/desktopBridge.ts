@@ -1316,15 +1316,7 @@ function createBrowserFallbackBridge(): DesktopBridgeAPI {
       if (!target || !isValidWebStateObject(target.state)) {
         return { ok: false, error: '未找到指定日期的本地备份快照。' };
       }
-      if (typeof window !== 'undefined' && window.localStorage) {
-        try {
-          const serialized = JSON.stringify(target.state);
-          window.localStorage.setItem(V4_STATE_STORAGE_KEY, serialized);
-          window.localStorage.setItem(STORAGE_KEY, serialized);
-        } catch {
-          // Return state even if localStorage write hits quota
-        }
-      }
+      // Save only after restoreStudyProgress has merged the current device settings.
       return { ok: true, state: target.state };
     },
 

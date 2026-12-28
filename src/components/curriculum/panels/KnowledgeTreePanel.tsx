@@ -1004,10 +1004,7 @@ export const KnowledgeTreePanel: React.FC<KnowledgeTreePanelProps> = ({
 
                         <button
                           type="button"
-                          onClick={() => {
-                            startAfterClassQuiz(node.id);
-                            onNavigate?.('exam', { examTab: 'after_class' });
-                          }}
+                          onClick={() => startAfterClassQuiz(node.id)}
                           className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#1B7F5C] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-[#15694B] active:scale-[0.98]"
                         >
                           <Lightning size={14} weight="fill" />

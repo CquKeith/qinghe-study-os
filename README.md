@@ -1,8 +1,8 @@
-# 青禾学律 · QingHe StudyOS `v3.7.0`
+# 青禾学律 · QingHe StudyOS `v3.8.0`
 
 > 青禾学律是面向 2028 考研的本地学习工作台，涵盖数学二、英语一、南大生物专业课与政治。可以在 Web、Windows 11 或 macOS 上背词、做题、看错题和安排每天的复习。第一次练习无需配置 AI。
 
-[![Version](https://img.shields.io/badge/version-3.7.0-1B7F5C?style=flat-square)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.8.0-1B7F5C?style=flat-square)](./CHANGELOG.md)
 [![Showcase](https://img.shields.io/badge/Product-Showcase-1B7F5C?style=flat-square)](https://cqukeith.github.io/qinghe-study-os/landing.html)
 [![Live Web](https://img.shields.io/badge/Web%20PWA-Offline%20Ready-15694B?style=flat-square)](https://cqukeith.github.io/qinghe-study-os/)
 [![Releases](https://img.shields.io/badge/GitHub-Releases-1F4E5F?style=flat-square)](https://github.com/CquKeith/qinghe-study-os/releases)
@@ -26,13 +26,19 @@
 
 以后可在「测评与错题 → 错题本 & 历史成绩」复盘。想再跟着操作一遍，可以点侧栏「新手引导」或按 `?` 打开手册，再点「重新体验新手引导」。已有学习记录会保留。
 
+第一课结束后点「导入资料，安排第一周」。可选择自己的讲义或沿用现有课程，再预览七天安排。中途退出后从「新手引导」继续。首页会提示今天先做哪一项、需要多少分钟，支持把近期错题排到明天。断学后可先预览分天补学安排。
+
+换题时可继续原卷或确认切换。全真模考会保存答案、图片、题号和标记，离开时计时继续，暂停后才停止计时。想给家人看近七天的进度时，可以在学情档案预览「哥哥周报」，确认后自行复制，应用不会代发。
+
 ## 升级前先备份
 
 在旧版打开 **督学与设置 → 档案与版本 → 导出 JSON 备份**，把文件保存在自己控制的安全位置。备份可能含私人配置，请勿公开分享。
 
+从 v3.8.0 起，JSON 导出和手动云备份不携带设备凭据。导入旧档时保留本机服务设置并关闭 Webhook 推送。答题图片、模考草稿等个人学习记录仍会备份。网页版和桌面版各自存档，导入会替换目标进度。
+
 升级沿用原有本地档案。网页版请用原浏览器的同一用户配置和网址，保留站点数据。桌面端请用原系统账户，保留原应用数据目录。升级后先核对历史成绩、错题和闪卡进度。读取失败时先重试，避免重置档案。仅在确需恢复时使用「导入 JSON 恢复」，确认导入会替换当前档案。
 
-## v3.7.0 核心功能矩阵
+## v3.8.0 核心功能矩阵
 
 | 模块 | 核心能力 | 网页版 (Web/PWA) | macOS (arm64) | Windows 11 (x64) |
 | :--- | :--- | :---: | :---: | :---: |
@@ -78,22 +84,23 @@
 - 自托管部署详见 **[WEB_DEPLOY_GUIDE.md](./WEB_DEPLOY_GUIDE.md)**。
 
 ### 2. Windows 11（64 位 · 推荐主力备考机）
-- 在 [GitHub Releases](https://github.com/CquKeith/qinghe-study-os/releases) 核对版本和 `SHA256SUMS.txt`。`v3.7.0` 的预期文件名如下。
-  - `QingHe-StudyOS-3.7.0-win-x64-portable.exe`（绿色便携单文件，拷入 U 盘双击即用）
-  - `QingHe-StudyOS-3.7.0-win-x64-nsis.exe`（标准安装器，自动创建桌面与开始菜单快捷方式）
-  - `QingHe-StudyOS-3.7.0-win-x64.zip`（免安装解压运行 `QingHe-StudyOS.exe`）
-  - `QingHe-StudyOS-browser-extension-v3.7.0.zip`（Chrome / Edge 网课伴侣插件包）
+第一次用建议选便携版。先读 [Windows 安装、升级与数据迁移指南](./WINDOWS_GUIDE.md)。两端独立发布，以[最新版本](https://github.com/CquKeith/qinghe-study-os/releases/latest)页面实际列出的文件为准。
+- 在 [GitHub Releases](https://github.com/CquKeith/qinghe-study-os/releases) 核对版本和 `SHA256SUMS.txt`。`v3.8.0` 的预期文件名如下。
+  - `QingHe-StudyOS-3.8.0-win-x64-portable.exe`（绿色便携单文件，拷入 U 盘双击即用）
+  - `QingHe-StudyOS-3.8.0-win-x64-nsis.exe`（标准安装器，自动创建桌面与开始菜单快捷方式）
+  - `QingHe-StudyOS-3.8.0-win-x64.zip`（免安装解压运行 `QingHe-StudyOS.exe`）
+  - `QingHe-StudyOS-browser-extension-v3.8.0.zip`（Chrome / Edge 网课伴侣插件包）
 - 背词和随堂练习可直接使用。如需外部 AI，请在 **督学与设置 → AI 引擎** 配置。安装步骤见 [WINDOWS_GUIDE.md](./WINDOWS_GUIDE.md)。
 
 ### 3. macOS（Apple Silicon M1/M2/M3/M4）
-- 在 [GitHub Releases](https://github.com/CquKeith/qinghe-study-os/releases) 核对版本和 `SHA256SUMS.txt`。`v3.7.0` 的预期文件名如下。
-  - `QingHe-StudyOS-3.7.0-mac-arm64.dmg`（推荐：双击拖入「应用程序」）
-  - `QingHe-StudyOS-3.7.0-mac-arm64.zip`（免挂载解压即用）
-  - `QingHe-StudyOS-browser-extension-v3.7.0.zip`（Chrome / Edge 网课伴侣插件包）
+- 在 [GitHub Releases](https://github.com/CquKeith/qinghe-study-os/releases) 核对版本和 `SHA256SUMS.txt`。`v3.8.0` 的预期文件名如下。
+  - `QingHe-StudyOS-3.8.0-mac-arm64.dmg`（推荐：双击拖入「应用程序」）
+  - `QingHe-StudyOS-3.8.0-mac-arm64.zip`（免挂载解压即用）
+  - `QingHe-StudyOS-browser-extension-v3.8.0.zip`（Chrome / Edge 网课伴侣插件包）
 - 首次未签名放行（右键打开 / `xattr -cr`）与权限配置详见 **[MAC_GUIDE.md](./MAC_GUIDE.md)**。
 
 ### 4. 30 秒安装 Chrome / Edge 网课伴侣插件（免商店、零 Hosts 修改）
-1. 下载并解压 `QingHe-StudyOS-browser-extension-v3.7.0.zip`（或直接使用仓库内的 `browser-extension/` 目录）。
+1. 下载并解压 `QingHe-StudyOS-browser-extension-v3.8.0.zip`（或直接使用仓库内的 `browser-extension/` 目录）。
 2. 在 Chrome 打开 `chrome://extensions/`（或 Edge 打开 `edge://extensions/`），开启 **「开发者模式」**，点击 **「加载已解压的扩展程序」** 并选中 `browser-extension/` 文件夹。
 3. 启动青禾学律桌面端 → 进入 **「督学与设置 → 资料与云同步 → Chrome / Edge 网课伴侣插件」**，复制本机地址（默认 `http://127.0.0.1:47821`）与 32 位随机 Token 粘贴进浏览器工具栏的 **「青禾伴侣」** 弹窗即可配对。
 
@@ -142,7 +149,7 @@ npm run dist:win
 - **100% 本地优先（Local-First）**：所有学习进度、FSRS 曲线、闪卡、错题本、作文练习归档、四科模考报告、已装军火库记录、离线 RAG 切片索引与破戒档案默认仅存于本机：
   - **macOS**：`~/Library/Application Support/qinghe-study-os/qinghe-study-state.json`（含最近 7 天自动滚动备份 `backups/`）
   - **Windows 11**：`%APPDATA%\qinghe-study-os\qinghe-study-state.json`（含最近 7 天自动滚动备份 `backups\`）
-  - **Web / PWA** 使用 IndexedDB（`qinghe_study_os_idb_v1`）保存主档和 7 天滚动快照。Service Worker 将页面资源另存于 `qinghe-study-os-cache-v3.7.0-<revision>`。
+  - **Web / PWA** 使用 IndexedDB（`qinghe_study_os_idb_v1`）保存主档和 7 天滚动快照。Service Worker 将页面资源另存于 `qinghe-study-os-cache-v3.8.0-<revision>`。
 - **哥哥远程督学 Webhook 默认关闭**：`webhookConfig.enabled` 默认严格为 `false`，未主动开启前绝不发送任何外部通知。
 - **三种跨设备同步方案**：坚果云 WebDAV（桌面端免费直连）、GitHub 私有 Gist（桌面 + Web 互通，上传自动脱敏密钥）、离线 JSON 备份一键导入导出。
 

@@ -56,6 +56,7 @@ import {
 } from './storeHelpers';
 
 export interface VaultRagArsenalSliceDeps {
+  prepareQuizLaunch: (title: string) => boolean;
   state: StudyAppState;
   stateRef: React.MutableRefObject<StudyAppState>;
   setState: SetStudyStateFn;
@@ -70,6 +71,7 @@ export interface VaultRagArsenalSliceDeps {
 }
 
 export function useVaultRagArsenalSlice({
+  prepareQuizLaunch,
   state,
   stateRef,
   setState,
@@ -675,6 +677,7 @@ export function useVaultRagArsenalSlice({
           attribution: genResult.attribution,
         };
 
+        if (stateRef.current.profileMode !== current.profileMode || !prepareQuizLaunch(session.title)) return null;
         setState((prev) => ({
           ...prev,
           questions: [...genResult.questions, ...prev.questions],
@@ -700,7 +703,7 @@ export function useVaultRagArsenalSlice({
         setIsGeneratingCourse(false);
       }
     },
-    [pushToast, readLocalVaultFileContent, selectedCourseId, setActiveRoute]
+    [prepareQuizLaunch, pushToast, readLocalVaultFileContent, selectedCourseId, setActiveRoute]
   );
 
   const syncNotesToLocalFolder = useCallback(async (): Promise<{

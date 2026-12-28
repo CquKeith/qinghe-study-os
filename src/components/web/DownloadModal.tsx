@@ -19,7 +19,7 @@ const SHARE_COPY_TEXT = `【青禾学律 · QingHe StudyOS（28 考研高自律�
 - FSRS 艾宾浩斯闪卡背词台（168 高频熟词僻义 + 英美音真人朗读）+ 费曼 AI 老师追问
 - 离线 Web Audio 合成白噪音自习室 + A4 可打印错题卷 / Obsidian Markdown 笔记一键导出
 - macOS Apple Silicon (.dmg) & Windows 11 (portable.exe / nsis.exe) 桌面端更支持系统级防摸鱼接管、Hosts 屏蔽与 Lv.3 随堂考锁屏！
-数据完全存于本机，支持 JSON 备份跨设备零损同步。`;
+网页与桌面分别存档，可以用 JSON 转移学习进度。下载地址 https://github.com/CquKeith/qinghe-study-os/releases/latest`;
 
 export const DownloadModal: React.FC = () => {
   const {
@@ -62,7 +62,7 @@ export const DownloadModal: React.FC = () => {
     pushToast({
       kind: 'success',
       title: '跨设备迁移档案已导出',
-      detail: `已保存 qinghe-study-backup-${dateStamp}.json，在桌面版「督学与设置」导入即可无缝同步。`,
+      detail: `请保管好 qinghe-study-backup-${dateStamp}.json。在桌面版「督学与设置」导入会替换目标进度。`,
     });
   };
 
@@ -120,19 +120,18 @@ export const DownloadModal: React.FC = () => {
       id: 'win11',
       title: 'Windows 11 桌面版',
       artifact: 'portable.exe / nsis.exe',
-      badge: '28 考研强自律推荐',
+      badge: '推荐便携版',
       highlight: true,
       icon: WindowsLogo,
       features: [
-        '零 C++ 编译依赖 PowerShell 进程监控（识别 Steam / B站 / WeGame）',
-        '提供免安装便携版 portable.exe（拷入 U 盘即用）与 nsis.exe 安装包',
-        '支持 Win11 开机自启、托盘静默驻留与 Hosts 域名阻断',
-        '防自我放水锁 + 30s 高摩擦冷静期应急逃生兜底',
+        '选 portable.exe，下载后双击打开',
+        '需要桌面快捷方式时，选 nsis.exe 安装',
+        '首次使用点「开始新手引导」，跟着背词、做题、安排第一周',
       ],
-      setupTitle: '安装与构建指引',
+      setupTitle: '升级前先备份',
       setupSteps: [
-        '本地构建：运行 npm run dist:win 输出 release/ 双形态 .exe',
-        '便携版双击即用；如需 Hosts 屏蔽可右键「以管理员身份运行」',
+        '导出 JSON，退出旧版后再打开新版。请保留备份，核对学习进度。',
+        '桌面文件未签名，请从正式发布页下载并核对 SHA256SUMS.txt。',
       ],
     },
     {
@@ -254,6 +253,10 @@ export const DownloadModal: React.FC = () => {
                     <div className="text-[11px] font-semibold text-[var(--qh-ink)]">
                       {ed.setupTitle}
                     </div>
+                    {ed.id === 'win11' && <div className="flex flex-wrap gap-3 text-sm text-[var(--qh-accent-ink)] underline">
+                      <a href="https://github.com/CquKeith/qinghe-study-os/releases/latest" target="_blank" rel="noopener noreferrer">下载 Windows 版</a>
+                      <a href="https://github.com/CquKeith/qinghe-study-os/blob/main/WINDOWS_GUIDE.md" target="_blank" rel="noopener noreferrer">安装与迁移指南</a>
+                    </div>}
                     {ed.setupSteps.map((step) => (
                       <p
                         key={step}
@@ -279,10 +282,10 @@ export const DownloadModal: React.FC = () => {
                 />
                 <div>
                   <h3 className="text-[14px] font-semibold text-[var(--qh-ink)]">
-                    网页版 / Mac / Win11 跨设备 JSON 零损迁移指南
+                    网页版 / Mac / Win11 跨设备 JSON 迁移指南
                   </h3>
                   <p className="text-[11.5px] text-[var(--qh-ink-secondary)]">
-                    无需注册云账号，100% 隐私本地保存，三步完成全部 28 考研档案同步
+                    网页版和桌面版分别存档。JSON 备份包含笔记和答题附件，不携带设备密钥。
                   </p>
                 </div>
               </div>
@@ -323,7 +326,7 @@ export const DownloadModal: React.FC = () => {
                   STEP 03 · 一键导入
                 </div>
                 <p className="mt-1 text-[var(--qh-ink-secondary)] leading-relaxed">
-                  在新设备「督学与设置 → 导入 JSON 恢复」中导入，全部 FSRS 曲线、错题与热力图即时复原。
+                  先备份目标档案，再到「督学与设置 → 档案与版本」导入 JSON。导入会替换学习进度，保留本机服务设置。
                 </p>
               </div>
             </div>

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Wave 11 (v3.7.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ * Wave 11 (v3.8.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
  *
  * Serves `dist-web/` on a random loopback port via a built-in Node static server
  * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
@@ -708,7 +708,7 @@ async function main() {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          tag_name: 'v3.7.0',
+          tag_name: 'v3.8.0',
           html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
           body: '',
         }),
@@ -3130,7 +3130,7 @@ async function main() {
     auditState.defects.length === 0;
 
   const finalReport = {
-    version: '3.7.0',
+    version: '3.8.0',
     startedAt: auditState.startedAt,
     finishedAt: new Date().toISOString(),
     durationMs,

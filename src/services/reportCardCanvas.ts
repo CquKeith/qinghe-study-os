@@ -5,7 +5,7 @@
 
 import { calculateRetrievability, isFlashcardDue } from './fsrs';
 import { buildMistakeDnaClusters, getDominantMistakeCluster } from './mistakeDna';
-import { daysBetween, formatDateKey } from './planner';
+import { addDays, daysBetween, formatDateKey } from './planner';
 import type {
   BotanicalSpecies,
   BotanicalStageId,
@@ -128,6 +128,17 @@ export interface WeeklyReportPngArtifact {
   width: number;
   height: number;
   theme: ReportCardTheme;
+}
+
+/** Only these aggregates and the student's own words may enter the family preview. */
+export function buildBrotherWeeklyNote(metrics: WeeklyReportMetrics, help: string): string {
+  const end = metrics.generatedDateKey;
+  const lines = [
+    `哥哥，这是我最近 7 天的学习进度（${addDays(end, -6)} 至 ${end}）。`,
+    `我专注了 ${metrics.weeklyFocusMinutes} 分钟，完成了 ${metrics.weeklyTasksDone} 项任务和 ${metrics.weeklyQuizzesDone} 次测验，复习了 ${metrics.flashcardsReviewedThisWeek} 张闪卡。`,
+  ];
+  if (help.trim()) lines.push(help.trim());
+  return lines.join('\n');
 }
 
 export interface WeeklyReportDownloadResult {
@@ -569,7 +580,7 @@ export function computeWeeklyReportMetrics(
       weeklyQuizzesDone += rec.quizzesDone;
       weeklyVocabFromHeatmap += rec.vocabDone;
       weeklyBreakagesFromHeatmap += rec.breakages;
-      if (rec.focusMinutes > 0 || rec.tasksDone > 0 || rec.vocabDone > 0) {
+      if (rec.focusMinutes > 0 || rec.tasksDone > 0 || rec.vocabDone > 0 || rec.quizzesDone > 0) {
         weeklyActiveDays += 1;
       }
     }
@@ -589,10 +600,10 @@ export function computeWeeklyReportMetrics(
 
   // Weekly quizzes fallback from examReports within 7 days
   const examReports = Array.isArray(state?.examReports) ? state.examReports : [];
+  const inReportDays = (iso?: string | null) =>
+    !!iso && rolling7Keys.has(formatDateKey(new Date(iso)));
   const recentExamReportCount = examReports.filter(
-    (r) =>
-      rolling7Keys.has(r.date) ||
-      isWithinWindowMs(r.createdAt, nowMs, 7 * 86_400_000)
+    (r) => r.date ? rolling7Keys.has(r.date) : inReportDays(r.createdAt)
   ).length;
   weeklyQuizzesDone = Math.max(
     safeNonNegInt(weeklyQuizzesDone),
@@ -706,7 +717,7 @@ export function computeWeeklyReportMetrics(
   const flashcardsReviewed7dByTimestamp = flashcards.filter(
     (c) =>
       safeFinite(c?.fsrs?.reps) > 0 &&
-      isWithinWindowMs(c?.fsrs?.lastReviewedAt, nowMs, 7 * 86_400_000)
+      inReportDays(c?.fsrs?.lastReviewedAt)
   ).length;
   const vocabReviewedToday = safeNonNegInt(state?.vocabReviewedToday, 0);
   const flashcardsReviewedThisWeek = Math.max(

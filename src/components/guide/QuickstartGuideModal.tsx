@@ -151,7 +151,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
   onClose,
   onNavigateToRoute,
 }) => {
-  const { state, isElectron, todayWorkload, platform, exportPreExamBooklet, setFirstLessonActive } =
+  const { state, isElectron, todayWorkload, platform, exportPreExamBooklet, setFirstLessonActive, setFirstWeekGuide } =
     useStudyStore();
   const [activeCategory, setActiveCategory] = useState<GuideCategory>('all');
   const [manualChecks, setManualChecks] = useState<Record<string, boolean>>(() =>
@@ -787,7 +787,7 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
                 </span>
               </div>
               <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
-                从一张闪卡开始，做完随堂练习，再看看今天的学习记录。
+                先背一张卡，做三道题。再导入自己的讲义，按每天的空闲时间安排第一周。
               </p>
             </div>
           </div>
@@ -806,12 +806,20 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
         {/* Scrollable Content */}
         <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5 sm:space-y-6 bg-[var(--qh-canvas)]">
           {state.profileMode === 'formal' && (
+            <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => {
               setFirstLessonActive(true);
               onNavigateToRoute('flashcards');
             }} className="qh-focus-ring rounded-[10px] bg-[#1B7F5C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#15694B]">
               重新体验新手引导
             </button>
+            <button type="button" onClick={() => {
+              setFirstWeekGuide({ ...state.firstWeekGuide, step: state.firstWeekGuide?.step ?? 'materials', paused: false });
+              onNavigateToRoute('dashboard');
+            }} className="qh-focus-ring min-h-11 rounded-[10px] border border-[var(--qh-accent-border)] px-4 text-sm font-semibold text-[var(--qh-accent-ink)]">
+              {state.firstWeekGuide ? '继续第一周引导' : '导入资料，安排第一周'}
+            </button>
+            </div>
           )}
           {/* Section 1: 6-Step Live Progress Checklist */}
           <section

@@ -146,13 +146,13 @@ function main() {
   bodyLines.push('| 平台 / 用途 | 推荐文件 | 说明 |');
   bodyLines.push('| :--- | :--- | :--- |');
   bodyLines.push(
-    `| **Windows 11 便携免安装版（推荐）** | [\`QingHe-StudyOS-${version}-win-x64-portable.exe\`](${releaseBase}/QingHe-StudyOS-${version}-win-x64-portable.exe) | 双击即开，免安装；数据持久化在本机用户目录，升级不丢记录 |`
+    `| **Windows 11 便携免安装版（推荐）** | [\`QingHe-StudyOS-${version}-win-x64-portable.exe\`](${releaseBase}/QingHe-StudyOS-${version}-win-x64-portable.exe) | 双击运行。升级前先备份学习档案 |`
   );
   bodyLines.push(
     `| **Windows 11 标准安装版** | [\`QingHe-StudyOS-${version}-win-x64-nsis.exe\`](${releaseBase}/QingHe-StudyOS-${version}-win-x64-nsis.exe) | 创建桌面快捷方式与开始菜单入口，适合长期固定备考主力机 |`
   );
   bodyLines.push(
-    `| **Windows 11 免解压镜像包** | [\`QingHe-StudyOS-${version}-win-x64.zip\`](${releaseBase}/QingHe-StudyOS-${version}-win-x64.zip) | 绿色压缩包，适合自定义目录解压 |`
+    `| **Windows 11 压缩包** | [\`QingHe-StudyOS-${version}-win-x64.zip\`](${releaseBase}/QingHe-StudyOS-${version}-win-x64.zip) | 解压后运行 |`
   );
   bodyLines.push(
     `| **macOS Apple Silicon (M1–M4)** | [\`QingHe-StudyOS-${version}-mac-arm64.dmg\`](${releaseBase}/QingHe-StudyOS-${version}-mac-arm64.dmg) | 拖入 Applications 即可使用（另附 \`.zip\` 压缩版） |`

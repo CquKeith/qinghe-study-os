@@ -36,6 +36,7 @@ export interface AddCourseDrawerProps {
   openRequestSeq: number;
   onClose: () => void;
   onCourseCreated: (courseId: string) => void;
+  onImported?: () => void;
   onNavigate?: (
     route: ActiveRoute,
     opts?: { examTab?: ExamSubTab; courseId?: string }
@@ -48,6 +49,7 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
   openRequestSeq,
   onClose,
   onCourseCreated,
+  onImported,
   onNavigate,
 }) => {
   const {
@@ -240,7 +242,8 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
         syllabusText: effectiveSyllabus,
         parsedDocument: effectiveParsedDoc,
       });
-      setImportPreview(result);
+      if (onImported) onImported();
+      else setImportPreview(result);
     } catch (err) {
       setFormError(
         err instanceof Error ? err.message : '拆解失败，请稍后重试'
@@ -788,7 +791,6 @@ export const AddCourseDrawer: React.FC<AddCourseDrawerProps> = ({
                       onClose();
                       handleResetDrawerForm();
                       startAfterClassQuiz(firstNode.id);
-                      onNavigate?.('exam', { examTab: 'after_class' });
                     }}
                     className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#B9DEC9] bg-[#E7F4EE] px-3.5 py-2 text-xs font-medium text-[#1B7F5C] transition hover:bg-[#1B7F5C] hover:text-white"
                   >

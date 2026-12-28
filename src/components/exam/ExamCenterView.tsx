@@ -75,6 +75,8 @@ export function ExamCenterView({
     examSubTab,
     setExamSubTab,
     activeFullMock,
+    startFullMockExam,
+    discardFullMockDraft,
     unresolvedMistakes,
     startExam,
     startMistakeDrill,
@@ -208,12 +210,13 @@ export function ExamCenterView({
           <ViewFallback variant="view" label="正在进入 3 小时全真模拟考场..." />
         }
       >
-        <LazyFullMockExamModal />
+        <LazyFullMockExamModal key={activeFullMock.id} />
       </Suspense>
     );
   }
 
   const activeQuiz = state.activeQuiz;
+  const mock = state.fullMockDraft;
 
   const SUB_TABS: Array<{
     id: ExamSubTab;
@@ -282,6 +285,29 @@ export function ExamCenterView({
         />
       ) : (
         <div className="space-y-6 pb-8">
+          {mock && (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] p-4">
+              <div className="min-w-0 space-y-1">
+                <h2 className="text-sm font-semibold text-[var(--qh-accent-ink)]">{mock.paper.title}</h2>
+                <p className="font-mono-num text-xs text-[var(--qh-ink-secondary)]">
+                  未交卷 · 第 {mock.currentIdx + 1} / {mock.paper.questions.length} 题 ·
+                  {'pausedMs' in mock.clock ? ' 已暂停' : mock.clock.deadline > Date.now() ? ' 计时中' : ' 时间到，待交卷'}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <button type="button" onClick={discardFullMockDraft} className="px-2 py-2 text-xs text-[var(--qh-danger)] hover:underline">
+                  放弃本卷
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startFullMockExam(mock.paper.subject)}
+                  className="rounded-[10px] bg-[var(--qh-accent)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--qh-accent-hover)]"
+                >
+                  继续模考
+                </button>
+              </div>
+            </section>
+          )}
           {/* Header */}
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1">

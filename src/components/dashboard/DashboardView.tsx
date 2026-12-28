@@ -76,6 +76,8 @@ import { MathText } from '../common/MathText';
 import { ViewFallback } from '../common/ViewFallback';
 import { MilestoneDashboardStrip } from '../analytics/MilestoneCalendarCard';
 import { BotanicalGreenhouseCard } from './BotanicalGreenhouseCard';
+import { RecoveryDialog } from '../common/RecoveryDialog';
+import { DailyStudy } from './DailyStudy';
 
 const LazyWeeklyReportModal = React.lazy(() =>
   import('../analytics/WeeklyReportModal').then((m) => ({
@@ -474,7 +476,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     stopFocus,
     toggleTaskComplete,
     skipTask,
-    completeTaskAndStartQuiz,
+    completeTaskAndStartQuiz: handleCompleteAndQuiz,
     startMemoryRescueDrill,
     simulateDistraction,
     simulateBilibiliStudyAllowed,
@@ -486,6 +488,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const [now, setNow] = useState<Date>(() => new Date());
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('all');
+  const [recovering, setRecovering] = useState(false);
   const [actionCycleIndex, setActionCycleIndex] = useState(0);
   const [weeklyReportOpen, setWeeklyReportOpen] = useState(false);
   const activeDashboardMode: DashboardMode =
@@ -639,11 +642,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     } else {
       pauseFocus();
     }
-  };
-
-  const handleCompleteAndQuiz = (taskId?: string) => {
-    completeTaskAndStartQuiz(taskId);
-    onNavigate('exam', { examTab: 'after_class' });
   };
 
   const levelOptions: Array<{ level: SupervisionLevel; short: string }> = [
@@ -940,7 +938,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 min-w-0 max-w-full">
+        {activeDashboardMode === 'full' && <DailyStudy onRecover={() => setRecovering(true)} />}
+
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           {/* Segmented Dashboard Mode Switch: 全局作战台 vs 极简开工 */}
           <div
             role="radiogroup"
@@ -1027,23 +1027,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span>沉浸自习室</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handlePrimaryFocusCta}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[13.5px] font-medium whitespace-nowrap shadow-[0_1px_2px_rgba(27,127,92,0.24)] transition active:scale-[0.98] qh-focus-ring"
-              >
-                {state.focus.isActive && !state.focus.isPaused ? (
-                  <>
-                    <Pause size={16} weight="fill" />
-                    <span>暂停专注</span>
-                  </>
-                ) : (
-                  <>
-                    <Play size={16} weight="fill" />
-                    <span>{state.focus.isActive ? '继续专注' : '开启专注'}</span>
-                  </>
-                )}
-              </button>
+              {state.focus.isActive && !state.focus.isPaused && (
+                <button type="button" onClick={pauseFocus}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] bg-[#1B7F5C] hover:bg-[#15694B] text-white text-[13.5px] font-medium qh-focus-ring">
+                  <Pause size={16} weight="fill" />
+                  <span>暂停专注</span>
+                </button>
+              )}
 
               {state.focus.isActive && (
                 <button
@@ -1069,6 +1059,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </header>
 
       {/* Live AFK / System Idle Auto-Pause Banner (shown in both modes when triggered) */}
+      {recovering && <RecoveryDialog onClose={() => setRecovering(false)} />}
       {isIdlePaused && (
         <section
           role="alert"
@@ -1304,72 +1295,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       ) : (
         <>
-          {/* Compact Top Action Strip in Full Mode: 此刻优先开工 */}
-          {primaryNextAction && (
-            <section
-              aria-label="此刻优先开工建议条"
-              className="qh-card border-l-[3px] border-l-[#1B7F5C] px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-            >
-              <div className="w-full sm:w-auto flex flex-wrap items-center gap-2 sm:gap-2.5 min-w-0 sm:flex-1">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--qh-accent-ink)] whitespace-nowrap shrink-0">
-                  <Sparkle size={12} weight="fill" className="text-[var(--qh-accent)]" />
-                  <span>此刻优先开工</span>
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)] whitespace-nowrap shrink-0">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: primaryNextAction.subjectColor || '#1B7F5C',
-                    }}
-                  />
-                  <span>{primaryNextAction.subject}</span>
-                </span>
-                <span className="w-full sm:w-auto sm:truncate text-[13.5px] leading-snug font-semibold text-[var(--qh-ink)] min-w-0">
-                  <MathText text={primaryNextAction.title} />
-                </span>
-                <span className="hidden xl:inline truncate text-[12px] text-[var(--qh-ink-muted)] max-w-[320px]">
-                  · {primaryNextAction.priorityBadge} · 预计{' '}
-                  <span className="font-mono-num">{primaryNextAction.estimatedMinutes}</span>m
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 w-full sm:w-auto">
-                <button
-                  type="button"
-                  onClick={() => setDashboardMode('focus_first')}
-                  className="inline-flex items-center gap-1 rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] hover:bg-[var(--qh-surface-subtle)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--qh-ink-secondary)] whitespace-nowrap transition qh-focus-ring"
-                >
-                  <Crosshair size={13} weight="duotone" className="text-[var(--qh-accent)]" />
-                  <span>极简开工</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (primaryNextAction.kind === 'memory_rescue') {
-                      startMemoryRescueDrill();
-                    } else if (primaryNextAction.kind === 'morning_vocab') {
-                      onNavigate('flashcards');
-                    } else {
-                      handleLaunchNextBestFocus();
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-[9px] bg-[#1B7F5C] hover:bg-[#15694B] px-3.5 py-1.5 text-[12.5px] font-semibold text-white whitespace-nowrap transition active:scale-[0.98] qh-focus-ring"
-                >
-                  <Play size={12} weight="fill" />
-                  <span>
-                    {primaryNextAction.kind === 'memory_rescue'
-                      ? '3 分钟抢救'
-                      : primaryNextAction.kind === 'morning_vocab'
-                        ? '去背闪卡'
-                        : primaryNextAction.kind === 'active_focus'
-                          ? '进入自习室'
-                          : '立即开工'}
-                  </span>
-                </button>
-              </div>
-            </section>
-          )}
-
       {/* Top Key Telemetry Cards: 28 Kaoyan Hero Countdown + Live Remaining Time + Discipline Progress */}
       <section
         className="grid grid-cols-1 md:grid-cols-12 gap-4"
@@ -1492,7 +1417,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {overdueTasks.length > 0 ? (
               <button
                 type="button"
-                onClick={() => onNavigate('curriculum')}
+                onClick={() => setRecovering(true)}
                 className="inline-flex items-center gap-1 text-[#9A5507] hover:underline font-medium truncate"
               >
                 <Warning size={13} weight="duotone" className="shrink-0" />
@@ -2331,7 +2256,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           >
                             <Exam size={14} weight="duotone" />
                             <span>
-                              {isCompleted ? '复测巩固' : '学完·进随堂考'}
+                              {isCompleted ? '复测巩固' : task.reviewQuestionIds?.length ? '开始定向复习' : '学完·进随堂考'}
                             </span>
                           </button>
                         </div>

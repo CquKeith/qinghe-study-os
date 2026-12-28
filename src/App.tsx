@@ -223,7 +223,7 @@ function MainAppContent() {
     ) => {
       if (opts?.examTab) {
         if (state.activeQuiz?.status === 'completed') {
-          closeActiveQuiz();
+          closeActiveQuiz(state.activeQuiz.id);
         }
         setExamSubTab(opts.examTab);
       }
@@ -234,6 +234,7 @@ function MainAppContent() {
     },
     [
       state.activeQuiz?.status,
+      state.activeQuiz?.id,
       closeActiveQuiz,
       setActiveRoute,
       setExamSubTab,
