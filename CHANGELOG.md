@@ -4,6 +4,34 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [3.9.0] - 2026-12-28
+
+英语一小三门、错题一题三变、高数 2D/生物酶动实验室与 10 套 3D 标本：在严格守住「6 项一级主导航零臃肿」与「Guard 8 首屏主入口 `<= 1.80 MiB`」双红线的前提下，补齐英语一 100 分全题型闭环（新增完形 10 篇 / 新题型 10 篇 / Part C 翻译 10 套 50 句），上线「错题 FSRS 遗忘复刷 + 一题三变举一反三通关」「4 源沉浸挖空带背 & 磨耳朵」「考场单题耗时热力图 + 3 套 2024/2025/2026 仿真套卷（全库扩至 511 精编题）」「高数 2D 纯 Canvas 动态画板」「南大生物米氏/双倒数酶动力学与 12 组矢量实验图谱排障」，并经 Blender 5.3 扩容至 10 套生物 3D 标本（+1 生态缸）与 7 条循环机理微动画，全库 8,248 条 KaTeX 表达式 0 错、Vitest 单测扩至 25 套件 198 用例。
+
+### Added
+- **考研英语一 30 分小三门实战舱（补齐英语一全 100 分题型闭环）(`src/data/eng1SmallThree.ts`, `src/components/curriculum/Eng1SmallThreeModal.tsx`, `src/components/curriculum/panels/ResourceVaultPanels.tsx`, `src/components/exam/panels/PracticeTabsPanel.tsx`, `src/__tests__/eng1SmallThree.test.ts`)**：
+  - 独立懒加载分片 `arsenal-eng1-small3`（首屏零预加载）：内置 **10 篇完形填空（100 空，满分 10 分口径）**（文中点击 `[1]`–`[10]` 原地弹选 A/B/C/D、4 类真题考点标签与中文精析）、**10 篇新题型（50 空：4 篇 7 选 5 + 3 篇段落排序 + 3 篇小标题匹配）**（配「高亮指代线索词」与逻辑链精析）、**10 套 Part C 篇章英译汉（50 句）**（含上下文语境、采分关键词与译技点拨，内置纯函数 `evaluateTranslationAttempt` 给出 0–2 分离线采分估算）。
+  - 在资料库长难句/作文模板顶栏及测评中心随堂练习页双入口按需打开，弹窗严格遵守 `1280×720` / `390×844` 零裁切、输入框快捷键隔离（`Space`/`?`/`1`/`s` 零误触）与 `ESC` 关闭。
+- **错题 FSRS 遗忘复刷 +「一题三变 · 变式通关」& 4 源沉浸挖空带背磨耳朵 (`src/services/mistakeVariantEngine.ts`, `src/components/exam/MistakeVariantModal.tsx`, `src/components/exam/panels/MistakeBookPanel.tsx`, `src/components/flashcards/ClozeRecitationModal.tsx`, `src/components/flashcards/FlashcardView.tsx`, `src/store/slices/assessmentQuizSlice.ts`, `src/store/slices/studyContextTypes.ts`, `src/store/useStudyStore.tsx`, `src/__tests__/mistakeVariantCloze.test.ts`)**：
+  - 错题本升级 FSRS 1/3/7/21 天遗忘调度（`computeNextMistakeSchedule`、`getDueMistakes`、`reviewMistakeFsrs`、`recordMistakeVariantPass`），新增「今日到期复刷错题」筛选条与单卡快评条。
+  - 新增「一题三变」变式引擎与通关舱：数学二全部 12 讲支持 100% 离线参数化生成 3 道换系数/换边界精确变式（严格 KaTeX 0 算错），英语一 / 南大生物 / 政治优先调用外部 AI 并提供诚实离线同考点变式回退（带 `AiRuntimeAttribution`），变式达标解锁「真清零错题」。
+  - 在闪卡页顶栏无缝挂载沉浸挖空带背与磨耳朵弹窗（`ClozeRecitationModal`）：覆盖南大生物核心卡、按需加载政治 5 大分析题框架、英语一 16 篇作文金句、数二核心公式结论 4 大背诵源，支持 `L1/L2/L3` 梯度遮挡（原子保护 `$...$` KaTeX 公式不被腰斩）、点击单独揭晓、Web Speech `0.85×/1.0×/1.25×` 磨耳朵连播（关窗自动取消朗读）与评分直写 FSRS。
+- **考场单题耗时热力图体检报告 & 3 套高仿真四科综合套卷（2024/2025/2026 风格）(`src/services/examTimingAnalytics.ts`, `src/components/exam/ExamTimingReportCard.tsx`, `src/data/mockYearPapers.ts`, `src/components/exam/panels/ActiveQuizRunnerPanel.tsx`, `src/components/exam/FullMockExamModal.tsx`, `src/components/exam/panels/FullMockHubPanel.tsx`, `src/components/exam/ExamCenterView.tsx`, `src/__tests__/examTimingPapers.test.ts`)**：
+  - 随堂测与全真模考双考场接入毫秒级单题停留计时（切换页面自动停表防虚高），交卷自动输出 `ExamTimingReportCard`：按 6 题型基准展示单题耗时热力条、分题型均时对比、Top-3「超时黑洞题」警示与提速配速建议（0 `NaN`）。
+  - 独立懒加载分片 `arsenal-mock-papers`（首屏零预加载）：新增 **2024 稳扎基础卷 / 2025 压轴综合卷 / 2026 交叉创新卷** 共 **36 道原创四科高仿真题**（全库审计总量由 475 扩至 **511 题**），在模考中心支持四科综合或单科专场一键闭卷开考。
+- **高数 2D 动态交互画板 & 南大生物实验图谱与酶动力学判读台 (`src/components/lab3d/Math2dInteractiveLab.tsx`, `src/data/bioAssayKineticsData.ts`, `src/components/curriculum/BioAssayKineticsLab.tsx`, `src/components/curriculum/CurriculumView.tsx`, `src/__tests__/math2dBioAssay.test.ts`)**：
+  - `Math2dInteractiveLab`（纯 HiDPI HTML5 Canvas，零 WebGL 依赖、核显秒开，双主题自适应）：内置泰勒多项式逐阶逼近与拉格朗日余项误差、一阶微分方程斜率场与点击画布 RK4 特解（含 Logistic 生物种群增长方程）、定积分黎曼和与变限积分面积扫掠，支持一键存数二 FSRS 闪卡。
+  - `BioAssayKineticsLab`：板块 A 为响应式 SVG 米氏方程双曲线 + Lineweaver-Burk 双倒数 4 模式（无抑制 / 竞争性 / 非竞争性 / 反竞争性）滑块联动实验室并支持一键存生物闪卡；板块 B 内置 **12 组纯程序化科学矢量 SVG 实验图谱故障判读题**（4 Western Blot + 3 PCR 琼脂糖电泳 + 2 ChIP-qPCR/双荧光素酶 + 3 流式 FACS），配即时判分、南大实验排障三步法与 FSRS 存卡。
+- **Blender 5.3 新增 3 套南大生物 3D 标本（7 → 10 套）& 4 条超轻 VP9 循环机理微动画（3 → 7 条）(`scripts/blender/generate_bio_models_v39.py`, `scripts/media/generate_mechanism_videos_v39.py`, `public/assets/3d/{crispr_cas9,chloroplast_ps,rna_pol2}.glb`, `public/assets/media/{dna-replication-fork,pcr-amplification,shell-vs-disk-volume,matrix-eigen-deform}.webm`, `src/data/lab3dData.ts`, `src/components/lab3d/Bio3dAnatomyLab.tsx`, `scripts/test-v30.mjs`)**：
+  - 严格沿用 Botanical Precision 哑光配色与单文件 `<= 250 KB` 标准新增 `crispr_cas9.glb`（129.7 KB）、`chloroplast_ps.glb`（168.2 KB，农学跨考桥梁）与 `rna_pol2.glb`（104.1 KB），生物 3D 解剖台扩至 **10 套标本 / 45 处考点热点**（含 3D 生态缸共 11 个 `.glb`），补齐 Three.js 离线兜底几何体。
+  - 新增 4 条 6s/30fps/640×360 静音 VP9 循环机理微动画（均 `<= 221 KB`）：DNA 复制叉（`node-bio-6`）、PCR 指数扩增（`node-bio-10`）、旋转体柱壳 vs 圆盘法（`node-m2-9`）、矩阵特征向量伸缩（`node-m2-12`），知识树内嵌机理微动画增至 **7 条**。
+
+### Changed
+- **全仓版本同步、题库刚性审计扩展与工程文档全量对齐 (`package.json`, `package-lock.json`, `browser-extension/manifest.json`, `src/services/updateChecker.ts`, `public/sw.js`, `scripts/audit-question-bank.mjs`, `src/components/guide/QuickstartGuideModal.tsx`, `landing.html`, `AGENTS.md`, `README.md`, `docs/QUESTION_BANK_AUDIT.md`, `docs/VERIFICATION_MATRIX.md`)**：
+  - 统一升级版本号至 `3.9.0`，更新 `SESSION_CACHE_KEY` 为 `qh_github_latest_release_cache_v39`、PWA Service Worker 缓存桶升级为 `qinghe-study-os-cache-v3.9.0`（0 内网源、0 隐私路径、0 Emoji）。
+  - 扩展 `scripts/audit-question-bank.mjs` 纳入 `mockYearPapers.ts`（36 题，总题库达 **511 题**）、`eng1SmallThree.ts`（200 空/句）与 `bioAssayKineticsData.ts`（4 酶抑制模式 + 12 实验图谱）的严格 KaTeX `throwOnError: true`、纯 `.latex`（288 条）与零裸露 `**` 审计（总计 **8,248 条 KaTeX 表达式 0 错**）。
+  - 升级《新手引导与上手手册》（补充 6 张 `v3.9.0` 实战导览卡）、`landing.html`、`AGENTS.md`、`README.md`、`docs/QUESTION_BANK_AUDIT.md` 与 `docs/VERIFICATION_MATRIX.md`（继续严格区分本机已实测项与 Windows 11 实体机待核验项）。
+
 ## [3.8.0] - 2026-12-28
 
 从第一周计划到断学后继续复习：打开首页就能看到今天先学什么、需要多长时间。第一次学习后可以导入自己的资料，也可以直接用已有课程。

@@ -4,6 +4,8 @@ import {
   Article,
   BookOpen,
   CalendarBlank,
+  ChartLine,
+  ChartLineUp,
   Cube,
   Dna,
   Flask,
@@ -43,6 +45,9 @@ import {
 } from './panels/ResourceVaultPanels';
 
 const LazyMath3dLab = React.lazy(() => import('../lab3d/Math3dLab'));
+const LazyMath2dInteractiveLab = React.lazy(
+  () => import('../lab3d/Math2dInteractiveLab')
+);
 const LazyBio3dAnatomyLab = React.lazy(() => import('../lab3d/Bio3dAnatomyLab'));
 const LazyBioPathwayLab = React.lazy(() =>
   import('./BioPathwayLab').then((m) => ({ default: m.BioPathwayLab }))
@@ -50,6 +55,11 @@ const LazyBioPathwayLab = React.lazy(() =>
 const LazyExperimentalDesignLab = React.lazy(() =>
   import('./ExperimentalDesignLab').then((m) => ({
     default: m.ExperimentalDesignLab,
+  }))
+);
+const LazyBioAssayKineticsLab = React.lazy(() =>
+  import('./BioAssayKineticsLab').then((m) => ({
+    default: m.BioAssayKineticsLab,
   }))
 );
 const LazyArsenalManagerModal = React.lazy(() =>
@@ -439,7 +449,7 @@ export function CurriculumView({
         />
       )}
 
-      {/* VAULT TAB 6: 南大生物实验室（代谢通路模拟器 + 实验设计 5 步训练舱） */}
+      {/* VAULT TAB 6: 南大生物实验室（代谢通路模拟器 + 实验设计 5 步训练舱 + 实验图谱与酶动力学） */}
       {vaultTab === 'bio_lab' && (
         <div className="space-y-5" data-vault-tab="bio_lab">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#B9DEC9] bg-[#FAFDFB] px-4 py-3">
@@ -449,7 +459,7 @@ export function CurriculumView({
                 <span>南京大学生物学专业课交互实验室</span>
               </span>
               <span className="text-xs text-[#52665E]">
-                生化代谢断路推演 · 限速酶默写 · 压轴实验设计 5 步闭环
+                生化代谢断路推演 · 压轴实验设计 5 步闭环 · 酶动力学与 12 组实验图谱判读
               </span>
             </div>
 
@@ -480,6 +490,19 @@ export function CurriculumView({
                 <Microscope size={14} weight="duotone" />
                 <span>实验设计 5 步训练舱</span>
               </button>
+              <button
+                type="button"
+                data-bio-lab-subtab="assay_kinetics"
+                onClick={() => setBioLabSubTab('assay_kinetics')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                  bioLabSubTab === 'assay_kinetics'
+                    ? 'bg-[#1B7F5C] text-white shadow-xs'
+                    : 'text-[#52665E] hover:text-[#14241E]'
+                }`}
+              >
+                <ChartLineUp size={14} weight="duotone" />
+                <span>实验图谱 &amp; 酶动力学</span>
+              </button>
             </div>
           </div>
 
@@ -493,14 +516,16 @@ export function CurriculumView({
           >
             {bioLabSubTab === 'pathway' ? (
               <LazyBioPathwayLab />
-            ) : (
+            ) : bioLabSubTab === 'experimental' ? (
               <LazyExperimentalDesignLab />
+            ) : (
+              <LazyBioAssayKineticsLab />
             )}
           </Suspense>
         </div>
       )}
 
-      {/* VAULT TAB 7: 3D 空间与分子实验室（数二 3D 积分与旋转体 + 南大生物 3D 解剖台） */}
+      {/* VAULT TAB 7: 3D 空间与分子实验室（数二 3D 积分与旋转体 + 高数 2D 动态画板 + 南大生物 3D 解剖台） */}
       {vaultTab === 'lab_3d' && (
         <div className="space-y-5" data-vault-tab="lab_3d">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#B9DEC9] bg-[#FAFDFB] px-4 py-3">
@@ -510,7 +535,7 @@ export function CurriculumView({
                 <span>3D 空间与分子实验室</span>
               </span>
               <span className="text-xs text-[#52665E]">
-                按需懒加载 Three.js · 数二多元曲面与旋转体微元 · 南大生物 3D 分子爆炸拆解
+                按需懒加载 · 数二 3D 曲面与高数 2D 纯 Canvas 动态画板 · 南大生物 3D 分子爆炸拆解
               </span>
             </div>
 
@@ -533,6 +558,21 @@ export function CurriculumView({
               >
                 <MathOperations size={14} weight="duotone" />
                 <span>数学二 3D 积分与旋转体</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={lab3dSubTab === 'math2d'}
+                data-lab3d-subtab="math2d"
+                onClick={() => setLab3dSubTab('math2d')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                  lab3dSubTab === 'math2d'
+                    ? 'bg-[#1B7F5C] text-white shadow-xs'
+                    : 'text-[#52665E] hover:text-[#14241E]'
+                }`}
+              >
+                <ChartLine size={14} weight="duotone" />
+                <span>高数 2D 动态画板</span>
               </button>
               <button
                 type="button"
@@ -567,7 +607,7 @@ export function CurriculumView({
                 </div>
                 <div className="space-y-1">
                   <div className="text-sm font-semibold text-[#14241E]">
-                    正在按需加载 3D 空间与分子实验引擎...
+                    正在按需加载空间与高数交互实验引擎...
                   </div>
                   <p className="text-xs text-[#52665E]">
                     主界面与刷题页不预载 Three.js，离开标签页将自动暂停帧渲染以节省电量
@@ -578,6 +618,8 @@ export function CurriculumView({
           >
             {lab3dSubTab === 'math3d' ? (
               <LazyMath3dLab />
+            ) : lab3dSubTab === 'math2d' ? (
+              <LazyMath2dInteractiveLab />
             ) : (
               <LazyBio3dAnatomyLab />
             )}

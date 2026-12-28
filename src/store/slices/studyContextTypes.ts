@@ -277,6 +277,8 @@ export interface StudyContextValue {
   ) => Promise<FullMockExamReport>;
   markMistakeResolved: (mistakeId: string, resolved?: boolean) => void;
   updateMistakeReasonTag: (mistakeId: string, reasonTag: MistakeReasonTag) => void;
+  reviewMistakeFsrs: (mistakeId: string, rating: FSRSRating) => void;
+  recordMistakeVariantPass: (mistakeId: string, passedDelta?: number) => void;
   startMistakeDrill: (courseId?: string) => void;
   startMistakeSurgeryQuiz: (
     reasonTag?: MistakeReasonTag

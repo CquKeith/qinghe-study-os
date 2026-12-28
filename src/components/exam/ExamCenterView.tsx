@@ -18,7 +18,11 @@ import {
   Trophy,
 } from '@phosphor-icons/react';
 import { type ExamSubTab, useStudyStore } from '../../store/useStudyStore';
-import type { ActiveRoute, LanSnapTargetKind } from '../../types';
+import type {
+  ActiveRoute,
+  FullMockExamPaper,
+  LanSnapTargetKind,
+} from '../../types';
 import { ViewFallback } from '../common/ViewFallback';
 import {
   ActiveQuizRunnerPanel,
@@ -80,6 +84,7 @@ export function ExamCenterView({
     unresolvedMistakes,
     startExam,
     startMistakeDrill,
+    startCustomPaperQuiz,
     applyExamRebalance,
   } = useStudyStore();
 
@@ -110,6 +115,9 @@ export function ExamCenterView({
   const [activePassageTitle, setActivePassageTitle] = useState<string | null>(
     null
   );
+  // Custom Year Mock Paper passed directly to FullMockExamModal (v3.9.0)
+  const [customYearMockPaper, setCustomYearMockPaper] =
+    useState<FullMockExamPaper | null>(null);
 
   // Modal states orchestrated by ExamCenterView
   const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -202,15 +210,22 @@ export function ExamCenterView({
       ? courseFilter
       : state.courses[0]?.id || 'course-math2';
 
-  // Fullscreen 3-Hour Kaoyan Full Mock Exam Hall Overlay (v2.4.0)
-  if (activeFullMock) {
+  // Fullscreen 3-Hour Kaoyan Full Mock Exam Hall Overlay (v2.4.0 / v3.9.0 Year Mock)
+  const activeMockPaper = activeFullMock ?? customYearMockPaper;
+  if (activeMockPaper) {
     return (
       <Suspense
         fallback={
           <ViewFallback variant="view" label="正在进入 3 小时全真模拟考场..." />
         }
       >
-        <LazyFullMockExamModal key={activeFullMock.id} />
+        <LazyFullMockExamModal
+          key={activeMockPaper.id}
+          customPaper={activeFullMock ? undefined : customYearMockPaper}
+          onCloseCustomPaper={
+            activeFullMock ? undefined : () => setCustomYearMockPaper(null)
+          }
+        />
       </Suspense>
     );
   }
@@ -456,9 +471,15 @@ export function ExamCenterView({
             />
           )}
 
-          {/* TAB 3.5: 考研两天四场模拟周 · 500 分南大录线雷达 */}
+          {/* TAB 3.5: 考研两天四场模拟周 · 500 分南大录线雷达 + 历年高仿真套卷 */}
           {examSubTab === 'full_mock' && (
-            <FullMockHubPanel pasteShortcut={pasteShortcut} />
+            <FullMockHubPanel
+              pasteShortcut={pasteShortcut}
+              onStartYearFullMock={(paper) => setCustomYearMockPaper(paper)}
+              onStartYearComprehensiveQuiz={(params) => {
+                startCustomPaperQuiz(params);
+              }}
+            />
           )}
 
           {/* TAB 4: 考研错题本 & 历史成绩 */}

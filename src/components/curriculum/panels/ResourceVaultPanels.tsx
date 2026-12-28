@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ArrowsOutSimple,
   Article,
@@ -7,6 +7,7 @@ import {
   CaretDown,
   CaretUp,
   Check,
+  Compass,
   Copy,
   Eye,
   EyeSlash,
@@ -31,6 +32,13 @@ import type {
   LongSentenceItem,
 } from '../../../types';
 import { MathText } from '../../common/MathText';
+import { ViewFallback } from '../../common/ViewFallback';
+
+const LazyEng1SmallThreeModal = React.lazy(() =>
+  import('../Eng1SmallThreeModal').then((m) => ({
+    default: m.Eng1SmallThreeModal,
+  }))
+);
 
 function useClipboardFeedback() {
   const { pushToast } = useStudyStore();
@@ -504,6 +512,7 @@ export const LongSentencesVaultPanel: React.FC = () => {
   >({});
   const [visibleSentenceCount, setVisibleSentenceCount] =
     useState(VAULT_PAGE_SIZE);
+  const [smallThreeOpen, setSmallThreeOpen] = useState(false);
 
   useEffect(() => {
     setVisibleSentenceCount(VAULT_PAGE_SIZE);
@@ -624,6 +633,15 @@ export const LongSentencesVaultPanel: React.FC = () => {
               <span>
                 {hideTranslations ? '自测模式（译文已隐去）' : '隐去译文自测'}
               </span>
+            </button>
+            <button
+              type="button"
+              data-testid="open-eng1-small3-btn"
+              onClick={() => setSmallThreeOpen(true)}
+              className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent)] bg-[var(--qh-accent)] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+            >
+              <Compass size={14} weight="duotone" />
+              <span>30 分小三门实战舱</span>
             </button>
             <button
               type="button"
@@ -889,6 +907,22 @@ export const LongSentencesVaultPanel: React.FC = () => {
           />
         </div>
       )}
+
+      {smallThreeOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback
+              variant="modal"
+              label="正在加载英语一 30 分小三门实战舱..."
+            />
+          }
+        >
+          <LazyEng1SmallThreeModal
+            open={smallThreeOpen}
+            onClose={() => setSmallThreeOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };
@@ -914,6 +948,7 @@ export const EssayTemplatesVaultPanel: React.FC = () => {
 
   const [essayKind, setEssayKind] = useState<'part_a' | 'part_b'>('part_a');
   const [selectedEssayId, setSelectedEssayId] = useState<string>('');
+  const [smallThreeOpen, setSmallThreeOpen] = useState(false);
 
   const partATemplates = useMemo(
     () => state.essayTemplates.filter((t) => t.kind === 'part_a'),
@@ -985,6 +1020,16 @@ export const EssayTemplatesVaultPanel: React.FC = () => {
           >
             <Printer size={15} weight="duotone" className="text-[#1B7F5C]" />
             <span>导出 A4 长难句与作文打印册</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="open-eng1-small3-btn"
+            onClick={() => setSmallThreeOpen(true)}
+            className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent)] bg-[var(--qh-accent)] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+          >
+            <Compass size={15} weight="duotone" />
+            <span>30 分小三门实战舱</span>
           </button>
 
           <button
@@ -1217,6 +1262,22 @@ export const EssayTemplatesVaultPanel: React.FC = () => {
           </div>
         )}
       </div>
+
+      {smallThreeOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback
+              variant="modal"
+              label="正在加载英语一 30 分小三门实战舱..."
+            />
+          }
+        >
+          <LazyEng1SmallThreeModal
+            open={smallThreeOpen}
+            onClose={() => setSmallThreeOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

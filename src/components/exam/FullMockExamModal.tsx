@@ -34,24 +34,53 @@ import {
   XCircle,
 } from '@phosphor-icons/react';
 import {
+  buildFullMockExamReport,
   computeFourSubjectRadarSummary,
   NJU_BIOLOGY_BENCHMARKS,
 } from '../../services/fsrs';
+import { gradeQuizWithAi } from '../../services/aiAgent';
 import {
   type QuizSubmissionInput,
   useStudyStore,
 } from '../../store/useStudyStore';
 import type {
+  AnswerRecord,
   FullMockDraft,
+  FullMockExamPaper,
+  FullMockExamReport,
   FullMockSubject,
   Question,
   QuestionPassage,
   QuestionType,
   WordLookupResult,
 } from '../../types';
-import { remainingMockMs, toggleMockClock } from '../../services/fullMockDraft';
+import {
+  createMockDraft,
+  remainingMockMs,
+  toggleMockClock,
+} from '../../services/fullMockDraft';
 import { MathText } from '../common/MathText';
+import { ExamTimingReportCard } from './ExamTimingReportCard';
 import { ScratchpadCanvas } from './ScratchpadCanvas';
+
+export interface FullMockExamModalProps {
+  customPaper?: FullMockExamPaper | null;
+  onCloseCustomPaper?: () => void;
+}
+
+function msRecordToSecondsRecord(
+  msMap: Record<string, number>
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [qId, ms] of Object.entries(msMap)) {
+    if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 500) {
+      out[qId] = Math.max(1, Math.round(ms / 1000));
+    } else if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) {
+      out[qId] = 0;
+    }
+  }
+  return out;
+}
 
 function getSubjectQuestionTypeLabel(
   subject: FullMockSubject,
@@ -472,14 +501,17 @@ const BenchmarkProgressBar: React.FC<BenchmarkBarProps> = ({
   );
 };
 
-export const FullMockExamModal: React.FC = () => {
+export const FullMockExamModal: React.FC<FullMockExamModalProps> = ({
+  customPaper = null,
+  onCloseCustomPaper,
+}) => {
   const {
     state,
     theme,
     platform,
-    activeFullMock,
-    lastFullMockGradedAnswers,
-    isGrading,
+    activeFullMock: storeActiveFullMock,
+    lastFullMockGradedAnswers: storeGradedAnswers,
+    isGrading: storeIsGrading,
     startFullMockExam,
     updateFullMockDraft,
     discardFullMockDraft,
@@ -492,13 +524,34 @@ export const FullMockExamModal: React.FC = () => {
     saveWordLookupToFlashcards,
   } = useStudyStore();
 
+  const isCustomMode = Boolean(customPaper && !storeActiveFullMock);
+  const activeFullMock = storeActiveFullMock ?? customPaper ?? null;
+
+  const [customDraft, setCustomDraft] = useState<FullMockDraft | null>(() =>
+    customPaper ? createMockDraft(customPaper, state.profileMode) : null
+  );
+  const [customIsGrading, setCustomIsGrading] = useState(false);
+  const [customSubmittedReport, setCustomSubmittedReport] =
+    useState<FullMockExamReport | null>(null);
+  const [customGradedAnswers, setCustomGradedAnswers] = useState<
+    Record<string, AnswerRecord>
+  >({});
+  const [submittedTimingSec, setSubmittedTimingSec] = useState<
+    Record<string, number>
+  >({});
+  const [liveCurrentQuestionSec, setLiveCurrentQuestionSec] = useState(0);
+
   const isMac = platform === 'darwin';
   const pasteShortcut = isMac ? '⌘V' : 'Ctrl+V';
   const needsMultimodalSetup =
     state.aiConfig.provider === 'builtin' ||
     !state.aiConfig.enableMultimodalGrading;
 
-  const draft = state.fullMockDraft;
+  const draft = isCustomMode ? customDraft : state.fullMockDraft;
+  const isGrading = isCustomMode ? customIsGrading : storeIsGrading;
+  const lastFullMockGradedAnswers = isCustomMode
+    ? customGradedAnswers
+    : storeGradedAnswers;
   const [now, setNow] = useState(Date.now);
   const currentIdx = draft?.currentIdx ?? 0;
   const draftAnswers = draft?.answers ?? {};
@@ -508,9 +561,17 @@ export const FullMockExamModal: React.FC = () => {
   const remainingSeconds = draft ? Math.ceil(remainingMockMs(draft, now) / 1000) : 0;
   const expired = Boolean(draft && !remainingSeconds);
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
-  const updateDraft = useCallback((update: (prev: FullMockDraft) => FullMockDraft) => {
-    if (activeFullMock) updateFullMockDraft(activeFullMock.id, update);
-  }, [activeFullMock, updateFullMockDraft]);
+  const updateDraft = useCallback(
+    (update: (prev: FullMockDraft) => FullMockDraft) => {
+      if (!activeFullMock) return;
+      if (isCustomMode) {
+        setCustomDraft((prev) => (prev ? update(prev) : prev));
+        return;
+      }
+      updateFullMockDraft(activeFullMock.id, update);
+    },
+    [activeFullMock, isCustomMode, updateFullMockDraft]
+  );
   const setCurrentIdx = (index: number) => updateDraft((prev) => ({ ...prev, currentIdx: index }));
   const setDraftImages = useCallback((update: (images: FullMockDraft['images']) => FullMockDraft['images']) => {
     updateDraft((prev) => ({ ...prev, images: update(prev.images) }));
@@ -518,23 +579,136 @@ export const FullMockExamModal: React.FC = () => {
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
-  const submittedReport = draft ? null : state.fullMockReports[0];
+  const submittedReport = isCustomMode
+    ? customSubmittedReport
+    : draft
+      ? null
+      : state.fullMockReports[0];
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong'>('all');
+
+  const handleCloseModal = useCallback(() => {
+    if (isCustomMode) {
+      onCloseCustomPaper?.();
+      return;
+    }
+    closeFullMockExam();
+  }, [closeFullMockExam, isCustomMode, onCloseCustomPaper]);
+
+  const handleDiscardModalDraft = useCallback(() => {
+    if (isCustomMode) {
+      if (
+        customDraft &&
+        !window.confirm(
+          `确定放弃《${customDraft.paper.title}》吗？全部答案、图片和标记将被清除，不计成绩。`
+        )
+      ) {
+        return;
+      }
+      setCustomDraft(null);
+      onCloseCustomPaper?.();
+      return;
+    }
+    discardFullMockDraft();
+  }, [customDraft, discardFullMockDraft, isCustomMode, onCloseCustomPaper]);
 
   useEffect(() => {
     if (commandPaletteOpen || examLock.active || isGrading) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (submittedReport) closeFullMockExam();
+      if (submittedReport) handleCloseModal();
       else if (confirmSubmitOpen) setConfirmSubmitOpen(false);
       else setConfirmExitOpen((open) => !open);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [closeFullMockExam, commandPaletteOpen, confirmSubmitOpen, examLock.active, isGrading, submittedReport]);
+  }, [commandPaletteOpen, confirmSubmitOpen, examLock.active, handleCloseModal, isGrading, submittedReport]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pasteTimerRef = useRef<number | null>(null);
+  const questionTimeMsRef = useRef<Record<string, number>>({});
+  const trackedQuestionIdRef = useRef<string | null>(null);
+  const segmentStartMsRef = useRef<number | null>(null);
+
+  const flushQuestionTiming = useCallback(
+    (nowMs = Date.now()): Record<string, number> => {
+      const qId = trackedQuestionIdRef.current;
+      const startedMs = segmentStartMsRef.current;
+      if (qId && startedMs !== null) {
+        const deltaMs = Math.max(0, nowMs - startedMs);
+        questionTimeMsRef.current[qId] =
+          (questionTimeMsRef.current[qId] ?? 0) + deltaMs;
+        segmentStartMsRef.current = null;
+      }
+      return msRecordToSecondsRecord(questionTimeMsRef.current);
+    },
+    []
+  );
+
+  // Reset per-question timer maps when switching to a brand-new paper id
+  useEffect(() => {
+    questionTimeMsRef.current = {};
+    trackedQuestionIdRef.current = null;
+    segmentStartMsRef.current = null;
+    setLiveCurrentQuestionSec(0);
+    setSubmittedTimingSec({});
+  }, [activeFullMock?.id]);
+
+  // Track real per-question dwell time across question switches, pauses, and page visibility changes
+  useEffect(() => {
+    flushQuestionTiming(Date.now());
+    if (
+      !activeFullMock ||
+      submittedReport ||
+      isPaused ||
+      expired ||
+      isGrading
+    ) {
+      trackedQuestionIdRef.current = null;
+      segmentStartMsRef.current = null;
+      return;
+    }
+
+    const activeQ =
+      activeFullMock.questions[currentIdx] ?? activeFullMock.questions[0];
+    if (!activeQ) {
+      trackedQuestionIdRef.current = null;
+      segmentStartMsRef.current = null;
+      return;
+    }
+
+    trackedQuestionIdRef.current = activeQ.id;
+    const isHidden =
+      typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    segmentStartMsRef.current = isHidden ? null : Date.now();
+    setLiveCurrentQuestionSec(
+      Math.round((questionTimeMsRef.current[activeQ.id] ?? 0) / 1000)
+    );
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushQuestionTiming(Date.now());
+      } else if (
+        trackedQuestionIdRef.current &&
+        segmentStartMsRef.current === null
+      ) {
+        segmentStartMsRef.current = Date.now();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      flushQuestionTiming(Date.now());
+    };
+  }, [
+    activeFullMock?.id,
+    currentIdx,
+    submittedReport,
+    isPaused,
+    expired,
+    isGrading,
+    flushQuestionTiming,
+  ]);
 
   const fourSubjectSummary = useMemo(
     () => computeFourSubjectRadarSummary(state.fullMockReports),
@@ -553,7 +727,19 @@ export const FullMockExamModal: React.FC = () => {
 
   useEffect(() => {
     if (!activeFullMock || submittedReport || isPaused || expired || isGrading) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const timer = window.setInterval(() => {
+      const nowMs = Date.now();
+      setNow(nowMs);
+      const qId = trackedQuestionIdRef.current;
+      if (qId) {
+        const baseMs = questionTimeMsRef.current[qId] ?? 0;
+        const deltaMs =
+          segmentStartMsRef.current !== null
+            ? Math.max(0, nowMs - segmentStartMsRef.current)
+            : 0;
+        setLiveCurrentQuestionSec(Math.round((baseMs + deltaMs) / 1000));
+      }
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [activeFullMock, submittedReport, isPaused, expired, isGrading]);
 
@@ -730,6 +916,9 @@ export const FullMockExamModal: React.FC = () => {
   const handleSubmitExam = async () => {
     if (!activeFullMock || !draft || isGrading) return;
     setConfirmSubmitOpen(false);
+    const finalTimingSec = flushQuestionTiming(Date.now());
+    setSubmittedTimingSec(finalTimingSec);
+
     const totalSeconds = activeFullMock.durationMinutes * 60;
     const usedSeconds = Math.max(60, totalSeconds - remainingMockMs(draft) / 1000);
     const durationUsedMinutes = Math.max(1, Math.round(usedSeconds / 60));
@@ -740,6 +929,62 @@ export const FullMockExamModal: React.FC = () => {
         userAnswer: draftAnswers[q.id] ?? (q.type === 'multi' ? [] : ''),
         imageDataUrl: draftImages[q.id]?.dataUrl,
       };
+    }
+
+    if (isCustomMode) {
+      setCustomIsGrading(true);
+      try {
+        const normalizedInputs: Record<
+          string,
+          { userAnswer: string | string[]; imageDataUrl?: string }
+        > = {};
+        for (const q of activeFullMock.questions) {
+          normalizedInputs[q.id] = {
+            userAnswer: payload[q.id]?.userAnswer ?? '',
+            imageDataUrl: payload[q.id]?.imageDataUrl,
+          };
+        }
+        const passPct = Math.round(
+          (activeFullMock.passLine / Math.max(1, activeFullMock.maxScore)) * 100
+        );
+        const gradingSummary = await gradeQuizWithAi(
+          activeFullMock.questions,
+          normalizedInputs,
+          state.aiConfig,
+          passPct
+        );
+        const report = buildFullMockExamReport(
+          activeFullMock,
+          gradingSummary.answers,
+          state.nodes,
+          durationUsedMinutes
+        );
+        setCustomGradedAnswers(gradingSummary.answers);
+        setCustomSubmittedReport({
+          ...report,
+          questionTimeSpentSec: finalTimingSec,
+        });
+        setCustomDraft(null);
+        pushToast({
+          kind:
+            report.scaledScore >= report.safeLine
+              ? 'success'
+              : report.scaledScore >= report.passLine
+                ? 'info'
+                : 'warning',
+          title: `仿真套卷折算得分：${report.scaledScore} / ${report.maxScore}`,
+          detail: '已生成南大目标线对照与考场单题耗时热力体检报告。',
+        });
+      } catch {
+        pushToast({
+          kind: 'warning',
+          title: '本次交卷未完成',
+          detail: '请确认当前考卷后重试。',
+        });
+      } finally {
+        setCustomIsGrading(false);
+      }
+      return;
     }
 
     try {
@@ -894,7 +1139,7 @@ export const FullMockExamModal: React.FC = () => {
               disabled={isGrading}
               onClick={() => {
                 if (submittedReport) {
-                  closeFullMockExam();
+                  handleCloseModal();
                 } else {
                   setConfirmSubmitOpen(false);
                   setConfirmExitOpen(true);
@@ -1018,14 +1263,14 @@ export const FullMockExamModal: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={discardFullMockDraft}
+                onClick={handleDiscardModalDraft}
                 className="rounded-[8px] px-2 py-1 text-xs font-semibold text-[var(--qh-danger)] hover:underline"
               >
                 放弃本卷
               </button>
               <button
                 type="button"
-                onClick={closeFullMockExam}
+                onClick={handleCloseModal}
                 className="rounded-[8px] bg-[var(--qh-accent)] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
               >
                 保存并确认退出考场
@@ -1283,15 +1528,32 @@ export const FullMockExamModal: React.FC = () => {
                   <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--qh-border)] pt-4">
                     <button
                       type="button"
-                      onClick={() => startFullMockExam(activeFullMock.subject)}
+                      onClick={() => {
+                        if (isCustomMode && customPaper) {
+                          questionTimeMsRef.current = {};
+                          trackedQuestionIdRef.current = null;
+                          segmentStartMsRef.current = null;
+                          setLiveCurrentQuestionSec(0);
+                          setSubmittedTimingSec({});
+                          setCustomGradedAnswers({});
+                          setCustomSubmittedReport(null);
+                          setCustomDraft(
+                            createMockDraft(customPaper, state.profileMode)
+                          );
+                        } else {
+                          startFullMockExam(activeFullMock.subject);
+                        }
+                      }}
                       className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--qh-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-surface-subtle)]"
                     >
                       <ArrowsClockwise size={14} weight="bold" />
-                      <span>再组一套同科 3h 模拟卷</span>
+                      <span>
+                        {isCustomMode ? '重刷本套仿真卷' : '再组一套同科 3h 模拟卷'}
+                      </span>
                     </button>
                     <button
                       type="button"
-                      onClick={closeFullMockExam}
+                      onClick={handleCloseModal}
                       className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)]"
                     >
                       <CheckCircle size={15} weight="fill" />
@@ -1300,6 +1562,16 @@ export const FullMockExamModal: React.FC = () => {
                   </div>
                 </section>
               </div>
+
+              {/* Per-Question Timing Heatmap & Blackhole Diagnostic Report */}
+              <ExamTimingReportCard
+                questions={activeFullMock.questions}
+                timeSpentById={
+                  submittedReport.questionTimeSpentSec ?? submittedTimingSec
+                }
+                answers={lastFullMockGradedAnswers}
+                title={`全真考场单题耗时热力图体检 · ${activeFullMock.title}`}
+              />
 
               {/* Per-Question Detailed Grading Review */}
               <section className="qh-card p-5 space-y-4">
@@ -1513,6 +1785,16 @@ export const FullMockExamModal: React.FC = () => {
                       </span>
                       <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
                         难度 {currentQuestion.difficulty}/5
+                      </span>
+                      <span
+                        data-testid="fullmock-question-timer"
+                        className="font-mono-num inline-flex items-center gap-1 rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)]"
+                      >
+                        <ClockCountdown
+                          size={12}
+                          className="text-[var(--qh-accent)]"
+                        />
+                        <span>本题 {formatCountdown(liveCurrentQuestionSec)}</span>
                       </span>
                     </div>
 

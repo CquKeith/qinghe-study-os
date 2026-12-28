@@ -62,6 +62,23 @@ import {
   renderPassageParagraph,
 } from './ExamSharedBlocks';
 import { ExamReportAnalytics } from './ExamHistoryPanel';
+import { ExamTimingReportCard } from '../ExamTimingReportCard';
+
+const completedQuizTimingCache = new Map<string, Record<string, number>>();
+
+function msMapToSecondsMap(
+  msMap: Record<string, number>
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [qId, ms] of Object.entries(msMap)) {
+    if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 500) {
+      out[qId] = Math.max(1, Math.round(ms / 1000));
+    } else if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) {
+      out[qId] = 0;
+    }
+  }
+  return out;
+}
 
 export interface PassageReaderCardProps {
   passage: QuestionPassage;
@@ -754,6 +771,10 @@ export function ActiveQuizRunnerPanel({
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [liveCurrentQuestionSec, setLiveCurrentQuestionSec] = useState(0);
+  const [submittedTimingByQuiz, setSubmittedTimingByQuiz] = useState<
+    Record<string, Record<string, number>>
+  >({});
   const [justSubmittedReport, setJustSubmittedReport] =
     useState<ExamReport | null>(null);
 
@@ -762,8 +783,26 @@ export function ActiveQuizRunnerPanel({
   draftAnswersRef.current = draftAnswers;
   const draftImagesRef = useRef(draftImages);
   draftImagesRef.current = draftImages;
+  const questionTimeMsRef = useRef<Record<string, number>>({});
+  const trackedQuestionIdRef = useRef<string | null>(null);
+  const segmentStartMsRef = useRef<number | null>(null);
   const pasteNoticeTimerRef = useRef<number | null>(null);
   const lastHandledLanSnapSeqRef = useRef(0);
+
+  const flushCurrentQuestionTiming = useCallback(
+    (nowMs = Date.now()): Record<string, number> => {
+      const qId = trackedQuestionIdRef.current;
+      const startedMs = segmentStartMsRef.current;
+      if (qId && startedMs !== null) {
+        const deltaMs = Math.max(0, nowMs - startedMs);
+        questionTimeMsRef.current[qId] =
+          (questionTimeMsRef.current[qId] ?? 0) + deltaMs;
+        segmentStartMsRef.current = null;
+      }
+      return msMapToSecondsMap(questionTimeMsRef.current);
+    },
+    []
+  );
 
   const courseMap = useMemo(
     () => new Map(state.courses.map((c) => [c.id, c])),
@@ -802,12 +841,22 @@ export function ActiveQuizRunnerPanel({
       setScratchpadOpen(false);
       setActiveQuestionIdx(0);
       setElapsedSec(0);
+      setLiveCurrentQuestionSec(0);
+      questionTimeMsRef.current = {};
+      trackedQuestionIdRef.current = null;
+      segmentStartMsRef.current = null;
       setJustSubmittedReport(null);
       return;
     }
     const initAnswers: Record<string, string | string[]> = {};
     const initImages: Record<string, ExamDraftImage> = {};
+    const initTimeMs: Record<string, number> = {};
     for (const q of activeQuiz.questions) {
+      const preSec = activeQuiz.questionTimeSpentSec?.[q.id];
+      initTimeMs[q.id] =
+        typeof preSec === 'number' && Number.isFinite(preSec) && preSec > 0
+          ? preSec * 1000
+          : 0;
       const existing = activeQuiz.answers[q.id];
       if (existing) {
         initAnswers[q.id] = existing.userAnswer;
@@ -822,10 +871,18 @@ export function ActiveQuizRunnerPanel({
         initAnswers[q.id] = q.type === 'multi' ? [] : '';
       }
     }
+    questionTimeMsRef.current = initTimeMs;
+    trackedQuestionIdRef.current = null;
+    segmentStartMsRef.current = null;
     setDraftAnswers(initAnswers);
     setDraftImages(initImages);
     setPasteNotice(null);
     setActiveQuestionIdx(0);
+    setLiveCurrentQuestionSec(
+      activeQuiz.questions[0]
+        ? Math.round((initTimeMs[activeQuiz.questions[0].id] ?? 0) / 1000)
+        : 0
+    );
     setElapsedSec(
       Math.max(
         0,
@@ -841,12 +898,71 @@ export function ActiveQuizRunnerPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeQuiz?.id]);
 
+  // Track per-question active dwell time across question switches and pause when page is hidden
+  useEffect(() => {
+    flushCurrentQuestionTiming(Date.now());
+    if (!activeQuiz || activeQuiz.status !== 'in_progress' || isGrading) {
+      trackedQuestionIdRef.current = null;
+      segmentStartMsRef.current = null;
+      return;
+    }
+
+    const activeQ =
+      activeQuiz.questions[activeQuestionIdx] ?? activeQuiz.questions[0];
+    if (!activeQ) {
+      trackedQuestionIdRef.current = null;
+      segmentStartMsRef.current = null;
+      return;
+    }
+
+    trackedQuestionIdRef.current = activeQ.id;
+    const isHidden =
+      typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    segmentStartMsRef.current = isHidden ? null : Date.now();
+    setLiveCurrentQuestionSec(
+      Math.round((questionTimeMsRef.current[activeQ.id] ?? 0) / 1000)
+    );
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushCurrentQuestionTiming(Date.now());
+      } else if (
+        trackedQuestionIdRef.current &&
+        segmentStartMsRef.current === null
+      ) {
+        segmentStartMsRef.current = Date.now();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      flushCurrentQuestionTiming(Date.now());
+    };
+  }, [
+    activeQuiz?.id,
+    activeQuiz?.status,
+    activeQuestionIdx,
+    isGrading,
+    flushCurrentQuestionTiming,
+  ]);
+
   // Live timer while quiz is in progress
   useEffect(() => {
     if (!activeQuiz?.startedAt || activeQuiz.status !== 'in_progress') return;
     const started = Date.parse(activeQuiz.startedAt);
     const timer = setInterval(() => {
-      setElapsedSec(Math.max(0, Math.round((Date.now() - started) / 1000)));
+      const nowMs = Date.now();
+      setElapsedSec(Math.max(0, Math.round((nowMs - started) / 1000)));
+      const qId = trackedQuestionIdRef.current;
+      if (qId) {
+        const baseMs = questionTimeMsRef.current[qId] ?? 0;
+        const activeDelta =
+          segmentStartMsRef.current !== null
+            ? Math.max(0, nowMs - segmentStartMsRef.current)
+            : 0;
+        setLiveCurrentQuestionSec(Math.round((baseMs + activeDelta) / 1000));
+      }
     }, 1000);
     return () => clearInterval(timer);
   }, [activeQuiz?.startedAt, activeQuiz?.status]);
@@ -1074,6 +1190,17 @@ export function ActiveQuizRunnerPanel({
 
   const handleSubmitActiveQuiz = async () => {
     if (!activeQuiz) return;
+    const finalTimingSec = flushCurrentQuestionTiming(Date.now());
+    completedQuizTimingCache.set(activeQuiz.id, finalTimingSec);
+    if (completedQuizTimingCache.size > 20) {
+      const oldestKey = completedQuizTimingCache.keys().next().value;
+      if (oldestKey) completedQuizTimingCache.delete(oldestKey);
+    }
+    setSubmittedTimingByQuiz((prev) => ({
+      ...prev,
+      [activeQuiz.id]: finalTimingSec,
+    }));
+
     const payload: QuizSubmissionInput = {};
     for (const q of activeQuiz.questions) {
       payload[q.id] = {
@@ -1083,7 +1210,10 @@ export function ActiveQuizRunnerPanel({
     }
     const { report } = await submitQuiz(payload, false);
     if (report) {
-      setJustSubmittedReport(report);
+      setJustSubmittedReport({
+        ...report,
+        questionTimeSpentSec: report.questionTimeSpentSec ?? finalTimingSec,
+      });
     }
   };
 
@@ -1199,6 +1329,13 @@ export function ActiveQuizRunnerPanel({
     ) ||
     null;
 
+  const effectiveTimingSec: Record<string, number> =
+    activeQuiz.questionTimeSpentSec ??
+    displayReport?.questionTimeSpentSec ??
+    submittedTimingByQuiz[activeQuiz.id] ??
+    completedQuizTimingCache.get(activeQuiz.id) ??
+    msMapToSecondsMap(questionTimeMsRef.current);
+
   const renderAnswerSheetCard = (compactHorizontal = false) => (
     <div className="qh-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1313,9 +1450,16 @@ export function ActiveQuizRunnerPanel({
             )}
           </div>
 
-          <span className="font-mono-num text-xs text-[#7C8F87]">
-            难度 {q.difficulty}/5
-          </span>
+          <div className="flex items-center gap-2 font-mono-num text-xs text-[#7C8F87]">
+            <span
+              data-testid="active-question-timer"
+              className="inline-flex items-center gap-1 rounded-full border border-[#DCE5DF] bg-[#F7F9F7] px-2 py-0.5 text-[11px] font-medium text-[#52665E]"
+            >
+              <Timer size={12} className="text-[#1B7F5C]" />
+              <span>本题 {formatDuration(liveCurrentQuestionSec)}</span>
+            </span>
+            <span>难度 {q.difficulty}/5</span>
+          </div>
         </div>
 
         {nodeMap.get(q.nodeId) && (
@@ -1841,6 +1985,14 @@ export function ActiveQuizRunnerPanel({
               </div>
             </div>
           )}
+
+          {/* Per-Question Timing Heatmap & Blackhole Diagnostic Report */}
+          <ExamTimingReportCard
+            questions={activeQuiz.questions}
+            timeSpentById={effectiveTimingSec}
+            answers={activeQuiz.answers}
+            title={`考场单题耗时热力图体检 · ${activeQuiz.title}`}
+          />
 
           {/* Question-by-Question AI Graded Review */}
           <div className="space-y-3">

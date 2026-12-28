@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import {
   BookOpenText,
   Calculator,
   ChartBar,
   ClockCountdown,
+  Compass,
   Exam,
   Fire,
   Funnel,
@@ -20,8 +21,15 @@ import {
 import { useStudyStore } from '../../../store/useStudyStore';
 import type { ActiveRoute } from '../../../types';
 import { MathText } from '../../common/MathText';
+import { ViewFallback } from '../../common/ViewFallback';
 import { type ReadingPassageGroup, WEEKDAY_NAMES } from './examShared';
 import { ExamReportAnalytics } from './ExamHistoryPanel';
+
+const LazyEng1SmallThreeModal = React.lazy(() =>
+  import('../../curriculum/Eng1SmallThreeModal').then((m) => ({
+    default: m.Eng1SmallThreeModal,
+  }))
+);
 
 export interface AfterClassTabPanelProps {
   courseFilter: string;
@@ -42,6 +50,7 @@ export function AfterClassTabPanel({
 }: AfterClassTabPanelProps) {
   const { state, startAfterClassQuiz } = useStudyStore();
   const [nodeSearch, setNodeSearch] = useState<string>('');
+  const [smallThreeOpen, setSmallThreeOpen] = useState<boolean>(false);
 
   const courseMap = useMemo(
     () => new Map(state.courses.map((c) => [c.id, c])),
@@ -213,6 +222,44 @@ export function AfterClassTabPanel({
           </section>
         )}
 
+      {/* English I 30-Point Small Three Practice Cockpit Launch Card (v3.9.0) */}
+      {(courseFilter === 'all' || courseFilter === 'course-eng1') && (
+        <section className="qh-card border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)]/35 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                  <Compass size={14} weight="duotone" />
+                  <span>英语一小三门专项 · 满分 30 分</span>
+                </span>
+                <span className="font-mono-num text-xs text-[var(--qh-ink-secondary)]">
+                  完形 10 篇 · 新题型 10 篇 · Part C 翻译 10 套
+                </span>
+                <span className="text-xs text-[var(--qh-accent-ink)]">
+                  补齐英语一 100 分全题型闭环
+                </span>
+              </div>
+              <h2 className="text-base font-semibold text-[var(--qh-ink)]">
+                考研英语一 · 30 分小三门实战舱（完形 + 新题型 + 篇章翻译）
+              </h2>
+              <p className="text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                完形填空支持文内 [1]–[10] 原地弹选与词义/逻辑复现精析；新题型全覆盖 7选5、段落排序与小标题匹配并支持一键高亮首尾句指代线索词；Part C 翻译内置 50 句语境划线句实时离线采分与译技点拨。
+              </p>
+            </div>
+
+            <button
+              type="button"
+              data-testid="exam-open-eng1-small3-btn"
+              onClick={() => setSmallThreeOpen(true)}
+              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+            >
+              <Compass size={16} weight="duotone" />
+              <span>进入英语一 30 分小三门实战舱</span>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* English I Reading Comprehension Quick-Launch Card */}
       {(courseFilter === 'all' || courseFilter === 'course-eng1') &&
         readingPassages.length > 0 && (
@@ -366,6 +413,22 @@ export function AfterClassTabPanel({
           );
         })}
       </div>
+
+      {smallThreeOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback
+              variant="modal"
+              label="正在加载英语一 30 分小三门实战舱..."
+            />
+          }
+        >
+          <LazyEng1SmallThreeModal
+            open={smallThreeOpen}
+            onClose={() => setSmallThreeOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

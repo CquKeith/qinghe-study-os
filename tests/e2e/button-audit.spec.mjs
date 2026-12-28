@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 /**
- * Wave 11 (v3.8.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ * Wave 11 (v3.9.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
  *
  * Serves `dist-web/` on a random loopback port via a built-in Node static server
  * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
- * clicks and asserts real DOM/state side-effects across >= 236 real buttons/controls
- * (>= 240 checks) across every page, tab, modal (including v3.6.0 5-route lazy
- * code-splitting zero-white-screen & HTTP 200 chunk checks, A4 two-column Math II &
- * English I pocket handbook `.html` download checks, v3.5.0 English I 30-Point
- * Timed Essay Grading Studio, Whole-Paper Exam Splitter -> Instant Exam Launch,
- * Weekly Study Report HiDPI PNG Card Light+Dark Export, 116 Formulas / 82 Long
- * Sentences / 16 Essay Templates pagination, strict 6-item primary sidebar guard,
- * and keyboard isolation for Space/?/1/s inside modal editors), 3 viewports
- * (1440x900 Light+Dark, 1280x720 Win11 150% DPI short screen across 13 core modals,
- * 390x844 mobile bottom nav), landing.html, and full IndexedDB/localStorage reload
- * persistence.
+ * clicks and asserts real DOM/state side-effects across >= 265 real checks
+ * across every page, tab, modal (including v3.9.0 English I 30-Point Small-Three
+ * Studio [Cloze/NewType/Translation + keyboard isolation], Mistake Book FSRS Due
+ * Review + 1-to-3 Isomorphic Variant Modal, Cloze Recitation & Ear-Training Modal,
+ * Exam Per-Question Timing Heatmap + 2024/2025/2026 Lazy Simulation Year Papers,
+ * Math II 2D Pure-Canvas Interactive Lab, NJU Bio Enzyme Kinetics & 12-Case
+ * WB/PCR/ChIP/FACS Assay Lab, 10 Blender Bio 3D Specimens incl. CRISPR-Cas9 /
+ * Chloroplast PS / RNA Pol II, v3.6.0 5-route lazy code-splitting & A4 pocket
+ * handbooks, v3.5.0 Essay Studio / Paper Splitter / Weekly Report PNG, strict
+ * 6-item primary sidebar guard), 3 viewports (1440x900 Light+Dark, 1280x720 Win11
+ * 150% DPI short screen across 16 core modals, 390x844 mobile bottom nav),
+ * landing.html v3.9.0, and full IndexedDB/localStorage reload persistence.
  *
  * Usage:
  *   node tests/e2e/button-audit.spec.mjs
@@ -708,7 +709,7 @@ async function main() {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          tag_name: 'v3.8.0',
+          tag_name: 'v3.9.0',
           html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
           body: '',
         }),
@@ -1456,6 +1457,83 @@ async function main() {
       return 'closed via ESC';
     });
 
+    // --- Wave 11 (v3.9.0): English I 30-Point Small-Three Studio (Cloze / NewType / Part C Translation) ---
+    await runStep('Curriculum', 'Eng1SmallThreeModal -> open from Curriculum & wait for lazy chunk', async () => {
+      await page.locator('[data-testid="open-eng1-small3-btn"]').first().click();
+      const modal = page.locator('[data-testid="eng1-small3-modal"]');
+      await modal.waitFor({ state: 'visible', timeout: 6000 });
+      await modal.locator('[data-testid="small3-cloze-panel"]').waitFor({ state: 'visible', timeout: 8000 });
+      const h = await inspectDomHygiene(page, 'Eng1SmallThreeModal-ClozeOpen', { checkModal: true });
+      return `lazy eng1SmallThree loaded, ${h}`;
+    });
+
+    await runStep('Curriculum', 'Eng1SmallThreeModal Cloze -> answer blanks [1]-[2], submit & screenshot', async () => {
+      const modal = page.locator('[data-testid="eng1-small3-modal"]');
+      // Blank 1 picker is open by default; ensure visible or click [1]
+      const opt1B = modal.locator('[data-testid="cloze-opt-1-B"]');
+      if (!(await opt1B.isVisible().catch(() => false))) {
+        await modal.locator('[data-testid="cloze-blank-btn-1"]').click();
+        await opt1B.waitFor({ state: 'visible', timeout: 4000 });
+      }
+      await opt1B.click();
+      await modal.locator('[data-testid="cloze-blank-btn-2"]').click();
+      const opt2A = modal.locator('[data-testid="cloze-opt-2-A"]');
+      await opt2A.waitFor({ state: 'visible', timeout: 4000 });
+      await opt2A.click();
+      await modal.locator('[data-testid="small3-cloze-submit-btn"]').click();
+      await modal.locator('text=篇章完形提分锦囊').waitFor({ state: 'visible', timeout: 5000 });
+      await page.waitForTimeout(200);
+      await maybeScreenshot(
+        page,
+        '01-v39-eng1-small3-1440.png',
+        'English I 30-Point Small-Three Studio - Cloze Graded & Analysis (1440x900)'
+      );
+      return inspectDomHygiene(page, 'Eng1SmallThreeModal-ClozeSubmitted', { checkModal: true });
+    });
+
+    await runStep('Curriculum', 'Eng1SmallThreeModal NewType -> switch tab, highlight clues, pick option & submit', async () => {
+      const modal = page.locator('[data-testid="eng1-small3-modal"]');
+      await modal.locator('[data-testid="small3-tab-newtype"]').click();
+      await modal.locator('[data-testid="small3-newtype-panel"]').waitFor({ state: 'visible', timeout: 5000 });
+      const clueBtn = modal.locator('[data-testid="small3-toggle-clues-btn"]');
+      await clueBtn.click();
+      assert.equal(await clueBtn.getAttribute('aria-pressed'), 'true', 'Clue highlight button did not activate');
+      const highlightCount = await modal.locator('mark[data-clue-highlight="true"]').count();
+      assert.ok(highlightCount >= 2, `Expected >= 2 highlighted clue tokens, got ${highlightCount}`);
+      const optA = modal.locator('[data-testid="newtype-opt-A"]');
+      if (await optA.isVisible().catch(() => false)) {
+        await optA.click();
+      } else {
+        await modal.locator('[data-testid="newtype-slot-select-41"]').selectOption('A');
+      }
+      await modal.locator('[data-testid="small3-newtype-submit-btn"]').click();
+      await modal.locator('text=解题方法论复盘').waitFor({ state: 'visible', timeout: 5000 });
+      const h = await inspectDomHygiene(page, 'Eng1SmallThreeModal-NewType', { checkModal: true });
+      return `clueHighlights=${highlightCount}, graded, ${h}`;
+    });
+
+    await runStep('Curriculum', 'Eng1SmallThreeModal Part C Translation -> Space/?/1/s isolation & live scoring', async () => {
+      const modal = page.locator('[data-testid="eng1-small3-modal"]');
+      await modal.locator('[data-testid="small3-tab-translation"]').click();
+      await modal.locator('[data-testid="small3-translation-panel"]').waitFor({ state: 'visible', timeout: 5000 });
+      const transInput = modal.locator('[data-testid^="small3-trans-input-"]').first();
+      await transInput.fill('科学史学家一再证明，选择哪些现象值得严密测量始终受既有理论假设引导');
+      const iso = await verifyTextareaKeyboardIsolation(page, transInput, modal);
+      const scoreBadge = (await modal.locator('[data-testid^="small3-trans-score-"]').first().innerText()).trim();
+      assert.ok(/[12]\.\d+\s*\/\s*2\.0/.test(scoreBadge), `Expected live translation score > 0, got: ${scoreBadge}`);
+      await modal.locator('[data-testid="small3-trans-submit-btn"]').click();
+      await modal.locator('text=参考精译：').first().waitFor({ state: 'visible', timeout: 5000 });
+      const h = await inspectDomHygiene(page, 'Eng1SmallThreeModal-Translation', { checkModal: true });
+      return `${iso}, badge="${scoreBadge}", ${h}`;
+    });
+
+    await runStep('Curriculum', 'Eng1SmallThreeModal -> close cleanly via ESC', async () => {
+      const modal = page.locator('[data-testid="eng1-small3-modal"]');
+      await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'closed cleanly via ESC';
+    });
+
     await runStep('Curriculum', 'Vault Tab -> 本地文件夹 (Local RAG)', async () => {
       await page.locator('[data-vault-tab-btn="local_folder"]').click();
       await page.waitForTimeout(180);
@@ -1538,6 +1616,88 @@ async function main() {
       await page.locator('[data-exp-submit-grade="true"]').click();
       await page.waitForTimeout(250);
       return 'graded';
+    });
+
+    // --- Wave 11 (v3.9.0): NJU Bio Enzyme Kinetics & 12-Case Assay Troubleshooting Lab ---
+    await runStep('Curriculum', 'BioAssayKineticsLab -> switch subtab (data-bio-lab-subtab="assay_kinetics")', async () => {
+      await page.locator('[data-bio-lab-subtab="assay_kinetics"]').click();
+      await page.locator('[data-bio-assay-kinetics-lab="true"]').waitFor({ state: 'visible', timeout: 10000 });
+      await page.locator('[data-kinetics-panel="true"]').waitFor({ state: 'visible', timeout: 5000 });
+      const svgCount = await page.locator('[data-kinetics-panel="true"] svg').count();
+      assert.ok(svgCount >= 2, `Expected >= 2 enzyme kinetics SVG plots, got ${svgCount}`);
+      const h = await inspectDomHygiene(page, 'BioAssayKineticsLab-Kinetics');
+      return `dual SVG kinetics loaded (${svgCount} svgs), ${h}`;
+    });
+
+    await runStep('Curriculum', 'BioAssayKineticsLab -> toggle all 4 inhibition modes, slider, save FSRS & screenshot', async () => {
+      for (const mode of ['none', 'noncompetitive', 'uncompetitive', 'competitive']) {
+        await page.locator(`[data-kinetics-mode="${mode}"]`).click();
+        await page.waitForTimeout(100);
+      }
+      const slider = page.locator('input[aria-label="抑制剂相对浓度 I/Ki"]');
+      await slider.fill('2.4');
+      await slider.dispatchEvent('input');
+      await page.waitForTimeout(140);
+      await page.locator('[data-kinetics-save-card="true"]').click();
+      await page.locator('[data-kinetics-save-card="true"]', { hasText: '已存入 FSRS 生物闪卡' }).waitFor({ state: 'visible', timeout: 5000 });
+      await page.evaluate(() => {
+        const mainEl = document.querySelector('main');
+        if (mainEl) mainEl.scrollTop = 0;
+        window.scrollTo(0, 0);
+      });
+      await page.locator('[data-bio-assay-kinetics-lab="true"]').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(180);
+      await maybeScreenshot(
+        page,
+        '06-v39-bio-assay-kinetics-1440.png',
+        'NJU Bio Enzyme Kinetics (Michaelis-Menten + Lineweaver-Burk) & 12-Case Assay Lab (1440x900)'
+      );
+      return inspectDomHygiene(page, 'BioAssayKineticsLab-4Modes');
+    });
+
+    await runStep('Curriculum', 'BioAssayKineticsLab -> switch Section B (12 WB/PCR/ChIP/FACS cases) & category filters', async () => {
+      await page.locator('[data-assay-section="assays"]').click();
+      await page.locator('[data-assays-panel="true"]').waitFor({ state: 'visible', timeout: 5000 });
+      const totalCases = await page.locator('[data-assay-case]').count();
+      assert.equal(totalCases, 12, `Expected 12 Bio assay cases, got ${totalCases}`);
+      const expectedByCat = [
+        { cat: 'western_blot', count: 4 },
+        { cat: 'pcr_gel', count: 3 },
+        { cat: 'chip_luciferase', count: 2 },
+        { cat: 'facs', count: 3 },
+        { cat: 'all', count: 12 },
+      ];
+      for (const item of expectedByCat) {
+        await page.locator(`[data-assay-category="${item.cat}"]`).click();
+        await page.waitForTimeout(100);
+        const cnt = await page.locator('[data-assay-case]').count();
+        assert.equal(cnt, item.count, `Category ${item.cat} expected ${item.count} cases, got ${cnt}`);
+      }
+      const h = await inspectDomHygiene(page, 'BioAssayKineticsLab-12Assays');
+      return `12 cases (4 WB + 3 PCR + 2 ChIP + 3 FACS) verified, ${h}`;
+    });
+
+    await runStep('Curriculum', 'BioAssayKineticsLab -> diagnose WB/PCR/ChIP/FACS cases & verify 3-step remediation', async () => {
+      for (const cat of ['western_blot', 'pcr_gel', 'chip_luciferase', 'facs']) {
+        await page.locator(`[data-assay-category="${cat}"]`).click();
+        await page.waitForTimeout(100);
+        await page.locator('[data-assay-option="0"]').click();
+        await page.locator('[data-assay-explanation]').first().waitFor({ state: 'visible', timeout: 4000 });
+        const expText = await page.locator('[data-assay-explanation]').first().innerText();
+        assert.ok(expText.includes('南大实验室标准排障三步法'), `Missing 3-step remediation for ${cat}`);
+      }
+      await page.locator('[data-assay-category="all"]').click();
+      const h = await inspectDomHygiene(page, 'BioAssayKineticsLab-Answered');
+      return `4 assay families diagnosed cleanly, ${h}`;
+    });
+
+    await runStep('Curriculum', 'BioAssayKineticsLab -> save assay card to FSRS & reset diagnosis', async () => {
+      const saveBtn = page.locator('[data-assay-save-card]').first();
+      await saveBtn.click();
+      await page.locator('[data-assay-save-card]', { hasText: '已存入 FSRS 生物闪卡' }).first().waitFor({ state: 'visible', timeout: 4000 });
+      await page.locator('[data-assays-panel="true"] button', { hasText: '重置判读' }).click();
+      await page.waitForTimeout(120);
+      return 'assay FSRS saved & reset cleanly';
     });
 
     await runStep('Curriculum', 'Vault Tab -> 3D 空间与分子实验室 (Math3dLab)', async () => {
@@ -1624,11 +1784,78 @@ async function main() {
       return inspectDomHygiene(page, 'Math3dLab-Scene5-ContourTangent');
     });
 
-    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch subtab (7 specimens)', async () => {
+    // --- Wave 11 (v3.9.0): Math II 2D Pure-Canvas Interactive Lab ---
+    await runStep('Curriculum', 'Math2dInteractiveLab -> switch subtab (math2d), Taylor presets, order slider & screenshot', async () => {
+      await page.locator('[data-lab3d-subtab="math2d"]').click();
+      await page.locator('[data-math2d-lab="true"]').waitFor({ state: 'visible', timeout: 10000 });
+      await page.locator('[data-math2d-canvas="taylor"]').waitFor({ state: 'visible', timeout: 6000 });
+      await page.locator('[data-taylor-preset="exp"]').click();
+      await page.waitForTimeout(120);
+      await page.locator('[data-taylor-preset="sin"]').click();
+      await page.waitForTimeout(120);
+      const orderSlider = page.locator('input[aria-label="泰勒展开阶数"]');
+      await orderSlider.fill('5');
+      await orderSlider.dispatchEvent('input');
+      await page.waitForTimeout(180);
+      const txt = await page.locator('[data-math2d-lab="true"]').innerText();
+      assert.ok(txt.includes('n = 5'), 'Taylor order slider did not update to n = 5');
+      const katexCount = await page.locator('[data-math2d-lab="true"] .katex').count();
+      assert.ok(katexCount >= 4, `Expected >= 4 KaTeX formulas in Math2d Taylor, got ${katexCount}`);
+      await page.locator('[data-math2d-lab="true"]').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(180);
+      await maybeScreenshot(
+        page,
+        '05-v39-math2d-lab-1440.png',
+        'Math II 2D Pure-Canvas Interactive Lab - Taylor Polynomial Approximation (1440x900)'
+      );
+      const h = await inspectDomHygiene(page, 'Math2dInteractiveLab-Taylor');
+      return `Taylor n=5 katex=${katexCount}, ${h}`;
+    });
+
+    await runStep('Curriculum', 'Math2dInteractiveLab -> Experiment 2 ODE Slope Field (Logistic) & RK4 canvas click', async () => {
+      await page.locator('[data-math2d-experiment="ode"]').click();
+      const canvas = page.locator('[data-math2d-canvas="ode"]');
+      await canvas.waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('[data-ode-preset="logistic"]').click();
+      await page.waitForTimeout(150);
+      const box = await canvas.boundingBox();
+      if (box && box.width > 60 && box.height > 60) {
+        await page.mouse.click(box.x + box.width * 0.42, box.y + box.height * 0.62);
+        await page.waitForTimeout(150);
+      }
+      await page.locator('[data-math2d-action="ode-reset"]').click();
+      await page.waitForTimeout(140);
+      return inspectDomHygiene(page, 'Math2dInteractiveLab-ODE');
+    });
+
+    await runStep('Curriculum', 'Math2dInteractiveLab -> Experiment 3 Riemann Sum methods (left/midpoint/trapezoid) & N=24', async () => {
+      await page.locator('[data-math2d-experiment="riemann"]').click();
+      await page.locator('[data-math2d-canvas="riemann"]').waitFor({ state: 'visible', timeout: 5000 });
+      for (const method of ['midpoint', 'trapezoid', 'left']) {
+        await page.locator(`[data-riemann-method="${method}"]`).click();
+        await page.waitForTimeout(100);
+      }
+      const nSlider = page.locator('input[aria-label="黎曼和分割区间数 N"]');
+      await nSlider.fill('24');
+      await nSlider.dispatchEvent('input');
+      await page.waitForTimeout(140);
+      const txt = await page.locator('[data-math2d-lab="true"]').innerText();
+      assert.ok(txt.includes('N = 24'), 'Riemann N slider did not update to N = 24');
+      return inspectDomHygiene(page, 'Math2dInteractiveLab-Riemann');
+    });
+
+    await runStep('Curriculum', 'Math2dInteractiveLab -> save Math II FSRS flashcard', async () => {
+      const saveBtn = page.locator('[data-math2d-save-card="true"]');
+      await saveBtn.click();
+      await page.locator('[data-math2d-save-card="true"]', { hasText: '已存入数学二 FSRS 闪卡库' }).waitFor({ state: 'visible', timeout: 4000 });
+      return 'saved Math II 2D flashcard';
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch subtab (10 specimens in v3.9.0)', async () => {
       await page.locator('[data-lab3d-subtab="bio3d"]').click();
       await page.locator('[aria-label="南大生物 3D 标本切换条"] [role="tab"]').first().waitFor({ state: 'visible', timeout: 12000 });
       const specimenCount = await page.locator('[aria-label="南大生物 3D 标本切换条"] [role="tab"]').count();
-      assert.equal(specimenCount, 7, `Expected 7 Bio 3D specimens, got ${specimenCount}`);
+      assert.equal(specimenCount, 10, `Expected 10 Bio 3D specimens in v3.9.0, got ${specimenCount}`);
       return `Bio3dAnatomyLab loaded (${specimenCount} specimens)`;
     });
 
@@ -1718,6 +1945,66 @@ async function main() {
       await page.locator('main button', { hasText: '存入 FSRS 生物闪卡' }).first().click();
       await page.locator('main button', { hasText: '已存入 FSRS 生物闪卡' }).first().waitFor({ state: 'visible', timeout: 5000 });
       return inspectDomHygiene(page, 'Bio3dAnatomyLab-Nucleosome');
+    });
+
+    // --- Wave 11 (v3.9.0): 3 New Blender Bio 3D Specimens (10 Total) ---
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch specimen 叶绿体光合链 (chloroplast_ps) + hotspot + explode', async () => {
+      const tab = page.locator('[aria-label="南大生物 3D 标本切换条"] button', { hasText: '叶绿体光合链' }).first();
+      await tab.click();
+      await page.waitForTimeout(380);
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('光系统 II') && txt.includes('类囊体膜'), 'Chloroplast PS hotspots missing');
+      await page.locator('main button', { hasText: '光系统 I' }).first().click();
+      await page.waitForTimeout(160);
+      return inspectDomHygiene(page, 'Bio3dAnatomyLab-ChloroplastPS');
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch specimen RNA 聚合酶 II (rna_pol2) + hotspot + save FSRS', async () => {
+      const tab = page.locator('[aria-label="南大生物 3D 标本切换条"] button', { hasText: 'RNA 聚合酶 II' }).first();
+      await tab.click();
+      await page.waitForTimeout(380);
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('CTD') && txt.includes('转录泡'), 'RNA Pol II hotspots missing');
+      await page.locator('main button', { hasText: 'Rpb1 CTD' }).first().click();
+      await page.waitForTimeout(160);
+      await page.locator('main button', { hasText: '存入 FSRS 生物闪卡' }).first().click();
+      await page.locator('main button', { hasText: '已存入 FSRS 生物闪卡' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return inspectDomHygiene(page, 'Bio3dAnatomyLab-RnaPol2');
+    });
+
+    await runStep('Curriculum', 'Bio3dAnatomyLab -> switch specimen CRISPR-Cas9 (crispr_cas9) + hotspot + Deep Forest Dark screenshot', async () => {
+      const tab = page.locator('[aria-label="南大生物 3D 标本切换条"] button', { hasText: 'CRISPR-Cas9' }).first();
+      await tab.click();
+      await page.waitForTimeout(450);
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      const txt = await page.locator('main').innerText();
+      assert.ok(txt.includes('PAM') && txt.includes('R-loop'), 'CRISPR-Cas9 hotspots missing');
+      await page.locator('main button', { hasText: 'PAM 基序' }).first().click();
+      await page.waitForTimeout(180);
+      const slider = page.locator('input[aria-label="爆炸图拆解比例"]');
+      if (await slider.isVisible().catch(() => false)) {
+        await slider.fill('35');
+        await slider.dispatchEvent('input');
+        await page.waitForTimeout(200);
+      }
+      // Switch to Deep Forest Dark for CRISPR-Cas9 specimen showcase screenshot, then restore Light
+      await page.locator('aside button[aria-label*="深林夜间"]').first().click();
+      await page.waitForTimeout(450);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+      await page.locator('[aria-label="南大生物 3D 标本切换条"]').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(220);
+      await maybeScreenshot(
+        page,
+        '07-v39-bio3d-crispr-dark-1440.png',
+        'Blender CRISPR-Cas9 3D Specimen in Deep Forest Dark Theme (1440x900)'
+      );
+      const h = await inspectDomHygiene(page, 'Bio3dAnatomyLab-CRISPR-Dark');
+      await page.locator('aside button[aria-label*="浅色学术"]').first().click();
+      await page.waitForTimeout(220);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
+      return `specimen=crispr_cas9 dark-shot OK, ${h}`;
     });
 
     await runStep('Curriculum', 'ArsenalManagerModal -> open (verify 6 packs)', async () => {
@@ -1895,6 +2182,69 @@ async function main() {
       return 'VocabImportModal verified';
     });
 
+    // --- Wave 11 (v3.9.0): Cloze Recitation & Ear-Training Modal ---
+    await runStep('Flashcards', 'ClozeRecitationModal -> open via [data-testid="open-cloze-recitation-btn"]', async () => {
+      await page.locator('[data-testid="open-cloze-recitation-btn"]').click();
+      const modal = page.locator('[data-testid="cloze-recitation-modal"]');
+      await modal.waitFor({ state: 'visible', timeout: 6000 });
+      await modal.locator('[data-testid="cloze-text-stage"]').waitFor({ state: 'visible', timeout: 6000 });
+      return inspectDomHygiene(page, 'ClozeRecitationModal-Open', { checkModal: true });
+    });
+
+    await runStep('Flashcards', 'ClozeRecitationModal -> switch all 4 recitation sources (politics/english/math/bio)', async () => {
+      const modal = page.locator('[data-testid="cloze-recitation-modal"]');
+      for (const srcId of ['politics', 'english', 'math', 'bio']) {
+        const tab = modal.locator(`[data-testid="cloze-source-${srcId}"]`);
+        await tab.click();
+        await modal.locator('[data-testid="cloze-text-stage"]').waitFor({ state: 'visible', timeout: 8000 });
+        assert.equal(await tab.getAttribute('aria-selected'), 'true', `Cloze source ${srcId} did not activate`);
+        await page.waitForTimeout(120);
+      }
+      return inspectDomHygiene(page, 'ClozeRecitationModal-4Sources', { checkModal: true });
+    });
+
+    await runStep('Flashcards', 'ClozeRecitationModal -> L1/L2/L3 levels, click blank reveal, reveal-all/hide-all & screenshot', async () => {
+      const modal = page.locator('[data-testid="cloze-recitation-modal"]');
+      await modal.locator('[data-testid="cloze-level-l1"]').click();
+      await page.waitForTimeout(100);
+      await modal.locator('[data-testid="cloze-level-l3"]').click();
+      await page.waitForTimeout(100);
+      await modal.locator('[data-testid="cloze-level-l2"]').click();
+      await page.waitForTimeout(140);
+
+      const firstBlank = modal.locator('[data-testid="cloze-blank-btn"]').first();
+      await firstBlank.waitFor({ state: 'visible', timeout: 4000 });
+      await firstBlank.click();
+      assert.equal(await firstBlank.getAttribute('data-revealed'), 'true', 'Clicking cloze blank did not reveal it');
+
+      await modal.locator('[data-testid="cloze-speed-1.25"]').click();
+      await page.waitForTimeout(140);
+      await maybeScreenshot(
+        page,
+        '03-v39-cloze-recitation-1440.png',
+        'Cloze Recitation & Ear-Training Modal - Bio Source L2 Partial Reveal (1440x900)'
+      );
+      await modal.locator('[data-testid="cloze-speed-1"]').click();
+
+      await modal.locator('[data-testid="cloze-reveal-all-btn"]').click();
+      await page.waitForTimeout(100);
+      const unrevealedAfterAll = await modal.locator('[data-testid="cloze-blank-btn"][data-revealed="false"]').count();
+      assert.equal(unrevealedAfterAll, 0, `Expected 0 unrevealed blanks after 全部显示, got ${unrevealedAfterAll}`);
+
+      await modal.locator('[data-testid="cloze-hide-all-btn"]').click();
+      await page.waitForTimeout(100);
+      const revealedAfterHide = await modal.locator('[data-testid="cloze-blank-btn"][data-revealed="true"]').count();
+      assert.equal(revealedAfterHide, 0, `Expected 0 revealed blanks after 全部遮挡, got ${revealedAfterHide}`);
+      return inspectDomHygiene(page, 'ClozeRecitationModal-Levels', { checkModal: true });
+    });
+
+    await runStep('Flashcards', 'ClozeRecitationModal -> close cleanly via ESC', async () => {
+      const modal = page.locator('[data-testid="cloze-recitation-modal"]');
+      await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'closed cleanly via ESC';
+    });
+
     // =========================================================================
     // MODULE 5: ExamCenter & Interview Simulator
     // =========================================================================
@@ -1952,9 +2302,26 @@ async function main() {
     });
 
     await runStep('ExamCenter', 'Quiz -> submit & inspect scorecard', async () => {
+      await page.waitForTimeout(1050);
       await page.locator('main button', { hasText: /提交交卷/ }).first().click();
       await page.locator('main button', { hasText: '返回测评中心' }).first().waitFor({ state: 'visible', timeout: 10000 });
       return inspectDomHygiene(page, 'ExamCenter-QuizReport');
+    });
+
+    // --- Wave 11 (v3.9.0): ExamTimingReportCard on Quiz Report ---
+    await runStep('ExamCenter', 'ExamTimingReportCard -> verify per-question timing heatmap renders & 0 NaN', async () => {
+      const card = page.locator('[data-testid="exam-timing-report-card"]');
+      await card.scrollIntoViewIfNeeded();
+      await card.waitFor({ state: 'visible', timeout: 6000 });
+      await card.locator('[data-testid="timing-category-stats"]').waitFor({ state: 'visible', timeout: 4000 });
+      const cardText = await card.innerText();
+      assert.ok(!/\bNaN\b/.test(cardText), `NaN leaked in ExamTimingReportCard: ${cardText.slice(0, 160)}`);
+      const qTile = card.locator('button', { hasText: /^Q1\b/ }).first();
+      if (await qTile.isVisible().catch(() => false)) {
+        await qTile.click();
+        await page.waitForTimeout(120);
+      }
+      return inspectDomHygiene(page, 'ExamCenter-ExamTimingReportCard');
     });
 
     await runStep('ExamCenter', 'Quiz report -> click 返回测评中心', async () => {
@@ -2000,6 +2367,55 @@ async function main() {
       return 'exited cleanly';
     });
 
+    // --- Wave 11 (v3.9.0): 2024 / 2025 / 2026 Simulation Year Papers + Timing Heatmap ---
+    await runStep('ExamCenter', 'YearPapers -> verify 2024 / 2025 / 2026 cards & scope filter', async () => {
+      const section = page.locator('[data-testid="mock-year-papers-section"]');
+      await section.scrollIntoViewIfNeeded();
+      await section.waitFor({ state: 'visible', timeout: 5000 });
+      for (const yr of ['2024', '2025', '2026']) {
+        await section.locator(`[data-year-paper-card="${yr}"]`).waitFor({ state: 'visible', timeout: 4000 });
+        await section.locator(`[data-testid="start-year-paper-${yr}"]`).waitFor({ state: 'visible', timeout: 4000 });
+      }
+      await section.locator('button', { hasText: '数学二 (3题)' }).click();
+      await page.waitForTimeout(120);
+      await section.locator('button', { hasText: '四科综合 (12题)' }).click();
+      await page.waitForTimeout(120);
+      return inspectDomHygiene(page, 'ExamCenter-YearPapers-3Cards');
+    });
+
+    await runStep('ExamCenter', 'YearPapers -> launch 2025 paper (lazy chunk), submit, verify ExamTimingReportCard & screenshot', async () => {
+      await page.locator('[data-testid="start-year-paper-2025"]').click();
+      await page.locator('main button', { hasText: /提交交卷/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+      const activeText = await page.locator('main').innerText();
+      assert.ok(activeText.includes('2025 风格压轴综合卷'), 'Active quiz missing 2025 simulation paper title');
+      const matchedChunk = Array.from(auditState.loadedJsChunks).find((name) =>
+        name.startsWith('arsenal-mock-papers-')
+      );
+      assert.ok(
+        matchedChunk,
+        `Expected lazy chunk arsenal-mock-papers-*.js HTTP 200, seen: [${Array.from(auditState.loadedJsChunks).join(', ')}]`
+      );
+      const choiceBtn = page.locator('main button', { hasText: /^[A-D]\b/ }).first();
+      if (await choiceBtn.isVisible().catch(() => false)) {
+        await choiceBtn.click();
+      }
+      await page.waitForTimeout(1100);
+      await page.locator('main button', { hasText: /提交交卷/ }).first().click();
+      const timingCard = page.locator('[data-testid="exam-timing-report-card"]');
+      await timingCard.waitFor({ state: 'visible', timeout: 10000 });
+      await timingCard.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      await maybeScreenshot(
+        page,
+        '04-v39-exam-timing-yearpapers-1440.png',
+        '2025 Simulation Year Paper -> Per-Question ExamTimingReportCard Heatmap (1440x900)'
+      );
+      const h = await inspectDomHygiene(page, 'ExamCenter-YearPaper2025-Timing');
+      await page.locator('main button', { hasText: '返回测评中心' }).first().click();
+      await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      return `chunk=${matchedChunk}, ${h}`;
+    });
+
     await runStep('ExamCenter', 'Sub-tab -> 错题本 & 历史成绩 (Mistake DNA)', async () => {
       await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
       await page.locator('main', { hasText: '错题基因外科手术' }).first().waitFor({ state: 'visible', timeout: 5000 });
@@ -2016,6 +2432,79 @@ async function main() {
         return '15-min surgical drill verified';
       }
       return '0 mistakes present';
+    });
+
+    // --- Wave 11 (v3.9.0): MistakeBook FSRS Due Filter + MistakeVariantModal (1-to-3 Isomorphic Variants) ---
+    await runStep('ExamCenter', 'MistakeBookPanel -> verify FSRS due review strip & toggle due-only filter', async () => {
+      await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
+      const dueStrip = page.locator('[data-testid="mistake-fsrs-due-strip"]');
+      await dueStrip.waitFor({ state: 'visible', timeout: 5000 });
+      const filterBtn = page.locator('[data-testid="mistake-due-filter-btn"]');
+      await filterBtn.click();
+      assert.equal(await filterBtn.getAttribute('aria-pressed'), 'true', 'Due filter button did not activate');
+      await filterBtn.click();
+      assert.equal(await filterBtn.getAttribute('aria-pressed'), 'false', 'Due filter button did not deactivate');
+      const badgeCount = await page.locator('[data-testid="mistake-fsrs-badge"]').count();
+      assert.ok(badgeCount >= 1, `Expected >= 1 mistake FSRS badge, got ${badgeCount}`);
+      return inspectDomHygiene(page, 'ExamCenter-MistakeFsrsDueStrip');
+    });
+
+    await runStep('ExamCenter', 'MistakeVariantModal -> open 一题三变 & verify 3 variant tabs + KaTeX 0 errors', async () => {
+      const openBtn = page.locator('[data-testid="open-mistake-variant-btn"]').first();
+      await openBtn.scrollIntoViewIfNeeded();
+      await openBtn.click();
+      const modal = page.locator('[data-testid="mistake-variant-modal"]');
+      await modal.waitFor({ state: 'visible', timeout: 6000 });
+      for (const idx of [1, 2, 3]) {
+        await modal.locator(`[data-testid="variant-tab-${idx}"]`).waitFor({ state: 'visible', timeout: 8000 });
+      }
+      return inspectDomHygiene(page, 'MistakeVariantModal-Open', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'MistakeVariantModal -> switch all 3 variants, answer & grade + FSRS schedule', async () => {
+      const modal = page.locator('[data-testid="mistake-variant-modal"]');
+      for (const idx of [1, 2, 3]) {
+        await modal.locator(`[data-testid="variant-tab-${idx}"]`).click();
+        await page.waitForTimeout(140);
+        const optA = modal.locator('[data-testid="variant-option-A"]');
+        if (await optA.isVisible().catch(() => false)) {
+          await optA.click();
+          const submitMultiBtn = modal.locator('button', { hasText: '提交多选判分' });
+          if (await submitMultiBtn.isVisible().catch(() => false)) {
+            await submitMultiBtn.click();
+          }
+        } else {
+          const area = modal.locator('textarea').first();
+          await area.fill('结合考点核心定理、边界条件与推导步骤验证结论。');
+          await modal.locator('button', { hasText: '提交本题判分' }).click();
+        }
+        await modal.locator('[data-testid="variant-grade-feedback"]').waitFor({ state: 'visible', timeout: 5000 });
+      }
+      await modal.locator('[data-testid="mistake-fsrs-rate-3"]').click();
+      await page.waitForTimeout(140);
+      assert.ok((await modal.innerText()).includes('已排期'), 'FSRS mistake schedule confirmation not rendered');
+      return inspectDomHygiene(page, 'MistakeVariantModal-3VariantsGraded', { checkModal: true });
+    });
+
+    await runStep('ExamCenter', 'MistakeVariantModal -> close cleanly via ESC', async () => {
+      const modal = page.locator('[data-testid="mistake-variant-modal"]');
+      await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return 'closed cleanly via ESC';
+    });
+
+    await runStep('ExamCenter', 'Eng1SmallThreeModal -> open from ExamCenter practice card & close via ESC', async () => {
+      await page.locator('main button', { hasText: '随堂练习' }).first().click();
+      await page.locator('main button', { hasText: '全部课程' }).first().click();
+      const openBtn = page.locator('[data-testid="exam-open-eng1-small3-btn"]');
+      await openBtn.scrollIntoViewIfNeeded();
+      await openBtn.click();
+      const modal = page.locator('[data-testid="eng1-small3-modal"]');
+      await modal.waitFor({ state: 'visible', timeout: 6000 });
+      const h = await inspectDomHygiene(page, 'Eng1SmallThreeModal-ExamCenter', { checkModal: true });
+      await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden', timeout: 5000 });
+      return `ExamCenter small3 entry verified, ${h}`;
     });
 
     // --- Wave 9 (v3.5.0): EssayWritingStudioModal (ExamCenter Second Entry) ---
@@ -2907,6 +3396,48 @@ async function main() {
         close: async () => page.locator('[aria-label="关闭计算手速道场弹窗"]').click(),
       },
       {
+        name: 'Eng1SmallThreeModal (v3.9.0)',
+        open: async () => {
+          await navigateSidebar(page, '课程与资料库');
+          await page.locator('[data-vault-tab-btn="essays"]').click();
+          await page.locator('[data-testid="open-eng1-small3-btn"]').first().click();
+          const modal = page.locator('[data-testid="eng1-small3-modal"]');
+          await modal.waitFor({ state: 'visible', timeout: 6000 });
+          await modal.locator('[data-testid="small3-cloze-panel"]').waitFor({ state: 'visible', timeout: 6000 });
+        },
+        close: async () => page.keyboard.press('Escape'),
+      },
+      {
+        name: 'MistakeVariantModal (v3.9.0)',
+        open: async () => {
+          await navigateSidebar(page, '测评与错题');
+          await page.locator('main button', { hasText: '错题本 & 历史成绩' }).first().click();
+          let openBtn = page.locator('[data-testid="open-mistake-variant-btn"]').first();
+          if (!(await openBtn.isVisible().catch(() => false))) {
+            await page.locator('main label', { hasText: '显示已攻克错题' }).click().catch(() => {});
+            await page.waitForTimeout(140);
+          }
+          await openBtn.scrollIntoViewIfNeeded();
+          await openBtn.click();
+          const modal = page.locator('[data-testid="mistake-variant-modal"]');
+          await modal.waitFor({ state: 'visible', timeout: 6000 });
+          await modal.locator('[data-testid="variant-tab-1"]').waitFor({ state: 'visible', timeout: 6000 });
+        },
+        close: async () => page.keyboard.press('Escape'),
+        shot: '02-v39-mistake-variant-1280x720.png',
+      },
+      {
+        name: 'ClozeRecitationModal (v3.9.0)',
+        open: async () => {
+          await navigateSidebar(page, '闪卡背词');
+          await page.locator('[data-testid="open-cloze-recitation-btn"]').click();
+          const modal = page.locator('[data-testid="cloze-recitation-modal"]');
+          await modal.waitFor({ state: 'visible', timeout: 6000 });
+          await modal.locator('[data-testid="cloze-text-stage"]').waitFor({ state: 'visible', timeout: 6000 });
+        },
+        close: async () => page.keyboard.press('Escape'),
+      },
+      {
         name: 'OnboardingWizard',
         open: async () => {
           await navigateSidebar(page, '督学与设置');
@@ -3033,7 +3564,8 @@ async function main() {
     await page.waitForTimeout(300);
 
     await runStep('Landing', '1440x900 Light render & 0 horizontal overflow', async () => {
-      await maybeScreenshot(page, '06-v35-landing-v35-1440.png', 'landing.html v3.5.0 Showcase (1440x900 Light)');
+      await maybeScreenshot(page, '06-v35-landing-v35-1440.png', 'landing.html Showcase (1440x900 Light)');
+      await maybeScreenshot(page, '08-v39-landing-v39-1440.png', 'landing.html v3.9.0 Showcase (1440x900 Light)');
       return inspectDomHygiene(page, 'landing-1440-light');
     }, { isButton: false });
 
@@ -3130,7 +3662,7 @@ async function main() {
     auditState.defects.length === 0;
 
   const finalReport = {
-    version: '3.8.0',
+    version: '3.9.0',
     startedAt: auditState.startedAt,
     finishedAt: new Date().toISOString(),
     durationMs,

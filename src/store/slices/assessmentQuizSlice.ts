@@ -22,6 +22,10 @@ import {
   assembleMistakeSurgeryQuestions,
   inferMistakeReasonTag,
 } from '../../services/mistakeDna';
+import {
+  MISTAKE_VARIANT_CLEAR_THRESHOLD,
+  computeNextMistakeSchedule,
+} from '../../services/mistakeVariantEngine';
 import { formatDateKey } from '../../services/planner';
 import { createMockDraft, remainingMockMs, toggleMockClock } from '../../services/fullMockDraft';
 import { savePersistedState } from '../../services/storage';
@@ -32,6 +36,7 @@ import type {
   CourseBreakdownItem,
   ExamReport,
   FlashcardItem,
+  FSRSRating,
   FullMockDraft,
   FullMockExamPaper,
   FullMockExamReport,
@@ -1467,6 +1472,85 @@ export function useAssessmentQuizSlice({
     [pushToast]
   );
 
+  const reviewMistakeFsrs = useCallback(
+    (mistakeId: string, rating: FSRSRating) => {
+      const target = stateRef.current.mistakes.find((m) => m.id === mistakeId);
+      if (!target) return;
+      const schedule = computeNextMistakeSchedule(target, rating);
+
+      setState((prev) => ({
+        ...prev,
+        mistakes: prev.mistakes.map((m) =>
+          m.id === mistakeId
+            ? {
+                ...m,
+                fsrsStage: schedule.fsrsStage,
+                nextReviewAt: schedule.nextReviewAt,
+                lastReviewedAt: schedule.lastReviewedAt,
+                resolved: rating === 1 ? false : m.resolved,
+              }
+            : m
+        ),
+      }));
+
+      pushToast({
+        kind: rating >= 3 ? 'success' : 'info',
+        title: `错题 FSRS 复刷已排期（${schedule.label} · ${schedule.intervalDays} 天后）`,
+        detail: `已推进至 FSRS 第 ${schedule.fsrsStage} 阶，到期后将在「今日到期复刷错题」中自动提醒。`,
+      });
+    },
+    [pushToast, setState, stateRef]
+  );
+
+  const recordMistakeVariantPass = useCallback(
+    (mistakeId: string, passedDelta = 1) => {
+      const target = stateRef.current.mistakes.find((m) => m.id === mistakeId);
+      if (!target) return;
+      const increment = Math.max(1, Math.round(Number(passedDelta) || 1));
+      const prevCount =
+        typeof target.variantPassedCount === 'number' &&
+        Number.isFinite(target.variantPassedCount) &&
+        target.variantPassedCount >= 0
+          ? Math.floor(target.variantPassedCount)
+          : 0;
+      const nextPassedCount = prevCount + increment;
+      const reachedClear = nextPassedCount >= MISTAKE_VARIANT_CLEAR_THRESHOLD;
+      const schedule = computeNextMistakeSchedule(
+        target,
+        reachedClear ? 4 : 3
+      );
+      const tKey = formatDateKey();
+
+      setState((prev) => ({
+        ...prev,
+        ...(reachedClear ? recordQuizActivity(prev, tKey) : {}),
+        mistakes: prev.mistakes.map((m) =>
+          m.id === mistakeId
+            ? {
+                ...m,
+                variantPassedCount: nextPassedCount,
+                fsrsStage: schedule.fsrsStage,
+                nextReviewAt: schedule.nextReviewAt,
+                lastReviewedAt: schedule.lastReviewedAt,
+                resolved: reachedClear ? true : m.resolved,
+              }
+            : m
+        ),
+      }));
+
+      pushToast({
+        kind: 'success',
+        title: reachedClear
+          ? `变式通关 · 错题已真清零归档（累计通过 ${nextPassedCount} 题）`
+          : `已记录变式通关进度（${nextPassedCount}/${MISTAKE_VARIANT_CLEAR_THRESHOLD}）`,
+        detail: reachedClear
+          ? `FSRS 已推进至第 ${schedule.fsrsStage} 阶（21 天长效检验），举一反三验收完成。`
+          : `再攻克 ${MISTAKE_VARIANT_CLEAR_THRESHOLD - nextPassedCount} 道同考点变式题即可彻底清零该错题。`,
+      });
+    },
+    [pushToast, setState, stateRef]
+  );
+
   // ============================================================================
   // v3.2.0 NJU Biology AI Voice Re-Exam Interview Simulator Records
   // ============================================================================
@@ -1550,6 +1634,8 @@ export function useAssessmentQuizSlice({
       submitFullMockExam,
       markMistakeResolved,
       updateMistakeReasonTag,
+      reviewMistakeFsrs,
+      recordMistakeVariantPass,
       saveInterviewRecord,
       deleteInterviewRecord,
     }),
@@ -1583,6 +1669,8 @@ export function useAssessmentQuizSlice({
       submitFullMockExam,
       markMistakeResolved,
       updateMistakeReasonTag,
+      reviewMistakeFsrs,
+      recordMistakeVariantPass,
       saveInterviewRecord,
       deleteInterviewRecord,
     ]

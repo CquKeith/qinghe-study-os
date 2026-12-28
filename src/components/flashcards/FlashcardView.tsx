@@ -69,6 +69,11 @@ const LazyArsenalManagerModal = React.lazy(() =>
 const LazyVocabImportModal = React.lazy(() =>
   import('./VocabImportModal').then((m) => ({ default: m.VocabImportModal }))
 );
+const LazyClozeRecitationModal = React.lazy(() =>
+  import('./ClozeRecitationModal').then((m) => ({
+    default: m.ClozeRecitationModal,
+  }))
+);
 
 export interface FlashcardViewProps {
   initialDeck?: FlashcardDeckKind;
@@ -544,10 +549,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
   const [explorerFilter, setExplorerFilter] = useState<ExplorerFilter>('all');
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_LIMIT);
 
-  // Custom flashcard creation, Arsenal & Anki/Vocab import modal state
+  // Custom flashcard creation, Arsenal, Cloze Recitation & Anki/Vocab import modal state
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [arsenalModalOpen, setArsenalModalOpen] = useState(false);
+  const [clozeModalOpen, setClozeModalOpen] = useState(false);
   const [formState, setFormState] = useState<CustomCardFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -1325,7 +1331,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       !spellingResult &&
       !createModalOpen &&
       !importModalOpen &&
-      !arsenalModalOpen
+      !arsenalModalOpen &&
+      !clozeModalOpen
     ) {
       const id = window.setTimeout(() => {
         spellingInputRef.current?.focus();
@@ -1333,7 +1340,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       return () => window.clearTimeout(id);
     }
     return undefined;
-  }, [arsenalModalOpen, createModalOpen, currentCard, importModalOpen, spellingResult, studyMode]);
+  }, [arsenalModalOpen, clozeModalOpen, createModalOpen, currentCard, importModalOpen, spellingResult, studyMode]);
 
   // Optional auto-pronounce on card change in Spelling Dictation mode
   useEffect(() => {
@@ -1344,7 +1351,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
       !speechSupported ||
       createModalOpen ||
       importModalOpen ||
-      arsenalModalOpen
+      arsenalModalOpen ||
+      clozeModalOpen
     ) {
       return;
     }
@@ -1445,11 +1453,12 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (createModalOpen || importModalOpen || arsenalModalOpen) {
+      if (createModalOpen || importModalOpen || arsenalModalOpen || clozeModalOpen) {
         if (event.key === 'Escape') {
           setCreateModalOpen(false);
           setImportModalOpen(false);
           setArsenalModalOpen(false);
+          setClozeModalOpen(false);
         }
         return;
       }
@@ -1544,6 +1553,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     arsenalModalOpen,
+    clozeModalOpen,
     commandPaletteOpen,
     createModalOpen,
     currentCard,
@@ -1835,6 +1845,20 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                 </div>
               </div>
             </div>
+
+            {/* Immersive Cloze Recitation & Ear-Training Trigger */}
+            <button
+              type="button"
+              data-testid="open-cloze-recitation-btn"
+              onClick={() => {
+                if (earModeActive) stopEarMode();
+                setClozeModalOpen(true);
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-surface)] px-3.5 py-2.5 text-xs font-semibold text-[var(--qh-accent-ink)] shadow-xs transition hover:border-[var(--qh-accent)] hover:bg-[var(--qh-accent-tint)] active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B7F5C]/50"
+            >
+              <Headphones size={15} weight="duotone" />
+              <span>沉浸挖空带背</span>
+            </button>
 
             {/* Official Super Content Arsenal Trigger */}
             <button
@@ -4095,6 +4119,30 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({ initialDeck = 'eng
                 flashFeedback(res.message);
               }
             }}
+          />
+        </Suspense>
+      )}
+      {/* =====================================================================
+          6. Immersive Cloze Recitation & Ear-Training Lazy-Load Modal
+         ===================================================================== */}
+      {clozeModalOpen && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在加载沉浸挖空带背工作台..." />
+          }
+        >
+          <LazyClozeRecitationModal
+            open
+            initialSource={
+              activeDeck === 'bio_term'
+                ? 'bio'
+                : activeDeck === 'math_formula'
+                  ? 'math'
+                  : activeDeck === 'english_vocab'
+                    ? 'english'
+                    : 'politics'
+            }
+            onClose={() => setClozeModalOpen(false)}
           />
         </Suspense>
       )}

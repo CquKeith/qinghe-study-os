@@ -1051,6 +1051,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({
       submitFullMockExam: assessmentSlice.submitFullMockExam,
       markMistakeResolved: assessmentSlice.markMistakeResolved,
       updateMistakeReasonTag: assessmentSlice.updateMistakeReasonTag,
+      reviewMistakeFsrs: assessmentSlice.reviewMistakeFsrs,
+      recordMistakeVariantPass: assessmentSlice.recordMistakeVariantPass,
       startMistakeDrill: assessmentSlice.startMistakeDrill,
       startMistakeSurgeryQuiz: assessmentSlice.startMistakeSurgeryQuiz,
       ingestPaperMistake: assessmentSlice.ingestPaperMistake,

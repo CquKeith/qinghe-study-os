@@ -269,10 +269,10 @@ try {
   const glbNodeMap = new Map();
 
   // -------------------------------------------------------------------------
-  // Test 1: 8 Blender `.glb` Models (5 v3.0 <= 500 KB + 3 v3.4 <= 250 KB, Named Sub-Meshes)
+  // Test 1: 11 Blender `.glb` Models (5 v3.0 <= 500 KB + 3 v3.4 <= 250 KB + 3 v3.9 <= 250 KB)
   // -------------------------------------------------------------------------
   await runTest(
-    '1. Blender .glb models: all 8 models exist in public/assets/3d/, valid glTF magic (0x46546C67), size caps & expected sub-meshes',
+    '1. Blender .glb models: all 11 models exist in public/assets/3d/, valid glTF magic (0x46546C67), size caps & expected sub-meshes',
     () => {
       const modelsDir = path.join(projectRoot, 'public', 'assets', '3d');
       const expectedModels = [
@@ -380,6 +380,43 @@ try {
             'Epigenetic_Tails',
           ],
         },
+        {
+          file: 'crispr_cas9.glb',
+          modelId: 'crispr_cas9',
+          maxBytes: 250 * 1024,
+          requiredNames: [
+            'Cas9_REC_Lobe',
+            'Cas9_NUC_Lobe',
+            'Guide_RNA_sgRNA',
+            'Target_DNA_Strand',
+            'PAM_Sequence_NGG',
+            'Cleavage_HNH_RuvC',
+          ],
+        },
+        {
+          file: 'chloroplast_ps.glb',
+          modelId: 'chloroplast_ps',
+          maxBytes: 250 * 1024,
+          requiredNames: [
+            'Thylakoid_Membrane',
+            'Photosystem_II',
+            'Cytochrome_b6f',
+            'Photosystem_I',
+            'Chloroplast_ATP_Synthase',
+          ],
+        },
+        {
+          file: 'rna_pol2.glb',
+          modelId: 'rna_pol2',
+          maxBytes: 250 * 1024,
+          requiredNames: [
+            'Pol2_Core_Clamp',
+            'DNA_Template_Bubble',
+            'Nascent_mRNA_Strand',
+            'CTD_Phospho_Tail',
+            'Active_Site_Mg',
+          ],
+        },
       ];
 
       for (const spec of expectedModels) {
@@ -402,10 +439,10 @@ try {
   );
 
   // -------------------------------------------------------------------------
-  // Test 2: 3 Mechanism WebMs + Showcase WebM + Demo MP4 (ffprobe + Size Caps)
+  // Test 2: 7 Mechanism WebMs (3 v3.0 + 4 v3.9 <= 250 KB) + Showcase WebM + Demo MP4
   // -------------------------------------------------------------------------
   await runTest(
-    '2. Mechanism WebMs (<= 1.5 MB each), qinghe-showcase.webm & qinghe-v30-demo.mp4 pass ffprobe video stream validation',
+    '2. Mechanism WebMs (7 looping animations: 3 v3.0 + 4 v3.9 <= 250 KB), qinghe-showcase.webm & qinghe-v30-demo.mp4 pass ffprobe validation',
     () => {
       const mediaDir = path.join(projectRoot, 'public', 'assets', 'media');
       const ffprobeBin = findFfprobeBinary();
@@ -413,21 +450,24 @@ try {
         assert.ok(ffprobeBin, 'ffprobe binary must be available locally to verify v3.0.0 media streams');
       }
 
-      const mechanismFiles = [
-        'oxphos-proton-pump.webm',
-        'lac-operon-switch.webm',
-        'polar-double-integral.webm',
+      const mechanismSpecs = [
+        { file: 'oxphos-proton-pump.webm', maxBytes: Math.round(1.5 * 1024 * 1024) },
+        { file: 'lac-operon-switch.webm', maxBytes: Math.round(1.5 * 1024 * 1024) },
+        { file: 'polar-double-integral.webm', maxBytes: Math.round(1.5 * 1024 * 1024) },
+        { file: 'dna-replication-fork.webm', maxBytes: 250 * 1024 },
+        { file: 'pcr-amplification.webm', maxBytes: 250 * 1024 },
+        { file: 'shell-vs-disk-volume.webm', maxBytes: 250 * 1024 },
+        { file: 'matrix-eigen-deform.webm', maxBytes: 250 * 1024 },
       ];
-      const maxMechanismBytes = Math.round(1.5 * 1024 * 1024);
 
-      for (const file of mechanismFiles) {
+      for (const { file, maxBytes } of mechanismSpecs) {
         const fullPath = path.join(mediaDir, file);
         assert.ok(fs.existsSync(fullPath), `Missing mechanism WebM: ${fullPath}`);
         const stat = fs.statSync(fullPath);
         assert.ok(stat.size > 1024, `${file} is unexpectedly tiny (${stat.size} bytes)`);
         assert.ok(
-          stat.size <= maxMechanismBytes,
-          `${file} exceeds 1.5 MB budget: ${(stat.size / (1024 * 1024)).toFixed(2)} MB`
+          stat.size <= maxBytes,
+          `${file} exceeds ${Math.round(maxBytes / 1024)} KB budget: ${(stat.size / 1024).toFixed(1)} KB`
         );
         // EBML header magic (0x1A 0x45 0xDF 0xA3)
         const head = Buffer.alloc(4);
@@ -589,8 +629,8 @@ try {
     '4. lab3dData.ts KaTeX strict validation (Rule A + Rule B), GLB hotspot mesh match & render3dEnabled/greenhouseViewMode hydration',
     () => {
       assert.equal(lab3d.MATH_3D_SCENES.length, 3, 'Expected 3 Math II 3D scenes');
-      assert.equal(lab3d.BIO_3D_MODELS.length, 7, 'Expected 7 NJU Bio 3D models (4 v3.0 + 3 v3.4)');
-      assert.equal(lab3d.MECHANISM_VIDEOS.length, 3, 'Expected 3 mechanism videos');
+      assert.equal(lab3d.BIO_3D_MODELS.length, 10, 'Expected 10 NJU Bio 3D models (4 v3.0 + 3 v3.4 + 3 v3.9)');
+      assert.equal(lab3d.MECHANISM_VIDEOS.length, 7, 'Expected 7 mechanism videos (3 v3.0 + 4 v3.9)');
 
       let totalInlineMath = 0;
       let totalRawLatex = 0;
@@ -640,8 +680,16 @@ try {
         }
       }
 
-      // 4C. Mechanism videos
-      for (const expectedNodeId of ['node-bio-4', 'node-bio-7', 'node-m2-8']) {
+      // 4C. Mechanism videos (3 v3.0 + 4 v3.9 = 7 nodes)
+      for (const expectedNodeId of [
+        'node-bio-4',
+        'node-bio-6',
+        'node-bio-7',
+        'node-bio-10',
+        'node-m2-8',
+        'node-m2-9',
+        'node-m2-12',
+      ]) {
         const video = lab3d.MECHANISM_VIDEO_BY_NODE[expectedNodeId];
         assert.ok(video, `Missing MECHANISM_VIDEO_BY_NODE entry for ${expectedNodeId}`);
         validateRawLatexRuleB(video.keyFormulaLatex, `MECHANISM_VIDEOS.${expectedNodeId}.keyFormulaLatex`);

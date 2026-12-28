@@ -689,6 +689,415 @@ function buildProceduralBioFallback(modelId: Bio3dLabModelId): THREE.Group {
     return root;
   }
 
+  if (modelId === 'crispr_cas9') {
+    // 1. Cas9_REC_Lobe (upper bilobed recognition domain + bridge helix)
+    const recGroup = new THREE.Group();
+    recGroup.name = 'Cas9_REC_Lobe';
+    const rec1 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.48, 16, 12),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    rec1.scale.set(1.22, 0.78, 0.8);
+    rec1.position.set(0.18, 0.56, -0.34);
+    rec1.name = 'Cas9_REC_Lobe_REC1';
+    const rec2 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.4, 14, 12),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    rec2.position.set(-0.44, 0.66, -0.24);
+    rec2.name = 'Cas9_REC_Lobe_REC2';
+    const rec3 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.34, 14, 10),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    rec3.position.set(-0.94, 0.34, -0.14);
+    rec3.name = 'Cas9_REC_Lobe_REC3';
+    const bridge = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.095, 0.095, 1.08, 12),
+      makeMatteMaterial(0x466e62, 0.52)
+    );
+    bridge.rotation.z = Math.PI / 2;
+    bridge.position.set(-0.08, 0.2, -0.2);
+    bridge.name = 'Cas9_REC_Lobe_Bridge';
+    recGroup.add(rec1, rec2, rec3, bridge);
+    root.add(recGroup);
+
+    // 2. Cas9_NUC_Lobe (lower nuclease scaffold + PI domain)
+    const nucGroup = new THREE.Group();
+    nucGroup.name = 'Cas9_NUC_Lobe';
+    const nucBase = new THREE.Mesh(
+      new THREE.SphereGeometry(0.46, 16, 12),
+      makeMatteMaterial(0x6bae94, 0.56)
+    );
+    nucBase.scale.set(1.38, 0.72, 0.82);
+    nucBase.position.set(-0.18, -0.56, -0.3);
+    nucBase.name = 'Cas9_NUC_Lobe_Base';
+    const piDom = new THREE.Mesh(
+      new THREE.SphereGeometry(0.38, 14, 12),
+      makeMatteMaterial(0x4a9a78, 0.52)
+    );
+    piDom.position.set(0.8, -0.2, -0.22);
+    piDom.name = 'Cas9_NUC_Lobe_PI';
+    nucGroup.add(nucBase, piDom);
+    root.add(nucGroup);
+
+    // 3. Target_DNA_Strand (upstream duplex -> R-loop bubble -> downstream duplex)
+    const dnaGroup = new THREE.Group();
+    dnaGroup.name = 'Target_DNA_Strand';
+    const targetCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.55, 0.04, 0.24),
+      new THREE.Vector3(-0.82, 0.08, 0.26),
+      new THREE.Vector3(-0.2, 0.14, 0.3),
+      new THREE.Vector3(0.46, 0.04, 0.22),
+      new THREE.Vector3(1.5, -0.06, 0.22),
+    ]);
+    const targetTube = new THREE.Mesh(
+      new THREE.TubeGeometry(targetCurve, 44, 0.036, 8, false),
+      makeMatteMaterial(0x1b7f5c, 0.46)
+    );
+    targetTube.name = 'Target_DNA_Strand_Target';
+    const nonTargetCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.55, -0.04, 0.24),
+      new THREE.Vector3(-0.82, -0.1, 0.28),
+      new THREE.Vector3(-0.18, -0.38, 0.46),
+      new THREE.Vector3(0.46, -0.1, 0.24),
+      new THREE.Vector3(1.5, 0.02, 0.22),
+    ]);
+    const nonTargetTube = new THREE.Mesh(
+      new THREE.TubeGeometry(nonTargetCurve, 44, 0.034, 8, false),
+      makeMatteMaterial(0x4a9a78, 0.48)
+    );
+    nonTargetTube.name = 'Target_DNA_Strand_NonTarget';
+    dnaGroup.add(targetTube, nonTargetTube);
+    root.add(dnaGroup);
+
+    // 4. Guide_RNA_sgRNA (20-nt spacer + stem-loop scaffold)
+    const rnaGroup = new THREE.Group();
+    rnaGroup.name = 'Guide_RNA_sgRNA';
+    const rnaCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.78, 0.26, 0.34),
+      new THREE.Vector3(-0.12, 0.28, 0.36),
+      new THREE.Vector3(0.42, 0.22, 0.28),
+      new THREE.Vector3(0.62, 1.02, 0.02),
+      new THREE.Vector3(0.76, 0.48, 0.06),
+      new THREE.Vector3(1.14, 0.66, -0.12),
+      new THREE.Vector3(1.12, -0.4, -0.22),
+    ]);
+    const rnaTube = new THREE.Mesh(
+      new THREE.TubeGeometry(rnaCurve, 48, 0.036, 8, false),
+      makeMatteMaterial(0xd9822b, 0.45)
+    );
+    rnaTube.name = 'Guide_RNA_sgRNA_Scaffold';
+    rnaGroup.add(rnaTube);
+    root.add(rnaGroup);
+
+    // 5. PAM_Sequence_NGG (5'-NGG-3' crimson triplet collar on downstream duplex)
+    const pamGroup = new THREE.Group();
+    pamGroup.name = 'PAM_Sequence_NGG';
+    for (let k = 0; k < 3; k += 1) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.16, 0.028, 10, 20),
+        makeMatteMaterial(0xc94a4a, 0.4)
+      );
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(0.66 + k * 0.12, -0.02, 0.22);
+      ring.name = `PAM_Sequence_NGG_Base_${k}`;
+      pamGroup.add(ring);
+    }
+    root.add(pamGroup);
+
+    // 6. Cleavage_HNH_RuvC (dual catalytic pockets poised 3 bp upstream of PAM + Mg2+)
+    const clvGroup = new THREE.Group();
+    clvGroup.name = 'Cleavage_HNH_RuvC';
+    const hnh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 14, 10),
+      makeMatteMaterial(0xb96f4e, 0.48)
+    );
+    hnh.position.set(0.16, 0.24, 0.24);
+    hnh.name = 'Cleavage_HNH_RuvC_HNH';
+    const ruvc = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 14, 10),
+      makeMatteMaterial(0xb96f4e, 0.48)
+    );
+    ruvc.position.set(0.14, -0.44, 0.28);
+    ruvc.name = 'Cleavage_HNH_RuvC_RuvC';
+    const mgHnh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.065, 10, 8),
+      makeMatteMaterial(0xc94a4a, 0.38)
+    );
+    mgHnh.position.set(0.16, 0.12, 0.34);
+    mgHnh.name = 'Cleavage_HNH_RuvC_Mg';
+    clvGroup.add(hnh, ruvc, mgHnh);
+    root.add(clvGroup);
+    return root;
+  }
+
+  if (modelId === 'chloroplast_ps') {
+    // 1. Thylakoid_Membrane (translucent bilayer slab separating Stroma +Y and Lumen -Y)
+    const memGroup = new THREE.Group();
+    memGroup.name = 'Thylakoid_Membrane';
+    const slab = new THREE.Mesh(
+      new THREE.BoxGeometry(3.3, 0.36, 0.84),
+      new THREE.MeshStandardMaterial({
+        color: 0xdceae2,
+        roughness: 0.28,
+        transparent: true,
+        opacity: 0.4,
+      })
+    );
+    slab.position.set(0, 0, -0.1);
+    slab.name = 'Thylakoid_Membrane_Slab';
+    memGroup.add(slab);
+    root.add(memGroup);
+
+    // 2. Photosystem_II (P680 dimer + LHCII + lumenal Mn4CaO5 OEC)
+    const ps2Group = new THREE.Group();
+    ps2Group.name = 'Photosystem_II';
+    for (const dx of [-0.14, 0.14]) {
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.13, 0.14, 0.62, 14),
+        makeMatteMaterial(0x1b7f5c, 0.46)
+      );
+      barrel.position.set(-1.12 + dx, 0.04, 0);
+      barrel.name = `Photosystem_II_Core_${dx > 0 ? 'R' : 'L'}`;
+      ps2Group.add(barrel);
+    }
+    const oec = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 14, 10),
+      makeMatteMaterial(0xd9822b, 0.42)
+    );
+    oec.scale.set(1.3, 0.78, 0.9);
+    oec.position.set(-1.12, -0.44, 0.02);
+    oec.name = 'Photosystem_II_OEC';
+    ps2Group.add(oec);
+    root.add(ps2Group);
+
+    // 3. Cytochrome_b6f (proton-pumping dimer + Rieske lumenal head)
+    const b6fGroup = new THREE.Group();
+    b6fGroup.name = 'Cytochrome_b6f';
+    const b6fCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.2, 0.62, 14),
+      makeMatteMaterial(0x2f5b4f, 0.52)
+    );
+    b6fCore.position.set(-0.34, 0.02, 0);
+    b6fCore.name = 'Cytochrome_b6f_Core';
+    const rieske = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 12, 10),
+      makeMatteMaterial(0xb96f4e, 0.46)
+    );
+    rieske.position.set(-0.34, -0.42, 0.04);
+    rieske.name = 'Cytochrome_b6f_Rieske';
+    b6fGroup.add(b6fCore, rieske);
+    root.add(b6fGroup);
+
+    // 4. Photosystem_I (P700 + stromal Ferredoxin/FNR cap)
+    const ps1Group = new THREE.Group();
+    ps1Group.name = 'Photosystem_I';
+    const ps1Core = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.62, 14),
+      makeMatteMaterial(0x4a9a78, 0.48)
+    );
+    ps1Core.position.set(0.42, 0.04, 0);
+    ps1Core.name = 'Photosystem_I_Core';
+    const fnr = new THREE.Mesh(
+      new THREE.SphereGeometry(0.15, 12, 10),
+      makeMatteMaterial(0xd9822b, 0.44)
+    );
+    fnr.position.set(0.56, 0.68, 0.1);
+    fnr.name = 'Photosystem_I_FNR';
+    ps1Group.add(ps1Core, fnr);
+    root.add(ps1Group);
+
+    // 5. Chloroplast_ATP_Synthase (CF0 in membrane + stromal CF1 hexamer upward + stator)
+    const atpGroup = new THREE.Group();
+    atpGroup.name = 'Chloroplast_ATP_Synthase';
+    const cf0 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.52, 14),
+      makeMatteMaterial(0x2f5b4f, 0.54)
+    );
+    cf0.position.set(1.18, -0.02, 0);
+    cf0.name = 'Chloroplast_ATP_Synthase_CF0';
+    const stalk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.075, 0.56, 10),
+      makeMatteMaterial(0xd9822b, 0.44)
+    );
+    stalk.position.set(1.18, 0.46, 0);
+    stalk.name = 'Chloroplast_ATP_Synthase_Gamma';
+    atpGroup.add(cf0, stalk);
+    for (let k = 0; k < 6; k += 1) {
+      const a = (k / 6) * Math.PI * 2;
+      const lobe = new THREE.Mesh(
+        new THREE.SphereGeometry(0.145, 12, 10),
+        makeMatteMaterial(k % 2 === 0 ? 0x1b7f5c : 0x6bae94, 0.48)
+      );
+      lobe.scale.set(0.88, 1.3, 0.88);
+      lobe.position.set(1.18 + Math.cos(a) * 0.22, 0.84, Math.sin(a) * 0.22);
+      lobe.name = `Chloroplast_ATP_Synthase_CF1_${k}`;
+      atpGroup.add(lobe);
+    }
+    const stator = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(1.46, -0.22, 0),
+          new THREE.Vector3(1.58, 0.36, 0),
+          new THREE.Vector3(1.48, 0.96, 0),
+          new THREE.Vector3(1.24, 1.08, 0),
+        ]),
+        20,
+        0.04,
+        8,
+        false
+      ),
+      makeMatteMaterial(0xc94a4a, 0.48)
+    );
+    stator.name = 'Chloroplast_ATP_Synthase_Stator';
+    atpGroup.add(stator);
+    root.add(atpGroup);
+    return root;
+  }
+
+  if (modelId === 'rna_pol2') {
+    // 1. Pol2_Core_Clamp (crab-claw Rpb1/Rpb2 core + upper mobile Clamp + funnel)
+    const polGroup = new THREE.Group();
+    polGroup.name = 'Pol2_Core_Clamp';
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(0.64, 16, 12),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    core.scale.set(1.3, 0.78, 0.78);
+    core.position.set(0, -0.46, -0.42);
+    core.name = 'Pol2_Core_Clamp_Core';
+    const clamp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.44, 16, 12),
+      makeMatteMaterial(0x6bae94, 0.54)
+    );
+    clamp.scale.set(1.22, 0.74, 0.76);
+    clamp.position.set(0.46, 0.64, -0.26);
+    clamp.name = 'Pol2_Core_Clamp_Clamp';
+    const wall = new THREE.Mesh(
+      new THREE.SphereGeometry(0.54, 14, 12),
+      makeMatteMaterial(0x2f5b4f, 0.56)
+    );
+    wall.position.set(-0.34, 0.2, -0.54);
+    wall.name = 'Pol2_Core_Clamp_Wall';
+    polGroup.add(core, clamp, wall);
+    root.add(polGroup);
+
+    // 2. DNA_Template_Bubble (downstream dsDNA -> open bubble -> upstream dsDNA)
+    const bubbleGroup = new THREE.Group();
+    bubbleGroup.name = 'DNA_Template_Bubble';
+    const tplTube = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(1.5, 0.04, 0.18),
+          new THREE.Vector3(0.54, -0.02, 0.18),
+          new THREE.Vector3(0.0, -0.24, 0.24),
+          new THREE.Vector3(-0.56, 0.1, 0.18),
+          new THREE.Vector3(-1.4, -0.24, 0.18),
+        ]),
+        44,
+        0.036,
+        8,
+        false
+      ),
+      makeMatteMaterial(0x1b7f5c, 0.46)
+    );
+    tplTube.name = 'DNA_Template_Bubble_Template';
+    const ntplTube = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(1.5, -0.04, 0.18),
+          new THREE.Vector3(0.54, 0.04, 0.2),
+          new THREE.Vector3(0.0, 0.38, 0.32),
+          new THREE.Vector3(-0.56, 0.14, 0.2),
+          new THREE.Vector3(-1.4, -0.16, 0.18),
+        ]),
+        44,
+        0.034,
+        8,
+        false
+      ),
+      makeMatteMaterial(0x4a9a78, 0.48)
+    );
+    ntplTube.name = 'DNA_Template_Bubble_NonTemplate';
+    bubbleGroup.add(tplTube, ntplTube);
+    root.add(bubbleGroup);
+
+    // 3. Nascent_mRNA_Strand (RNA:DNA hybrid peeling out upper-left with 5' cap)
+    const mrnaGroup = new THREE.Group();
+    mrnaGroup.name = 'Nascent_mRNA_Strand';
+    const mrnaCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.18, -0.1, 0.34),
+      new THREE.Vector3(-0.24, -0.04, 0.34),
+      new THREE.Vector3(-0.68, 0.42, 0.26),
+      new THREE.Vector3(-1.32, 0.96, 0.16),
+    ]);
+    const mrnaTube = new THREE.Mesh(
+      new THREE.TubeGeometry(mrnaCurve, 32, 0.038, 8, false),
+      makeMatteMaterial(0xd9822b, 0.44)
+    );
+    mrnaTube.name = 'Nascent_mRNA_Strand_Chain';
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.095, 12, 10),
+      makeMatteMaterial(0xb96f4e, 0.46)
+    );
+    cap.position.set(-1.32, 0.96, 0.16);
+    cap.name = 'Nascent_mRNA_Strand_Cap5';
+    mrnaGroup.add(mrnaTube, cap);
+    root.add(mrnaGroup);
+
+    // 4. CTD_Phospho_Tail (Rpb1 flexible heptad tail + Ser5-P / Ser2-P spheres)
+    const ctdGroup = new THREE.Group();
+    ctdGroup.name = 'CTD_Phospho_Tail';
+    const ctdCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.62, 0.44, -0.22),
+      new THREE.Vector3(-1.12, 0.48, 0.02),
+      new THREE.Vector3(-1.46, 0.36, 0.04),
+      new THREE.Vector3(-1.6, -0.12, 0.14),
+    ]);
+    const ctdTube = new THREE.Mesh(
+      new THREE.TubeGeometry(ctdCurve, 28, 0.034, 8, false),
+      makeMatteMaterial(0xb96f4e, 0.5)
+    );
+    ctdTube.name = 'CTD_Phospho_Tail_Backbone';
+    ctdGroup.add(ctdTube);
+    [0.3, 0.55, 0.78, 0.95].forEach((u, idx) => {
+      const p = new THREE.Mesh(
+        new THREE.SphereGeometry(0.072, 10, 8),
+        makeMatteMaterial(0xc94a4a, 0.4)
+      );
+      p.position.copy(ctdCurve.getPoint(u));
+      p.name = `CTD_Phospho_Tail_P_${idx}`;
+      ctdGroup.add(p);
+    });
+    root.add(ctdGroup);
+
+    // 5. Active_Site_Mg (twin catalytic Mg2+ ions + incoming NTP)
+    const mgGroup = new THREE.Group();
+    mgGroup.name = 'Active_Site_Mg';
+    const mgA = new THREE.Mesh(
+      new THREE.SphereGeometry(0.068, 12, 10),
+      makeMatteMaterial(0xc94a4a, 0.36)
+    );
+    mgA.position.set(0.09, -0.1, 0.32);
+    mgA.name = 'Active_Site_Mg_A';
+    const mgB = new THREE.Mesh(
+      new THREE.SphereGeometry(0.068, 12, 10),
+      makeMatteMaterial(0xc94a4a, 0.36)
+    );
+    mgB.position.set(0.21, -0.15, 0.32);
+    mgB.name = 'Active_Site_Mg_B';
+    const ntp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.072, 10, 8),
+      makeMatteMaterial(0xd9822b, 0.42)
+    );
+    ntp.position.set(0.28, -0.34, 0.36);
+    ntp.name = 'Active_Site_Mg_NTP';
+    mgGroup.add(mgA, mgB, ntp);
+    root.add(mgGroup);
+    return root;
+  }
+
   // protein_fold fallback
   const makeHelix = (xOff: number, name: string, colorHex: number) => {
     const pts: THREE.Vector3[] = [];
@@ -1075,9 +1484,9 @@ export const Bio3dAnatomyLab: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {/* 7 Bio 3D Specimen Switcher Bar (flex-wrap responsive, 0 overflow on 1280x720 & 390x844) */}
+      {/* 10 Bio 3D Specimen Switcher Bar (flex-wrap responsive: 2x5 on 1280x720, 5x2 on 390x844, 0 overflow) */}
       <div
-        className="flex flex-wrap items-stretch gap-2.5"
+        className="flex flex-wrap items-stretch gap-2"
         role="tablist"
         aria-label="南大生物 3D 标本切换条"
       >
@@ -1090,7 +1499,7 @@ export const Bio3dAnatomyLab: React.FC = () => {
               role="tab"
               aria-selected={isActive}
               onClick={() => handleSelectModel(model.id)}
-              className={`qh-focus-ring flex-1 basis-[calc(50%-0.35rem)] sm:basis-[calc(33.333%-0.5rem)] lg:basis-[calc(25%-0.6rem)] min-w-0 max-w-full text-left rounded-[12px] border p-3 transition-all ${
+              className={`qh-focus-ring flex-1 basis-[calc(50%-0.3rem)] sm:basis-[calc(33.333%-0.4rem)] lg:basis-[calc(25%-0.45rem)] xl:basis-[calc(20%-0.45rem)] min-w-0 max-w-full text-left rounded-[12px] border p-2.5 transition-all ${
                 isActive
                   ? 'border-[var(--qh-accent)] bg-[var(--qh-accent-tint)] shadow-sm'
                   : 'border-[var(--qh-border)] bg-[var(--qh-surface)] hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-surface-elevated)]'
@@ -1098,7 +1507,10 @@ export const Bio3dAnatomyLab: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-1.5 mb-1 min-w-0">
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--qh-accent-ink)] truncate min-w-0">
-                  {model.id === 'dna_helix' || model.id === 'nucleosome' ? (
+                  {model.id === 'dna_helix' ||
+                  model.id === 'nucleosome' ||
+                  model.id === 'crispr_cas9' ||
+                  model.id === 'rna_pol2' ? (
                     <Dna size={13} weight="duotone" className="shrink-0" />
                   ) : model.id === 'protein_fold' || model.id === 'ribosome_80s' ? (
                     <Atom size={13} weight="duotone" className="shrink-0" />
@@ -1111,10 +1523,10 @@ export const Bio3dAnatomyLab: React.FC = () => {
                   <span className="w-2 h-2 rounded-full bg-[var(--qh-accent)] shrink-0" />
                 )}
               </div>
-              <h3 className="text-sm font-semibold text-[var(--qh-ink)] truncate">
+              <h3 className="text-[13px] font-semibold text-[var(--qh-ink)] truncate">
                 <MathText text={model.shortTitle} />
               </h3>
-              <p className="text-xs text-[var(--qh-ink-secondary)] mt-0.5 line-clamp-1">
+              <p className="text-[11px] text-[var(--qh-ink-secondary)] mt-0.5 line-clamp-1">
                 <MathText text={model.subtitle} />
               </p>
             </button>

@@ -90,6 +90,12 @@ export default defineConfig({
           if (normalized.includes('/src/data/arsenal/politicsTraps150')) {
             return 'arsenal-politics-traps';
           }
+          if (normalized.includes('/src/data/eng1SmallThree')) {
+            return 'arsenal-eng1-small3';
+          }
+          if (normalized.includes('/src/data/mockYearPapers')) {
+            return 'arsenal-mock-papers';
+          }
           // Fine-grained vendor chunks (acyclic dependency graph -> zero circular warnings)
           if (normalized.includes('/node_modules/pdfjs-dist/')) {
             return 'vendor-pdfjs';

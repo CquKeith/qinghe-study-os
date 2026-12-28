@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 青禾学律 · QingHe StudyOS — Automated Question Bank, Arsenal & KaTeX Integrity Audit (v3.1.0)
+ * 青禾学律 · QingHe StudyOS — Automated Question Bank, Arsenal & KaTeX Integrity Audit (v3.9.0)
  *
  * Audits ALL 220 base+supplement questions across:
  *   - src/data/math2Bank.ts
@@ -15,6 +15,11 @@
  *   - src/data/arsenal/njuBio500Cards.ts    (500 unique NJU Bio flashcards, 0 dupes vs base/self, KaTeX Rules A & B)
  *   - src/data/arsenal/njuBioExp20.ts       (14 new cases + 6 base = 20 NJU Bio experimental design cases)
  *   - src/data/arsenal/politicsTraps150.ts  (150 unique Politics multi-choice traps + 5 analysis frameworks)
+ *
+ * PLUS Wave 11 (v3.9.0) lazy expansion & interactive lab datasets:
+ *   - src/data/mockYearPapers.ts            (3 simulated year packs: 2024/2025/2026 = 36 Qs -> 511 total audited Qs)
+ *   - src/data/eng1SmallThree.ts            (10 cloze / 100 blanks + 10 new-type / 50 blanks + 10 Part C / 50 sentences)
+ *   - src/data/bioAssayKineticsData.ts      (4 enzyme inhibition modes + 12 WB/PCR/ChIP/FACS troubleshooting assay cases)
  *
  * Also checks all 38 KnowledgeNodes, 116 FormulaItems, 82 Eng1 LongSentences, all EssayTemplates, and raw `.latex` fields
  * against AGENTS.md Section 4 (strict KaTeX `throwOnError: true` + zero raw `**` markdown asterisks).
@@ -200,20 +205,37 @@ function normalizeStem(prompt) {
 }
 
 async function main() {
-  const [m2, e1, bp, sup, bioPath, arsVocab, arsRead, arsMath, arsBioCards, arsBioExp, arsPol] =
-    await Promise.all([
-      loadTsModule('src/data/math2Bank.ts'),
-      loadTsModule('src/data/english1Bank.ts'),
-      loadTsModule('src/data/bioPoliticsBank.ts'),
-      loadTsModule('src/data/supplementBank.ts'),
-      loadTsModule('src/data/bioPathwayData.ts'),
-      loadTsModule('src/data/arsenal/eng1Vocab1200.ts'),
-      loadTsModule('src/data/arsenal/eng1Readings14.ts'),
-      loadTsModule('src/data/arsenal/math2Mother40.ts'),
-      loadTsModule('src/data/arsenal/njuBio500Cards.ts'),
-      loadTsModule('src/data/arsenal/njuBioExp20.ts'),
-      loadTsModule('src/data/arsenal/politicsTraps150.ts'),
-    ]);
+  const [
+    m2,
+    e1,
+    bp,
+    sup,
+    bioPath,
+    arsVocab,
+    arsRead,
+    arsMath,
+    arsBioCards,
+    arsBioExp,
+    arsPol,
+    eng1Small3,
+    mockYearPapersMod,
+    bioAssayMod,
+  ] = await Promise.all([
+    loadTsModule('src/data/math2Bank.ts'),
+    loadTsModule('src/data/english1Bank.ts'),
+    loadTsModule('src/data/bioPoliticsBank.ts'),
+    loadTsModule('src/data/supplementBank.ts'),
+    loadTsModule('src/data/bioPathwayData.ts'),
+    loadTsModule('src/data/arsenal/eng1Vocab1200.ts'),
+    loadTsModule('src/data/arsenal/eng1Readings14.ts'),
+    loadTsModule('src/data/arsenal/math2Mother40.ts'),
+    loadTsModule('src/data/arsenal/njuBio500Cards.ts'),
+    loadTsModule('src/data/arsenal/njuBioExp20.ts'),
+    loadTsModule('src/data/arsenal/politicsTraps150.ts'),
+    loadTsModule('src/data/eng1SmallThree.ts'),
+    loadTsModule('src/data/mockYearPapers.ts'),
+    loadTsModule('src/data/bioAssayKineticsData.ts'),
+  ]);
 
   const courses = [m2.MATH2_COURSE, e1.ENG1_COURSE, bp.NJU_BIO_COURSE, bp.POLITICS_COURSE];
   const nodes = [...m2.MATH2_NODES, ...e1.ENG1_NODES, ...bp.NJU_BIO_NODES, ...bp.POLITICS_NODES];
@@ -233,11 +255,17 @@ async function main() {
   const arsenalMathQuestions = arsMath.MATH2_ARSENAL_MOTHER_QUESTIONS || [];
   const arsenalPoliticsQuestions = arsPol.POLITICS_ARSENAL_TRAPS_150 || [];
   const arsenalPoliticsFrameworks = arsPol.POLITICS_ANALYSIS_FRAMEWORKS || [];
+  const mockYearPacks = mockYearPapersMod.MOCK_YEAR_PAPERS || [];
+  const mockYearQuestions =
+    typeof mockYearPapersMod.getAllMockYearQuestions === 'function'
+      ? mockYearPapersMod.getAllMockYearQuestions()
+      : mockYearPacks.flatMap((pack) => pack.questions || []);
   const allCombinedQuestions = [
     ...basePlusSupQuestions,
     ...arsenalReadingQuestions,
     ...arsenalMathQuestions,
     ...arsenalPoliticsQuestions,
+    ...mockYearQuestions,
   ];
 
   const errors = [];
@@ -1002,15 +1030,312 @@ async function main() {
     );
   }
 
+  // -------------------------------------------------------------------------
+  // 4G. Wave 11 (v3.9.0): 3 Simulated Year Paper Packs (2024 / 2025 / 2026 = 36 Qs)
+  // -------------------------------------------------------------------------
+  if (mockYearPacks.length !== 3) {
+    addError('V39:MOCK_PAPERS', `Expected 3 mock year paper packs, found ${mockYearPacks.length}`);
+  }
+  if (mockYearQuestions.length !== 36) {
+    addError('V39:MOCK_PAPERS', `Expected 36 mock year paper questions, found ${mockYearQuestions.length}`);
+  }
+  const seenMockYears = new Set();
+  for (const pack of mockYearPacks) {
+    const scope = `V39:MOCK_PACK:${pack.year || pack.id || '?'}`;
+    if (!['2024', '2025', '2026'].includes(pack.year) || seenMockYears.has(pack.year)) {
+      addError(scope, `Invalid or duplicate mock paper year "${pack.year}"`);
+    } else {
+      seenMockYears.add(pack.year);
+    }
+    if (!Array.isArray(pack.questions) || pack.questions.length !== 12) {
+      addError(scope, `Expected 12 questions in pack ${pack.year}, got ${pack.questions?.length ?? 0}`);
+    }
+    auditMixedText(`${scope}.title`, pack.title);
+    auditMixedText(`${scope}.styleTag`, pack.styleTag);
+    auditMixedText(`${scope}.subtitle`, pack.subtitle);
+    (pack.highlights || []).forEach((hl, idx) =>
+      auditMixedText(`${scope}.highlights[${idx}]`, hl)
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // 4H. Wave 11 (v3.9.0): English I 30-Pt Small Three (Cloze 10 + NewType 10 + Part C 10)
+  // -------------------------------------------------------------------------
+  const eng1ClozePassages = eng1Small3.ENG1_CLOZE_PASSAGES || [];
+  const eng1NewTypeSets = eng1Small3.ENG1_NEW_TYPE_SETS || [];
+  const eng1TranslationSets = eng1Small3.ENG1_TRANSLATION_SETS || [];
+
+  if (eng1ClozePassages.length !== 10) {
+    addError('V39:ENG1_CLOZE', `Expected 10 cloze passages, found ${eng1ClozePassages.length}`);
+  }
+  let clozeBlankTotal = 0;
+  const clozeIdSet = new Set();
+  const validClozeKeys = new Set(['A', 'B', 'C', 'D']);
+  for (const p of eng1ClozePassages) {
+    const scope = `V39:CLOZE:${p.id || '?'}`;
+    if (!p.id || clozeIdSet.has(p.id)) {
+      addError(scope, `Missing or duplicate cloze id "${p.id}"`);
+    } else {
+      clozeIdSet.add(p.id);
+    }
+    auditMixedText(`${scope}.title`, p.title);
+    auditMixedText(`${scope}.titleZh`, p.titleZh);
+    auditMixedText(`${scope}.topic`, p.topic);
+    auditMixedText(`${scope}.sourceStyle`, p.sourceStyle);
+    auditMixedText(`${scope}.passage`, p.passage);
+    auditMixedText(`${scope}.takeaway`, p.takeaway);
+    if (!Array.isArray(p.blanks) || p.blanks.length !== 10) {
+      addError(scope, `Expected 10 blanks per cloze passage, got ${p.blanks?.length ?? 0}`);
+    } else {
+      for (const blank of p.blanks) {
+        clozeBlankTotal += 1;
+        const bScope = `${scope}.blank[${blank.number}]`;
+        if (!String(p.passage || '').includes(`[${blank.number}]`)) {
+          addError(bScope, `Passage text missing blank placeholder "[${blank.number}]"`);
+        }
+        if (!validClozeKeys.has(blank.answer)) {
+          addError(bScope, `Invalid cloze answer "${blank.answer}"`);
+        }
+        for (const optKey of ['A', 'B', 'C', 'D']) {
+          const val = blank.options?.[optKey];
+          if (typeof val !== 'string' || !val.trim()) {
+            addError(bScope, `Missing option ${optKey}`);
+          } else {
+            auditMixedText(`${bScope}.opt.${optKey}`, val);
+          }
+        }
+        auditMixedText(`${bScope}.explanation`, blank.explanation);
+      }
+    }
+  }
+
+  if (eng1NewTypeSets.length !== 10) {
+    addError('V39:ENG1_NEWTYPE', `Expected 10 new-type sets, found ${eng1NewTypeSets.length}`);
+  }
+  let newTypeBlankTotal = 0;
+  const newTypeIdSet = new Set();
+  const newTypeKindCounts = { gap_fill: 0, ordering: 0, heading_match: 0 };
+  const validNewTypeKeys = new Set(['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+  for (const nt of eng1NewTypeSets) {
+    const scope = `V39:NEWTYPE:${nt.id || '?'}`;
+    if (!nt.id || newTypeIdSet.has(nt.id)) {
+      addError(scope, `Missing or duplicate new-type id "${nt.id}"`);
+    } else {
+      newTypeIdSet.add(nt.id);
+    }
+    if (nt.kind in newTypeKindCounts) {
+      newTypeKindCounts[nt.kind] += 1;
+    } else {
+      addError(scope, `Invalid new-type kind "${nt.kind}"`);
+    }
+    auditMixedText(`${scope}.title`, nt.title);
+    auditMixedText(`${scope}.titleZh`, nt.titleZh);
+    auditMixedText(`${scope}.topic`, nt.topic);
+    auditMixedText(`${scope}.intro`, nt.intro);
+    auditMixedText(`${scope}.strategyNote`, nt.strategyNote);
+    (nt.segments || []).forEach((seg, idx) => {
+      if (seg.label) auditMixedText(`${scope}.seg[${idx}].label`, seg.label);
+      if (seg.text) auditMixedText(`${scope}.seg[${idx}].text`, seg.text);
+      (seg.clueKeywords || []).forEach((kw, kIdx) =>
+        auditMixedText(`${scope}.seg[${idx}].clue[${kIdx}]`, kw)
+      );
+    });
+    const optKeySet = new Set();
+    (nt.options || []).forEach((opt) => {
+      if (!validNewTypeKeys.has(opt.key) || optKeySet.has(opt.key)) {
+        addError(scope, `Invalid or duplicate option key "${opt.key}"`);
+      } else {
+        optKeySet.add(opt.key);
+      }
+      auditMixedText(`${scope}.opt[${opt.key}]`, opt.text);
+      (opt.clueKeywords || []).forEach((kw, kIdx) =>
+        auditMixedText(`${scope}.opt[${opt.key}].clue[${kIdx}]`, kw)
+      );
+    });
+    if (!Array.isArray(nt.blanks) || nt.blanks.length !== 5) {
+      addError(scope, `Expected 5 blanks per new-type set, got ${nt.blanks?.length ?? 0}`);
+    } else {
+      for (const blank of nt.blanks) {
+        newTypeBlankTotal += 1;
+        if (!optKeySet.has(blank.answer)) {
+          addError(scope, `Blank ${blank.number} answer "${blank.answer}" not in options`);
+        }
+        auditMixedText(`${scope}.blank[${blank.number}].logicChain`, blank.logicChain);
+        (blank.clueKeywords || []).forEach((kw, kIdx) =>
+          auditMixedText(`${scope}.blank[${blank.number}].clue[${kIdx}]`, kw)
+        );
+      }
+    }
+  }
+  if (
+    newTypeKindCounts.gap_fill !== 4 ||
+    newTypeKindCounts.ordering !== 3 ||
+    newTypeKindCounts.heading_match !== 3
+  ) {
+    addError(
+      'V39:ENG1_NEWTYPE',
+      `Expected 4 gap_fill / 3 ordering / 3 heading_match, got ${JSON.stringify(newTypeKindCounts)}`
+    );
+  }
+
+  if (eng1TranslationSets.length !== 10) {
+    addError('V39:ENG1_TRANS', `Expected 10 Part C translation sets, found ${eng1TranslationSets.length}`);
+  }
+  let translationSentenceTotal = 0;
+  const transSetIdSet = new Set();
+  const transSentenceIdSet = new Set();
+  for (const ts of eng1TranslationSets) {
+    const scope = `V39:TRANS:${ts.id || '?'}`;
+    if (!ts.id || transSetIdSet.has(ts.id)) {
+      addError(scope, `Missing or duplicate translation set id "${ts.id}"`);
+    } else {
+      transSetIdSet.add(ts.id);
+    }
+    auditMixedText(`${scope}.title`, ts.title);
+    auditMixedText(`${scope}.titleZh`, ts.titleZh);
+    auditMixedText(`${scope}.topic`, ts.topic);
+    auditMixedText(`${scope}.contextPassage`, ts.contextPassage);
+    auditMixedText(`${scope}.discourseTip`, ts.discourseTip);
+    if (!Array.isArray(ts.sentences) || ts.sentences.length !== 5) {
+      addError(scope, `Expected 5 sentences per translation set, got ${ts.sentences?.length ?? 0}`);
+    } else {
+      for (const sent of ts.sentences) {
+        translationSentenceTotal += 1;
+        const sScope = `${scope}.sent:${sent.id || sent.number}`;
+        if (!sent.id || transSentenceIdSet.has(sent.id)) {
+          addError(sScope, `Missing or duplicate translation sentence id "${sent.id}"`);
+        } else {
+          transSentenceIdSet.add(sent.id);
+        }
+        if (!sent.english?.trim() || !sent.referenceZh?.trim()) {
+          addError(sScope, 'Empty english or referenceZh');
+        }
+        if (!Array.isArray(sent.scoringKeywords) || sent.scoringKeywords.length < 2) {
+          addError(sScope, 'Expected >= 2 scoringKeywords');
+        }
+        auditMixedText(`${sScope}.english`, sent.english);
+        auditMixedText(`${sScope}.referenceZh`, sent.referenceZh);
+        auditMixedText(`${sScope}.techniqueNote`, sent.techniqueNote);
+        (sent.scoringKeywords || []).forEach((kw, idx) =>
+          auditMixedText(`${sScope}.kw[${idx}]`, kw)
+        );
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 4I. Wave 11 (v3.9.0): NJU Bio Enzyme Kinetics (4 Modes) & 12 Experimental Assay Cases
+  // -------------------------------------------------------------------------
+  const inhibitionMetaMap = bioAssayMod.INHIBITION_MODE_META || {};
+  const requiredInhibitionModes = ['none', 'competitive', 'noncompetitive', 'uncompetitive'];
+  for (const modeId of requiredInhibitionModes) {
+    const meta = inhibitionMetaMap[modeId];
+    const scope = `V39:KINETICS:${modeId}`;
+    if (!meta) {
+      addError(scope, `Missing INHIBITION_MODE_META entry for "${modeId}"`);
+      continue;
+    }
+    for (const fld of [
+      'name',
+      'englishName',
+      'bindingTarget',
+      'kmTrend',
+      'vmaxTrend',
+      'lbIntersection',
+      'equationProse',
+      'classicExamples',
+      'njuExamTip',
+      'flashcardFront',
+      'flashcardBack',
+    ]) {
+      auditMixedText(`${scope}.${fld}`, meta[fld]);
+    }
+    rawLatexChecked += 2;
+    auditRawLatex(`${scope}.formulaLatex`, meta.formulaLatex);
+    auditRawLatex(`${scope}.flashcardLatex`, meta.flashcardLatex);
+  }
+
+  const bioAssayCases = bioAssayMod.BIO_ASSAY_CASES || [];
+  if (bioAssayCases.length !== 12) {
+    addError('V39:BIO_ASSAY', `Expected 12 NJU Bio assay troubleshooting cases, found ${bioAssayCases.length}`);
+  }
+  const bioAssayIdSet = new Set();
+  const bioAssayCodeSet = new Set();
+  const bioAssayCatCounts = {
+    western_blot: 0,
+    pcr_gel: 0,
+    chip_luciferase: 0,
+    facs: 0,
+  };
+  for (const ac of bioAssayCases) {
+    const scope = `V39:BIO_ASSAY:${ac.id || '?'}`;
+    if (!ac.id || bioAssayIdSet.has(ac.id)) {
+      addError(scope, `Missing or duplicate bio assay case id "${ac.id}"`);
+    } else {
+      bioAssayIdSet.add(ac.id);
+    }
+    if (!ac.code || bioAssayCodeSet.has(ac.code)) {
+      addError(scope, `Missing or duplicate bio assay code "${ac.code}"`);
+    } else {
+      bioAssayCodeSet.add(ac.code);
+    }
+    if (ac.category in bioAssayCatCounts) {
+      bioAssayCatCounts[ac.category] += 1;
+    } else {
+      addError(scope, `Invalid bio assay category "${ac.category}"`);
+    }
+    if (!nodeMap.has(ac.linkedNodeId)) {
+      addError(scope, `Invalid linkedNodeId "${ac.linkedNodeId}"`);
+    }
+    if (!Array.isArray(ac.options) || ac.options.length !== 4) {
+      addError(scope, `Expected 4 options, got ${ac.options?.length ?? 0}`);
+    }
+    if (![0, 1, 2, 3].includes(ac.correctIndex)) {
+      addError(scope, `Invalid correctIndex "${ac.correctIndex}"`);
+    }
+    if (!Array.isArray(ac.remediationSteps) || ac.remediationSteps.length !== 3) {
+      addError(scope, `Expected 3 remediationSteps, got ${ac.remediationSteps?.length ?? 0}`);
+    }
+    auditMixedText(`${scope}.title`, ac.title);
+    auditMixedText(`${scope}.subtitle`, ac.subtitle);
+    auditMixedText(`${scope}.question`, ac.question);
+    auditMixedText(`${scope}.diagnosisSummary`, ac.diagnosisSummary);
+    auditMixedText(`${scope}.explanation`, ac.explanation);
+    auditMixedText(`${scope}.flashcardFront`, ac.flashcardFront);
+    auditMixedText(`${scope}.flashcardBack`, ac.flashcardBack);
+    if (ac.visualSpec?.caption) {
+      auditMixedText(`${scope}.visualSpec.caption`, ac.visualSpec.caption);
+    }
+    (ac.options || []).forEach((opt, idx) => auditMixedText(`${scope}.options[${idx}]`, opt));
+    (ac.remediationSteps || []).forEach((st, idx) =>
+      auditMixedText(`${scope}.remediationSteps[${idx}]`, st)
+    );
+    if (ac.flashcardLatex !== undefined) {
+      rawLatexChecked += 1;
+      auditRawLatex(`${scope}.flashcardLatex`, ac.flashcardLatex);
+    }
+  }
+  if (
+    bioAssayCatCounts.western_blot !== 4 ||
+    bioAssayCatCounts.pcr_gel !== 3 ||
+    bioAssayCatCounts.chip_luciferase !== 2 ||
+    bioAssayCatCounts.facs !== 3
+  ) {
+    addError(
+      'V39:BIO_ASSAY',
+      `Expected 4 WB / 3 PCR / 2 ChIP-Luc / 3 FACS, got ${JSON.stringify(bioAssayCatCounts)}`
+    );
+  }
+
   // 5. Coverage & Question-Type Balance Report
   console.log('======================================================================');
-  console.log('青禾学律 · QingHe StudyOS Question Bank & Arsenal Audit Report (v3.5.0)');
+  console.log('青禾学律 · QingHe StudyOS Question Bank & Arsenal Audit Report (v3.9.0)');
   console.log('======================================================================');
   console.log(
     `Base + Supplement Questions: ${basePlusSupQuestions.length} (Base: ${baseQuestions.length} + Supplement: ${supplementQuestions.length})`
   );
   console.log(
-    `Total Audited Questions (Base + Sup + Arsenal): ${allCombinedQuestions.length} (+${arsenalReadingQuestions.length} Eng1 Reading + ${arsenalMathQuestions.length} Math II Mother + ${arsenalPoliticsQuestions.length} Politics Traps)`
+    `Total Audited Questions (Base + Sup + Arsenal + Mock Years): ${allCombinedQuestions.length} (+${arsenalReadingQuestions.length} Eng1 Reading + ${arsenalMathQuestions.length} Math II Mother + ${arsenalPoliticsQuestions.length} Politics Traps + ${mockYearQuestions.length} Simulated Year Papers)`
   );
   console.log(
     `Courses: ${courses.length} | Nodes: ${nodes.length} | Formulas: ${math2Formulas.length} | LongSentences: ${eng1LongSentences.length} | EssayTemplates: ${eng1EssayTemplates.length} | Raw .latex Checked: ${rawLatexChecked} | Total KaTeX Expressions Rendered: ${katexExpressionsChecked}`
@@ -1062,10 +1387,21 @@ async function main() {
     `  6. politics_traps_150 : ${arsenalPoliticsQuestions.length} multi-choice traps (马原${polModuleCounts.mayuan}/新思想${polModuleCounts.xinsixiang}/史纲${polModuleCounts.shigang}/思修${polModuleCounts.sixiu}/时政${polModuleCounts.shizheng}) + ${arsenalPoliticsFrameworks.length} analysis frameworks`
   );
 
+  console.log('\n--- Wave 11 (v3.9.0) Expansion & Interactive Lab Datasets Summary ---');
+  console.log(
+    `  7. mock_year_papers   : ${mockYearPacks.length} packs (2024/2025/2026) = ${mockYearQuestions.length} original 4-subject questions (total bank: ${allCombinedQuestions.length})`
+  );
+  console.log(
+    `  8. eng1_small_three   : ${eng1ClozePassages.length} cloze (${clozeBlankTotal} blanks) + ${eng1NewTypeSets.length} new-type (${newTypeBlankTotal} blanks: 4 gap_fill / 3 ordering / 3 heading) + ${eng1TranslationSets.length} Part C (${translationSentenceTotal} sentences)`
+  );
+  console.log(
+    `  9. bio_assay_kinetics : ${requiredInhibitionModes.length} enzyme inhibition modes + ${bioAssayCases.length} SVG assay cases (WB ${bioAssayCatCounts.western_blot} / PCR ${bioAssayCatCounts.pcr_gel} / ChIP-Luc ${bioAssayCatCounts.chip_luciferase} / FACS ${bioAssayCatCounts.facs})`
+  );
+
   console.log('\n======================================================================');
   if (errors.length === 0) {
     console.log(
-      `AUDIT PASSED: 0 errors across ${allCombinedQuestions.length} questions, ${math2Formulas.length} Math II formulas, ${eng1LongSentences.length} Eng1 long sentences, ${eng1EssayTemplates.length} essay templates, ${eng1Vocab.length} vocab words, ${arsenalBioCards.length} arsenal bio cards, ${allBioExp.length} bio exp cases, ${arsenalPoliticsFrameworks.length} politics frameworks, ${nodes.length} nodes, and ${katexExpressionsChecked} KaTeX expressions!`
+      `AUDIT PASSED: 0 errors across ${allCombinedQuestions.length} questions, ${math2Formulas.length} Math II formulas, ${eng1LongSentences.length} Eng1 long sentences, ${eng1EssayTemplates.length} essay templates, ${eng1Vocab.length} vocab words, ${arsenalBioCards.length} arsenal bio cards, ${allBioExp.length} bio exp cases, ${arsenalPoliticsFrameworks.length} politics frameworks, ${clozeBlankTotal + newTypeBlankTotal + translationSentenceTotal} Eng1 Small-Three items, ${bioAssayCases.length} bio assay cases, ${nodes.length} nodes, and ${katexExpressionsChecked} KaTeX expressions!`
     );
     process.exit(0);
   } else {

@@ -548,7 +548,7 @@ export function useFlashcardsFeynmanSlice({
       pushToast({
         kind: 'success',
         title: '已添加自定义闪卡',
-        detail: `「${created.front.slice(0, 28)}」已加入 FSRS 记忆队列。`,
+        detail: `「${created.front.replace(/\$\$?([^$]+)\$\$?/g, (_m, inner: string) => inner.replace(/\\text\{([^}]*)\}/g, '$1').replace(/\\[a-zA-Z]+/g, '').replace(/[{}^_]/g, '')).slice(0, 28)}」已加入 FSRS 记忆队列。`,
       });
       return created;
     },
@@ -715,10 +715,24 @@ export function useFlashcardsFeynmanSlice({
         flashcards: [created, ...prev.flashcards],
       }));
 
+      const plainFront = cleanFront
+        .replace(/\$\$?([^$]+)\$\$?/g, (_m, inner: string) =>
+          inner
+            .replace(/\\text\{([^}]*)\}/g, '$1')
+            .replace(/\\max\b/g, 'max')
+            .replace(/\\min\b/g, 'min')
+            .replace(/\\alpha\b/g, 'α')
+            .replace(/\\beta\b/g, 'β')
+            .replace(/\\[a-zA-Z]+/g, '')
+            .replace(/[{}^_]/g, '')
+        )
+        .replace(/\s+/g, ' ')
+        .trim();
+
       pushToast({
         kind: 'success',
         title: '已转为 FSRS 闪卡',
-        detail: `「${cleanFront.slice(0, 26)}${cleanFront.length > 26 ? '…' : ''}」已加入 FSRS 间隔复习队列。`,
+        detail: `「${plainFront.slice(0, 26)}${plainFront.length > 26 ? '…' : ''}」已加入 FSRS 间隔复习队列。`,
       });
       return created;
     },

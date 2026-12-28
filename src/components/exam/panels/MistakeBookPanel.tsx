@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ArrowsOutSimple,
   Camera,
   CaretDown,
   CaretUp,
   CheckCircle,
+  ClockCountdown,
   Crosshair,
   Dna,
   FirstAidKit,
@@ -13,6 +14,7 @@ import {
   Printer,
   Repeat,
   Sparkle,
+  Trophy,
 } from '@phosphor-icons/react';
 import {
   buildMistakeDnaClusters,
@@ -21,13 +23,25 @@ import {
   MISTAKE_REASON_ORDER,
   resolveMistakeReasonTag,
 } from '../../../services/mistakeDna';
+import {
+  MISTAKE_FSRS_RATINGS,
+  formatMistakeNextReviewBadge,
+  getDueMistakes,
+} from '../../../services/mistakeVariantEngine';
 import { useStudyStore } from '../../../store/useStudyStore';
 import type { MistakeErrorTag, MistakeReasonTag } from '../../../types';
 import { MathText } from '../../common/MathText';
+import { ViewFallback } from '../../common/ViewFallback';
 import {
   formatAnswerDisplay,
   KAOYAN_MISTAKE_TAG_FILTERS,
 } from './examShared';
+
+const LazyMistakeVariantModal = React.lazy(() =>
+  import('../MistakeVariantModal').then((m) => ({
+    default: m.MistakeVariantModal,
+  }))
+);
 
 export interface MistakeBookPanelProps {
   courseFilter: string;
@@ -50,6 +64,7 @@ export function MistakeBookPanel({
     startMistakeSurgeryQuiz,
     markMistakeResolved,
     updateMistakeReasonTag,
+    reviewMistakeFsrs,
     exportMistakePaper,
   } = useStudyStore();
 
@@ -60,12 +75,22 @@ export function MistakeBookPanel({
     'all' | MistakeReasonTag
   >('all');
   const [showResolvedMistakes, setShowResolvedMistakes] = useState(false);
+  const [dueOnlyFilter, setDueOnlyFilter] = useState(false);
+  const [activeVariantMistakeId, setActiveVariantMistakeId] = useState<
+    string | null
+  >(null);
   const [visibleMistakeCount, setVisibleMistakeCount] =
     useState(MISTAKE_PAGE_SIZE);
 
   useEffect(() => {
     setVisibleMistakeCount(MISTAKE_PAGE_SIZE);
-  }, [courseFilter, mistakeTagFilter, mistakeReasonFilter, showResolvedMistakes]);
+  }, [
+    courseFilter,
+    mistakeTagFilter,
+    mistakeReasonFilter,
+    showResolvedMistakes,
+    dueOnlyFilter,
+  ]);
 
   const courseMap = useMemo(
     () => new Map(state.courses.map((c) => [c.id, c])),
@@ -107,9 +132,36 @@ export function MistakeBookPanel({
     [mistakeDnaClusters]
   );
 
+  const dueMistakes = useMemo(
+    () =>
+      getDueMistakes(
+        courseFilter === 'all'
+          ? state.mistakes
+          : state.mistakes.filter((m) => m.courseId === courseFilter)
+      ),
+    [state.mistakes, courseFilter]
+  );
+
+  const dueMistakeIdSet = useMemo(
+    () => new Set(dueMistakes.map((m) => m.id)),
+    [dueMistakes]
+  );
+
+  const activeVariantMistake = useMemo(
+    () =>
+      activeVariantMistakeId
+        ? state.mistakes.find((m) => m.id === activeVariantMistakeId) ?? null
+        : null,
+    [activeVariantMistakeId, state.mistakes]
+  );
+
   const filteredMistakes = useMemo(() => {
     return state.mistakes.filter((m) => {
-      if (!showResolvedMistakes && m.resolved) return false;
+      if (dueOnlyFilter) {
+        if (m.resolved || !dueMistakeIdSet.has(m.id)) return false;
+      } else if (!showResolvedMistakes && m.resolved) {
+        return false;
+      }
       if (courseFilter !== 'all' && m.courseId !== courseFilter) return false;
       if (mistakeTagFilter !== 'all' && m.errorTag !== mistakeTagFilter)
         return false;
@@ -124,6 +176,8 @@ export function MistakeBookPanel({
     });
   }, [
     state.mistakes,
+    dueOnlyFilter,
+    dueMistakeIdSet,
     showResolvedMistakes,
     courseFilter,
     mistakeTagFilter,
@@ -294,6 +348,60 @@ export function MistakeBookPanel({
         </div>
       </div>
 
+      {/* FSRS Due Mistake Review Strip */}
+      <div
+        data-testid="mistake-fsrs-due-strip"
+        className="qh-card flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
+      >
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--qh-warn)]">
+            <ClockCountdown size={14} weight="duotone" />
+            <span>今日到期复刷错题</span>
+            <span className="font-mono-num rounded-full bg-[var(--qh-surface)] px-1.5 py-0 text-[11px] font-bold">
+              {dueMistakes.length}
+            </span>
+          </span>
+          <span className="text-xs text-[var(--qh-ink-secondary)]">
+            {dueMistakes.length > 0
+              ? '按 FSRS 1 / 3 / 7 / 21 天遗忘间隔精准召回，配合「一题三变」通关才算真清零。'
+              : '今日到期错题已全部清零，可按 FSRS 节奏等待下次间隔召回或直接刷题库变式。'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="mistake-due-filter-btn"
+            aria-pressed={dueOnlyFilter}
+            onClick={() => setDueOnlyFilter((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 py-1.5 text-xs font-semibold transition ${
+              dueOnlyFilter
+                ? 'border-[var(--qh-accent)] bg-[var(--qh-accent)] text-white'
+                : 'border-[var(--qh-border)] bg-[var(--qh-surface)] text-[var(--qh-ink)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-accent-ink)]'
+            }`}
+          >
+            <ClockCountdown size={13} weight="bold" />
+            <span>
+              {dueOnlyFilter
+                ? `正在只看今日到期（${dueMistakes.length}）`
+                : `筛选今日到期复刷（${dueMistakes.length}）`}
+            </span>
+          </button>
+
+          {dueMistakes.length > 0 && (
+            <button
+              type="button"
+              data-testid="start-first-due-variant-btn"
+              onClick={() => setActiveVariantMistakeId(dueMistakes[0].id)}
+              className="qh-focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[var(--qh-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98]"
+            >
+              <Sparkle size={13} weight="fill" />
+              <span>变式复刷首道到期题</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Mistake Notebook Controls: Course Filter + Kaoyan Error Tag Pills */}
       <div className="space-y-3 rounded-[14px] border border-[#DCE5DF] bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -419,8 +527,7 @@ export function MistakeBookPanel({
             const question = questionMap.get(mistake.questionId);
             const course = courseMap.get(mistake.courseId);
             const node = nodeMap.get(mistake.nodeId);
-            const reviewDue =
-              new Date(mistake.nextReviewAt).getTime() <= Date.now();
+            const fsrsBadge = formatMistakeNextReviewBadge(mistake);
             const activeReasonTag = resolveMistakeReasonTag(mistake, question);
 
             return (
@@ -446,20 +553,37 @@ export function MistakeBookPanel({
                         · <MathText text={node.title} />
                       </span>
                     )}
-                    {!mistake.resolved && (
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          reviewDue
-                            ? 'bg-[#FEF6E7] text-[#B4690E]'
-                            : 'bg-[#EFF4F0] text-[#52665E]'
-                        }`}
-                      >
-                        {reviewDue ? 'FSRS 待重刷' : '已排重刷'}
+                    <span
+                      data-testid="mistake-fsrs-badge"
+                      className={`font-mono-num inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                        mistake.resolved
+                          ? 'border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)]'
+                          : fsrsBadge.isDue
+                            ? 'border-[var(--qh-warning-border)] bg-[var(--qh-warn-bg)] text-[var(--qh-warn)]'
+                            : 'border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] text-[var(--qh-ink-secondary)]'
+                      }`}
+                    >
+                      <ClockCountdown size={11} weight="bold" />
+                      <span>{fsrsBadge.label}</span>
+                    </span>
+                    {(mistake.variantPassedCount ?? 0) > 0 && (
+                      <span className="font-mono-num inline-flex items-center gap-1 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--qh-accent-ink)]">
+                        <Trophy size={11} weight="duotone" />
+                        <span>变式已通关 {mistake.variantPassedCount} 题</span>
                       </span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="open-mistake-variant-btn"
+                      onClick={() => setActiveVariantMistakeId(mistake.id)}
+                      className="qh-focus-ring inline-flex items-center gap-1 whitespace-nowrap rounded-[10px] border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-3 py-1.5 text-xs font-semibold text-[var(--qh-accent-ink)] transition hover:bg-[var(--qh-accent)] hover:text-white active:scale-[0.98]"
+                    >
+                      <Sparkle size={13} weight="fill" />
+                      <span>一题三变 · 变式通关</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => startAfterClassQuiz(mistake.nodeId)}
@@ -571,6 +695,33 @@ export function MistakeBookPanel({
                     点击标签可 1 秒重分错因基因
                   </span>
                 </div>
+
+                {/* Inline FSRS 1/3/7/21-Day Quick Review Bar for Unresolved Mistakes */}
+                {!mistake.resolved && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--qh-border)] pt-2.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--qh-ink-secondary)]">
+                      <ClockCountdown
+                        size={13}
+                        weight="duotone"
+                        className="text-[var(--qh-accent)]"
+                      />
+                      <span>FSRS 快速复刷打卡：</span>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {MISTAKE_FSRS_RATINGS.map((item) => (
+                        <button
+                          key={item.rating}
+                          type="button"
+                          title={item.hint}
+                          onClick={() => reviewMistakeFsrs(mistake.id, item.rating)}
+                          className="font-mono-num whitespace-nowrap rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)] transition hover:border-[var(--qh-accent)] hover:bg-[var(--qh-accent-tint)] hover:text-[var(--qh-accent-ink)] active:scale-[0.98]"
+                        >
+                          {item.shortLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             );
             })}
@@ -649,6 +800,20 @@ export function MistakeBookPanel({
           </>
         )}
       </div>
+      {/* Lazy-Loaded 1-to-3 Mistake Variant Mastery Modal */}
+      {activeVariantMistake && (
+        <Suspense
+          fallback={
+            <ViewFallback variant="modal" label="正在加载一题三变变式通关..." />
+          }
+        >
+          <LazyMistakeVariantModal
+            open
+            mistake={activeVariantMistake}
+            onClose={() => setActiveVariantMistakeId(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

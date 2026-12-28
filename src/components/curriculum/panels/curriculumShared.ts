@@ -15,8 +15,8 @@ export type VaultTab =
   | 'bio_lab'
   | 'lab_3d';
 
-export type BioLabSubTab = 'pathway' | 'experimental';
-export type Lab3dSubTab = 'math3d' | 'bio3d';
+export type BioLabSubTab = 'pathway' | 'experimental' | 'assay_kinetics';
+export type Lab3dSubTab = 'math3d' | 'math2d' | 'bio3d';
 export type LocalVaultExtFilter = 'all' | 'pdf' | 'md' | 'txt' | 'image';
 
 export const COURSE_CATEGORY_LABELS: Record<CourseCategory, string> = {

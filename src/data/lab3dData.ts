@@ -187,7 +187,10 @@ export type Bio3dLabModelId =
   | Bio3dModelId
   | 'ribosome_80s'
   | 'gpcr_complex'
-  | 'nucleosome';
+  | 'nucleosome'
+  | 'crispr_cas9'
+  | 'chloroplast_ps'
+  | 'rna_pol2';
 
 export interface Bio3dModelMeta {
   id: Bio3dLabModelId;
@@ -629,6 +632,210 @@ export const BIO_3D_MODELS: Bio3dModelMeta[] = [
       },
     ],
   },
+  {
+    id: 'crispr_cas9',
+    nodeId: 'node-bio-10',
+    courseId: 'course-nju-bio',
+    title: 'CRISPR-Cas9 基因编辑 R-loop 复合物',
+    shortTitle: 'CRISPR-Cas9',
+    subtitle: 'REC/NUC 双叶 · sgRNA 导向 · $5\'\\text{-NGG-}3\'$ PAM 与双链切割',
+    examWeight: '南大压轴 · 基因编辑实验',
+    modelUrl: resolvePublicAssetUrl('assets/3d/crispr_cas9.glb'),
+    summary:
+      '解构化脓链球菌 SpCas9-sgRNA-靶向 DNA 三元编辑复合物：REC 识别叶与 NUC 核酸酶叶夹持 R-loop 异源双链，PI 域锁定 $5\'\\text{-NGG-}3\'$ PAM 后由 HNH 与 RuvC 双结构域在 PAM 上游 $3\\,\\text{bp}$ 处制造平末端双链断裂（DSB）。',
+    defaultCamera: [3.8, 2.2, 4.4],
+    defaultTarget: [0, 0.05, 0],
+    hotspots: [
+      {
+        id: 'crispr-rec-lobe',
+        meshKeyword: 'Cas9_REC_Lobe',
+        label: 'REC 识别叶（REC1–3）与桥螺旋构象校对',
+        examNote:
+          'SpCas9 呈双叶结构：上侧 REC 识别叶与富含精氨酸的桥螺旋结合 sgRNA:DNA 异源双链；其中 REC3 结构域充当“构象检查点”，校验 PAM 远端碱基互补配对无误后才解锁 HNH 核酸酶摆动至切割位点，这是高保真 Cas9（如 HiFi/SpCas9-HF1）改造降低脱靶的核心靶区。',
+        flashcardFront: 'SpCas9 的两大功能结构叶是什么？REC3 识别域如何参与降低基因编辑脱靶率？',
+        flashcardBack:
+          'SpCas9 由识别叶（REC Lobe，含 REC1/2/3 与桥螺旋）和核酸酶叶（NUC Lobe，含 HNH、RuvC 与 PI 域）构成；REC3 校验 PAM 远端 sgRNA:DNA 错配，未通过校对则抑制 HNH 构象激活，从而控制特异性。',
+      },
+      {
+        id: 'crispr-sgrna',
+        meshKeyword: 'Guide_RNA_sgRNA',
+        label: '嵌合导向 RNA（sgRNA 20 nt 间隔区 + 茎环骨架）',
+        examNote:
+          '工程化 sgRNA 将天然 crRNA 与 tracrRNA 融合为单链：$5\'$ 端约 $20\\,\\text{nt}$ 间隔序列（Spacer）决定靶向特异性（紧邻 PAM 的 $8\\sim 12\\,\\text{nt}$ 为种子区 Seed Region，对错配极其敏感），$3\'$ 端保守茎环骨架则负责锚定并激活 Cas9 蛋白。',
+        flashcardFront: 'CRISPR-Cas9 中 sgRNA 由哪两段天然 RNA 融合而成？为何“种子区（Seed Region）”最忌错配？',
+        flashcardBack:
+          'sgRNA 融合了负责靶序列识别的 crRNA 与负责招募 Cas9 的 tracrRNA；紧邻 PAM 上游的 $8\\sim 12\\,\\text{nt}$ 种子区启动 R-loop 拉链式解链，种子区单碱基错配即可大幅削弱结合并阻止切割。',
+      },
+      {
+        id: 'crispr-target-dna',
+        meshKeyword: 'Target_DNA_Strand',
+        label: '靶 DNA 链与 R-loop 三链解链泡',
+        examNote:
+          '识别 PAM 后，Cas9 从 PAM 近端向远端逐碱基解开靶向 dsDNA 形成 R-loop：模板靶链（Target Strand）与 sgRNA 形成约 $20\\,\\text{bp}$ RNA:DNA 异源双链，非靶链（Non-Target Strand）被置换游离并导引至 RuvC 催化口袋。',
+        flashcardFront: 'Cas9 结合靶基因后形成的 R-loop 复合物由哪三条核酸链组成？',
+        flashcardBack:
+          '由一条导向 RNA（sgRNA）与互补的靶向 DNA 链配对成 RNA:DNA 异源双链，另一条非靶向 DNA 单链被置换外翻，共同构成三链 R-loop 结构。',
+      },
+      {
+        id: 'crispr-pam',
+        meshKeyword: 'PAM_Sequence_NGG',
+        label: 'PAM 基序（$5\'\\text{-NGG-}3\'$）与 NUC 叶 PI 识别域',
+        examNote:
+          '前间隔序列邻近基序（PAM）位于非靶链靶位点下游紧邻处（SpCas9 严格识别 $5\'\\text{-NGG-}3\'$），由 NUC 叶的 PI（PAM-Interacting）域直接识别；PAM 是细菌 CRISPR 免疫区分“外源噬菌体 DNA”与“自身基因组 CRISPR 阵列（无 PAM）”防止自身免疫切割的关键分子开关。',
+        flashcardFront: 'SpCas9 识别的典型 PAM 序列是什么？PAM 在原核天然免疫中有何生物学意义？（南大高频）',
+        flashcardBack:
+          'SpCas9 识别非靶链上的 $5\'\\text{-NGG-}3\'$；细菌自身基因组的 CRISPR 间隔区旁侧不含 PAM 序列，因此 Cas9 只切割携带 PAM 的入侵噬菌体/质粒 DNA，避免自我切割。',
+        flashcardLatex:
+          '\\begin{aligned}\\text{SpCas9 PAM} &= 5\'-\\text{NGG}-3\' \\\\ \\text{DSB Cut} &= -3\\,\\text{bp upstream}\\end{aligned}',
+      },
+      {
+        id: 'crispr-cleavage',
+        meshKeyword: 'Cleavage_HNH_RuvC',
+        label: 'HNH / RuvC 双核酸酶域与 NHEJ / HDR 修复分流',
+        examNote:
+          'HNH 域切割与 sgRNA 互补的靶链，RuvC 域（双 $\\text{Mg}^{2+}$ 催化）切割被置换的非靶链，二者在 PAM 上游 $3\\,\\text{bp}$ 处协同产生平末端 DSB；细胞随后走易错 NHEJ 引入移码插入/缺失实现基因敲除（KO），或在提供同源修复模板时走高保真 HDR 实现精准敲入（KI）；失活两者（D10A/H840A）即得 dCas9（用于 CRISPRi/a 与碱基编辑）。',
+        flashcardFront: 'Cas9 的 HNH 与 RuvC 结构域分别切割哪条链？制造 DSB 后细胞如何分别实现 KO 与 KI？',
+        flashcardBack:
+          'HNH 切与 sgRNA 互补的靶链，RuvC 切非靶链，在 PAM 上游 $3\\,\\text{bp}$ 处产生平末端 DSB；无模板时经 NHEJ 产生移码 Indel 实现敲除（KO），提供同源臂供体模板时经 HDR 实现精准敲入/点突变（KI）。',
+        flashcardLatex: '\\text{DSB} \\begin{cases} \\text{NHEJ (无模板)} \\implies \\text{Indel 移码敲除 (KO)} \\\\ \\text{HDR (同源供体)} \\implies \\text{精准敲入/点突变 (KI)} \\end{cases}',
+      },
+    ],
+  },
+  {
+    id: 'chloroplast_ps',
+    nodeId: 'node-bio-4',
+    courseId: 'course-nju-bio',
+    title: '叶绿体类囊体膜光合电子传递链（Z-方案）',
+    shortTitle: '叶绿体光合链',
+    subtitle: 'PSII → Cyt $b_6f$ → PSI → $\\text{CF}_0\\text{CF}_1$ · 农学跨考南大桥梁',
+    examWeight: '农学跨考桥梁 · 生物能学',
+    modelUrl: resolvePublicAssetUrl('assets/3d/chloroplast_ps.glb'),
+    summary:
+      '专为农学跨考南大生物打造的生物能学对比桥梁：全景展现类囊体膜上光系统 II、细胞色素 $b_6f$、光系统 I 与 $\\text{CF}_0\\text{CF}_1$-ATP 合酶构成的 Z-方案线性电子流，并与线粒体氧化磷酸化进行质子方向及能量形式深度对照。',
+    defaultCamera: [4.2, 2.3, 4.5],
+    defaultTarget: [0, 0.1, 0],
+    hotspots: [
+      {
+        id: 'chl-ps2',
+        meshKeyword: 'Photosystem_II',
+        label: '光系统 II（P680）与 $\\text{Mn}_4\\text{CaO}_5$ 放氧复合体',
+        examNote:
+          'PSII 反应中心叶绿素二聚体 P680 吸收光能激发后，其氧化态 $\\text{P680}^+$ 是生物界已知最强的氧化剂之一（$E^{\\circ\\prime} \\approx +1.25\\,\\text{V}$），驱动腔侧 $\\text{Mn}_4\\text{CaO}_5$ 放氧复合体（OEC）裂解水分子（$2\\text{H}_2\\text{O} \\to \\text{O}_2 + 4\\text{H}^+ + 4e^-$），直接释放 $\\text{O}_2$ 并酸化类囊体腔；除草剂 DCMU 可竞争阻断 $Q_B$ 电子传递。',
+        flashcardFront: '光合作用放氧反应发生在哪个复合物的哪一侧？催化水裂解的金属簇是什么？',
+        flashcardBack:
+          '发生在光系统 II（PSII）面向类囊体腔一侧的放氧复合体（OEC），核心催化剂为 $\\text{Mn}_4\\text{CaO}_5$ 锰簇；每裂解 $2\\,\\text{H}_2\\text{O}$ 释放 $1\\,\\text{O}_2$、$4\\,\\text{H}^+$（直接贡献腔内质子梯度）与 $4e^-$。',
+        flashcardLatex: '2\\text{H}_2\\text{O} \\xrightarrow{\\text{PSII / Mn}_4\\text{CaO}_5} \\text{O}_2\\uparrow + 4\\text{H}^+_{\\text{lumen}} + 4e^-',
+      },
+      {
+        id: 'chl-b6f',
+        meshKeyword: 'Cytochrome_b6f',
+        label: '细胞色素 $b_6f$ 复合物与 PQ Q-循环泵质子',
+        examNote:
+          '脂溶性电子载体质体醌（PQ）从基质侧拾取电子与质子还原为 $\\text{PQH}_2$，扩散至细胞色素 $b_6f$（结构与功能高度同源于线粒体复合物 III！）经 Q-循环向类囊体腔泵入质子，随后把电子经腔侧水溶性含铜蛋白——质体蓝素（PC）传递给光系统 I。',
+        flashcardFront: '叶绿体细胞色素 $b_6f$ 复合物在线粒体呼吸链中的功能同源物是什么？连接 PSII—$b_6f$—PSI 的两个可移动电子载体分别是什么？',
+        flashcardBack:
+          '细胞色素 $b_6f$ 同源于线粒体复合物 III（细胞色素 $bc_1$），均借 Q-循环跨膜泵送 $\\text{H}^+$；PSII 到 $b_6f$ 靠膜内脂溶性载体质体醌（PQ），$b_6f$ 到 PSI 靠类囊体腔侧水溶性含铜蛋白质体蓝素（PC）。',
+      },
+      {
+        id: 'chl-ps1',
+        meshKeyword: 'Photosystem_I',
+        label: '光系统 I（P700）与铁氧还蛋白/FNR 合成 $\\text{NADPH}$',
+        examNote:
+          'PSI 反应中心 P700 接受来自 PC 的电子并二次受光激发，跃迁至极低氧化还原电位，经铁硫簇传递给基质侧铁氧还蛋白（Fd），最终由铁氧还蛋白-$\\text{NADP}^+$ 还原酶（FNR）在叶绿体基质中将 $\\text{NADP}^+$ 还原为 $\\text{NADPH}$；若电子自 Fd 回流至 $b_6f$ 则形成环式电子传递（只产 ATP、不产 $\\text{O}_2$ 与 $\\text{NADPH}$）。',
+        flashcardFront: '光合环式电子传递与非环式（线性 Z-方案）电子传递在产物上有何核心区别？为何植物需要环式电子流？',
+        flashcardBack:
+          '非环式传递同时产生 ATP、$\\text{NADPH}$ 与 $\\text{O}_2$；环式传递仅经 PSI → Fd → Cyt $b_6f$ → PC 回流，只建立质子梯度产 ATP、不产 $\\text{NADPH}$ 也不放氧，用以补足卡尔文循环所需的高 $\\text{ATP}/\\text{NADPH} = 3:2$ 比例。',
+        flashcardLatex: '\\text{Calvin Cycle Demand}:\\; 3\\,\\text{ATP} : 2\\,\\text{NADPH}\\;(\\text{per }\\text{CO}_2\\text{ fixed})',
+      },
+      {
+        id: 'chl-atp',
+        meshKeyword: 'Chloroplast_ATP_Synthase',
+        label: '$\\text{CF}_0\\text{CF}_1$-ATP 合酶与化学渗透共性',
+        examNote:
+          '$\\text{CF}_0\\text{CF}_1$-ATP 合酶的 $\\text{CF}_1$ 催化头部朝向叶绿体基质，类囊体腔高浓度 $\\text{H}^+$ 顺梯度流出至基质驱动 $c$-环（常含 $14$ 亚基）旋转合成 ATP，直接供应基质卡尔文循环同化 $\\text{CO}_2$；Jagendorf 经典酸碱浴实验在完全黑暗中人为制造跨类囊体膜 $\\Delta\\text{pH}$ 即可合成 ATP，直接验证了化学渗透学说。',
+        flashcardFront: 'Jagendorf 叶绿体酸碱浴实验如何直接证实 Mitchell 化学渗透假说？',
+        flashcardBack:
+          '将类囊体先浸泡在 $\\text{pH}=4$ 酸性缓冲液中平衡，再迅速转入含 $\\text{ADP}+P_i$ 的 $\\text{pH}=8$ 碱性缓冲液，在无光照、无电子传递的完全黑暗条件下依然合成大量 ATP，直接证明跨膜 $\\text{H}^+$ 梯度足以驱动 ATP 合成。',
+      },
+      {
+        id: 'chl-membrane',
+        meshKeyword: 'Thylakoid_Membrane',
+        label: '类囊体膜拓扑对照：光合磷酸化 vs 氧化磷酸化',
+        examNote:
+          '南大生化高频对比题：线粒体中 $\\Delta p$ 主要由跨膜电位差 $\\Delta\\psi$ 贡献且 $F_1$ 朝向内部基质；而叶绿体类囊体膜因 $\\text{Cl}^-/\\text{Mg}^{2+}$ 离子反向流动中和了大部分电位差，故 $\\Delta p$ 主要以巨大的跨膜 $\\Delta\\text{pH}$（腔内 $\\text{pH} \\approx 5$ vs 基质 $\\text{pH} \\approx 8$）储存，且 $\\text{CF}_1$ 朝向类囊体外侧基质！',
+        flashcardFront: '对比线粒体氧化磷酸化与叶绿体光合磷酸化的质子动力势 $\\Delta p$ 组成与 ATP 合酶头部朝向？',
+        flashcardBack:
+          '线粒体 $\\text{H}^+$ 泵向外部膜间腔，$\\Delta\\psi$ 为主，$F_1$ 朝向内侧基质；叶绿体 $\\text{H}^+$ 泵入密闭类囊体腔，$\\Delta\\text{pH}$（约 3 个单位）为主，$\\text{CF}_1$ 朝向外侧叶绿体基质以直接对接卡尔文循环。',
+      },
+    ],
+  },
+  {
+    id: 'rna_pol2',
+    nodeId: 'node-bio-7',
+    courseId: 'course-nju-bio',
+    title: '真核 RNA 聚合酶 II 转录延伸泡',
+    shortTitle: 'RNA 聚合酶 II',
+    subtitle: '12 亚基蟹钳 · 转录泡解链 · CTD 磷酸化密码与双 $\\text{Mg}^{2+}$',
+    examWeight: '南大高频 · 真核转录调控',
+    modelUrl: resolvePublicAssetUrl('assets/3d/rna_pol2.glb'),
+    summary:
+      '立体解析真核 mRNA 合成核心引擎 RNA Pol II：12 亚基蟹钳锁紧下游双链 DNA 并维持 $12\\sim 14\\,\\text{bp}$ 转录泡，活性中心双 $\\text{Mg}^{2+}$ 催化 $5\' \\to 3\'$ 核苷酸聚合，Rpb1 长尾 CTD 经磷酸化密码统筹共转录加帽、剪接与加尾。',
+    defaultCamera: [3.8, 2.2, 4.4],
+    defaultTarget: [-0.1, 0.05, 0],
+    hotspots: [
+      {
+        id: 'pol2-clamp',
+        meshKeyword: 'Pol2_Core_Clamp',
+        label: 'Pol II 12 亚基核心蟹钳与 $\\alpha$-鹅膏蕈碱高敏抑制',
+        examNote:
+          '真核三类 RNA 聚合酶分工与毒蘑菇毒素 $\\alpha$-鹅膏蕈碱（$\\alpha$-Amanitin）敏感性是南大必考：Pol I（核仁，转录 $18\\text{S}/5.8\\text{S}/28\\text{S}$ pre-rRNA）不敏感；Pol II（核质，转录全部 mRNA 与多数 snRNA/miRNA）高度敏感（极低浓度锁死触发环 Trigger Loop 阻断移位）；Pol III（转录 tRNA 与 $5\\text{S}$ rRNA）中度敏感。',
+        flashcardFront: '真核 RNA 聚合酶 I、II、III 的转录产物分工及对 $\\alpha$-鹅膏蕈碱的敏感度排序？（朱玉贤必考）',
+        flashcardBack:
+          'Pol I（核仁）转录 $45\\text{S}$ pre-rRNA，对 $\\alpha$-鹅膏蕈碱不敏感；Pol II 转录 mRNA、多数 snRNA 与 miRNA，最高度敏感（阻断桥螺旋/触发环移位）；Pol III 转录 tRNA 与 $5\\text{S}$ rRNA，中度敏感。',
+      },
+      {
+        id: 'pol2-bubble',
+        meshKeyword: 'DNA_Template_Bubble',
+        label: '转录泡（$12\\sim 14\\,\\text{bp}$）与 RNA:DNA 杂交双链',
+        examNote:
+          '与 DNA 复制不同，RNA 聚合酶无需外部解旋酶与引物即可直接从头起始，借助 TFIIH（XPB 解旋酶亚基）解开启动子并维持约 $12\\sim 14\\,\\text{bp}$ 的局部转录泡；泡内新生 RNA 与 $3\' \\to 5\'$ 模板链仅保持 $8\\sim 9\\,\\text{bp}$ 短杂交双链，随后在盖子环（Lid）处剥离以让 DNA 恢复双螺旋。',
+        flashcardFront: '真核 RNA Pol II 转录延伸时转录泡大小与 RNA:DNA 杂交区长度约为多少？启动子解链由哪个通用转录因子催化？',
+        flashcardBack:
+          '转录泡约 $12\\sim 14\\,\\text{bp}$，其中 RNA:DNA 杂交双链稳定维持约 $8\\sim 9\\,\\text{bp}$；真核启动子解链（闭合复合物 $\\to$ 开放复合物）依赖含解旋酶与激酶双活性的通用转录因子 TFIIH（耗 ATP）。',
+      },
+      {
+        id: 'pol2-mrna',
+        meshKeyword: 'Nascent_mRNA_Strand',
+        label: '新生 mRNA 出口通道与共转录 $5\'$ $\\text{m}^7\\text{G}$ 加帽',
+        examNote:
+          '当新生前体 mRNA 自 Pol II 出口通道刚伸出约 $20\\sim 30\\,\\text{nt}$ 时，招募于附近 CTD 的加帽酶即为其 $5\'$ 端加上倒置 $5\'\\text{-}5\'$ 三磷酸桥连接的 7-甲基鸟苷帽（$\\text{m}^7\\text{GpppN}$），兼具防 $5\'$ 外切酶降解、促核输出及结合 eIF4E 启动翻译三大功能。',
+        flashcardFront: '真核 mRNA $5\'$ 端 $\\text{m}^7\\text{G}$ 帽的特殊化学键连接方式及其三大核心生理功能？',
+        flashcardBack:
+          '7-甲基鸟苷以罕见的 $5\'\\text{-}5\'$ 三磷酸桥连于第一个转录核苷酸；核心功能包括：① 抵御 $5\'\\to 3\'$ 核酸外切酶降解；② 招募 CBC 复合物促进剪接与出核转运；③ 被 eIF4E 识别启动真核翻译扫描。',
+      },
+      {
+        id: 'pol2-ctd',
+        meshKeyword: 'CTD_Phospho_Tail',
+        label: 'Rpb1 CTD 尾链磷酸化密码（Ser5-P vs Ser2-P）',
+        examNote:
+          'Pol II 最大亚基 Rpb1 独具柔性 C 端结构域（CTD，哺乳动物含 $52$ 次 $\\text{Tyr}_1\\text{-Ser}_2\\text{-Pro}_3\\text{-Thr}_4\\text{-Ser}_5\\text{-Pro}_6\\text{-Ser}_7$ 七肽重复）：未磷酸化态组装启动子前起始复合物（PIC）；TFIIH 催化 Ser5 磷酸化推动启动子逃逸并招募 $5\'$ 加帽酶；P-TEFb（CDK9）催化 Ser2 磷酸化解除停顿并招募剪接体与 $3\'$ 裂解加 poly(A) 因子！',
+        flashcardFront: 'RNA Pol II 最大亚基 Rpb1 的 CTD 重复序列是什么？Ser5 磷酸化与 Ser2 磷酸化分别由谁催化并招募哪类加工机器？（南大分子压轴）',
+        flashcardBack:
+          'CTD 为保守七肽 $\\text{YSPTSPS}$ 串联重复；未磷酸化态进入启动子组装 PIC，TFIIH（CDK7）磷酸化 Ser5 促进逃逸并招募 $5\'$ 加帽酶，P-TEFb（CDK9）磷酸化 Ser2 促进延伸并招募剪接体及 $3\'$ 加 poly(A) 加工复合物。',
+        flashcardLatex: '\\text{CTD (YSPTSPS)}_{52}:\\; \\text{Ser5-P (TFIIH)} \\to 5\'\\text{Cap},\\quad \\text{Ser2-P (P-TEFb)} \\to \\text{Splicing / Poly(A)}',
+      },
+      {
+        id: 'pol2-mg',
+        meshKeyword: 'Active_Site_Mg',
+        label: '活性中心双 $\\text{Mg}^{2+}$ 催化与 TFIIS 回溯校对',
+        examNote:
+          '位于 Rpb1 保守天冬氨酸三联体（DFDGD）处的双金属离子机制是所有聚合酶共性：$\\text{Mg}^{2+}_A$ 降低新生 RNA $3\'\\text{-OH}$ 的 $\\text{p}K_a$ 促进亲核进攻，$\\text{Mg}^{2+}_B$ 稳定进入 NTP 的三磷酸基团并促离去焦磷酸 $\\text{PP}_i$；若误掺错误碱基，Pol II 回溯（Backtracking）并在伸长因子 TFIIS 辅助下激活内在切割活性切除错配片段恢复延伸。',
+        flashcardFront: 'RNA Pol II 活性中心两个催化 $\\text{Mg}^{2+}$ 各自的作用是什么？发生碱基误掺时 TFIIS 如何协助校对？',
+        flashcardBack:
+          '$\\text{Mg}^{2+}_A$ 活化新生 RNA 链 $3\'\\text{-OH}$ 发起亲核进攻，$\\text{Mg}^{2+}_B$ 螯合稳定进入 NTP 的三磷酸基团与离去 $\\text{PP}_i$；误掺后 Pol II 回溯使 $3\'$ 错配端退入漏斗孔道，TFIIS 插入刺激活性中心水解切除错配寡核苷酸以重启延伸。',
+      },
+    ],
+  },
 ];
 
 export const BIO_3D_MODEL_BY_ID: Record<Bio3dLabModelId, Bio3dModelMeta> = {
@@ -639,6 +846,9 @@ export const BIO_3D_MODEL_BY_ID: Record<Bio3dLabModelId, Bio3dModelMeta> = {
   ribosome_80s: BIO_3D_MODELS[4],
   gpcr_complex: BIO_3D_MODELS[5],
   nucleosome: BIO_3D_MODELS[6],
+  crispr_cas9: BIO_3D_MODELS[7],
+  chloroplast_ps: BIO_3D_MODELS[8],
+  rna_pol2: BIO_3D_MODELS[9],
 };
 
 // ============================================================================
@@ -707,6 +917,66 @@ export const MECHANISM_VIDEOS: MechanismVideoMeta[] = [
     keyFormulaLatex: '\\iint_D f(x,y)\\,dx\\,dy = \\int_{\\alpha}^{\\beta} d\\theta \\int_{r_1(\\theta)}^{r_2(\\theta)} f(r\\cos\\theta, r\\sin\\theta)\\,r\\,dr',
     examTip:
       '考场速查：换元后第一时间在草稿纸圈出因子 $r$，若圆域方程为 $x^2+y^2 \\le 2ay$，则 $r \\in [0, 2a\\sin\\theta]$ 且 $\\theta \\in [0, \\pi]$。',
+  },
+  {
+    nodeId: 'node-bio-6',
+    courseId: 'course-nju-bio',
+    fileName: 'dna-replication-fork.webm',
+    videoUrl: resolvePublicAssetUrl('assets/media/dna-replication-fork.webm'),
+    title: 'DNA 复制叉：前导链连续合成与后随链冈崎片段微动画',
+    subtitle: '半不连续复制 · 解旋酶 · Pol III / Pol I / 连接酶协同',
+    subjectLabel: '南大生物 · 分子遗传',
+    durationLabel: '6s 循环',
+    takeaway:
+      '所有 DNA 聚合酶均只能沿 $5\' \\to 3\'$ 方向延伸，因此复制叉向前解链时，前导链顺复制叉连续合成，而后随链必须反复由引物酶合成 RNA 引物并反向分段合成冈崎片段，最终经 DNA Pol I 切除引物补缺口、DNA 连接酶封闭磷酸二酯键缺口。',
+    keyFormulaLatex: '\\text{Leading}\\;(5\'\\!\\to\\!3\'\\text{ 连续}) + \\text{Lagging}\\;(\\text{RNA引物} \\to \\text{冈崎片段} \\xrightarrow{\\text{Pol I / Ligase}} \\text{完整链})',
+    examTip:
+      '南大必考辨析：原核切引物靠 DNA Pol I 独有的 $5\' \\to 3\'$ 外切酶活性（真核靠 RNase H + FEN1）；DNA 连接酶连接的是相邻片段的 $3\'\\text{-OH}$ 与 $5\'\\text{-PO}_4$，不能填补缺失核苷酸！',
+  },
+  {
+    nodeId: 'node-bio-10',
+    courseId: 'course-nju-bio',
+    fileName: 'pcr-amplification.webm',
+    videoUrl: resolvePublicAssetUrl('assets/media/pcr-amplification.webm'),
+    title: 'PCR 聚合酶链式反应：变性—退火—延伸指数扩增微动画',
+    subtitle: '$95^\\circ\\text{C} \\to 58^\\circ\\text{C} \\to 72^\\circ\\text{C}$ 热循环与 $2^n$ 拷贝倍增',
+    subjectLabel: '南大生物 · 分子实验',
+    durationLabel: '6s 循环',
+    takeaway:
+      '单轮 PCR 依次经历 $95^\\circ\\text{C}$ 高温变性断氢键、$58^\\circ\\text{C}$ 上下游特异性引物互补退火、$72^\\circ\\text{C}$ 耐热 Taq DNA 聚合酶沿 $5\' \\to 3\'$ 延伸，使双链靶 DNA 拷贝数随循环次数呈 $2^n$ 指数级扩增。',
+    keyFormulaLatex: 'N_n = N_0 \\cdot (1 + E)^n \\approx N_0 \\cdot 2^n,\\quad \\text{qPCR Fold Change} = 2^{-\\Delta\\Delta C_t}',
+    examTip:
+      '实验设计避坑：退火温度 $T_a$ 通常设为引物 $T_m - 5^\\circ\\text{C}$（过低出非特异杂带、过高无条带）；常规 Taq 酶缺乏 $3\' \\to 5\'$ 校对活性且在 $3\'$ 端加 A 尾，高保真克隆需换用 Pfu / Q5 等含校对功能聚合酶。',
+  },
+  {
+    nodeId: 'node-m2-9',
+    courseId: 'course-math2',
+    fileName: 'shell-vs-disk-volume.webm',
+    videoUrl: resolvePublicAssetUrl('assets/media/shell-vs-disk-volume.webm'),
+    title: '旋转体体积：圆盘法与柱壳法微元展开对比微动画',
+    subtitle: '绕 $x$ 轴垂直切片 vs 绕 $y$ 轴圆柱薄壳展平',
+    subjectLabel: '考研数学二 · 几何应用',
+    durationLabel: '6s 循环',
+    takeaway:
+      '对曲边梯形 $y = f(x)\\;(x \\in [a,b],\\; a \\ge 0)$：绕 $x$ 轴旋转优先圆盘法 $dV = \\pi [f(x)]^2\\,dx$；绕 $y$ 轴旋转优先柱壳法，将半径 $x$、高 $f(x)$、厚 $dx$ 的薄圆柱壳沿母线剪开展平即得矩形薄板体积 $dV = 2\\pi x f(x)\\,dx$。',
+    keyFormulaLatex: 'V_x = \\pi\\int_a^b [f(x)]^2\\,dx,\\qquad V_y = 2\\pi\\int_a^b x\\,|f(x)|\\,dx',
+    examTip:
+      '考场提速技巧：绕 $y$ 轴（或 $x = c$）旋转时用柱壳法可免去反解 $x = g(y)$ 与分段讨论；注意旋转轴平移为 $x = c$ 时，柱壳半径务必写为 $|x - c|$！',
+  },
+  {
+    nodeId: 'node-m2-12',
+    courseId: 'course-math2',
+    fileName: 'matrix-eigen-deform.webm',
+    videoUrl: resolvePublicAssetUrl('assets/media/matrix-eigen-deform.webm'),
+    title: '矩阵线性变换：特征向量共线伸缩与行列式面积缩放微动画',
+    subtitle: '实对称阵正交特征基 · $A\\mathbf{v} = \\lambda\\mathbf{v}$ 几何本质',
+    subjectLabel: '考研数学二 · 线性代数',
+    durationLabel: '6s 循环',
+    takeaway:
+      '矩阵 $A$ 作用在一般向量 $\\mathbf{u}$ 上会引起方向偏转，而作用在特征向量 $\\mathbf{v}_i$ 上仅沿原特征直线按特征值 $\\lambda_i$ 共线伸缩（偏转角恒为 $0^\\circ$）；同时单位面积缩放倍数等于 $|A| = \\prod \\lambda_i$，对角线之和等于 $\\operatorname{tr}(A) = \\sum \\lambda_i$。',
+    keyFormulaLatex: 'A\\mathbf{v}_i = \\lambda_i\\mathbf{v}_i,\\quad \\operatorname{tr}(A) = \\sum_{i=1}^n \\lambda_i,\\quad |A| = \\prod_{i=1}^n \\lambda_i',
+    examTip:
+      '线代压轴必背：实对称矩阵 $A^T = A$ 的不同特征值对应的特征向量必正交，且必存在正交矩阵 $Q$ 使 $Q^T A Q = \\Lambda$；几何上即把二次型椭圆/椭球旋转对齐到主轴坐标系！',
   },
 ];
 

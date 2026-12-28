@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "青禾学律 · 浏览器学习伴侣",
   "short_name": "青禾伴侣",
-  "version": "3.8.0",
+  "version": "3.9.0",
   "description": "青禾学律 QingHe StudyOS 本机回环伴侣扩展：B站与网课一键时间戳截图入笔记、免管理员标签页级专注护航。",
   "permissions": [
     "storage",

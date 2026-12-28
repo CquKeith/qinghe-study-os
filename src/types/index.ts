@@ -219,6 +219,7 @@ export interface QuizSession {
   triggerReason?: string;
   composition?: QuizComposition;
   attribution?: AiRuntimeAttribution;
+  questionTimeSpentSec?: Record<string, number>;
 }
 
 export type MistakeErrorTag =
@@ -253,6 +254,9 @@ export interface MistakeItem {
   resolved: boolean;
   lastWrongAt: string;
   nextReviewAt: string;
+  fsrsStage?: number;
+  variantPassedCount?: number;
+  lastReviewedAt?: string;
 }
 
 export type MistakeRecord = MistakeItem;
@@ -293,6 +297,7 @@ export interface ExamReport {
   aiSummary: string;
   planAdjustments: string[];
   attribution?: AiRuntimeAttribution;
+  questionTimeSpentSec?: Record<string, number>;
 }
 
 export type AiProvider =
@@ -1023,6 +1028,7 @@ export interface FullMockExamReport {
   sectionScores: FullMockSectionScore[];
   njuGapSummary: string;
   topRoiTopics: string[];
+  questionTimeSpentSec?: Record<string, number>;
 }
 
 export type CloudSyncProvider = 'none' | 'webdav' | 'github_gist';

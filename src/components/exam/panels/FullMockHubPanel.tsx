@@ -1,13 +1,16 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ArrowsClockwise,
   CalendarCheck,
   ClockCountdown,
   Dna,
+  Exam,
   FlagCheckered,
   GraduationCap,
   Lightning,
   MathOperations,
   Scales,
+  Sparkle,
   Target,
   Translate,
   TrendUp,
@@ -26,13 +29,86 @@ import {
   NJU_BIOLOGY_BENCHMARKS,
 } from '../../../services/fsrs';
 import { useStudyStore } from '../../../store/useStudyStore';
-import type { FullMockSubject } from '../../../types';
+import type {
+  FullMockExamPaper,
+  FullMockSubject,
+  Question,
+} from '../../../types';
+import type { MockYearId } from '../../../data/mockYearPapers';
 import { MathText } from '../../common/MathText';
 import { getExamChartPalette } from './examShared';
 
 export interface FullMockHubPanelProps {
   pasteShortcut: string;
+  onStartYearFullMock?: (paper: FullMockExamPaper) => void;
+  onStartYearComprehensiveQuiz?: (params: {
+    title: string;
+    courseId: string;
+    questions: Question[];
+    sourceTag?: string;
+  }) => void;
 }
+
+type YearPaperScope = 'all' | FullMockSubject;
+
+interface YearPaperSummaryCardMeta {
+  year: MockYearId;
+  title: string;
+  styleBadge: string;
+  difficultyLabel: string;
+  recommendedMinutes: number;
+  summary: string;
+  subjectCountsLabel: string;
+}
+
+// Lightweight UI metadata only — actual 36 questions stay strictly inside lazy chunk `arsenal-mock-papers`
+const YEAR_PAPER_SUMMARIES: YearPaperSummaryCardMeta[] = [
+  {
+    year: '2024',
+    title: '2024 风格稳扎基础卷',
+    styleBadge: '基础稳健 · 规范拿分',
+    difficultyLabel: '难度 3.5/5',
+    recommendedMinutes: 75,
+    summary:
+      '聚焦极限展开、对称定积分、实对称对角化、反竞争抑制、PFK-1 调控与认识论材料题等稳健核心基石。',
+    subjectCountsLabel: '数二 3 · 英一 3 · 南大生物 3 · 政治 3',
+  },
+  {
+    year: '2025',
+    title: '2025 风格压轴综合卷',
+    styleBadge: '高区分度 · 反模板压轴',
+    difficultyLabel: '难度 4.4/5',
+    recommendedMinutes: 90,
+    summary:
+      '强化导数连续边界、卷积积分方程、偏心圆二重积分、寡霉素-DNP、DSB 修复与 ChIP/EMSA 压轴实验设计。',
+    subjectCountsLabel: '数二 3 · 英一 3 · 南大生物 3 · 政治 3',
+  },
+  {
+    year: '2026',
+    title: '2026 风格交叉创新卷',
+    styleBadge: '前沿交叉 · 建模新趋势',
+    difficultyLabel: '难度 4.3/5',
+    recommendedMinutes: 90,
+    summary:
+      '融合生物发酵极值建模、双罗尔定理证明、AI 蛋白结构前沿阅读、K48/K63 泛素链与新质生产力时政分析。',
+    subjectCountsLabel: '数二 3 · 英一 3 · 南大生物 3 · 政治 3',
+  },
+];
+
+const YEAR_SCOPE_OPTIONS: Array<{ id: YearPaperScope; label: string }> = [
+  { id: 'all', label: '四科综合 (12题)' },
+  { id: 'math2_150', label: '数学二 (3题)' },
+  { id: 'english1_100', label: '英语一 (3题)' },
+  { id: 'nju_bio_150', label: '南大生物 (3题)' },
+  { id: 'politics_100', label: '考研政治 (3题)' },
+];
+
+const SCOPE_COURSE_ID: Record<FullMockSubject, string> = {
+  math2_150: 'course-math2',
+  english1_100: 'course-eng1',
+  nju_bio_150: 'course-nju-bio',
+  politics_100: 'course-politics',
+};
 
 function renderFullMockSubjectIcon(
   subject: FullMockSubject,
@@ -50,8 +126,88 @@ function renderFullMockSubjectIcon(
   return <Dna size={size} weight="duotone" />;
 }
 
-export function FullMockHubPanel({ pasteShortcut }: FullMockHubPanelProps) {
-  const { state, theme, startFullMockExam } = useStudyStore();
+export function FullMockHubPanel({
+  pasteShortcut,
+  onStartYearFullMock,
+  onStartYearComprehensiveQuiz,
+}: FullMockHubPanelProps) {
+  const {
+    state,
+    theme,
+    startFullMockExam,
+    startCustomPaperQuiz,
+    pushToast,
+  } = useStudyStore();
+  const [selectedYearScope, setSelectedYearScope] =
+    useState<YearPaperScope>('all');
+  const [loadingYearKey, setLoadingYearKey] = useState<string | null>(null);
+
+  const handleLaunchYearPaper = async (
+    year: MockYearId,
+    launchMode: 'default' | 'full_mock'
+  ) => {
+    const busyKey = `${year}:${launchMode}`;
+    if (loadingYearKey) return;
+    setLoadingYearKey(busyKey);
+    try {
+      const mod = await import('../../../data/mockYearPapers');
+      const pack = mod.getMockYearPaperByYear(year);
+      if (!pack) {
+        pushToast({
+          kind: 'warning',
+          title: '未找到对应年份仿真套卷',
+          detail: '请刷新页面后重试。',
+        });
+        return;
+      }
+
+      if (
+        launchMode === 'full_mock' ||
+        (selectedYearScope !== 'all' && onStartYearFullMock)
+      ) {
+        const paper = mod.buildFullMockPaperFromYear(year, selectedYearScope);
+        if (onStartYearFullMock) {
+          onStartYearFullMock(paper);
+          return;
+        }
+      }
+
+      const targetQuestions =
+        selectedYearScope === 'all'
+          ? pack.questions
+          : pack.questions.filter(
+              (q) => q.courseId === SCOPE_COURSE_ID[selectedYearScope]
+            );
+
+      const scopeLabel =
+        selectedYearScope === 'all'
+          ? '四科综合'
+          : NJU_BIOLOGY_BENCHMARKS[selectedYearScope].shortTitle;
+      const launchParams = {
+        title: `${pack.title} · ${scopeLabel}`,
+        courseId:
+          selectedYearScope === 'all'
+            ? 'course-math2'
+            : SCOPE_COURSE_ID[selectedYearScope],
+        questions: targetQuestions,
+        sourceTag: `${pack.title}`,
+      };
+
+      if (onStartYearComprehensiveQuiz) {
+        onStartYearComprehensiveQuiz(launchParams);
+      } else {
+        startCustomPaperQuiz(launchParams);
+      }
+    } catch {
+      pushToast({
+        kind: 'danger',
+        title: '仿真套卷包加载失败',
+        detail: '请检查本地资源完整性后重试。',
+      });
+    } finally {
+      setLoadingYearKey(null);
+    }
+  };
   const {
     chartGridStroke,
     chartInkFill,
@@ -846,6 +1002,151 @@ export function FullMockHubPanel({ pasteShortcut }: FullMockHubPanelProps) {
               })}
             </div>
           )}
+        </div>
+      </section>
+
+      {/* Block 4: Lazy-Loaded 2024 / 2025 / 2026 High-Simulation Year Papers */}
+      <section
+        data-testid="mock-year-papers-section"
+        className="qh-card p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-xs font-semibold text-[var(--qh-accent-ink)]">
+                <Sparkle size={14} weight="fill" />
+                <span>历年高仿真套卷精选（2024 / 2025 / 2026 风格）</span>
+              </span>
+              <span className="font-mono-num rounded-full border border-[var(--qh-border)] bg-[var(--qh-surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--qh-ink-secondary)]">
+                独立懒加载 · 36 道原创四科精题
+              </span>
+            </div>
+            <h3 className="text-base font-semibold text-[var(--qh-ink)]">
+              按年份命题风格一键开考 · 交卷直出单题耗时热力体检
+            </h3>
+            <p className="text-xs text-[var(--qh-ink-secondary)]">
+              每套覆盖数学二、英语一、南大生物学、考研政治四科原创高仿真题，点击开考时按需加载，不增加首屏体积。
+            </p>
+          </div>
+
+          <div
+            role="group"
+            aria-label="仿真套卷科目范围切换"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {YEAR_SCOPE_OPTIONS.map((opt) => {
+              const active = selectedYearScope === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSelectedYearScope(opt.id)}
+                  className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    active
+                      ? 'border-[var(--qh-accent)] bg-[var(--qh-accent)] text-white shadow-xs'
+                      : 'border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] text-[var(--qh-ink-secondary)] hover:border-[var(--qh-accent-border)] hover:text-[var(--qh-ink)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {YEAR_PAPER_SUMMARIES.map((paperMeta) => {
+            const isLoadingPrimary =
+              loadingYearKey === `${paperMeta.year}:default`;
+            const isLoadingFullMock =
+              loadingYearKey === `${paperMeta.year}:full_mock`;
+            const primaryLabel =
+              selectedYearScope === 'all'
+                ? '一键开考四科综合 (12题)'
+                : `开考${NJU_BIOLOGY_BENCHMARKS[selectedYearScope].shortTitle}专场 (3题)`;
+
+            return (
+              <div
+                key={paperMeta.year}
+                data-year-paper-card={paperMeta.year}
+                className="flex flex-col justify-between rounded-[12px] border border-[var(--qh-border)] bg-[var(--qh-surface-elevated)] p-4 space-y-3.5 transition hover:border-[var(--qh-accent-border)]"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-mono-num rounded-full border border-[var(--qh-accent-border)] bg-[var(--qh-accent-tint)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--qh-accent-ink)]">
+                      {paperMeta.year} 风格
+                    </span>
+                    <span className="font-mono-num text-[11px] text-[var(--qh-ink-muted)]">
+                      {paperMeta.difficultyLabel} · 约{' '}
+                      {paperMeta.recommendedMinutes}m
+                    </span>
+                  </div>
+
+                  <div>
+                    <h4 className="text-sm font-semibold text-[var(--qh-ink)]">
+                      {paperMeta.title}
+                    </h4>
+                    <div className="mt-1 inline-flex rounded-[6px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--qh-ink-secondary)]">
+                      {paperMeta.styleBadge}
+                    </div>
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-[var(--qh-ink-secondary)]">
+                    {paperMeta.summary}
+                  </p>
+
+                  <div className="rounded-[8px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-1.5 font-mono-num text-[11px] text-[var(--qh-ink-secondary)]">
+                    {paperMeta.subjectCountsLabel}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    data-testid={`start-year-paper-${paperMeta.year}`}
+                    disabled={Boolean(loadingYearKey)}
+                    onClick={() =>
+                      void handleLaunchYearPaper(paperMeta.year, 'default')
+                    }
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[var(--qh-accent)] px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--qh-accent-hover)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isLoadingPrimary ? (
+                      <>
+                        <ArrowsClockwise size={13} className="animate-spin" />
+                        <span>加载套卷中...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Exam size={14} weight="fill" />
+                        <span>{primaryLabel}</span>
+                      </>
+                    )}
+                  </button>
+
+                  {onStartYearFullMock && selectedYearScope === 'all' && (
+                    <button
+                      type="button"
+                      data-testid={`start-year-mock-${paperMeta.year}`}
+                      disabled={Boolean(loadingYearKey)}
+                      onClick={() =>
+                        void handleLaunchYearPaper(paperMeta.year, 'full_mock')
+                      }
+                      title="以全屏闭卷计时模式进入仿真考场"
+                      className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[9px] border border-[var(--qh-border)] bg-[var(--qh-surface)] px-2.5 py-2 text-xs font-medium text-[var(--qh-ink)] transition hover:border-[var(--qh-accent-border)] hover:bg-[var(--qh-accent-tint)] disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isLoadingFullMock ? (
+                        <ArrowsClockwise size={13} className="animate-spin" />
+                      ) : (
+                        <FlagCheckered size={13} weight="duotone" />
+                      )}
+                      <span>闭卷模考</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
     </div>
