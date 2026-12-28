@@ -441,7 +441,7 @@ async function runCheck1Monitor(monitorMod) {
       // 2. LIVE Windows 11 PowerShell + C# Add-Type Win32 P/Invoke single-shot probe
       // Reuse the exact production WIN32_PERSISTENT_MONITOR_PS C# type definition, failing fast if Add-Type errors
       // and exiting cleanly right after emitting the first foreground JSON record.
-      const singleShotScript = psScript
+      const singleShotScript = `$ProgressPreference = 'SilentlyContinue'\n${psScript}`
         .replace(
           "$ErrorActionPreference = 'SilentlyContinue'",
           "$ErrorActionPreference = 'Stop'"
@@ -478,8 +478,17 @@ async function runCheck1Monitor(monitorMod) {
         { timeoutMs: 25_000 }
       );
 
+      // PowerShell 5.1 on fresh Windows runners may emit benign CLIXML progress records
+      // ("Preparing modules for first use") on stderr; strip progress-only CLIXML while
+      // still failing loudly on any real C# Add-Type or runtime error stream output.
+      const cleanedStderr = probeOut.stderr
+        .replace(/^#<\s*CLIXML\r?\n?/i, '')
+        .replace(/<Obj\s+S="progress"[\s\S]*?<\/Obj>/gi, '')
+        .replace(/<Objs[^>]*>\s*<\/Objs>/gi, '')
+        .trim();
+
       assert.equal(
-        probeOut.stderr.trim(),
+        cleanedStderr,
         '',
         `C# Add-Type Win32 probe produced non-empty stderr: ${probeOut.stderr}`
       );

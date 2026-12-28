@@ -473,6 +473,7 @@ function encodePowerShellCommand(script: string): string {
 
 const WIN32_FOREGROUND_PS = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'SilentlyContinue'
 if (-not ("QingHeWin32" -as [type])) {
   Add-Type -TypeDefinition @"
@@ -527,6 +528,7 @@ const WIN32_FOREGROUND_ENCODED = encodePowerShellCommand(WIN32_FOREGROUND_PS);
 export const WIN32_PERSISTENT_MONITOR_PS = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
+$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'SilentlyContinue'
 if (-not ("QingHeWin32Daemon" -as [type])) {
   Add-Type -TypeDefinition @"
