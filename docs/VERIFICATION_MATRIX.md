@@ -1,8 +1,23 @@
-# 青禾学律 · QingHe StudyOS `v3.10.0` 验证矩阵
+# 青禾学律 · QingHe StudyOS `v4.0.0` 旗舰封顶版验证矩阵
 
-> **诚实口径声明**：本文档严格区分 **「macOS Apple Silicon 本机隔离环境已实测通过的构建、单测、题库审计、防回归门禁与本地浏览器检查」** 与 **「必须在 Windows 11 实体机或远端 GitHub Actions 流水线核验、当前尚未实测的项目」**。移动端以浏览器视口模拟，未作 Windows 11 实体机安装或运行验证；云端同步与周报校验使用离线桩数据，未向真实外部接收方发送消息。
+> **诚实口径声明**：本文档严格区分 **「macOS Apple Silicon 本机隔离环境已实测通过的零环路模块化重构校验、构建、28 套件 222 单测、题库审计、8 大防回归门禁、Electron 桌面隔离实机 E2E（11/11）与全量 7 套本地浏览器 E2E 检查」** 与 **「必须在 Windows 11 实体机或远端 GitHub Actions 流水线核验、当前尚未实测的项目」**。移动端以浏览器视口模拟，未作 Windows 11 实体机安装或运行验证；云端同步与周报校验使用离线桩数据，未向真实外部接收方发送消息。
 
-## `v3.10.0`（Wave 12）本地验收记录（2026-12-28 · macOS Apple Silicon）
+## `v4.0.0`（Wave 13 · 旗舰封顶版）本地验收记录（2026-12-28 · macOS Apple Silicon）
+
+| 验证维度 | 复现命令 | 实测结果（`v4.0.0` · 2026-12-28） | 说明与覆盖范围 |
+| :--- | :--- | :---: | :--- |
+| **全栈零环路模块化重构审计（-86.4%）** | 静态 DFS 依赖图检查 + `wc -l` 协调层统计 | **PASS（0 循环依赖 · 48 子模块）** | 6 大巨型文件拆解为 48 个高内聚子模块（`FlashcardView` 4,151→455 / `AnalyticsView` 3,022→362 / `DashboardView` 2,862→621 / `electron/lanSnapBridge` 5,129→713 / `electron/main` 3,008→706 / `src/services/exportService` 3,088→31，总协调层 `21,260 → 2,888` 行，-86.4%）；DOM 契约与导出 API 100% 向后兼容 |
+| **双端 TypeScript 静态类型检查** | `npm run typecheck` | **PASS** | 渲染进程（`tsconfig.json`，覆盖全部 37 个前端新子模块及单测）与 Electron 主/预加载进程（`tsconfig.electron.json`，覆盖 `electron/ipc/*` 7 模块与 `electron/lan/*` 4 模块）0 错误 |
+| **Vitest 5 全仓单元测试套组** | `npm run test:unit` | **PASS（28/28 套件，222/222 用例）** | 全量 28 套件 222 用例（含 Guard 2.0、4 合 1 局域网伴侣、AI 每周复盘教练、英一小三门、一题三变、耗时热力图、高数 2D / 生物图谱、A4 口袋册、MV3 扩展、真实 `BrowserBridgeManager` 127.0.0.1 回环与 357 天满载压测）零外网依赖 100% 通过 |
+| **全量题库、专项包与 KaTeX 刚性审计** | `npm run audit:bank` | **PASS** | 0 错误：**511 题**（475 + 36 年份仿真卷）、**200 项英一小三门空/句**、**4 酶抑制模式 + 12 组矢量实验图谱**、116 公式、82 长难句、16 范文、1,200 词、500 生物卡、20 实验全案、5 政治框架、38 节点、**288 纯 `.latex`**、**8,248 条 KaTeX 表达式** |
+| **全版本历史回归套组（P0 + v2.7–v3.5）** | `npm run test:p0 && npm run test:v27 && ... && npm run test:v35` | **PASS（100%）** | 重构后 `test:p0` 与 `test:v27`–`test:v35` 全部 100% 通过，历史契约、11 个 Blender GLB、7 条循环机理 WebM、6 项一级主导航红线零回退 |
+| **三端构建 & 8 大永久防回归红线门禁** | `npm run build && npm run build:electron && npm run build:web && npm run test:guards` | **PASS（8/8 Guards · 主包 `1.55 MiB`）** | 校验 `CHANGELOG.md [4.0.0]` 中文 Release Notes 抽取 + 下载选型表（Guard 1）、Gemini CLI 安全白名单（Guard 2）、0 过时模型（Guard 3）、零记录正式档（Guard 4）、`audit:bank` CI（Guard 5）、`GH_TOKEN: ""` 与 0 隐私/内网源泄漏（Guard 6）、全站 E2E 门禁（Guard 7）、主入口 `index-*.js = 1.55 MiB <= 1.80 MiB` 与 7 Vendor + 6 军火库懒加载隔离（Guard 8），`public/sw.js` 缓存桶升级为 `qinghe-study-os-cache-v4.0.0` |
+| **Electron 桌面集成与隔离实机启动 E2E** | `npm run build:electron && npm run test:e2e:electron` | **PASS（11/11）** | 覆盖 `dist-electron/main.cjs` & `preload.cjs` 安全沙盒契约校验 + 隔离临时 `userData` 目录真实 Playwright `_electron` 启动/托盘保活/状态读写/7 天滚动备份闭环回归，严格零触碰本机真实学习档案 |
+| **6 套专项 Playwright 旅程 + 300+ 全站逐按钮魔鬼 E2E** | `npm run test:e2e:specialized` & `npm run test:e2e:buttons`（或 `npm run test:e2e:all`） | **由 Wave 13B E2E 通道同步执行并落盘验收** | 6 套专项旅程（`first-week` / `daily-study` / `quiz-journey` / `exam-recovery` / `backup-weekly` / `pwa-offline`）与 **300+ 项全站逐按钮回归（含新拆分 `Dashboard`/`Flashcards`/`Analytics` 子面板深测与 6 张 `v4.0.0` 视觉截图）** 均合流 `.github/workflows/ci-quality.yml`，实测明细详见 **[docs/BUTTON_AUDIT_REPORT.md](./BUTTON_AUDIT_REPORT.md)** |
+
+---
+
+## `v3.10.0`（Wave 12）本地验收记录（历史留档 · 2026-12-28）
 
 | 验证维度 | 复现命令 | 实测结果（`v3.10.0` · 2026-12-28） | 说明与覆盖范围 |
 | :--- | :--- | :---: | :--- |
@@ -139,13 +154,13 @@ SHA-256 为 `a36b96140d5f7119182b38511d39708513581395444b917be0fec6aa75069366`�
 
 > **诚实阻塞条件说明**：
 > 1. **无 Windows 11 实体机硬件环境**：当前开发与验证环境为 macOS Apple Silicon，无法在本地真实运行 Win32 原生 API（`GetForegroundWindow` 常驻 PowerShell 守护进程、多屏深林锁屏遮罩与 800ms 焦点抢回）、Windows Defender SmartScreen / 防火墙弹窗、`winget` / `%APPDATA%\npm` / PowerShell 交互终端下的 Gemini CLI 安装与 OAuth 登录、Edge/Chrome 实机 `127.0.0.1` 插件联调、Win11 剪贴板写入 `1080×1840` PNG 直接粘贴至微信客户端、Win11 纸质打印预览 A4 双栏口袋打印册、Win11 集显 WebGL 功耗表现或 `%APPDATA%` 真实落盘。
-> 2. **远端 GitHub Actions 云端流水线**：推送 `main` 与 `v3.10.0` Tag 后触发云端实跑，详见下方 B9。
+> 2. **远端 GitHub Actions 云端流水线**：推送 `main` 与 `v4.0.0` Tag 后触发云端实跑，详见下方 B9。
 
-在将 `v3.10.0` 交付给 Windows 11 主力机长期备考前，请在 **Windows 11 x64 实体机** 上逐项核验：
+在将 `v4.0.0` 交付给 Windows 11 主力机长期备考前，请在 **Windows 11 x64 实体机** 上逐项核验：
 
-### B1. `v3.10.0` 安装包运行与 Windows SmartScreen 放行
+### B1. `v4.0.0` 安装包运行与 Windows SmartScreen 放行
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
-- [ ] 分别测试绿色单文件版 `QingHe-StudyOS-3.10.0-win-x64-portable.exe`（放入含中文路径如 `D:\28考研\`）与标准安装器 `QingHe-StudyOS-3.10.0-win-x64-nsis.exe`。
+- [ ] 分别测试绿色单文件版 `QingHe-StudyOS-4.0.0-win-x64-portable.exe`（放入含中文路径如 `D:\28考研\`）与标准安装器 `QingHe-StudyOS-4.0.0-win-x64-nsis.exe`。
 - [ ] 安装前验证 GitHub 下载来源和 SHA-256，记录 Windows Defender SmartScreen 是否提示。来源或校验不符时停止。
 - [ ] 确认 NSIS 安装器支持自定义目录并创建快捷方式；系统托盘图标与右键菜单（打开主窗口、开始/暂停/继续专注、悬浮 HUD、关闭最小化托盘保活复选、紧急逃生解锁、退出）响应正常。
 
@@ -171,7 +186,7 @@ SHA-256 为 `a36b96140d5f7119182b38511d39708513581395444b917be0fec6aa75069366`�
 - [ ] 在「设置 → AI 引擎」切入 **「本机 Gemini CLI（省钱推荐）」**，验证自动体检能否准确识别 `%APPDATA%\npm`、`C:\Program Files\nodejs`、NVM/Volta/Scoop 等 Win11 路径（含带空格路径）。
 - [ ] 验证一键安装 `@google/gemini-cli`、唤起 PowerShell 完成 Google OAuth 登录、开启混合识图路由，以及纯 CLI 传演草纸图片后 `%TEMP%` 目录下无 `qinghe-cli-snap-*.png` 残留文件。
 
-### B5. `v3.5.0`–`v3.10.0` 核心工作台、Wave 11/12 新舱与 A4 口袋册打印 Win11 150% DPI 矮屏实测
+### B5. `v3.5.0`–`v4.0.0` 核心工作台、模块化面板与 A4 口袋册打印 Win11 150% DPI 矮屏实测
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
 - [ ] **Wave 12（`v3.10.0`）AI 每周复盘教练与下周计划补丁**：在等效 `1280×720` 下打开「学情档案 → AI 每周复盘教练」，核验零记录与有记录状态下的 7 日耗时黑洞 / 5 维错因 DNA / FSRS 遗忘 Top 5 呈现无溢出，验证计划补丁预览、一键幂等应用到下周日程及一键无损撤回还原。
 - [ ] **Wave 11（`v3.9.0`）新增实战舱 150% DPI 矮屏核验**：在等效 `1280×720` 下逐一核查「英语一 30 分小三门实战舱」（含 Part C 翻译输入热键隔离）、「错题一题三变通关舱」、「沉浸挖空带背与磨耳朵（含 Windows 中文/英文系统 TTS 播报与关窗静默）」、「考场单题耗时热力图与 2024/2025/2026 年份仿真套卷」、「高数 2D 纯 Canvas 动态画板（泰勒 / ODE RK4 / 黎曼和）」及「南大生物酶动力学双倒数 + 12 组矢量实验图谱」无按钮裁切与横向溢出。
@@ -186,19 +201,19 @@ SHA-256 为 `a36b96140d5f7119182b38511d39708513581395444b917be0fec6aa75069366`�
 
 ### B7. Chrome / Edge MV3 伴侣插件与集显 2D/3D 省电实机体验
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
-- [ ] 解压 `QingHe-StudyOS-browser-extension-v3.10.0.zip` 加载至 Win11 Edge / Chrome，复制 `127.0.0.1:47821` 与 32 位 Token 配对，验证 B 站 `?t=N` 视频截帧入笔记与专注期免管理员标签页护航。
+- [ ] 解压 `QingHe-StudyOS-browser-extension-v4.0.0.zip` 加载至 Win11 Edge / Chrome，复制 `127.0.0.1:47821` 与 32 位 Token 配对，验证 B 站 `?t=N` 视频截帧入笔记与专注期免管理员标签页护航。
 - [ ] 在 Win11 轻薄本验证高数 2D 动态画板、5 套数二 3D 场景、10 套生物 3D 标本（含 CRISPR-Cas9 / 叶绿体光合链 / RNA 聚合酶 II）、7 条循环机理微动画与「2D 极速省电降级」开关瞬时停用 WebGL 渲染。
 
 ### B8. 主题切换即时落盘（`2e8a830`）、完全退出重启持久化 & 旧版本覆盖升级核验
 - [ ] **状态：`未实测（待 Win11 实体机验证）`**
 - [ ] 切换「草本浅色 ↔ 深林夜间」后**1 秒内**直接点击窗口关闭按钮或系统托盘「退出」，重新启动应用确认新主题 100% 保留（验证 `2e8a830` 瞬时落盘热修生效）。
 - [ ] 核对任务管理器无残留进程，`%APPDATA%\qinghe-study-os\qinghe-study-state.json` 和 `backups\` 7 天滚动快照正常写入。
-- [ ] 在隔离的 Win11 测试账户分别准备 `v3.3.0`–`v3.9.0` 测试档。升级前从「督学与设置 → 档案与版本」导出 JSON 备份。在同一账户保留应用数据目录升级到 `v3.10.0`，重启后逐项核对学习记录、错题、闪卡进度与配置均保留。
+- [ ] 在隔离的 Win11 测试账户分别准备 `v3.3.0`–`v3.10.0` 测试档。升级前从「督学与设置 → 档案与版本」导出 JSON 备份。在同一账户保留应用数据目录升级到 `v4.0.0`，重启后逐项核对学习记录、错题、闪卡进度与配置均保留。
 
 ### B9. 远端 GitHub Actions 云端流水线跑绿核验
-- [ ] `v3.10.0` 远端工作流待核验。
-- [ ] 推送 `main` 与 `v3.10.0` Tag 后在 GitHub Actions 核查：
-  1. `.github/workflows/ci-quality.yml`（`ubuntu-latest`, Node 24）：`typecheck`、`test:unit`（28 套件 / 222 用例）、`test:p0`、`audit:bank`（511 题 / 200 英一小三门 / 12 生物图谱 / 116 公式 / 82 长难句 / 16 范文 / 8,248 KaTeX）、`build:web`、`test:v27`–`test:v35`、`test:guards`（8/8 红线含 Guard 8 主包 `<= 1.80 MiB`）与 `test:e2e:buttons` 全部跑绿。
-  2. `.github/workflows/deploy-web.yml`（GitHub Pages）部署后，核对 `https://cqukeith.github.io/qinghe-study-os/` 与 `landing.html` 的版本。确认新版 Service Worker 激活后缓存前缀为 `qinghe-study-os-cache-v3.10.0-`，原有学习记录仍在。
+- [ ] `v4.0.0` 远端工作流待核验。
+- [ ] 推送 `main` 与 `v4.0.0` Tag 后在 GitHub Actions 核查：
+  1. `.github/workflows/ci-quality.yml`（`ubuntu-latest`, Node 24）：`typecheck`、`test:unit`（28 套件 / 222 用例）、`test:p0`、`audit:bank`（511 题 / 200 英一小三门 / 12 生物图谱 / 116 公式 / 82 长难句 / 16 范文 / 8,248 KaTeX）、`build:web`、`test:v27`–`test:v35`、`test:guards`（8/8 红线含 Guard 8 主包 `<= 1.80 MiB`）、`build:electron && test:e2e:electron`（Electron 桌面契约与安全门禁）、`test:e2e:specialized`（全 6 套专项 Playwright 旅程）与 `test:e2e:buttons`（300+ 项全站逐按钮回归）全部跑绿。
+  2. `.github/workflows/deploy-web.yml`（GitHub Pages）部署后，核对 `https://cqukeith.github.io/qinghe-study-os/` 与 `landing.html` 的 `v4.0.0` 版本标识。确认新版 Service Worker 激活后缓存前缀为 `qinghe-study-os-cache-v4.0.0-`，原有学习记录仍在。
   3. `.github/workflows/build-windows.yml`（`windows-latest`）：无 `GH_TOKEN` 报错并产出 Windows 11 构件。
-  4. `.github/workflows/release-all.yml`（`v3.10.0` Tag）：Win11 和 macOS 各自构建并独立发布，核对两个平台的安装包 + `QingHe-StudyOS-browser-extension-v3.10.0.zip` + `SHA256SUMS.txt`，且 GitHub Release 页面自动渲染完整中文 `v3.10.0` 更新日志与下载选型表。
+  4. `.github/workflows/release-all.yml`（`v4.0.0` Tag）：Win11 和 macOS 各自构建并独立发布，核对两个平台的安装包 + `QingHe-StudyOS-browser-extension-v4.0.0.zip` + `SHA256SUMS.txt`，且 GitHub Release 页面自动渲染完整中文 `v4.0.0` 更新日志与下载选型表。

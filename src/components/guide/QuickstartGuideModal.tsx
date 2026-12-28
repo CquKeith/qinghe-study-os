@@ -887,11 +887,11 @@ export const QuickstartGuideModal: React.FC<QuickstartGuideModalProps> = ({
                 </h2>
                 <span className="font-mono-num inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--qh-accent-tint)] text-[var(--qh-accent-ink)] border border-[var(--qh-accent-border)] whitespace-nowrap">
                   <Sparkle size={10} weight="fill" className="text-[var(--qh-accent)]" />
-                  <span>v{CURRENT_APP_VERSION} · 考研人真实一天</span>
+                  <span>v{CURRENT_APP_VERSION} 旗舰版 · 考研人真实一天</span>
                 </span>
               </div>
               <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--qh-ink-secondary)]">
-                先背一张卡，做三道题。再导入自己的讲义，按每天的空闲时间安排第一周。
+                v{CURRENT_APP_VERSION} 旗舰封顶版：先背一张卡，做三道题；再按需导入自己的讲义，按每天空闲时间安排第一周。
               </p>
             </div>
           </div>

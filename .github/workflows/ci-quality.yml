@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   quality:
-    name: Typecheck, Unit/Versioned Suites, Bank Audit, Web Build & Button E2E
+    name: Typecheck, Unit/Versioned Suites, Bank Audit, Web Build, Electron Contract & All Playwright E2E
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -63,6 +63,9 @@ jobs:
           npm run test:v35
           npm run test:guards
 
+      - name: Run Electron compiled bundle & IPC contract E2E
+        run: npm run build:electron && npm run test:e2e:electron
+
       - name: Ensure Chromium / Chrome browser for Playwright E2E
         run: |
           if command -v google-chrome >/dev/null 2>&1; then
@@ -78,6 +81,9 @@ jobs:
             echo "System Chrome/Chromium not found; installing Playwright Chromium..."
             npx playwright-core install --with-deps chromium
           fi
+
+      - name: Run all 6 specialized Playwright E2E journeys
+        run: npm run test:e2e:specialized
 
       - name: Run full-site button-by-button Playwright E2E audit (3 viewports + Light/Dark)
         run: npm run test:e2e:buttons

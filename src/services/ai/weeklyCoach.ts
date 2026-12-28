@@ -691,7 +691,10 @@ function buildSchedulePatch(params: {
         estimatedMinutes: item.urgency === 'critical' ? 35 : 25,
         category: 'review',
         priority: 1,
-        reason: `当前记忆保持率仅 ${item.retentionPct}%（掌握度 ${item.masteryScore}%），优先在遗忘临界前加固。`,
+        reason:
+          item.retentionPct >= 95
+            ? `当前记忆保持率 ${item.retentionPct}%（掌握度 ${item.masteryScore}%），建议趁热巩固防遗忘。`
+            : `当前记忆保持率仅 ${item.retentionPct}%（掌握度 ${item.masteryScore}%），优先在遗忘临界前加固。`,
         preferredDay: idx,
       });
     });

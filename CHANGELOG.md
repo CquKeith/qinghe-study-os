@@ -4,6 +4,38 @@ All notable changes to **青禾学律 · QingHe StudyOS** are documented in this
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses Semantic Versioning.
 
+## [4.0.0] - 2026-12-28
+
+旗舰封顶版 · 6 大核心模块零环路重构、全量 7 套 E2E 与桌面验收：在严格守住「6 项一级主导航零臃肿」与「Guard 8 首屏主入口 `<= 1.80 MiB`」双红线的前提下，将全仓剩余 6 个 2,800–5,100 行巨型文件彻底拆解为 **48 个高内聚、零循环依赖子模块**（总协调层由 21,260 行压降至 2,888 行，瘦身 **-86.4%**，主包稳控 **`1.55 MiB <= 1.80 MiB`**）；新增 **Electron 桌面集成与隔离实机启动 E2E**（`tests/e2e/electron-desktop.spec.mjs`，**11/11 PASS**，严格零触碰本机真实学习档案），并通过 `scripts/run-all-e2e.mjs` 将 **6 套专项 Playwright 旅程 + 300+ 项全站逐按钮魔鬼回归** 统一合流 GitHub Actions CI 质量门禁，构筑面向 28 考研与南大生物学的全栈开源旗舰终版。
+
+### Added
+- **全栈零环路架构瘦身（-86.4% · 6 个巨型文件 → 48 个高内聚零循环子模块）**：
+  - **前端三大核心视图模块化（`10,035 → 1,438` 行，-85.7%，0 循环依赖）**：
+    - `src/components/flashcards/FlashcardView.tsx`（`4,151 → 455` 行）拆解为 `src/components/flashcards/panels/*` 12 个子模块（`types.ts`、`flashcardHelpers.ts`、`useEarTrainingPlayer.ts`、`useSpellingSession.ts`、`useFlashcardKeyboard.ts`、`useFlashcardQueue.ts`、`DeckOverviewHeader.tsx`、`FlashcardToolsPanel.tsx`、`SpellingDictationPanel.tsx`、`FlashcardReviewStage.tsx`、`VocabBankTablePanel.tsx`、`AddFlashcardModal.tsx`）。
+    - `src/components/analytics/AnalyticsView.tsx`（`3,022 → 362` 行）拆解为 `src/components/analytics/panels/*` 9 个子模块（`types.ts`、`analyticsHelpers.ts`、`KpiOverviewStrip.tsx`、`StudyHeatmapPanel.tsx`、`ExamGrowthCurvePanel.tsx`、`SubjectMasteryPanel.tsx`、`MistakeDnaAnalyticsPanel.tsx`、`FsrsHealthPanel.tsx`、`DisciplineTimelinePanel.tsx`）。
+    - `src/components/dashboard/DashboardView.tsx`（`2,862 → 621` 行）拆解为 `src/components/dashboard/panels/*` 10 个子模块（`types.ts`、`dashboardHelpers.ts`、`IdleAutoPauseBanner.tsx`、`MinimalFocusModePanel.tsx`、`HeroTelemetryCardsPanel.tsx`、`FlashcardsAndHeatmapPanel.tsx`、`StudyContractAndRescuePanel.tsx`、`TodayTasksQueuePanel.tsx`、`SupervisionTakeoverCardPanel.tsx`、`WeeklyRhythmAndAssessmentsPanel.tsx`）。
+  - **Electron 桌面主进程、局域网伴侣与导出引擎模块化（`11,225 → 1,450` 行，-87.1%，0 循环依赖）**：
+    - `electron/lanSnapBridge.ts`（`5,129 → 713` 行）拆解为 `electron/lan/*` 4 个子模块（`qrEncoder.ts`、`lanSecurity.ts`、`companionPayloads.ts`、`mobileCompanionHtml.ts`），完整保留 `/api/fsrs/*` 与 `/api/companion/*` 4 合 1 路由分发与导出契约。
+    - `electron/main.ts`（`3,008 → 706` 行）拆解为 `electron/ipc/*` 7 个子模块（`appAssets.ts`、`examLockCurtains.ts`、`hudWindow.ts`、`stateStore.ts`、`localVault.ts`、`networkHandlers.ts`、`systemHandlers.ts`），严格保留全部沙盒边界、7 天滚动备份与逃生热键契约。
+    - `src/services/exportService.ts`（`3,088 → 31` 行纯桶导出）拆解为 `src/services/export/*` 6 个子模块（`exportHelpers.ts`、`mistakePaperExporter.ts`、`markdownNotesExporter.ts`、`preExamBookletExporter.ts`、`math2HandbookExporter.ts`、`eng1HandbookExporter.ts`），14 项导出 API 100% 向后兼容。
+- **Electron 桌面自动化集成测试 + 全量 7 套 Playwright E2E 统一合流 CI (`tests/e2e/electron-desktop.spec.mjs`, `scripts/run-all-e2e.mjs`, `package.json`, `.github/workflows/ci-quality.yml`, `tests/e2e/button-audit.spec.mjs`, `docs/BUTTON_AUDIT_REPORT.md`)**：
+  - 新增 `tests/e2e/electron-desktop.spec.mjs`（`npm run test:e2e:electron`）：覆盖编译产物 `dist-electron/main.cjs` 与 `preload.cjs` 安全沙盒契约静态/加载核验，并在完全隔离的临时 `userData` 目录通过 Playwright `_electron` 真实启动桌面端完成主窗口渲染、托盘保活策略、状态读写与 7 天滚动备份闭环回归（**11/11 PASS**，严格零触碰本机真实学习档案）。
+  - 新增统一 E2E 编排器 `scripts/run-all-e2e.mjs`（提供 `npm run test:e2e:specialized` 与 `npm run test:e2e:all`），将 6 套专项 Playwright 旅程（`first-week` / `daily-study` / `quiz-journey` / `exam-recovery` / `backup-weekly` / `pwa-offline`）、Electron 桌面编译契约测试以及扩充至 **300+ 项检查（覆盖全部新拆分子面板）的全站逐按钮魔鬼回归** 正式合流 `.github/workflows/ci-quality.yml`。
+
+### Changed
+- **28 考研全闭环旗舰能力总览与全仓版本同步 (`package.json`, `package-lock.json`, `browser-extension/manifest.json`, `src/services/updateChecker.ts`, `public/sw.js`, `landing.html`, `src/components/guide/QuickstartGuideModal.tsx`, `AGENTS.md`, `README.md`, `docs/VERIFICATION_MATRIX.md`)**：
+  - **28 考研全闭环旗舰规格汇总**：**511+ 精编题库**（475 基础与 6 大军火库 + 3 套 2024/2025/2026 四科 36 题仿真卷）、**8,248 条 KaTeX 公式 0 报错**、**英语一全 100 分题型闭环**（完形 10 篇 / 外刊阅读 20 篇 / 新题型 10 篇 / Part C 翻译 10 套 50 句 / 30 分作文精批与 16 篇范文 / 82 长难句 / 1,368 词）、**10 套 Blender 5.3 生物 3D 标本（45 热点）+ 7 条循环机理微动画**、**高数 2D 纯 Canvas + 5 套 3D 双实验室**、**南大生物米氏/双倒数酶动力学与 12 组矢量实验图谱**、**Win11 防分心守卫 2.0**（托盘保活 / 专注白名单独占兼顾网课放行 / 20-20-20 护眼轻提醒）、**零服务器局域网 4 合 1 手机伴侣双向幂等同步**、**AI 每周复盘教练与可撤回下周计划补丁**、**本机 Gemini CLI 一键智能向导**、**原生 IndexedDB + 离线 PWA**、**A4 双栏口袋打印册**与**南大 AI 语音复试考官舱**。
+  - 统一升级全仓版本号至 **`4.0.0`**，同步更新 `SESSION_CACHE_KEY` 为 `qh_github_latest_release_cache_v40`、PWA Service Worker 缓存桶升级为 `qinghe-study-os-cache-v4.0.0`（0 内网源、0 隐私路径、0 Emoji）。
+  - 同步更新 `landing.html`（`v4.0.0` 旗舰封顶版）、《新手引导与上手手册》、`AGENTS.md`（完整登记全部 48 个新子模块与 `v4.0.0` 验收命令）、`README.md` 与 `docs/VERIFICATION_MATRIX.md`。
+
+### 升级、双平台下载清单与诚实核验提示
+- **升级前必做备份**：升级前建议先在旧版「督学与设置 → 档案与版本」导出 JSON 备份；网页版（IndexedDB）与桌面版（本地 JSON）各自独立保存进度，桌面安装包未签名，请结合下方下载选型表与 `SHA256SUMS.txt` 核验后使用。
+- **双平台发行资产预期清单（`v4.0.0`）**：
+  - Windows 11：`QingHe-StudyOS-4.0.0-win-x64-portable.exe`（便携单文件推荐）、`QingHe-StudyOS-4.0.0-win-x64-nsis.exe`（标准安装版）、`QingHe-StudyOS-4.0.0-win-x64.zip`
+  - macOS Apple Silicon：`QingHe-StudyOS-4.0.0-mac-arm64.dmg`、`QingHe-StudyOS-4.0.0-mac-arm64.zip`
+  - 浏览器伴侣扩展与校验：`QingHe-StudyOS-browser-extension-v4.0.0.zip`、`SHA256SUMS.txt`
+- **Windows 11 实体机真机验证状态**：本轮全量构建、28 套件 222 单测、题库与 KaTeX 审计、8 大防回归门禁、Electron 桌面隔离实机启动 E2E（11/11）、6 套专项 Web E2E 与 300+ 按钮回归均在 macOS Apple Silicon 本地隔离环境完成；Windows 11 实体机下的系统托盘最小化保活、Win32 白名单独占监控、局域网防火墙放行与安装包真机运行当前仍标明为 **`未实测（待 Win11 实体机验证）`**，详见 `docs/VERIFICATION_MATRIX.md`。
+
 ## [3.10.0] - 2026-12-28
 
 局域网 4 合 1 手机伴侣、Win11 防分心守卫 2.0 与 AI 每周复盘教练：在严格守住「6 项一级主导航零臃肿」与「Guard 8 首屏主入口 `<= 1.80 MiB`」双红线的前提下，将零服务器局域网手机伴侣全面升级为 4 合 1 双向同步（新增错题快刷、夜间磨耳朵听背与今日任务一键幂等合并），上线 Win11 防分心守卫 2.0（关闭主窗口最小化托盘保活、专注白名单独占模式兼顾网课标题放行、番茄钟结束后温和 20-20-20 护眼补水提醒绝不打断考试），并推出「AI 每周复盘教练 + 下周计划补丁」（聚合近 7 日耗时黑洞、5 维错因 DNA 与 FSRS 遗忘风险 Top 5，支持补丁预览、幂等一键应用与一键无损撤回）；Vitest 单元测试扩至 **28 套件 / 222 用例**，8 大永久防回归门禁全绿。

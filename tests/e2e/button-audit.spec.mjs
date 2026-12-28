@@ -1,26 +1,29 @@
 #!/usr/bin/env node
 /**
- * Wave 12 (v3.10.0) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
+ * Wave 13B (v4.0.0 Flagship Finale) Full-Site Button-by-Button Devil Playwright E2E Audit Suite
  *
  * Serves `dist-web/` on a random loopback port via a built-in Node static server
  * (with Range support for WebM videos), auto-detects local or CI Chrome/Chromium,
- * clicks and asserts real DOM/state side-effects across >= 283 real checks
- * across every page, tab, modal (including v3.10.0 Win11 Anti-Distraction Guard
- * 2.0 [whitelist-only mode / minimize-to-tray / 20-20-20 Eye-Care Reminder Banner],
- * AI Weekly Review Coach + Next-Week Schedule Patch [preview / Light+Dark / apply
- * / lossless one-click undo], Zero-Server LAN 4-in-1 Mobile Companion Modal
- * [拍照传图 / FSRS 闪卡 / 错题快刷 / 磨耳朵 + push sync + 1280x720 zero-clipping],
- * v3.9.0 English I 30-Point Small-Three Studio [Cloze/NewType/Translation +
- * keyboard isolation], Mistake Book FSRS Due Review + 1-to-3 Isomorphic Variant
- * Modal, Cloze Recitation & Ear-Training Modal, Exam Per-Question Timing Heatmap
- * + 2024/2025/2026 Lazy Simulation Year Papers, Math II 2D Pure-Canvas
- * Interactive Lab, NJU Bio Enzyme Kinetics & 12-Case WB/PCR/ChIP/FACS Assay Lab,
- * 10 Blender Bio 3D Specimens incl. CRISPR-Cas9 / Chloroplast PS / RNA Pol II,
- * v3.6.0 5-route lazy code-splitting & A4 pocket handbooks, v3.5.0 Essay Studio /
- * Paper Splitter / Weekly Report PNG, strict 6-item primary sidebar guard), 3
- * viewports (1440x900 Light+Dark, 1280x720 Win11 150% DPI short screen across 17
- * core modals, 390x844 mobile bottom nav), landing.html v3.10.0, and full
- * IndexedDB/localStorage reload persistence.
+ * clicks and asserts real DOM/state side-effects across >= 302 real checks
+ * (300 real button/control interactions) across every page, tab, modal — including
+ * deep verification of all 3 newly modularized flagship views (`DashboardView`
+ * panels: `HeroTelemetryCardsPanel` / `TodayTasksQueuePanel` /
+ * `SupervisionTakeoverCardPanel`, `FlashcardView` panels: `DeckOverviewHeader` /
+ * `VocabBankTablePanel` / `AddFlashcardModal` / `SpellingDictationPanel` /
+ * `FlashcardToolsPanel`, `AnalyticsView` panels: `SubjectMasteryPanel` /
+ * `MistakeDnaAnalyticsPanel` / `StudyHeatmapPanel` / `DisciplineTimelinePanel` /
+ * `FsrsHealthPanel` / `WeeklyCoachCard`), Win11 Anti-Distraction Guard 2.0
+ * (including `1280x720` zero-clipping verification), AI Weekly Review Coach +
+ * Next-Week Schedule Patch (Light + Dark), Zero-Server LAN 4-in-1 Mobile
+ * Companion Modal, English I 30-Point Small-Three Studio, Mistake Book FSRS Due
+ * Review + 1-to-3 Isomorphic Variant Modal, Cloze Recitation & Ear-Training
+ * Modal, Exam Per-Question Timing Heatmap + 2024/2025/2026 Lazy Simulation Year
+ * Papers, Math II 2D Pure-Canvas Interactive Lab, NJU Bio Enzyme Kinetics &
+ * 12-Case Assay Lab, 10 Blender Bio 3D Specimens, 5-route lazy code-splitting &
+ * A4 pocket handbooks, Essay Studio / Paper Splitter / Weekly Report PNG, strict
+ * 6-item primary sidebar guard, 3 viewports (1440x900 Light+Dark, 1280x720
+ * Win11 150% DPI short screen across 17 core modals, 390x844 mobile bottom nav),
+ * landing.html v4.0.0, and full IndexedDB/localStorage reload persistence.
  *
  * Usage:
  *   node tests/e2e/button-audit.spec.mjs
@@ -723,7 +726,7 @@ async function main() {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          tag_name: 'v3.10.0',
+          tag_name: 'v4.0.0',
           html_url: 'https://github.com/cqukeith/qinghe-study-os/releases',
           body: '',
         }),
@@ -1153,6 +1156,140 @@ async function main() {
       await page.keyboard.press('Escape');
       await modal.waitFor({ state: 'hidden', timeout: 5000 });
       return 'closed cleanly via ESC';
+    });
+
+    // --- Wave 13B (v4.0.0): Dashboard Modular Panels Deep Verification (+6 real button checks) ---
+    await runStep('Dashboard', 'TodayTasksQueuePanel -> toggle task complete & un-complete (count updates & restores)', async () => {
+      const tasksSection = page.locator('#today-study-tasks');
+      await tasksSection.scrollIntoViewIfNeeded();
+      await tasksSection.waitFor({ state: 'visible', timeout: 5000 });
+
+      const readCompletedRatio = async () => {
+        const txt = await page
+          .locator('[aria-label="28 考研初试倒计时与今日节奏指标"]')
+          .innerText();
+        const m = txt.match(/(\d+)\s*\/\s*(\d+)\s*项已完成/);
+        assert.ok(m, `Could not parse completed task ratio from HeroTelemetryCardsPanel: ${txt.slice(0, 140)}`);
+        return { done: Number.parseInt(m[1], 10), total: Number.parseInt(m[2], 10) };
+      };
+
+      const before = await readCompletedRatio();
+      assert.ok(before.total >= 1, `Expected >= 1 today task in TodayTasksQueuePanel, got ${before.total}`);
+
+      const completeBtn = tasksSection.locator('button[aria-label="标记为已完成"]').first();
+      await completeBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await completeBtn.click();
+      await page.waitForTimeout(180);
+
+      const afterDone = await readCompletedRatio();
+      assert.equal(
+        afterDone.done,
+        before.done + 1,
+        `Completed count did not increment (${before.done} -> ${afterDone.done})`
+      );
+
+      const undoBtn = tasksSection.locator('button[aria-label="标记为未完成"]').first();
+      await undoBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await undoBtn.click();
+      await page.waitForTimeout(180);
+
+      const afterRestore = await readCompletedRatio();
+      assert.equal(
+        afterRestore.done,
+        before.done,
+        `Completed count did not restore cleanly (${afterDone.done} -> ${afterRestore.done}, expected ${before.done})`
+      );
+      const h = await inspectDomHygiene(page, 'Dashboard-TodayTasks-ToggleComplete');
+      return `${before.done}/${before.total} -> ${afterDone.done}/${afterDone.total} -> ${afterRestore.done}/${afterRestore.total}, ${h}`;
+    });
+
+    await runStep('Dashboard', 'TodayTasksQueuePanel -> switch category filter tabs (新知学习 / 间隔复习 / 全部)', async () => {
+      const tablist = page.locator('#today-study-tasks [role="tablist"][aria-label="今日任务分类筛选"]');
+      await tablist.scrollIntoViewIfNeeded();
+      for (const tabLabel of ['新知学习', '间隔复习', '全部']) {
+        const tab = tablist.locator('button[role="tab"]', { hasText: tabLabel }).first();
+        await tab.click();
+        await page.waitForTimeout(120);
+        assert.equal(await tab.getAttribute('aria-selected'), 'true', `Task filter tab "${tabLabel}" did not activate`);
+      }
+      return inspectDomHygiene(page, 'Dashboard-TodayTasks-FilterTabs');
+    });
+
+    await runStep('Dashboard', 'TodayTasksQueuePanel -> start focus task bar, pause/resume & stop cleanly (0 NaN)', async () => {
+      const tasksSection = page.locator('#today-study-tasks');
+      await tasksSection.scrollIntoViewIfNeeded();
+      const startBtn = tasksSection.locator('button', { hasText: '开始专注' }).first();
+      await startBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await startBtn.click();
+      await page.locator('main', { hasText: '专注计时中' }).first().waitFor({ state: 'visible', timeout: 5000 });
+
+      const pauseBtn = page.locator('main button', { hasText: /^暂停$/ }).first();
+      await pauseBtn.click();
+      await page.locator('main', { hasText: '专注已暂停' }).first().waitFor({ state: 'visible', timeout: 5000 });
+
+      const resumeBtn = page.locator('main button', { hasText: /^继续$/ }).first();
+      await resumeBtn.click();
+      await page.locator('main', { hasText: '专注计时中' }).first().waitFor({ state: 'visible', timeout: 5000 });
+
+      const h = await inspectDomHygiene(page, 'Dashboard-TodayTasks-LiveFocusBar');
+      await page.locator('main button[aria-label="结束当前专注"]').first().click();
+      await page.locator('main button[aria-label="结束当前专注"]').first().waitFor({ state: 'hidden', timeout: 5000 });
+      return `focus bar started/paused/resumed/stopped cleanly, ${h}`;
+    });
+
+    await runStep('Dashboard', 'HeroTelemetryCardsPanel -> rebalance study stage (强化 -> 冲刺 -> 基础) & 0 overflow', async () => {
+      const stageGroup = page.locator('[role="radiogroup"][aria-label="考研备考阶段切换"]');
+      await stageGroup.scrollIntoViewIfNeeded();
+      for (const stageLabel of ['强化', '冲刺', '基础']) {
+        const btn = stageGroup.locator('button[role="radio"]', { hasText: stageLabel }).first();
+        await btn.click();
+        await page.waitForTimeout(120);
+        assert.equal(await btn.getAttribute('aria-checked'), 'true', `Hero stage radio "${stageLabel}" did not activate`);
+      }
+      return inspectDomHygiene(page, 'Dashboard-HeroStage-Rebalance');
+    });
+
+    await runStep('Dashboard', 'SupervisionTakeoverCardPanel -> simulate distraction warning & cancel recovery', async () => {
+      const simBtn = page.locator('main button', { hasText: '模拟检测到摸鱼 (Steam/B站)' }).first();
+      await simBtn.scrollIntoViewIfNeeded();
+      await simBtn.click();
+      await page.locator('main', { hasText: '分心告警' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('main', { hasText: '宽限倒计时：' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      const warnHygiene = await inspectDomHygiene(page, 'Dashboard-Supervision-DistractionWarn');
+
+      const recoverBtn = page.locator('main button', { hasText: '切回学习' }).first();
+      await recoverBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await recoverBtn.click();
+      await page.locator('main', { hasText: '监护运行中' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      const recHygiene = await inspectDomHygiene(page, 'Dashboard-Supervision-Recovered');
+      return `warning triggered & recovered cleanly (${warnHygiene} | ${recHygiene})`;
+    });
+
+    await runStep('Dashboard', 'SupervisionTakeoverCardPanel -> simulate Bilibili whitelist allowed & capture v4.0.0 Dashboard screenshot', async () => {
+      const allowBtn = page.locator('main button', { hasText: '模拟 B站听高数课 (白名单放行)' }).first();
+      await allowBtn.scrollIntoViewIfNeeded();
+      await allowBtn.click();
+      await page.waitForTimeout(160);
+      await page.locator('main', { hasText: '监护运行中' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      const mainText = await page.locator('main').innerText();
+      assert.ok(
+        mainText.includes('网课白名单放行') || mainText.includes('学习白名单'),
+        'Expected Bilibili study whitelist badge after simulation'
+      );
+      await page.evaluate(() => {
+        const mainEl = document.querySelector('main');
+        if (mainEl) mainEl.scrollTop = 0;
+        window.scrollTo(0, 0);
+      });
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(200);
+      const h = await inspectDomHygiene(page, 'Dashboard-v40-Flagship');
+      await maybeScreenshot(
+        page,
+        '01-v40-dashboard-1440.png',
+        'v4.0.0 Flagship Modular DashboardView (Hero / Milestone / Greenhouse / Tasks / Supervision, 1440x900)'
+      );
+      return `whitelist allowed cleanly, ${h}`;
     });
 
     // =========================================================================
@@ -2126,6 +2263,25 @@ async function main() {
       return 'deck=english_vocab';
     });
 
+    // --- Wave 13B (v4.0.0): FlashcardView Modular Panels Deep Verification (+6 real button checks) ---
+    await runStep('Flashcards', 'DeckOverviewHeader -> switch 自定义闪卡 deck, restore 英一 & toggle daily goal preset (50 -> 30)', async () => {
+      const tabs = page.locator('[aria-label="闪卡卡组切换"] [role="tab"]');
+      const customTab = tabs.nth(3);
+      await customTab.click();
+      assert.equal(await customTab.getAttribute('aria-selected'), 'true');
+      await tabs.nth(0).click();
+      assert.equal(await tabs.nth(0).getAttribute('aria-selected'), 'true');
+
+      const header = page.locator('main header').first();
+      await header.locator('button', { hasText: /^50$/ }).click();
+      await page.waitForTimeout(120);
+      assert.ok((await header.innerText()).includes('/ 50'), 'Daily vocab goal preset 50 did not update');
+      await header.locator('button', { hasText: /^30$/ }).click();
+      await page.waitForTimeout(120);
+      assert.ok((await header.innerText()).includes('/ 30'), 'Daily vocab goal preset 30 did not restore');
+      return inspectDomHygiene(page, 'Flashcards-DeckOverviewHeader');
+    });
+
     await runStep('Flashcards', 'Flip flashcard front -> back', async () => {
       const flipBtn = page.locator('main button', { hasText: '翻面查看解析' }).first();
       if (await flipBtn.isVisible().catch(() => false)) {
@@ -2160,12 +2316,87 @@ async function main() {
       });
     }
 
+    await runStep('Flashcards', 'VocabBankTablePanel -> filter pills (待复习 / 含熟词僻义 / 全部), search & clear search', async () => {
+      const bankAside = page.locator('main aside').first();
+      await bankAside.waitFor({ state: 'visible', timeout: 5000 });
+
+      for (const pillLabel of ['待复习', '含熟词僻义', '全部']) {
+        await bankAside.locator('button', { hasText: pillLabel }).first().click();
+        await page.waitForTimeout(110);
+      }
+
+      const searchInput = bankAside.locator('input[aria-label="搜索当前卡组闪卡"]');
+      await searchInput.fill('zzzz_v40_no_match');
+      await page.waitForTimeout(140);
+      await bankAside.locator('text=没有找到匹配的闪卡').waitFor({ state: 'visible', timeout: 4000 });
+
+      const clearBtn = bankAside.locator('button[aria-label="清空搜索"]');
+      await clearBtn.waitFor({ state: 'visible', timeout: 4000 });
+      await clearBtn.click();
+      await page.waitForTimeout(140);
+      assert.equal(await searchInput.inputValue(), '', 'VocabBankTablePanel search input did not clear');
+      await bankAside.locator('text=没有找到匹配的闪卡').waitFor({ state: 'hidden', timeout: 4000 });
+      return inspectDomHygiene(page, 'Flashcards-VocabBankTablePanel');
+    });
+
+    await runStep('Flashcards', 'AddFlashcardModal -> open 新建自定义闪卡, live KaTeX preview, zero-clipping & ESC close', async () => {
+      await page.locator('main button', { hasText: '新建自定义闪卡' }).click();
+      const dialog = page.locator('[role="dialog"][aria-labelledby="create-flashcard-title"]');
+      await dialog.waitFor({ state: 'visible', timeout: 5000 });
+      await dialog.locator('#fc-latex').fill('\\int_0^1 x^2\\,dx = \\frac{1}{3}');
+      await page.waitForTimeout(160);
+      const katexCount = await dialog.locator('.katex').count();
+      assert.ok(katexCount >= 1, `Expected live KaTeX preview inside AddFlashcardModal, got ${katexCount}`);
+      const h = await inspectDomHygiene(page, 'Flashcards-AddFlashcardModal', { checkModal: true });
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+      return `live KaTeX (${katexCount}) & ESC closed, ${h}`;
+    });
+
     await runStep('Flashcards', 'Study mode -> switch to 拼写默写', async () => {
       const spellTab = page.locator('[aria-label="闪卡学习模式切换"] [role="tab"]', { hasText: '拼写' });
       await spellTab.click();
       assert.equal(await spellTab.getAttribute('aria-selected'), 'true');
       await page.locator('[aria-label="拼写默写输入框"]').waitFor({ state: 'visible', timeout: 5000 });
       return 'spelling mode active';
+    });
+
+    await runStep('Flashcards', 'SpellingDictationPanel -> input keyboard isolation (Space/?/1/s) & hint toggle', async () => {
+      const input = page.locator('[aria-label="拼写默写输入框"]');
+      await input.click();
+      await input.fill('');
+      await page.keyboard.press('Space');
+      await page.keyboard.type('?');
+      await page.keyboard.press('1');
+      await page.keyboard.press('s');
+      await page.waitForTimeout(160);
+
+      assert.equal(
+        await input.inputValue(),
+        ' ?1s',
+        `Spelling input failed keyboard isolation (got "${await input.inputValue()}")`
+      );
+      assert.equal(
+        await page.locator('[data-testid="quickstart-guide-modal"]').isVisible().catch(() => false),
+        false,
+        'Typing "?" inside SpellingDictationPanel mistakenly opened QuickstartGuideModal!'
+      );
+      assert.equal(
+        await page.locator('[aria-label="拼写默写输入框"]').isVisible(),
+        true,
+        'Spelling input disappeared after Space/1 — shortcut leaked!'
+      );
+
+      const hintBtn = page.locator('main button', { hasText: '提示下一个字母' });
+      const beforeHint = (await hintBtn.innerText()).trim();
+      if (await hintBtn.isEnabled().catch(() => false)) {
+        await hintBtn.click();
+        await page.waitForTimeout(120);
+      }
+      const afterHint = (await hintBtn.innerText()).trim();
+      assert.notEqual(beforeHint, afterHint, `Spelling hint counter did not advance (${beforeHint})`);
+      await input.fill('');
+      return `isolated Space/?/1/s + hint ${beforeHint} -> ${afterHint}`;
     });
 
     await runStep('Flashcards', 'Spelling -> click hint & submit 核对拼写', async () => {
@@ -2184,6 +2415,66 @@ async function main() {
       await flipTab.click();
       assert.equal(await flipTab.getAttribute('aria-selected'), 'true');
       return 'flip mode restored';
+    });
+
+    await runStep('Flashcards', 'FlashcardToolsPanel -> ear-training speed pills (0.8x / 1.2x / 1.0x) & loop toggle', async () => {
+      const speedGroup = page.locator('[role="group"][aria-label="磨耳朵连播语速"]');
+      await speedGroup.waitFor({ state: 'visible', timeout: 5000 });
+      for (const spd of ['0.8x', '1.2x', '1.0x']) {
+        const btn = speedGroup.locator('button', { hasText: spd }).first();
+        await btn.click();
+        await page.waitForTimeout(100);
+        assert.ok((await btn.getAttribute('class') || '').includes('text-white'), `Ear speed ${spd} did not activate`);
+      }
+
+      const loopBtn = page.locator('main button[aria-pressed]', { hasText: '循环播放' }).first();
+      const before = await loopBtn.getAttribute('aria-pressed');
+      await loopBtn.click();
+      await page.waitForTimeout(110);
+      const mid = await loopBtn.getAttribute('aria-pressed');
+      assert.notEqual(before, mid, `Loop button aria-pressed did not toggle (${before} -> ${mid})`);
+      await loopBtn.click();
+      await page.waitForTimeout(110);
+      return `speed 0.8x/1.2x/1.0x + loop ${before}->${mid}->${before}`;
+    });
+
+    await runStep('Flashcards', 'FlashcardToolsPanel -> ear-training start/pause/stop & capture v4.0.0 Flashcards screenshot', async () => {
+      const startEarBtn = page.locator('main button', { hasText: '开启磨耳朵连播' }).first();
+      await startEarBtn.waitFor({ state: 'visible', timeout: 5000 });
+      let earDetail = 'speech unavailable (control disabled cleanly)';
+      if (await startEarBtn.isEnabled().catch(() => false)) {
+        await startEarBtn.click();
+        const stopEarBtn = page.locator('main button', { hasText: '停止连播' }).first();
+        await stopEarBtn.waitFor({ state: 'visible', timeout: 5000 });
+        const pauseBtn = page.locator('main button', { hasText: /^暂停$/ }).first();
+        if (await pauseBtn.isVisible().catch(() => false)) {
+          await pauseBtn.click();
+          await page.waitForTimeout(120);
+          const resumeBtn = page.locator('main button', { hasText: /^继续$/ }).first();
+          if (await resumeBtn.isVisible().catch(() => false)) {
+            await resumeBtn.click();
+            await page.waitForTimeout(120);
+          }
+        }
+        await stopEarBtn.click();
+        await startEarBtn.waitFor({ state: 'visible', timeout: 5000 });
+        earDetail = 'ear-training started/paused/resumed/stopped cleanly';
+      }
+
+      await page.evaluate(() => {
+        const mainEl = document.querySelector('main');
+        if (mainEl) mainEl.scrollTop = 0;
+        window.scrollTo(0, 0);
+      });
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(200);
+      const h = await inspectDomHygiene(page, 'Flashcards-v40-Flagship');
+      await maybeScreenshot(
+        page,
+        '02-v40-flashcards-1440.png',
+        'v4.0.0 Flagship Modular FlashcardView (DeckOverview / Tools / ReviewStage / VocabBank, 1440x900)'
+      );
+      return `${earDetail}, ${h}`;
     });
 
     await runStep('Flashcards', 'VocabImportModal -> open & close', async () => {
@@ -2845,14 +3136,14 @@ async function main() {
       );
       assert.ok(!/\bNaN\b/.test(cardText), 'NaN leaked inside WeeklyCoachCard');
 
-      await card.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+      await patchPreview.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await dismissVisibleToasts(page);
-      await page.waitForTimeout(180);
+      await page.waitForTimeout(200);
       const h = await inspectDomHygiene(page, 'Analytics-WeeklyCoach-Light');
       await maybeScreenshot(
         page,
-        '02-v310-weekly-coach-light-1440.png',
-        'AI Weekly Review Coach + Schedule Patch Preview - Light Mode (1440x900)'
+        '03-v40-analytics-coach-patch-1440.png',
+        'v4.0.0 AnalyticsView WeeklyCoachCard + Schedule Patch Preview - Light Mode (1440x900)'
       );
       return `headline="${headline.slice(0, 28)}", ${h}`;
     });
@@ -2868,18 +3159,19 @@ async function main() {
       return 'patch preview collapsed & restored';
     });
 
-    await runStep('Analytics', 'WeeklyCoachCard -> toggle Dark theme, capture Dark screenshot & restore Light', async () => {
-      const card = page.locator('[data-testid="weekly-coach-card"]');
+    await runStep('Analytics', 'WeeklyCoachCard -> toggle Dark theme, capture v4.0.0 Dark screenshot & restore Light', async () => {
+      const patchPreview = page.locator('[data-testid="weekly-coach-patch-preview"]');
       await page.locator('aside button[aria-label*="深林夜间"]').first().click();
       await page.waitForTimeout(240);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
-      await card.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
-      await page.waitForTimeout(180);
+      await patchPreview.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(200);
       const h = await inspectDomHygiene(page, 'Analytics-WeeklyCoach-Dark');
       await maybeScreenshot(
         page,
-        '03-v310-weekly-coach-dark-1440.png',
-        'AI Weekly Review Coach + Schedule Patch Preview - Deep Forest Dark (1440x900)'
+        '04-v40-analytics-dark-1440.png',
+        'v4.0.0 AnalyticsView WeeklyCoachCard + Schedule Patch Preview - Deep Forest Dark (1440x900)'
       );
       await page.locator('aside button[aria-label*="浅色学术"]').first().click();
       await page.waitForTimeout(200);
@@ -2932,6 +3224,104 @@ async function main() {
         await page.locator('main button', { hasText: '柱状图' }).click();
       }
       return 'mastery chart verified';
+    });
+
+    // --- Wave 13B (v4.0.0): AnalyticsView Modular Panels Deep Verification (+6 real button checks) ---
+    await runStep('Analytics', 'SubjectMasteryPanel -> explicitly switch bar <-> radar mode & verify ExamGrowthCurvePanel SVG', async () => {
+      const radarBtn = page.locator('main button', { hasText: '雷达图' }).first();
+      const barBtn = page.locator('main button', { hasText: '柱状图' }).first();
+      await radarBtn.scrollIntoViewIfNeeded();
+      if (await radarBtn.isVisible().catch(() => false)) {
+        await radarBtn.click();
+        await page.waitForTimeout(160);
+        assert.ok((await radarBtn.getAttribute('class') || '').includes('var(--qh-accent)'), 'Radar chart toggle did not activate');
+        await barBtn.click();
+        await page.waitForTimeout(160);
+        assert.ok((await barBtn.getAttribute('class') || '').includes('var(--qh-accent)'), 'Bar chart toggle did not restore');
+      }
+      await page.locator('main h2', { hasText: '周测 / 月考成绩成长曲线' }).first().waitFor({ state: 'visible', timeout: 5000 });
+      const svgCount = await page.locator('main svg.recharts-surface').count();
+      assert.ok(svgCount >= 1, `Expected >= 1 Recharts SVG chart in AnalyticsView, got ${svgCount}`);
+      const h = await inspectDomHygiene(page, 'Analytics-SubjectMastery-GrowthCurve');
+      return `bar<->radar + growth curve (${svgCount} charts), ${h}`;
+    });
+
+    await runStep('Analytics', 'MistakeDnaAnalyticsPanel -> click Mistake DNA cluster card & verify focused diagnosis toggle', async () => {
+      const dnaSection = page.locator('[data-mistake-dna-analytics="true"]');
+      await dnaSection.scrollIntoViewIfNeeded();
+      await dnaSection.waitFor({ state: 'visible', timeout: 5000 });
+      const clusterBtns = dnaSection.locator('button', { hasText: /待清零\s*\d+\s*\/\s*共\s*\d+\s*题/ });
+      const clusterCount = await clusterBtns.count();
+      assert.equal(clusterCount, 5, `Expected 5 Mistake DNA cluster cards, got ${clusterCount}`);
+
+      await clusterBtns.nth(0).click();
+      await page.waitForTimeout(140);
+      await clusterBtns.nth(1).click();
+      await page.waitForTimeout(140);
+      const dnaText = await dnaSection.innerText();
+      assert.ok(
+        dnaText.includes('当前聚焦基因诊断') || dnaText.includes('错题基因档案处于零起点'),
+        `Expected MistakeDnaAnalyticsPanel focused diagnosis panel update`
+      );
+      // Click active cluster again to clear selection cleanly
+      await clusterBtns.nth(1).click();
+      await page.waitForTimeout(120);
+      const h = await inspectDomHygiene(page, 'Analytics-MistakeDnaPanel');
+      return `5 clusters verified & toggled cleanly, ${h}`;
+    });
+
+    await runStep('Analytics', 'StudyHeatmapPanel -> click heatmap day cell to pin & unpin date detail bar', async () => {
+      const dayCell = page.locator('main button[aria-label*="分钟，完成"]').last();
+      await dayCell.scrollIntoViewIfNeeded();
+      await dayCell.waitFor({ state: 'visible', timeout: 5000 });
+      await dayCell.click();
+      await page.locator('main', { hasText: '已锁定日期' }).first().waitFor({ state: 'visible', timeout: 4000 });
+      await dayCell.click();
+      await page.locator('main', { hasText: '悬停预览 / 点击锁定任意日期' }).first().waitFor({ state: 'visible', timeout: 4000 });
+      return inspectDomHygiene(page, 'Analytics-StudyHeatmapPanel');
+    });
+
+    await runStep('Analytics', 'DisciplineTimelinePanel -> click filter tabs (破戒 / 拦截 / 全部) & verify 0 NaN', async () => {
+      const heading = page.locator('main h2', { hasText: '自律与破戒复盘时间线' }).first();
+      await heading.scrollIntoViewIfNeeded();
+      await heading.waitFor({ state: 'visible', timeout: 5000 });
+
+      for (const labelRe of [/^破戒\s*\(\d+\)$/, /^拦截\s*\(\d+\)$/, /^全部\s*\(\d+\)$/]) {
+        const tabBtn = page.locator('main button', { hasText: labelRe }).first();
+        await tabBtn.waitFor({ state: 'visible', timeout: 4000 });
+        await tabBtn.click();
+        await page.waitForTimeout(130);
+        assert.ok((await tabBtn.getAttribute('class') || '').includes('shadow-sm'), `Timeline filter "${labelRe}" did not activate`);
+      }
+      return inspectDomHygiene(page, 'Analytics-DisciplineTimelinePanel');
+    });
+
+    await runStep('Analytics', 'FsrsHealthPanel -> verify 4 buckets, jump 查看知识树 & return to Analytics', async () => {
+      const fsrsHeading = page.locator('main h2', { hasText: 'FSRS 记忆健康分布' }).first();
+      await fsrsHeading.scrollIntoViewIfNeeded();
+      await fsrsHeading.waitFor({ state: 'visible', timeout: 5000 });
+      const jumpBtn = page.locator('main button', { hasText: '查看知识树' }).first();
+      await jumpBtn.click();
+      await page.waitForTimeout(180);
+      assert.equal(
+        await page.locator('aside nav[aria-label="主导航"] button', { hasText: '课程与资料库' }).first().getAttribute('aria-current'),
+        'page',
+        'FsrsHealthPanel jump to Curriculum failed'
+      );
+      await navigateSidebar(page, '学情档案');
+      return inspectDomHygiene(page, 'Analytics-FsrsHealthPanel');
+    });
+
+    await runStep('Analytics', 'AnalyticsView -> open 给哥哥的周报 BrotherWeeklyReport modal & close via ESC', async () => {
+      const brotherBtn = page.locator('main button', { hasText: '给哥哥的周报' }).first();
+      await brotherBtn.scrollIntoViewIfNeeded();
+      await brotherBtn.click();
+      const dialog = page.locator('[role="dialog"][aria-labelledby="brother-report-heading"]');
+      await dialog.waitFor({ state: 'visible', timeout: 5000 });
+      const h = await inspectDomHygiene(page, 'Analytics-BrotherWeeklyReport', { checkModal: true });
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+      return `BrotherWeeklyReport opened & ESC closed, ${h}`;
     });
 
     await runStep('Analytics', 'Click 导出 A4 错题复习卷', async () => {
@@ -3715,6 +4105,40 @@ async function main() {
       });
     }
 
+    await runStep('Viewport1280x720', 'Settings Supervision Tab -> Win11 Guard 2.0 + EyeCare Banner at 1280x720 (0 clipping & screenshot)', async () => {
+      await navigateSidebar(page, '督学与设置');
+      await page.locator('[data-settings-tab="supervision"]').click();
+      const section = page.locator('#win11-guard-v2-settings');
+      await section.scrollIntoViewIfNeeded();
+      await section.waitFor({ state: 'visible', timeout: 5000 });
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(120);
+
+      await page.locator('[data-testid="guard-eyecare-preview-btn"]').click();
+      const banner = page.locator('[data-testid="eye-care-reminder-banner"]');
+      await banner.waitFor({ state: 'visible', timeout: 5000 });
+      await dismissVisibleToasts(page);
+      await page.waitForTimeout(180);
+
+      // Verify banner sits completely inside 1280x720 viewport with zero clipping
+      const box = await banner.boundingBox();
+      assert.ok(box && box.width > 120 && box.height > 60, 'EyeCare banner boundingBox invalid at 1280x720');
+      assert.ok(
+        box.x >= -2 && box.y >= -2 && box.x + box.width <= 1282 && box.y + box.height <= 722,
+        `EyeCare banner clipped at 1280x720: ${JSON.stringify(box)}`
+      );
+
+      const res = await inspectDomHygiene(page, '1280x720-Settings-Guard2');
+      await maybeScreenshot(
+        page,
+        '05-v40-settings-guard2-1280x720.png',
+        'v4.0.0 Settings Win11 Guard 2.0 + Eye-Care Banner at 1280x720 Zero-Clipping'
+      );
+      await banner.locator('[data-testid="eye-care-done-btn"]').click();
+      await banner.waitFor({ state: 'hidden', timeout: 5000 });
+      return `1280x720 Guard 2.0 + banner zero-clipping verified, ${res}`;
+    });
+
     await runStep('Viewport1280x720', 'Settings AI Tab -> 本机 Gemini CLI (expanded) 0 overflow', async () => {
       await navigateSidebar(page, '督学与设置');
       await page.locator('[data-settings-tab="ai"]').click();
@@ -3813,10 +4237,10 @@ async function main() {
     await page.goto(`${baseUrl}/landing.html`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(300);
 
-    await runStep('Landing', '1440x900 Light render (v3.10.0) & 0 horizontal overflow', async () => {
+    await runStep('Landing', '1440x900 Light render (v4.0.0) & 0 horizontal overflow', async () => {
       const bodyText = await page.locator('body').innerText();
-      assert.ok(bodyText.includes('v3.10.0'), 'landing.html missing v3.10.0 version label');
-      await maybeScreenshot(page, '05-v310-landing-1440.png', 'landing.html v3.10.0 Showcase (1440x900 Light)');
+      assert.ok(bodyText.includes('v4.0.0'), 'landing.html missing v4.0.0 version label');
+      await maybeScreenshot(page, '06-v40-landing-v40-1440.png', 'landing.html v4.0.0 Flagship Showcase (1440x900 Light)');
       await maybeScreenshot(page, '06-v35-landing-v35-1440.png', 'landing.html Showcase Compat (1440x900 Light)');
       return inspectDomHygiene(page, 'landing-1440-light');
     }, { isButton: false });
@@ -3914,7 +4338,7 @@ async function main() {
     auditState.defects.length === 0;
 
   const finalReport = {
-    version: '3.10.0',
+    version: '4.0.0',
     startedAt: auditState.startedAt,
     finishedAt: new Date().toISOString(),
     durationMs,
