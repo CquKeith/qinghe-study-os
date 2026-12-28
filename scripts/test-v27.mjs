@@ -167,7 +167,7 @@ try {
     assert.ok(monitorSource.includes("'-NoProfile'") && monitorSource.includes("'-NonInteractive'"), 'Must use -NoProfile -NonInteractive');
     assert.ok(monitorSource.includes("'-WindowStyle'") && monitorSource.includes("'Hidden'"), 'Must hide PowerShell console window');
     assert.ok(monitorSource.includes("'-ExecutionPolicy'") && monitorSource.includes("'Bypass'"), 'Must pass -ExecutionPolicy Bypass');
-    assert.ok(monitorSource.includes("'-Command'") && monitorSource.includes("'-'"), 'Must read daemon script via stdin');
+    assert.ok(monitorSource.includes("'-EncodedCommand'") && monitorSource.includes('WIN32_PERSISTENT_MONITOR_ENCODED'), 'Must pass persistent daemon script via -EncodedCommand');
     assert.ok(monitorSource.includes('this.win32Daemon.stop()'), 'Must stop Win32 daemon cleanly on stopMonitoring()');
 
     // Verify JSON stream parser handles UTF-8 BOM, valid rows, and rejects garbage

@@ -72,16 +72,6 @@ const DEFAULT_POLL_INTERVAL_MS = 3000;
 const WIN32_DAEMON_BACKOFF_INITIAL_MS = 1000;
 const WIN32_DAEMON_BACKOFF_MAX_MS = 15_000;
 const WIN32_DAEMON_STALE_CACHE_MS = 6_000;
-const WIN32_DAEMON_SPAWN_ARGS = [
-  '-NoProfile',
-  '-NonInteractive',
-  '-WindowStyle',
-  'Hidden',
-  '-ExecutionPolicy',
-  'Bypass',
-  '-Command',
-  '-',
-];
 
 export const DEFAULT_WIN11_HOSTS_DOMAINS: string[] = [
   'bilibili.com',
@@ -585,6 +575,24 @@ while ($true) {
 }
 `.trim();
 
+const WIN32_PERSISTENT_MONITOR_ENCODED = encodePowerShellCommand(
+  WIN32_PERSISTENT_MONITOR_PS
+);
+
+// Use -EncodedCommand (UTF-16LE Base64) rather than "-Command -" stdin piping,
+// because Windows PowerShell 5.1 exits prematurely when multi-line @"..."@ here-strings
+// are piped over stdin with EOF.
+const WIN32_DAEMON_SPAWN_ARGS = [
+  '-NoProfile',
+  '-NonInteractive',
+  '-WindowStyle',
+  'Hidden',
+  '-ExecutionPolicy',
+  'Bypass',
+  '-EncodedCommand',
+  WIN32_PERSISTENT_MONITOR_ENCODED,
+];
+
 export function parseWin32MonitorJsonLine(
   rawLine: string,
   now = Date.now()
@@ -739,15 +747,9 @@ class Win32PersistentMonitorDaemon {
     });
 
     try {
-      child.stdin.write(`${WIN32_PERSISTENT_MONITOR_PS}\r\n`, 'utf8');
       child.stdin.end();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.onError?.(message);
-      this.killChild();
-      if (this.running) {
-        this.scheduleRestart();
-      }
+    } catch {
+      // Ignore stdin close error; script is delivered via -EncodedCommand
     }
   }
 
